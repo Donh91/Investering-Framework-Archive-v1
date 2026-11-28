@@ -2,6 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from scripts.daily_capture import pullback_forensics_collector as pfr
 from scripts.daily_capture.c5_context import fred_from_payload, session_close, persisted_events, window_aggregates, valid_seal
 
@@ -34,6 +35,25 @@ class C5ContextTests(unittest.TestCase):
         incomplete = payload.replace(b"2026-11-17,19,20", b"2026-11-17,.,20")
         result = fred_from_payload(incomplete, "gh-123-1", "2026-11-21T06:13:00Z", "2026-11-21T06:13:01Z")
         self.assertEqual(result["status"], "UNAVAILABLE")
+
+    def test_capture_index_survives_adapter_failure(self):
+        from scripts.daily_capture import build_capture_index as index
+
+        args = Path("unused"), "gh-1-1", "2026-11-23T06:13:00Z", "2026-11-23T06:14:00Z", 0
+        with patch("scripts.daily_capture.c5_context.capture_fred_context", side_effect=RecursionError):
+            row = index.c5_vix_context(*args)
+        self.assertEqual(
+            (row["status"], row["reason"], row["scoring_allowed"]),
+            ("UNAVAILABLE", "FRED_CAPTURE_UNVERIFIED", False),
+        )
+        self.assertTrue(valid_seal(row))
+
+        with patch.dict("sys.modules", {"scripts.daily_capture.c5_context": None}):
+            row = index.c5_vix_context(*args)
+        self.assertEqual(
+            (row["status"], row["reason"], row["scoring_allowed"]),
+            ("UNAVAILABLE", "FRED_CAPTURE_UNVERIFIED", False),
+        )
 
     def test_dst(self):
         from datetime import date
