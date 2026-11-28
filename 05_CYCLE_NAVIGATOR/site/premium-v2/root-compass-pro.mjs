@@ -5,13 +5,13 @@
  */
 import '../vnext-live/premium-experience.css';
 import {inspectOfficialPublicFeeds} from '../vnext-live/official-feed-parity.mjs';
-import {sourceTrace,displayPublicStatus,displayLongDirection,displaySourceConfidence} from '../vnext-live/source-trace.mjs';
+import {sourceTrace,displayPublicStatus,displayLongDirection,displaySourceConfidence,displaySourceRow} from '../vnext-live/source-trace.mjs';
 import {mondayContext,mondayLabels,renderC5Context} from '../vnext-live/monday-public-bridge.mjs';
 import {forwardOutlook} from '../vnext-live/forward-outlook.mjs';
 import {VIEWS,readHorizon,lensContext,explainPosture,explainCurrentAction,sourceWatch,expiredOfficial} from './compass-reader.mjs';
 import {publicOverview,directionVisual,readRotation,POSITION_GUIDE,shortVsForward,observedMarketClock,verifiedPublishedLiveMomentum,publicationQualifiedObservationView,sourceHorizonClock} from './compass-overview.mjs';
 import {enhanceLegacyArrow,enhanceLegacyLabel} from './direction-mark.mjs';
-import {hourlyFloorBanner,kompasTruthBanner} from '../kompas-truth-banner.mjs';
+import {completedDailyFloorLines,hourlyFloorBanner,kompasTruthBanner} from '../kompas-truth-banner.mjs';
 import {originalSourceAgeLabel} from '../source-age-readback.mjs';
 import {kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
 import {verifiedOriginalWeekPrices} from './original-week-price-readback.mjs';
@@ -299,7 +299,8 @@ function renderRiskQuick(){
    weeklyAligned:feeds?.compass?.weekly_context?.status==='ALIGNED'&&
      feeds.compass.weekly_context.forecast_week===view?.weekly?.forecast_week});
  const hourly=hourlyFloorBanner(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
- set('cn-risk-truth-banner',[truth.text,hourly.age,...hourly.lines].filter(Boolean).join(' · '));
+ const daily=completedDailyFloorLines(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
+ set('cn-risk-truth-banner',[truth.text,...daily,hourly.age,...hourly.lines].filter(Boolean).join(' · '));
  set('cn-risk-quick-note',en?'Research · no proven edge':
    'Forskning · ikke bevist edge');
  const copy=p?.public_explanation;
@@ -521,7 +522,7 @@ function sourceRows(){
       t('Strategisk forskning · ikke-bindende','Strategic research · nonbinding');
   row('long-horizon-body',[periods[item.id]||safe(item.id),displayLongDirection(item,lang),owner]);
  }
- for(const item of (trace?.sources||[]))row('source-trace-body',[safe(item.name),displayPublicStatus(item.status,lang)]);
+ for(const item of (trace?.sources||[]))row('source-trace-body',[safe(item.name),displaySourceRow(item,lang)]);
  const title=$('source-trace-title');
  if(title)title.textContent=lang==='da'?'Længere tidshorisonter · kildekontekst':'Longer horizons · source context';
  const sourceSummary=$('compass-pro')?.querySelector('.source-trace-details > summary');

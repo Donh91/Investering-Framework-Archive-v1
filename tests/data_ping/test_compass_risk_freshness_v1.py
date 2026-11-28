@@ -270,6 +270,9 @@ class RealW47PacketTest(unittest.TestCase):
             self.assertEqual(risk["since"]["forecast_week"], "2026-W45")
             self.assertEqual(risk["since"]["at_utc"], "2026-11-02T08:19:08Z")
             self.assertEqual(risk["inheritance"]["origin"]["chain_issue_numbers"], [35, 34, 33])
+            self.assertEqual(risk["weekly_floor_status"], band["forecast_floor_status"])
+            self.assertEqual(risk["daily_floor_status"], band["daily_floor_status"])
+            self.assertTrue(risk["reason"])
             self.assertIn("FORECAST_WEEKLY_FLOOR_BREACHED:BTC@2026-11-21T00:00:00Z", risk["basis"])
             # Descriptive only: the issued decision is reproduced field for field.
             for key in real:
