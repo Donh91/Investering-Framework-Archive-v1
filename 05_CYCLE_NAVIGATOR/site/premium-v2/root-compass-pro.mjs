@@ -11,7 +11,7 @@ import {forwardOutlook} from '../vnext-live/forward-outlook.mjs';
 import {VIEWS,readHorizon,lensContext,explainPosture,explainCurrentAction,sourceWatch,expiredOfficial} from './compass-reader.mjs';
 import {publicOverview,directionVisual,readRotation,POSITION_GUIDE,shortVsForward,observedMarketClock,verifiedPublishedLiveMomentum,publicationQualifiedObservationView,sourceHorizonClock} from './compass-overview.mjs';
 import {enhanceLegacyArrow,enhanceLegacyLabel} from './direction-mark.mjs';
-import {hourlyFloorBanner,kompasTruthBanner} from '../kompas-truth-banner.mjs';
+import {completedDailyFloorLines,hourlyFloorBanner,kompasTruthBanner} from '../kompas-truth-banner.mjs';
 import {originalSourceAgeLabel} from '../source-age-readback.mjs';
 import {kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
 import {verifiedOriginalWeekPrices} from './original-week-price-readback.mjs';
@@ -299,7 +299,8 @@ function renderRiskQuick(){
    weeklyAligned:feeds?.compass?.weekly_context?.status==='ALIGNED'&&
      feeds.compass.weekly_context.forecast_week===view?.weekly?.forecast_week});
  const hourly=hourlyFloorBanner(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
- set('cn-risk-truth-banner',[truth.text,hourly.age,...hourly.lines].filter(Boolean).join(' · '));
+ const daily=completedDailyFloorLines(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
+ set('cn-risk-truth-banner',[truth.text,...daily,hourly.age,...hourly.lines].filter(Boolean).join(' · '));
  set('cn-risk-quick-note',en?'Research · no proven edge':
    'Forskning · ikke bevist edge');
  const copy=p?.public_explanation;

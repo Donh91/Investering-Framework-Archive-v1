@@ -74,7 +74,7 @@ export function renderCycleParticipation(doc,latest,compass,{lang='da',nowUtc}={
  row.hidden=details.hidden=!m;
  row.textContent=details.textContent='';
  if(!m)return;
- const leader=m.relative_leader==='TIED'?(en?'BTC and ETH tied':'BTC og ETH lige'):(en?'24h relative leader: ':'Relativ fører, 24t: ')+m.relative_leader;
+ const leader=m.relative_leader==='TIED'?(en?'BTC and ETH tied':'BTC og ETH lige'):(en?'Stronger of BTC and ETH over 24h: ':'Stærkest af BTC og ETH over 24 t.: ')+m.relative_leader;
  row.textContent=leader+' · '+m.observed_at_utc;
  const labels=en?['Large','Mid','Top-100 tail']:['Store','Mellem','Top-100-hale'];
  const state=en?{MAJORITY:'majority',MINORITY:'minority',HALF:'half'}:{MAJORITY:'flertal',MINORITY:'mindretal',HALF:'halvdelen'};
