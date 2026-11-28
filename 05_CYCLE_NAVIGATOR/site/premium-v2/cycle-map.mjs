@@ -53,6 +53,7 @@ export const cycleMapMarkup=`<section class="cn-cycle-map" id="cn-cycle-map" dat
   <path class="cn-map-engrave" d="M20 14H320 M20 7V21 M80 7V21 M150 7V21 M230 7V21 M320 7V21"/>
   <g class="cn-map-label" text-anchor="middle"><text x="20" y="36">BTC</text><text x="80" y="36">ETH</text><text id="cn-map-large-label" x="150" y="36">Store</text><text id="cn-map-alt-label" x="230" y="36">Mellem / små</text><text x="230" y="49">Altseason</text><text id="cn-map-reset-label" x="312" y="36">BTC / stables</text></g>
   <circle id="cn-map-rotation-dot" class="cn-map-dot" cx="0" cy="14" r="5" hidden/>
+  <path id="cn-map-leadership-marker" class="cn-map-dot" d="M-4 0H4L0 6Z" transform="translate(0 0)" hidden/>
  </svg>
  <p class="cn-map-state" id="cn-map-rotation-text">Rotation ikke bekræftet.</p>
  <p class="cn-map-caption" id="cn-map-caption">Skematisk forløb, ikke pris, tid eller sandsynlighed.</p>
