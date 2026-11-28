@@ -5,29 +5,28 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H",
-        "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
-        "signature": "9647a849c6137484fed0",
-        "state": "PERSISTING"
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "13bc382cb0e1c4803f5e",
+        "state": "OBSERVED"
       },
       "failure_streak": 1,
       "findings": [
-        "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H",
         "LATEST_RUN_FAILED"
       ],
-      "latest_head_sha": "c7952dd3258409361248d76fe06af57e61635609",
-      "latest_run_id": 46148068593,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46148068593",
+      "latest_head_sha": "75fbccd2648ead2c4015b4d2b7fcc84449080e8e",
+      "latest_run_id": 46193776994,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46193776994",
       "model_lane": "GPT_6_LUNA",
-      "openai_enabled": false,
-      "recent_failure_count": 1,
+      "openai_enabled": true,
+      "recent_failure_count": 15,
       "route": "LUNA_TRIAGE",
       "scheduled": true,
-      "workflow": "hourly-sequence-capture.yml",
+      "workflow": "daily-director-shadow.yml",
       "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-market-owner-writer"
+      "writer_group": "framework-main-writer"
     }
   ],
-  "plan_fingerprint": "48350b372c5cba73d40c6de410f3a3b219d1939397021c6d396ce3dab5737eec",
-  "source_health_generated_at_utc": "2026-11-28T13:22:29.632338Z"
+  "plan_fingerprint": "759138a66f368e02120af9cc84e16f90953a193d064ce6817120ed283db363fd",
+  "source_health_generated_at_utc": "2026-11-28T22:32:22.413543Z"
 }

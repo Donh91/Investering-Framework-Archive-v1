@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-11-28T13:32:42Z",
+  "generated_at_utc": "2026-11-28T22:45:27Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,34 +13,12 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": {
-    "evidence_against": [
-      "Only one recent failure is reported, with failure_streak 1; the supplied data does not establish repeated execution failures.",
-      "No run logs, error message, or schedule-event details are supplied to distinguish execution noise from a workflow defect."
-    ],
-    "evidence_for": [
-      "The workflow has findings HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H and LATEST_RUN_FAILED.",
-      "An existing remediation for the schedule-event gap is marked PERSISTING, indicating the issue is not considered resolved."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "Likely class: missing schedule-event evidence or a schedule/event-creation failure; the available data is insufficient to identify the underlying cause.",
-      "Treat recurrence as unresolved rather than proven: the existing remediation is PERSISTING, but the current failure streak and recent failure count are both 1.",
-      "The existing framework-market-owner-writer group is the supplied owner to inspect next; no separate owner is identified."
-    ],
-    "status": "DEGRADED",
-    "summary": "Triage the single reported failure of hourly-sequence-capture.yml as an unresolved schedule-event gap with a failed latest run. Existing remediation is PERSISTING; inspect through the supplied owner without creating a duplicate remediation.",
-    "uncertainties": [
-      "The run\u2019s logs and failure reason are absent.",
-      "It is unclear whether a schedule event was never created, was delayed, or was created but failed during execution.",
-      "The supplied data does not identify an individual owner or establish whether the cause is transient, dependency-related, or a code defect."
-    ]
-  },
+  "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "48350b372c5cba73d40c6de410f3a3b219d1939397021c6d396ce3dab5737eec",
+  "plan_fingerprint": "759138a66f368e02120af9cc84e16f90953a193d064ce6817120ed283db363fd",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 3,
+    "existing_remediation_count": 1,
     "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -51,5 +29,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-11-28T13:22:29.632338Z"
+  "source_health_generated_at_utc": "2026-11-28T22:32:22.413543Z"
 }
