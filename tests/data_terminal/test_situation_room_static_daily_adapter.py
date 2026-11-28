@@ -116,6 +116,57 @@ class SituationRoomStaticDailyAdapterTests(unittest.TestCase):
         self.assertEqual(result["daily_result"], "NO_NEW_MATERIAL_CATALYST")
         self.assertEqual(result["run_status"], "PASS")
 
+    def live_fixture(self, passing, outcome="UNKNOWN_DUE_TO_SOURCE_FAILURE", status="DEGRADED"):
+        date = "2026-11-28"
+        remaining = passing
+        rows = []
+        total = 0
+        for source_id, role, url in adapter.sources_for_date(date):
+            passed = role != "PRIMARY" or remaining > 0
+            if role == "PRIMARY":
+                total += 1
+                remaining -= int(passed)
+            rows.append({"source_id": source_id, "role": role, "url": url,
+                         "status": "PASS" if passed else "FAIL"})
+        return {"observation_date_utc": date, "daily_result": outcome, "run_status": status,
+                "source_coverage": {"primary_pass": passing, "primary_total": total, "receipts": rows}}
+
+    def test_live_gate_accepts_verified_partial_as_unknown_only(self):
+        for count in range(1, 6):
+            with self.subTest(count=count):
+                self.assertEqual(adapter.verify_live_owner_outcome(self.live_fixture(count), 78), (count, 6))
+        for count in (0, 6):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                adapter.verify_live_owner_outcome(self.live_fixture(count), 78)
+        for result, code in (
+            (self.live_fixture(5), 0),
+            (self.live_fixture(5, "UNKNOWN_DUE_TO_SOURCE_FAILURE", "PASS"), 78),
+            (self.live_fixture(5, "NO_NEW_MATERIAL_CATALYST", "PASS"), 0),
+            (self.live_fixture(5, "REVIEW_REQUIRED_UNVERIFIED_DISCOVERY"), 78),
+            (self.live_fixture(0, "COLLECTOR_FAILURE"), 2),
+        ):
+            with self.subTest(result=result["daily_result"], code=code), self.assertRaises(ValueError):
+                adapter.verify_live_owner_outcome(result, code)
+        self.assertEqual(adapter.verify_live_owner_outcome(
+            self.live_fixture(6, "NO_NEW_MATERIAL_CATALYST", "PASS"), 0), (6, 6))
+        self.assertEqual(adapter.verify_live_owner_outcome(
+            self.live_fixture(6, "REVIEW_REQUIRED_UNVERIFIED_DISCOVERY"), 78), (6, 6))
+
+    def test_live_gate_rejects_contradictory_counts_and_receipts(self):
+        for mutate in (
+            lambda c: c.update(primary_pass=4),
+            lambda c: c.update(primary_total=7),
+            lambda c: c["receipts"].pop(),
+            lambda c: c["receipts"].__setitem__(-1, c["receipts"][1]),
+            lambda c: c["receipts"][-1].update(role="DISCOVERY_ONLY"),
+            lambda c: c["receipts"][-1].update(url="https://example.com/wrong"),
+            lambda c: c["receipts"][-1].update(status="PASS"),
+        ):
+            coverage = (result := self.live_fixture(5))["source_coverage"]
+            mutate(coverage)
+            with self.assertRaises(ValueError):
+                adapter.verify_live_owner_outcome(result, 78)
+
     def test_run_persists_retrieval_provenance_before_single_write(self):
         candidate = {
             "contract": "SITUATION_ROOM_DAILY_OWNER_v1",
