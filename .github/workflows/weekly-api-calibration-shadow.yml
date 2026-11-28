@@ -207,7 +207,7 @@ jobs:
           monthly_hard_stop_usd=40
           if [ "$(date -u +%Y-%m)" = 2026-11 ]; then
             lane_cap_usd=5.50
-            monthly_hard_stop_usd=46
+            monthly_hard_stop_usd=60
           fi
           python scripts/api_agent/check_api_lane_budget.py \
             --receipt-root research/api_agent/outputs \
