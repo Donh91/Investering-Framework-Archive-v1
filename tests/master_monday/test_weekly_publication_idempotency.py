@@ -121,3 +121,31 @@ class InterruptedWeeklyRunTests(unittest.TestCase):
             git("commit", "-m", "freeze: deterministic weekly evidence 123")
             with self.assertRaisesRegex(ValueError, "PRIOR_FREEZE_WITHOUT_DELIVERY.*123"):
                 I.guard_unpublished_freeze(root, WEEK)
+
+    def test_wrapped_weekly_receipt_counts_once_with_a_standalone_copy(self):
+        import json
+        import time
+        receipt = {"contract": "API_AGENT_RECEIPT_v3", "model": "gpt-5.6-terra",
+                   "task": "WEEKLY_CALIBRATION_SHADOW", "response_id": "fixture",
+                   "created_unix": int(time.time()), "input_tokens": 500000, "output_tokens": 0,
+                   "estimated_cost_usd": 1.0}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "receipt.json").write_text(json.dumps(receipt))
+            wrapper = {"contract": "MASTER_MONDAY_MACHINE_PACKAGE_v1", "api_status": "success",
+                       "api_receipt": receipt}
+            (root / "machine.json").write_text(json.dumps(wrapper))
+            for script, flags in [
+                ("check_api_lane_budget", ["--task", receipt["task"], "--cap-usd", "0.5"]),
+                ("check_monthly_cost_guard", ["--hard-stop-usd", "44"]),
+            ]:
+                command = [sys.executable, str(ROOT / "scripts/api_agent" / (script + ".py")),
+                           "--receipt-root", td, *flags]
+                first = json.loads(subprocess.run(command, capture_output=True, text=True).stdout)
+                self.assertEqual(first["receipts"], 1)
+                self.assertEqual(first["spent_usd"], 1.0)
+                (root / "receipt.json").unlink()
+                wrapped = json.loads(subprocess.run(command, capture_output=True, text=True).stdout)
+                self.assertEqual(wrapped["spent_usd"], first["spent_usd"])
+                self.assertEqual(wrapped["receipts"], 1)
+                (root / "receipt.json").write_text(json.dumps(receipt))
