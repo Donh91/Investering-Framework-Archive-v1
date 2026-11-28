@@ -1,59 +1,59 @@
 # Operations Dashboard
 
 Overall: **RED**
-Generated: `2026-11-28T13:59:13.156390Z`
+Generated: `2026-11-28T22:36:52.011275Z`
 
 ## Systems
 
 | System | Status | Detail | Age hours |
 |---|---:|---|---:|
-| `daily_capture` | **GREEN** | FRESH | 5.061 |
-| `openai_daily_director` | **RED** | STALE | 86.335 |
-| `weekly_output` | **GREEN** | FRESH | 124.232 |
-| `automation_health` | **RED** | RED | 0.612 |
-| `architecture_health` | **AMBER** | AMBER | 0.576 |
-| `experiment_lifecycle` | **GREEN** | FRESH | 3.257 |
-| `experiment_receipt_sync` | **GREEN** | FRESH | 3.39 |
-| `remediation_maturation` | **GREEN** | FRESH | 0.289 |
+| `daily_capture` | **GREEN** | FRESH | 1.702 |
+| `openai_daily_director` | **AMBER** | SEMANTIC_STATUS_DEGRADED | 4.575 |
+| `weekly_output` | **GREEN** | FRESH | 132.859 |
+| `automation_health` | **RED** | RED | 0.075 |
+| `architecture_health` | **GREEN** | GREEN | 0.017 |
+| `experiment_lifecycle` | **GREEN** | FRESH | 4.574 |
+| `experiment_receipt_sync` | **GREEN** | FRESH | 12.017 |
+| `remediation_maturation` | **GREEN** | FRESH | 8.916 |
 
 ## Source coverage (advisory, not producer/consumer acceptance)
 
 | Lane | Cadence | Source state | Schedule observation | Source age (h) | Consumer |
 |---|---|---|---|---:|---|
-| hourly | HOURLY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.987 | UNKNOWN |
-| daily_live_anchor | SIX_PER_LOCAL_DAY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 5.061 | UNKNOWN |
-| settled_etf | SETTLED_SESSION_DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 20.542 | UNKNOWN |
-| stablecoin_liquidity | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 21.144 | UNKNOWN |
-| market_breadth | CHECKPOINT | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 5.019 | UNKNOWN |
-| btc_dominance | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 21.029 | UNKNOWN |
-| news_intelligence | DAILY_DISCOVERY | MISSING_OR_DEGRADED (NEWS_DISCOVERY_NOT_VERIFIED) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 20.507 | UNKNOWN |
-| entry_signals | EVENT_AND_HOURLY_FALLBACK | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.742 | UNKNOWN |
-| edge_research | PROSPECTIVE_EVENT_DRIVEN | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | NATIVE_SCHEDULE_UNVERIFIED | 3.257 | UNKNOWN |
+| hourly | HOURLY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.614 | UNKNOWN |
+| daily_live_anchor | SIX_PER_LOCAL_DAY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 1.702 | UNKNOWN |
+| settled_etf | SETTLED_SESSION_DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.469 | UNKNOWN |
+| stablecoin_liquidity | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.911 | UNKNOWN |
+| market_breadth | CHECKPOINT | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 4.957 | UNKNOWN |
+| btc_dominance | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.813 | UNKNOWN |
+| news_intelligence | DAILY_DISCOVERY | MISSING_OR_DEGRADED (NEWS_DISCOVERY_NOT_VERIFIED) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.415 | UNKNOWN |
+| entry_signals | EVENT_AND_HOURLY_FALLBACK | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.293 | UNKNOWN |
+| edge_research | PROSPECTIVE_EVENT_DRIVEN | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | NATIVE_SCHEDULE_UNVERIFIED | 4.574 | UNKNOWN |
 
 A successful schedule does not prove a complete source, verified news, point-in-time first-known, consumer readback or financial edge.
 
 ## AI and learning activity
 
-- OpenAI receipts this month: **289**
-- OpenAI estimated cost this month: **$14.208050 from receipts**
+- OpenAI receipts this month: **292**
+- OpenAI estimated cost this month: **$14.285882 from receipts**
 - Pending forecast candidates: **319**
-- Experiment candidates: **840**
-- Experiment dispatch requests: **3**
+- Experiment candidates: **844**
+- Experiment dispatch requests: **1**
 - Codex-ready remediation tasks: **20**
 - Needs-more-evidence items: **17**
 
 ## Incidents
 
-Open incident references: **33**
+Open incident references: **34**
 
 ### API spend by task (receipt estimates only)
 
 | Task | Receipts | Known estimated USD | Unknown-cost receipts | Gateway PASS | Retries |
 |---|---:|---:|---:|---:|---:|
 | `RESEARCH_LAB_SOL_ANALYSIS` | 16 | $4.139881 | 0 | 16 | 0 |
-| `SHADOW_COMPASS_V2` | 53 | $3.216108 | 0 | 53 | 0 |
+| `SHADOW_COMPASS_V2` | 54 | $3.280744 | 0 | 54 | 0 |
 | `DAILY_CONFLICT_REVIEW` | 25 | $2.906588 | 0 | 25 | 0 |
-| `DAILY_DIRECTOR_SHADOW` | 96 | $0.998690 | 0 | 96 | 66 |
+| `DAILY_DIRECTOR_SHADOW` | 98 | $1.011886 | 0 | 98 | 66 |
 | `MONTHLY_LEARNING_ADVERSARIAL` | 2 | $0.878252 | 0 | 2 | 1 |
 | `MONTHLY_LEARNING_ANALYST` | 3 | $0.870176 | 0 | 3 | 0 |
 | `DECISION_MISS_AUDIT` | 24 | $0.381781 | 0 | 24 | 0 |
@@ -67,8 +67,7 @@ A gateway PASS alone is not measured downstream value or investment edge.
 
 ## Required actions
 
-- **P0** `automation_health` - ['adaptive-evidence-gap.yml:LATEST_RUN_FAILED', 'adaptive-evidence-gap.yml:REPEATED_CONSECUTIVE_FAILURES', 'daily-director-shadow.yml:LATEST_RUN_FAILED', 'daily-director-shadow.yml:REPEATED_CONSECUTIVE_FAILURES', 'daily-director-shadow.yml:SCHEDULE_STALE', 'hourly-sequence-capture.yml:HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H', 'hourly-sequence-capture.yml:LATEST_RUN_FAILED', 'research-execution-coordinator.yml:LATEST_RUN_FAILED', 'research-execution-coordinator.yml:REPEATED_CONSECUTIVE_FAILURES']
-- **P0** `openai_daily_director` - STALE
-- **P1** `architecture_health` - ['DAILY_DIRECTOR_STALE']
+- **P0** `automation_health` - ['adaptive-evidence-gap.yml:LATEST_RUN_FAILED', 'adaptive-evidence-gap.yml:REPEATED_CONSECUTIVE_FAILURES', 'daily-director-shadow.yml:LATEST_RUN_FAILED']
+- **P1** `openai_daily_director` - SEMANTIC_STATUS_DEGRADED
 
-Dashboard SHA-256: `46d789248f89156a64a802dcc85ac8a6bc8ee1da02fc40ed5fe31d67581030ff`
+Dashboard SHA-256: `c46ba430ee4e0510cc1e6dcbdedf2caddde58ddafdad5e6e9f2b29928722bc6f`
