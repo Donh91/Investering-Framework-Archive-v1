@@ -19,6 +19,7 @@ from scripts.research.vix_term_structure_shadow_v1 import features
 
 VIX_SERIES = ("VIXCLS", "VXVCLS")
 FRED_MAX_CAPTURE_HOURS = 36
+FRED_MAX_SESSION_LAG = 3
 OKX_MAX_CAPTURE_HOURS = 6
 NON_SCORING = "CONTEXT_ONLY_NOT_DECISION_OR_SCORING"
 
@@ -88,23 +89,27 @@ def fred_from_payload(payload, capture_run_id, captured_at, cutoff, pit_method="
         # Expected sessions are constrained by FRED dates AND the existing
         # NYSE full-day calendar. Unknown closures and missing rows fail closed.
         by_series = {s: {date.fromisoformat(r.date[:10]): r.value for r in observed[s]} for s in VIX_SERIES}
-        days = []
+        expected = []
         cursor = captured_at.astimezone(ZoneInfo("America/New_York")).date()
-        for _ in range(20):
+        for _ in range(40):
             if business_day(cursor) and session_close(cursor) < captured_at:
                 if pit_method == "NATIVE_CAPTURE" or conservative_release(cursor) <= captured_at:
-                    days.append(cursor)
-            if len(days) == 4:
+                    expected.append(cursor)
+            if len(expected) == 4 + FRED_MAX_SESSION_LAG:
                 break
             cursor -= timedelta(days=1)
-        days.reverse()
-        if len(days) != 4 or any(day not in by_series[s] for day in days for s in VIX_SERIES):
+        def matched(day):
+            return all(day in by_series[series] for series in VIX_SERIES)
+        start = next((i for i, day in enumerate(expected[:FRED_MAX_SESSION_LAG + 1]) if matched(day)), None)
+        days = expected[start:start + 4] if start is not None else []
+        if len(days) != 4 or not all(matched(day) for day in days):
             return unavailable("FRED_MATCHED_SESSION_GAP")
+        days.reverse()
         source_hash = sha256(payload).hexdigest()
         rows, sessions = [], []
         for day in days:
             close = session_close(day)
-            known = captured_at if pit_method == "NATIVE_CAPTURE" else conservative_release(day)
+            known = captured_at
             sessions.append({"date": day.isoformat(), "close_utc": iso(close)})
             for series in VIX_SERIES:
                 rows.append({"date": day.isoformat(), "series": series, "value": by_series[series][day],
@@ -119,7 +124,7 @@ def fred_from_payload(payload, capture_run_id, captured_at, cutoff, pit_method="
                      "as_of_utc": iso(captured_at), "session_date": days[-1].isoformat(),
                      "term_structure_class": term, "vix_3m_ratio": round(ratio, 3),
                      "ratio_change_3_sessions": round(float(result["ratio_change_3_sessions"]), 3)})
-    except (TypeError, ValueError, KeyError, OSError, fred.CollectorError, ArithmeticError):
+    except (AttributeError, TypeError, ValueError, KeyError, OSError, fred.CollectorError, ArithmeticError):
         return unavailable("FRED_INPUT_INVALID")
 
 
@@ -149,7 +154,7 @@ def capture_fred_context(directory, capture_run_id, captured_at, cutoff, owner_e
         if any(receipt["source_timestamps"].get(s) != observed[s][-1].date for s in VIX_SERIES):
             return unavailable("FRED_SOURCE_IDENTITY_INVALID")
         return fred_from_payload(payload, capture_run_id, captured_at, cutoff)
-    except (OSError, TypeError, KeyError, ValueError, fred.CollectorError):
+    except (AttributeError, OSError, TypeError, KeyError, ValueError, fred.CollectorError):
         return unavailable("FRED_CAPTURE_UNVERIFIED")
 
 
@@ -181,7 +186,7 @@ def latest_fred_context(root, cutoff):
         if cutoff-stamp > timedelta(hours=FRED_MAX_CAPTURE_HOURS):
             return unavailable("FRED_CAPTURE_STALE")
         return row
-    except (OSError, ValueError, KeyError, TypeError):
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
         return unavailable("FRED_CONTEXT_UNVERIFIED")
 
 
@@ -303,7 +308,7 @@ def liquidation_context(root, cutoff):
                     stamp = utc(rec["observed_at_utc"])
                     if stamp <= observed and rec.get("run_id") == path.parent.name:
                         captures.append(rec)
-                except (OSError, KeyError, TypeError, ValueError):
+                except (AttributeError, OSError, KeyError, TypeError, ValueError):
                     continue
         events = pfr.load_events_since(directory, observed, 36*24)
         assets = {}
@@ -324,7 +329,7 @@ def liquidation_context(root, cutoff):
                      "authority": NON_SCORING, "scoring_allowed": False,
                      "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS", "pit_method": "NATIVE_CAPTURE",
                      "capture_run_id": run, "source_sha256": source_hash, "as_of_utc": iso(observed), "assets": assets})
-    except (OSError, TypeError, ValueError, KeyError, ArithmeticError):
+    except (AttributeError, OSError, TypeError, ValueError, KeyError, ArithmeticError):
         return unavailable("OKX_CAPTURE_UNVERIFIED")
 
 

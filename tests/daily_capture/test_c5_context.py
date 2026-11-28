@@ -22,6 +22,19 @@ class C5ContextTests(unittest.TestCase):
         self.assertEqual(fred_from_payload(payload, "gh-123-1", cutoff, capture)["status"], "UNAVAILABLE")
         self.assertEqual(fred_from_payload(payload, "gh-123-1", capture, cutoff, "CONSERVATIVE_RELEASE_LAG")["scoring_allowed"], False)
 
+    def test_lagged_release_remains_bound_to_observed_capture(self):
+        payload = b"DATE,VIXCLS,VXVCLS\n2026-11-16,18,20\n2026-11-17,19,20\n2026-11-18,21,20\n2026-11-19,22,20\n"
+        for day in ("2026-11-21", "2026-11-23", "2026-11-25"):
+            capture = day + "T06:13:00Z"
+            result = fred_from_payload(payload, "gh-123-1", capture, day + "T06:13:01Z")
+            self.assertEqual(result["session_date"], "2026-11-19")
+            self.assertEqual(result["as_of_utc"], capture)
+        result = fred_from_payload(payload, "gh-123-1", "2026-11-26T06:13:00Z", "2026-11-26T06:13:01Z")
+        self.assertEqual(result["reason"], "FRED_MATCHED_SESSION_GAP")
+        incomplete = payload.replace(b"2026-11-17,19,20", b"2026-11-17,.,20")
+        result = fred_from_payload(incomplete, "gh-123-1", "2026-11-21T06:13:00Z", "2026-11-21T06:13:01Z")
+        self.assertEqual(result["status"], "UNAVAILABLE")
+
     def test_dst(self):
         from datetime import date
         self.assertEqual(session_close(date(2026, 11, 27)).hour, 21)
@@ -49,7 +62,7 @@ class C5ContextTests(unittest.TestCase):
             # Even with PASS receipts, missing shards and truncated persisted
             # rows must not become 0 USD or LOW pressure.
             current.unlink()
-            missing = window_aggregates([], captures, end, "BTC", 24, 28, root)
+            missing = window_aggregates([event], captures, end, "BTC", 24, 28, root)
             self.assertEqual(missing["reason"],"OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED")
             self.assertNotIn("long_notional_usd",missing)
             pfr.write_deterministic_gzip_jsonl(current, [])
