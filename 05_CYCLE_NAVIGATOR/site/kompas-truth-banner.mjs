@@ -1,3 +1,5 @@
+import { officialPullbackOrdinal } from './vnext-live/official-pullback-stage.mjs';
+
 const INHERITED='INHERITED_FROM_PRIOR_ISSUE';
 const OFFLINE_METHOD='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1';
 const CONTRACT='CN_KOMPAS_TRUTH_BANNER_v1';
@@ -34,7 +36,9 @@ export async function inheritedProtectionOrigin(current,readIssue){
   if(!origin||inheritsProtection(pkg)||!positiveInt(origin.publicIssue))return null;
   const ms=pkg.generated_unix*1000;
   if(!Number.isFinite(new Date(ms).getTime()))return null;
-  return {public_issue_number:origin.publicIssue,issued_date_utc:new Date(ms).toISOString().slice(0,10)};
+  const state=pkg.decision_projection?.protection?.pullback_risk_state;
+  return {public_issue_number:origin.publicIssue,issued_date_utc:new Date(ms).toISOString().slice(0,10),
+    pullback_risk_state:officialPullbackOrdinal(state)!==null?state:null};
 }
 
 /** Whitelist only public, observation-clock fields from verified source records. */
@@ -80,7 +84,17 @@ export function kompasTruthBanner(compass,{nowMs=Date.now(),lang='da',weeklyAlig
   const date=p.issued_date_utc+' UTC';
   const risk=en?'Risk assessment carried forward from '+date+' (issue #'+p.public_issue_number+'), not refreshed.':
     'Risikovurdering nedarvet fra '+date+' (udgave #'+p.public_issue_number+'), ikke fornyet.';
-  return {state,inherited:true,text:risk+' · '+(state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state])};
+  const tracker=compass.protection_tracker;
+  const originDay=Date.parse(p.issued_date_utc+'T00:00:00Z');
+  const ordinal=officialPullbackOrdinal(p.pullback_risk_state);
+  const priorStage=ordinal!==null&&Number.isFinite(originDay)&&originDay<=issue&&
+    new Date(originDay).toISOString().slice(0,10)===p.issued_date_utc&&
+    tracker?.contract==='COMPASS_PROTECTION_TRACKER_v1'&&
+    tracker.authority?.new_market_classifier===false&&tracker.authority?.portfolio_execution===false&&
+    tracker.pullback_risk_state===p.pullback_risk_state?
+    (en?`Previous pullback stage ${ordinal}/5`:`Tidligere pullback-trin ${ordinal}/5`):null;
+  return {state,inherited:true,text:[priorStage,risk,
+    state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state]].filter(Boolean).join(' · ')};
 }
 
 const HOUR_MS=3600000;
