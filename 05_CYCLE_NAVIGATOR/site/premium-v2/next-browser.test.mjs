@@ -667,6 +667,8 @@ try{
      riskQuick:document.querySelectorAll('#cn-risk-quick-steps .risk-step').length,
      officialRisk:document.querySelectorAll('#premium-risk-steps .risk-step').length,
      futurePath:document.getElementById('cn-alt-milestone-eta')?.textContent,
+     pathLadderState:document.querySelector('#official-path-view')?.dataset.cycleLadderState,
+     emptyPath:document.querySelector('#premium-path-rail > .path-empty:only-child')?.textContent.trim(),
      pathSteps:document.querySelectorAll('#premium-path-rail .path-node').length,
      hiddenB:getComputedStyle(document.querySelector('#variant-panel .alt-token')).display==='none',
      cleanTitle:!document.title.includes('Graph B'),
@@ -762,7 +764,13 @@ try{
      'ROOT_FIRSTFOLD_OFFICIAL_ACTION_AND_BOTH_HORIZONS_NOT_VISIBLE:'+JSON.stringify(report.firstFold));
    assert.ok(report.quick13&&report.riskQuick===5&&report.officialRisk===5,
      'ROOT_SOURCE_BOUND_12H_1_3D_AND_FIVE_RISK_STAGES:'+JSON.stringify(report));
-   assert.equal(report.pathSteps,10,'ROOT_TEN_CYCLE_STAGES');
+   if(report.pathLadderState==='UNAVAILABLE'){
+    assert.equal(report.pathSteps,0,'ROOT_UNVERIFIED_STAGES_HIDDEN');
+    assert.ok(report.emptyPath,'ROOT_SINGLE_UNAVAILABLE_EXPLANATION');
+   }else{
+    assert.equal(report.pathLadderState,'REFERENCE');
+    assert.equal(report.pathSteps,10,'ROOT_TEN_CYCLE_STAGES');
+   }
    assert.ok(report.futurePath==='Ingen verificeret ETA'||report.futurePath==='No verified ETA',
      'ROOT_INVENTED_ALTSEASON_COUNTDOWN:'+JSON.stringify(report));
    assert.ok(report.hiddenB&&report.cleanTitle,'ROOT_INTERNAL_VARIANT_B_STILL_VISIBLE');

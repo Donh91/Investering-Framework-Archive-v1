@@ -97,6 +97,21 @@ def created_utc(value: dict) -> datetime | None:
     return None
 
 
+def budget_receipt(value: dict) -> dict:
+    """The weekly publisher embeds the original gateway receipt in its package."""
+    if value.get("contract") != "MASTER_MONDAY_MACHINE_PACKAGE_v1":
+        return value
+    receipt = value.get("api_receipt")
+    if not receipt and isinstance(receipt, (dict, type(None))) and value.get("api_status") in {"failure", "skipped"}:
+        # This package supplies no priced receipt. Existing liability accounting
+        # remains authoritative for an unresolved transport or interrupted call.
+        return value
+    if (not isinstance(receipt, dict) or receipt.get("contract") != "API_AGENT_RECEIPT_v3"
+            or receipt.get("task") != "WEEKLY_CALIBRATION_SHADOW"):
+        raise ValueError("INVALID_MASTER_MONDAY_COST_RECEIPT")
+    return receipt
+
+
 def cost_receipt_identity(value: dict, path: Path, created: datetime) -> tuple:
     """Prefer provider call IDs to a weaker request/creation-time observation."""
     single = value.get('response_id')

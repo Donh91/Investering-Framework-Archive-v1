@@ -1,7 +1,33 @@
 {
   "contract": "AUTOMATION_ORCHESTRATOR_LUNA_CONTEXT_v1",
   "instructions_context": "Triage only. Distinguish transient execution failure, likely shared dependency, missing evidence, or code-defect candidate. Do not create remediation authority.",
-  "items": [],
-  "plan_fingerprint": "511ecb9bbfb28dd78f59a8d321911ac31e642b53fe385464d98bcd40b97de2a4",
-  "source_health_generated_at_utc": "2026-11-28T00:09:13.070320Z"
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H",
+        "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
+        "signature": "9647a849c6137484fed0",
+        "state": "PERSISTING"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H",
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "c7952dd3258409361248d76fe06af57e61635609",
+      "latest_run_id": 46148068593,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46148068593",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 1,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "hourly-sequence-capture.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-market-owner-writer"
+    }
+  ],
+  "plan_fingerprint": "48350b372c5cba73d40c6de410f3a3b219d1939397021c6d396ce3dab5737eec",
+  "source_health_generated_at_utc": "2026-11-28T13:22:29.632338Z"
 }

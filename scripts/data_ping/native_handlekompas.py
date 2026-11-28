@@ -2151,7 +2151,12 @@ def risk_freshness(
             "origin": origin,
         },
         "source_freshness_status": source_status,
+        # Preserve the v1 weekly alias for existing consumers.
         "forecast_floor_status": band.get("forecast_floor_status"),
+        "weekly_floor_status": band.get("forecast_floor_status") or "UNTESTABLE",
+        "daily_floor_status": band.get("daily_floor_status") or "UNTESTABLE",
+        "reason": band.get("reason") or band.get("daily_reason") or
+                  f"WEEKLY_{band.get('forecast_floor_status') or 'UNTESTABLE'}_DAILY_{band.get('daily_floor_status') or 'UNTESTABLE'}",
         "authority": DESCRIPTIVE_AUTHORITY,
         "release_stage": DESCRIPTIVE_RELEASE_STAGE,
     }

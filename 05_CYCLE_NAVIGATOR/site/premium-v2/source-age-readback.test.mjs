@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {originalSourceAgeAtIssue,originalSourceAgeLabel} from '../source-age-readback.mjs';
-import {hourlyFloorBanner,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthBanner,kompasTruthReadback} from '../kompas-truth-banner.mjs';
+import {completedDailyFloorLines,hourlyFloorBanner,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthBanner,kompasTruthReadback} from '../kompas-truth-banner.mjs';
 
 const issue='2026-10-13T14:14:43Z';
 const compass='CMP-EXACT-ORIGINAL';
@@ -223,4 +223,23 @@ test('descriptive hourly close is shown only for fresh USDT prices strictly belo
  const invalid=structuredClone(auto);
  invalid.source_health.hourly_market.freshness.source_observation_freshness.timestamp=available;
  assert.equal(fit(invalid),null);
+});
+
+test('completed daily ETH breach is descriptive, week and observed-row bound in both languages',()=>{
+ const forecastWeek='2026-W48',day='2026-11-27',closed='2026-11-28T00:00:00Z';
+ const band={contract:'CN_BAND_STATUS_v2',authority:'DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION',forecast_week:forecastWeek,
+  quote:'USDT',daily_floor_status:'BREACHED',forecast_floor_status:'NOT_BREACHED',
+  original_freeze:{public_issue_number:35,machine_package_sha256:'a'.repeat(64)},
+  days:[{day_utc:day,state:'OBSERVED',candle_close_utc:closed,assets:{ETH:{close_below_daily_floor:true,close:1662.48,daily_floor:1668.32}}}],
+  first_daily_floor_breach:{ETH:{day_utc:day,breach_at_utc:closed,close:1662.48,floor:1668.32}}};
+ const packet={issued_at_utc:closed,weekly_context:{status:'ALIGNED',forecast_week:forecastWeek,public_issue_number:35},cn_band_status:band};
+ const read=(lang,week=forecastWeek)=>completedDailyFloorLines(packet,{forecastWeek:week,lang,nowMs:Date.parse(closed)});
+ assert.match(read('da')[0],/ETH lukkede/);
+ assert.match(read('en')[0],/ETH closed/);
+ assert.deepEqual(read('en','2026-W49'),[]);
+ band.days[0].state='PENDING';
+ assert.deepEqual(read('da'),[]);
+ band.days[0].state='OBSERVED';
+ band.original_freeze.machine_package_sha256=null;
+ assert.deepEqual(read('en'),[]);
 });
