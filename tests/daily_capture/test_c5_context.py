@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from scripts.daily_capture import pullback_forensics_collector as pfr
-from scripts.daily_capture.c5_context import fred_from_payload, session_close, window_aggregates, valid_seal
+from scripts.daily_capture.c5_context import fred_from_payload, session_close, persisted_events, window_aggregates, valid_seal
 
 
 class C5ContextTests(unittest.TestCase):
@@ -61,6 +61,11 @@ class C5ContextTests(unittest.TestCase):
                 window_aggregates([event, dict(event,notional_usd=5000)], captures, end, "BTC", 24, 28, root)
             # Even with PASS receipts, missing shards and truncated persisted
             # rows must not become 0 USD or LOW pressure.
+            pfr.write_deterministic_gzip_jsonl(current, [event, dict(event)])
+            self.assertEqual(persisted_events(root, end, 24), [event])
+            pfr.write_deterministic_gzip_jsonl(current, [event, dict(event, notional_usd=5000)])
+            with self.assertRaisesRegex(ValueError, "OKX_DUPLICATE_CONFLICT"):
+                persisted_events(root, end, 24)
             current.unlink()
             missing = window_aggregates([event], captures, end, "BTC", 24, 28, root)
             self.assertEqual(missing["reason"],"OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED")

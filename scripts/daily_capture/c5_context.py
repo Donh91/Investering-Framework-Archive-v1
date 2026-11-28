@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import json
 import math
 import re
+import zlib
 
 from scripts.data_terminal import fred_csv_collector as fred
 from scripts.daily_capture import pullback_forensics_collector as pfr
@@ -199,6 +200,25 @@ def verified_pfr(raw):
     return value
 
 
+def persisted_events(directory, end, hours):
+    # The collector's aggregate loader deduplicates by overwriting. Compare
+    # original shard rows before deduplication so conflicting evidence survives.
+    start = end - timedelta(hours=hours)
+    first_ms, last_ms = int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+    day = start.date()
+    unique = {}
+    while day <= end.date():
+        path = directory / "liquidations" / f"{day:%Y}" / f"{day:%m}" / f"{day:%d}.jsonl.gz"
+        for row in pfr.read_gzip_jsonl(path):
+            if first_ms <= row["event_timestamp_ms"] <= last_ms:
+                key = row["event_id"]
+                if key in unique and unique[key] != row:
+                    raise ValueError("OKX_DUPLICATE_CONFLICT")
+                unique[key] = row
+        day += timedelta(days=1)
+    return list(unique.values())
+
+
 def asset_pass(row, asset):
     return row.get("lane1_liquidations", {}).get(asset, {}).get("status") == "PASS"
 
@@ -310,7 +330,7 @@ def liquidation_context(root, cutoff):
                         captures.append(rec)
                 except (AttributeError, OSError, KeyError, TypeError, ValueError):
                     continue
-        events = pfr.load_events_since(directory, observed, 36*24)
+        events = persisted_events(directory, observed, 36*24)
         assets = {}
         for asset in ("BTC", "ETH"):
             if not asset_pass(latest, asset):
@@ -329,7 +349,7 @@ def liquidation_context(root, cutoff):
                      "authority": NON_SCORING, "scoring_allowed": False,
                      "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS", "pit_method": "NATIVE_CAPTURE",
                      "capture_run_id": run, "source_sha256": source_hash, "as_of_utc": iso(observed), "assets": assets})
-    except (AttributeError, OSError, TypeError, ValueError, KeyError, ArithmeticError):
+    except (AttributeError, EOFError, OSError, TypeError, ValueError, KeyError, ArithmeticError, zlib.error):
         return unavailable("OKX_CAPTURE_UNVERIFIED")
 
 
