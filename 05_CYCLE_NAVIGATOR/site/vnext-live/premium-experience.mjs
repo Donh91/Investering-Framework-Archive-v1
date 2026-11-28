@@ -414,7 +414,7 @@ export function renderProductExperience(view,feeds,lang='da'){
  set('premium-path-source-summary',publicSource.weekly);
  set('premium-path-observed',publicSource.observed);
  set('premium-path-explainer',t.pathNote);set('premium-path-eta',t.pathNoEta);
- const root=holder('view-path');
+ const root=holder('view-path')||holder('official-path-view');
  if(root)root.dataset.evidence=path.eligible?'reference':'unverified';
  const rail=reset('premium-path-rail');
  const cycleDisplay=cycleLadderDisplay(path,lang);

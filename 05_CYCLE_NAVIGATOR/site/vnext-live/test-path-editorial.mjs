@@ -57,6 +57,8 @@ for(const lang of ['da','en']){
  missing.path.altseason.status='WATCH_ONLY';const watch=cycleLadderDisplay(pathModel(missing,lang),lang);assert.equal(watch.collapsed,true);assert.equal(watch.hideAltseason,false);
  missing.path.state='UNAVAILABLE';assert.equal(cycleLadderDisplay(pathModel(missing,lang),lang).hideAltseason,true);
 }
+const renderer=readFileSync(new URL('./premium-experience.mjs',import.meta.url),'utf8');
+assert.ok(renderer.includes("const root=holder('view-path')||holder('official-path-view');"));
 assert.match(css,/data-cycle-altseason-state="UNAVAILABLE"/);
 const good=pathSourceReadback(base,latest,'da',Date.parse('2026-11-05T08:00:00Z'));
 assert.equal(good.eligible,true);
