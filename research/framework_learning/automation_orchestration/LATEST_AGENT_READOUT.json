@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-11-28T12:20:49Z",
+  "generated_at_utc": "2026-11-28T13:32:42Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,31 +15,29 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "No run logs, error message, failed job or step, dependency status, or comparison with prior runs is supplied.",
-      "The failure streak is 1, so this item alone does not establish a persistent failure.",
-      "The recent_failure_count is 6, but its time window and scope are unspecified; it cannot establish persistence for this workflow."
+      "Only one recent failure is reported, with failure_streak 1; the supplied data does not establish repeated execution failures.",
+      "No run logs, error message, or schedule-event details are supplied to distinguish execution noise from a workflow defect."
     ],
     "evidence_for": [
-      "Workflow shadow-compass-v2.yml has a reported latest run failure (run 46042639884) and finding LATEST_RUN_FAILED.",
-      "The item reports recent_failure_count 6, which may indicate broader recurring failures, though its scope is unclear.",
-      "Existing remediation is already OBSERVED with route OBSERVE; no further remediation authority is indicated."
+      "The workflow has findings HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H and LATEST_RUN_FAILED.",
+      "An existing remediation for the schedule-event gap is marked PERSISTING, indicating the issue is not considered resolved."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Failure class is undetermined: the supplied status does not distinguish transient execution noise from missing evidence, dependency failure, or a code defect.",
-      "The single-item failure streak is consistent with a transient failure, but the recent failure count warrants checking whether failures share a cause.",
-      "Next inspection should be by the existing owner of shadow-compass-v2.yml; that owner's identity is not supplied. GPT_6_LUNA is identified as the model lane, not explicitly as the workflow owner."
+      "Likely class: missing schedule-event evidence or a schedule/event-creation failure; the available data is insufficient to identify the underlying cause.",
+      "Treat recurrence as unresolved rather than proven: the existing remediation is PERSISTING, but the current failure streak and recent failure count are both 1.",
+      "The existing framework-market-owner-writer group is the supplied owner to inspect next; no separate owner is identified."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited by the absence of run-level diagnostic evidence. Inspect the failed run and compare the six recent failures for a common cause. Preserve the existing OBSERVED remediation state; do not create duplicate remediation.",
+    "summary": "Triage the single reported failure of hourly-sequence-capture.yml as an unresolved schedule-event gap with a failed latest run. Existing remediation is PERSISTING; inspect through the supplied owner without creating a duplicate remediation.",
     "uncertainties": [
-      "Whether the six recent failures belong to this workflow and what period they cover.",
-      "The failed job or step, error details, and any dependency or runner health signals.",
-      "The identity of the existing workflow owner."
+      "The run\u2019s logs and failure reason are absent.",
+      "It is unclear whether a schedule event was never created, was delayed, or was created but failed during execution.",
+      "The supplied data does not identify an individual owner or establish whether the cause is transient, dependency-related, or a code defect."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "8ae8571d7103f54d480b99a4d9bf853e9e197ac291e0cf3548b7f583a3d6c681",
+  "plan_fingerprint": "48350b372c5cba73d40c6de410f3a3b219d1939397021c6d396ce3dab5737eec",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 3,
@@ -53,5 +51,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-11-28T00:09:13.070320Z"
+  "source_health_generated_at_utc": "2026-11-28T13:22:29.632338Z"
 }
