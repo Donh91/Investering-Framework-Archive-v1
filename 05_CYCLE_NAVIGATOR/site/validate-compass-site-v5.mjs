@@ -80,7 +80,7 @@ const shCurrent=sh.source_bindings?.auto_market_state?.packet_sha256===ap.packet
  && sh.source_bindings?.cycle_navigator?.machine_package_sha256===wp.machine_package_sha256
  && Number(sh.source_bindings?.cycle_navigator?.iso_week)===Number(wp.iso_week);
 const shHash=verifiedRawDigest(shRaw,sh,'forecast_sha256',shp.forecast_sha256);
-if(shCurrent&&shHash&&!['ALIGNED_RESEARCH','STALE_RESEARCH'].includes(f.shadow.status))throw Error('valid current Shadow suppressed');
+if(shCurrent&&shHash&&!['ALIGNED_RESEARCH','FRESH_RESEARCH','STALE_RESEARCH'].includes(f.shadow.status))throw Error('valid current Shadow suppressed');
 if(shCurrent&&!shHash&&f.shadow.status!=='UNVERIFIED')throw Error('tampered Shadow promoted');
 if(!shCurrent&&f.shadow?.status==='ALIGNED_RESEARCH')throw Error('historical Shadow promoted as current research');
 if(f.shadow?.status==='FRESH_RESEARCH'&&f.shadow?.current_source_aligned!==false)throw Error('fresh different-source research mislabelled');
