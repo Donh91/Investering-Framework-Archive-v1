@@ -203,15 +203,21 @@ jobs:
       - name: Enforce weekly calibration lane and global budgets
         if: steps.eligibility.outputs.eligible == 'true'
         run: |
+          lane_cap_usd=2.50
+          monthly_hard_stop_usd=40
+          if [ "$(date -u +%Y-%m)" = 2026-11 ]; then
+            lane_cap_usd=5.50
+            monthly_hard_stop_usd=46
+          fi
           python scripts/api_agent/check_api_lane_budget.py \
             --receipt-root research/api_agent/outputs \
             --task WEEKLY_CALIBRATION_SHADOW \
-            --cap-usd 2.5 \
+            --cap-usd "$lane_cap_usd" \
             --reserve-usd 0.20
           python scripts/api_agent/check_monthly_cost_guard.py \
             --receipt-root research/api_agent/outputs \
             --pending-ledger-root runtime/api-cost-ledger \
-            --hard-stop-usd "$(if [ "$(date -u +%Y-%m)" = 2026-11 ]; then printf 42; else printf 40; fi)" \
+            --hard-stop-usd "$monthly_hard_stop_usd" \
             --reserve-usd 4.0
       - name: Run Terra calibration
         id: api

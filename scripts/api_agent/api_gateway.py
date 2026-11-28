@@ -378,6 +378,10 @@ def main() -> None:
         responses = [{"id": "dry-run", "usage": {"input_tokens": 0, "output_tokens": 0}, "output_text": json.dumps(blocked_output("no_api_call", args.task))}]
         output = extract_output(responses[0], args.task)
     else:
+        if (args.task == "WEEKLY_CALIBRATION_SHADOW"
+                and os.environ.get("GITHUB_WORKFLOW") == "Weekly API Calibration Shadow"
+                and os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+            raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
         if background:
