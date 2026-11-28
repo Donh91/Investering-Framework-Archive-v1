@@ -693,7 +693,7 @@ test('source-trace status and research horizon use the original owner, never a f
  assert.equal(displayPublicStatus('INVALID_SOURCE_ENUM','da'),'Ukendt kildestatus');
  const root=await read('./root-compass-pro.mjs');
  assert.match(root,/displayLongDirection\(item,lang\)/);
- assert.match(root,/displayPublicStatus\(item.status,lang\)/);
+ assert.match(root,/displaySourceRow\(item,lang\)/);
  assert.doesNotMatch(root,/row\('long-horizon-body',\[periods\[item.id\]\|\|safe\(item.id\),safe\(item.direction\),owner\]\)/);
 });
 
