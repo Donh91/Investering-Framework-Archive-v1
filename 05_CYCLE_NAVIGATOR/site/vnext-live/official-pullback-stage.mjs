@@ -30,6 +30,10 @@ const STAGES = Object.freeze({
     en:'Confirmed risk state · follow official update', order:4
   }
 });
+export function officialPullbackOrdinal(state) {
+  return Object.hasOwn(STAGES,state) ? STAGES[state].order+1 : null;
+}
+
 const QUALITY = Object.freeze({
   LOW:{da:'Lav evidenskvalitet',en:'Low evidence quality'},
   MEDIUM:{da:'Middel evidenskvalitet',en:'Moderate evidence quality'},

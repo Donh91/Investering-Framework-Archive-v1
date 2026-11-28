@@ -181,12 +181,49 @@ test('legacy carry reaches original public issue and fails closed on missing or 
  const chain=new Map([[34,{pkg:prior,publicIssue:33}],[33,{pkg:original,publicIssue:32}]]);
  const read=n=>chain.get(n);
  assert.deepEqual(await inheritedProtectionOrigin(start,read),
-   {public_issue_number:32,issued_date_utc:'2026-11-02'});
+   {public_issue_number:32,issued_date_utc:'2026-11-02',pullback_risk_state:'ELEVATED'});
  assert.equal(await inheritedProtectionOrigin(start,n=>n===34?read(n):null),null);
  assert.equal(await inheritedProtectionOrigin(start,n=>({...read(n),pkg:machine(n,{...p,pullback_risk_state:'HIGH'})})),null);
  const explicit=machine(36,{...p,state_basis:'INHERITED_FROM_PRIOR_ISSUE',inherited_from_issue_number:33});
  assert.deepEqual(await inheritedProtectionOrigin(explicit,read),
-   {public_issue_number:32,issued_date_utc:'2026-11-02'});
+   {public_issue_number:32,issued_date_utc:'2026-11-02',pullback_risk_state:'ELEVATED'});
+});
+
+test('only matching hash-bound carry displays the historical ordinal, even after source expiry',async()=>{
+ const protection={pullback_risk_state:'ELEVATED',pullback_class:'Retest',distribution_risk:'UNKNOWN'};
+ const pkg=(issue_number,generated_unix,state)=>({issue_number,generated_unix,
+   decision_projection:{protection:state}});
+ const previous=pkg(31,Date.parse('2026-10-05T12:00:00Z')/1000,protection);
+ const carry=pkg(32,Date.parse('2026-10-12T12:00:00Z')/1000,
+   {...protection,state_basis:'INHERITED_FROM_PRIOR_ISSUE',inherited_from_issue_number:31});
+ const origin=await inheritedProtectionOrigin(carry,()=>({pkg:previous,publicIssue:30}));
+ const official={...internal(),data_status:'OK',cn_protection_state_basis:'INHERITED_FROM_PRIOR_ISSUE'};
+ const tracker={...protection,contract:'COMPASS_PROTECTION_TRACKER_v1',
+   authority:{new_market_classifier:false,portfolio_execution:false}};
+ const feed={...projection,protection_tracker:tracker,
+   original_source_age_at_issue:originalSourceAgeAtIssue(official,projection)};
+ const officialFreshness={contract:'OFFICIAL_COMPASS_SOURCE_FRESHNESS_READBACK_v1',
+   status:'VERIFIED_OWNER_POLICY',valid_until_utc:'2026-10-13T15:00:00Z'};
+ const render=(ref=origin,source=feed,options={})=>kompasTruthBanner({
+   ...source,full_stack:{truth_banner:kompasTruthReadback(official,source,{origin:ref,officialFreshness})}
+ },{weeklyAligned:true,nowMs:Date.parse('2026-10-13T14:30:00Z'),...options});
+ assert.match(render().text,/Tidligere pullback-trin 3\/5.*2026-10-05 UTC.*ikke fornyet/);
+ assert.match(render(origin,feed,{lang:'en',nowMs:Date.parse('2026-10-13T16:00:00Z')}).text,
+   /Previous pullback stage 3\/5.*not refreshed.*Stale data/);
+ const changed={...protection,pullback_risk_state:'HIGH'};
+ const changedOrigin=await inheritedProtectionOrigin(
+   pkg(32,carry.generated_unix,{...carry.decision_projection.protection,...changed}),
+   ()=>({pkg:pkg(31,previous.generated_unix,changed),publicIssue:30}));
+ assert.match(render(changedOrigin,{...feed,protection_tracker:{...tracker,...changed}}).text,/pullback-trin 4\/5/);
+ for(const result of [
+   render(null),render({...origin,issued_date_utc:'2026-10-14'}),
+   render({...origin,issued_date_utc:'2026-09-31'}),
+   render({...origin,pullback_risk_state:'UNAVAILABLE'}),
+   render(origin,feed,{weeklyAligned:false}),
+   render(origin,{...feed,compass_id:'WRONG'}),
+   render(origin,{...feed,protection_tracker:{...tracker,...changed}}),
+   render(origin,{...feed,protection_tracker:{...tracker,authority:{...tracker.authority,portfolio_execution:true}}})
+ ]) assert.doesNotMatch(result.text,/pullback-trin [1-5]\/5/);
 });
 
 test('descriptive hourly close is shown only for fresh USDT prices strictly below the frozen weekly floor',()=>{
