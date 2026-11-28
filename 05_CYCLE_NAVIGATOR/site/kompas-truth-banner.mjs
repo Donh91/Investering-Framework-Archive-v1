@@ -131,6 +131,36 @@ export function hourlyFloorReadback(auto,freeze,pointer,pkg){
   valid_until_utc:new Date(Math.min(weekEnd,close+clock.max_age_seconds*1000)).toISOString(),assets};
 }
 
+export function completedDailyFloorLines(compass,{forecastWeek,lang='da',nowMs=Date.now()}={}){
+ const band=compass?.cn_band_status,week=compass?.weekly_context;
+ if(!forecastWeek||week?.status!=='ALIGNED'||week.forecast_week!==forecastWeek||
+    band?.contract!=='CN_BAND_STATUS_v2'||band.authority!=='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION'||
+    band.forecast_week!==forecastWeek||band.quote!=='USDT'||band.daily_floor_status!=='BREACHED')return [];
+ const freeze=band.original_freeze;
+ if(!/^[a-f0-9]{64}$/.test(freeze?.machine_package_sha256)||!Number.isSafeInteger(week.public_issue_number)||
+    freeze.public_issue_number!==week.public_issue_number)return [];
+ const year=Number(forecastWeek.slice(0,4)),number=Number(forecastWeek.slice(6));
+ if(!/^\d{4}-W\d{2}$/.test(forecastWeek)||number<1||number>53)return [];
+ const jan4=new Date(Date.UTC(year,0,4));
+ const monday=jan4.getTime()+((number-1)*7-(jan4.getUTCDay()+6)%7)*DAY_MS;
+ if(new Date(monday+3*DAY_MS).getUTCFullYear()!==year)return [];
+ const issued=Date.parse(compass.issued_at_utc);
+ const lines=[];
+ for(const asset of ['BTC','ETH']){
+  const mark=band.first_daily_floor_breach?.[asset],epoch=Date.parse(mark?.breach_at_utc);
+  if(!positivePrice(mark?.close)||!positivePrice(mark?.floor)||mark.close>=mark.floor||
+     !Number.isFinite(epoch)||!Number.isFinite(issued)||epoch>issued||issued>nowMs||epoch<=monday||epoch>monday+7*DAY_MS||epoch%DAY_MS!==0)continue;
+  const day=new Date(epoch-DAY_MS).toISOString().slice(0,10);
+  const observed=band.days?.find?.(row=>row?.day_utc===day&&row.state==='OBSERVED'&&Date.parse(row.candle_close_utc)===epoch)?.assets?.[asset];
+  if(mark.day_utc!==day||observed?.close_below_daily_floor!==true||observed.close!==mark.close||observed.daily_floor!==mark.floor)continue;
+  const format=new Intl.NumberFormat(lang==='en'?'en-GB':'da-DK',{maximumFractionDigits:2});
+  const close=format.format(mark.close),low=format.format(mark.floor);
+  lines.push(lang==='en'?`${asset} closed at ${close} USDT on ${day} UTC, below its frozen daily low of ${low} USDT.`:
+   `${asset} lukkede i ${close} USDT den ${day} UTC, under dagens frosne bund på ${low} USDT.`);
+ }
+ return lines;
+}
+
 export function hourlyFloorBanner(compass,{forecastWeek,nowMs=Date.now(),lang='da'}={}){
  const row=compass?.full_stack?.hourly_floor_observation;
  const close=Date.parse(row?.closed_at_utc),delivered=Date.parse(row?.available_at_utc);
