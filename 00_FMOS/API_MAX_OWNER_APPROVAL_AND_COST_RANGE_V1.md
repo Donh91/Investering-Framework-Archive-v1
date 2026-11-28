@@ -1,5 +1,7 @@
 # API MAX, enkel ejergodkendelse og sikkert usikkerhedsinterval · v1
 
+**Owner decision 2026-11-28 (M1):** only `weekly-api-calibration-shadow.yml` and `shadow-admission-ai-decider.yml` use November USD44; all other November USD42 callers remain unchanged. Both return to USD40 at 2026-12-01 00:00 UTC. Existing global USD100, reserves, single-request USD3 and lane caps are unchanged; no extra paid requests authorized.
+
 ## Midlertidig caller-grænse, ejerbeslutning 28. november 2026
 
 Kun for UTC-måneden 2026-11 hæves eksisterende workflow-callers med
@@ -89,3 +91,12 @@ Den eksisterende **ejergodkendte og reviewede** caller skal eksplicit bruge `--h
 Budget-koden og `API_INTELLIGENCE_POLICY_v2.json` kan testes uafhængigt. Den konkrete eksisterende Sol-dispatch og fem-missionspakke har fortsat gamle 30/12-parametre, gammel single-use lås og betalings-/recovery-gates. **Denne budgetreparation ændrer ikke automatisk disse callers eller gør dem releaseklare**. Efter review skal en særskilt original rute-gennemgang dokumentere det samme tal, hvor det er bindende, og en kilde-bound engangs-claim skal være bevist på aktuel main før betalt launch.
 
 **Ingen blankocheck på fremtidige modeller:** De behøver ikke ny budgetlogik, men et verificeret model/pris/rolle-snapshot og en konkret owner-autentificeret original mission. Kontrollens negative test skal afvise `gpt-6.2-sol` indtil dette er gjort.
+
+## 2026-11-28 owner decision for the W49 weekly calibration
+
+During November 2026 UTC, the existing weekly calibration workflow selects a
+USD 5.50 weekly lane cap and a USD 46 monthly caller hard stop. At December 1
+UTC these automatically return to USD 2.50 and USD 40. The lane reserve stays
+USD 0.20, the monthly reserve USD 4, and the account and single-call limits
+USD 100 and USD 3. The independent Shadow admission November selector remains
+USD 44. The existing weekly slot may attempt at most one paid call.
