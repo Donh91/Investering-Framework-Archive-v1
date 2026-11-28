@@ -703,14 +703,18 @@ def main() -> None:
     ap.add_argument("--master-monday-pointer", type=Path, required=True)
     ap.add_argument("--model", default="gpt-6-sol")
     ap.add_argument("--max-output-tokens", type=int, default=12000)
+    ap.add_argument("--replay-slot-created-at", help="Original confirmed slot for a local offline reproduction")
     args = ap.parse_args()
     repo = args.repo_root.resolve()
     slot = os.environ.get("CN_PUBLICATION_SLOT_CREATED_AT")
-    if slot or os.environ.get("GITHUB_WORKFLOW") == "Cycle Navigator Weekly Publication":
-        from scripts.cycle_navigator.publication_slot import verify
-        if not slot:
-            raise SystemExit("CN_PUBLICATION_SLOT_MISSING")
-        verify(repo, args.master_monday_pointer, slot)
+    if args.replay_slot_created_at:
+        if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CN_OFFLINE_ONLY") != "1":
+            raise SystemExit("CN_PUBLICATION_REPLAY_REQUIRES_LOCAL_OFFLINE")
+        slot = args.replay_slot_created_at
+    if not slot:
+        raise SystemExit("CN_PUBLICATION_SLOT_MISSING")
+    from scripts.cycle_navigator.publication_slot import verify
+    verify(repo, args.master_monday_pointer, slot)
     mm_ptr = read_json(repo / args.master_monday_pointer)
     completed_year = int(mm_ptr["iso_year"])
     completed_week = int(mm_ptr["iso_week"])

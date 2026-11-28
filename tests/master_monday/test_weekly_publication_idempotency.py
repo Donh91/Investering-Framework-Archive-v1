@@ -103,3 +103,21 @@ class WorkflowWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class InterruptedWeeklyRunTests(unittest.TestCase):
+    def test_unpublished_committed_freeze_requires_original_run_reconciliation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@local", *args],
+                               cwd=root, check=True, capture_output=True)
+            git("init")
+            git("commit", "--allow-empty", "-m", "fixture")
+            freeze = root / WEEK / "WEEKLY_EVIDENCE_FREEZE.json"
+            freeze.parent.mkdir(parents=True)
+            freeze.write_text("{}")
+            I.guard_unpublished_freeze(root, WEEK)
+            git("add", WEEK)
+            git("commit", "-m", "freeze: deterministic weekly evidence 123")
+            with self.assertRaisesRegex(ValueError, "PRIOR_FREEZE_WITHOUT_DELIVERY.*123"):
+                I.guard_unpublished_freeze(root, WEEK)
