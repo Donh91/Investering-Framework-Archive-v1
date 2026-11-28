@@ -1,3 +1,4 @@
+import './c5-public-readback.test.mjs';
 import {projectC5Context} from '../vnext-live/monday-public-bridge.mjs';
 import {bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation} from '../cycle-participation.mjs';
 import assert from 'node:assert/strict';

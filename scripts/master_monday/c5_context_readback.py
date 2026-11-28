@@ -23,5 +23,6 @@ def read_c5_context(root, now):
                 or result.get("authority") != AUTHORITY or result.get("scoring_allowed") is not False):
             return {**unavailable, "reason": "C5_CONTEXT_UNVERIFIED"}
         return result
-    except (ImportError, OSError, ValueError, TypeError, KeyError, ArithmeticError):
+    except Exception:
+        # The optional adapter must never interrupt Master Monday publication.
         return {**unavailable, "reason": "C5_ADAPTER_UNAVAILABLE"}
