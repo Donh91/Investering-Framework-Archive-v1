@@ -53,6 +53,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
+          from scripts.data_terminal.situation_room_static_daily_adapter import verify_live_owner_outcome
 
           root=Path('/tmp/situation-room-live')
           exit_code=int(Path('/tmp/situation-room-live-exit-code').read_text().strip())
@@ -76,31 +77,8 @@ jobs:
           assert latest['daily_result']==result['daily_result'], (latest,result)
           assert latest['run_status']==result['run_status'], (latest,result)
 
-          pass_results={'MATERIAL_CATALYSTS_FOUND','NO_NEW_MATERIAL_CATALYST'}
-          degraded_results={
-              'UNKNOWN_DUE_TO_SOURCE_FAILURE',
-              'REVIEW_REQUIRED_UNRESOLVED_CANDIDATES',
-              'REVIEW_REQUIRED_UNVERIFIED_DISCOVERY',
-          }
-          daily_result=result['daily_result']
-          primary_pass=result['source_coverage']['primary_pass']
-
-          if daily_result in pass_results:
-              assert result['run_status']=='PASS', result
-              assert exit_code==0, (exit_code,result)
-              assert primary_pass >= 3, result['source_coverage']
-          elif daily_result in degraded_results:
-              assert result['run_status']=='DEGRADED', result
-              assert exit_code==78, (exit_code,result)
-              if daily_result == 'UNKNOWN_DUE_TO_SOURCE_FAILURE':
-                  assert 0 < primary_pass < 3, result['source_coverage']
-              else:
-                  assert primary_pass >= 3, result['source_coverage']
-          else:
-              raise AssertionError((exit_code,result))
-
-          assert daily_result != 'COLLECTOR_FAILURE', result
-          print('SITUATION_ROOM_LIVE_OWNER_VALID',daily_result,primary_pass,exit_code)
+          primary_pass,primary_total=verify_live_owner_outcome(result,exit_code)
+          print('SITUATION_ROOM_LIVE_OWNER_VALID',result['daily_result'],f'{primary_pass}/{primary_total}',exit_code)
           PY
 
       - uses: actions/upload-artifact@v4

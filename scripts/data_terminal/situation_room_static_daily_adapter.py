@@ -83,6 +83,48 @@ def apply_situation_room_retrieval_fail_closed(result: dict) -> None:
         result["run_status"] = "DEGRADED"
 
 
+def verify_live_owner_outcome(result: dict, exit_code: int) -> tuple[int, int]:
+    """Verify the live check's status against the configured landing-page receipts."""
+    coverage = result["source_coverage"]
+    expected = {
+        source_id: (role, url)
+        for source_id, role, url in sources_for_date(result["observation_date_utc"])
+    }
+    receipts = coverage.get("receipts")
+    if not isinstance(receipts, list) or len(receipts) != len(expected):
+        raise ValueError("Live coverage requires exactly one receipt per configured source")
+
+    passed = 0
+    seen = set()
+    for row in receipts:
+        source_id = row["source_id"]
+        identity = (row["role"], row["url"])
+        if source_id in seen or expected.get(source_id) != identity or row["status"] not in {"PASS", "FAIL"}:
+            raise ValueError(f"Invalid live coverage receipt for {source_id}")
+        seen.add(source_id)
+        passed += identity[0] == "PRIMARY" and row["status"] == "PASS"
+    total = sum(role == "PRIMARY" for role, _ in expected.values())
+    for field, count in (("primary_pass", passed), ("primary_total", total)):
+        declared = coverage.get(field)
+        if type(declared) is not int or declared != count:
+            raise ValueError(f"Live coverage count mismatch for {field}")
+    outcome = result["daily_result"]
+    run_status = result["run_status"]
+    full = passed == total and passed >= 3
+    if outcome == "UNKNOWN_DUE_TO_SOURCE_FAILURE":
+        valid = 0 < passed < total and run_status == "DEGRADED" and exit_code == 78
+    elif outcome in {"MATERIAL_CATALYSTS_FOUND", "NO_NEW_MATERIAL_CATALYST"}:
+        valid = full and run_status == "PASS" and exit_code == 0
+    else:
+        valid = (
+            outcome in {"REVIEW_REQUIRED_UNRESOLVED_CANDIDATES", "REVIEW_REQUIRED_UNVERIFIED_DISCOVERY"}
+            and full and run_status == "DEGRADED" and exit_code == 78
+        )
+    if not valid:
+        raise ValueError(f"Live owner outcome disagrees with coverage/status/exit: {outcome} {passed}/{total}")
+    return passed, total
+
+
 def run(output_root: Path, date_utc: str, timeout: int = 15) -> dict:
     original_sources = owner.SOURCES
     original_candidate_links = owner.candidate_links
