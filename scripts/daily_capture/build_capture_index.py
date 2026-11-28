@@ -14,6 +14,19 @@ if __package__ in (None, ""):
 
 from scripts.daily_capture.freeze_capture_execution_plan import validate_plan
 
+
+def c5_vix_context(directory, capture_run_id, captured_at, cutoff, owner_exit_code):
+    # Isolate both import and execution failures from live capture.
+    try:
+        from scripts.daily_capture.c5_context import capture_fred_context, unavailable
+    except Exception:
+        return {"status": "UNAVAILABLE", "reason": "FRED_CAPTURE_UNVERIFIED",
+                "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING", "scoring_allowed": False}
+    try:
+        return capture_fred_context(directory, capture_run_id, captured_at, cutoff, owner_exit_code)
+    except Exception:
+        return unavailable("FRED_CAPTURE_UNVERIFIED")
+
 OWNER_DIRS = {
     "fred_macro": "fred-owner-output",
     "binance_spot": "binance-spot-owner-output",
@@ -414,6 +427,8 @@ def main() -> None:
         "context_owners_passed": context_passed,
         "owners": owners,
         "market_metrics": extract_metrics(args.root),
+        "c5_vix_context": c5_vix_context(args.root / "fred-owner-output", args.run_id,
+            captured_at, datetime.now(timezone.utc), int(exit_codes.get("fred_macro", 999))),
         "hourly_sequence_lane": "03_DAILY_CAPTURE_LOGS/hourly",
         "hourly_sequence_owned_fields": [
             "BTCUSDT_1H_OHLCV", "ETHUSDT_1H_OHLCV", "ETHBTC_1H_OHLC",
