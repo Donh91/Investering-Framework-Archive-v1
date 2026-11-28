@@ -262,7 +262,11 @@ try{
      document.querySelector('.chart-area[data-approved-design="B"] .fw-horizons')!==null;
    const rootIsNotDemo=!document.querySelector('.cn-forward-demo a[href*="appdeploy.ai"]');
    const pathRail=$('#premium-path-rail');
-   const contiguousPath=!!pathRail&&getComputedStyle(pathRail).display==='block'&&
+   const ladderState=pathRail.closest('[data-cycle-ladder-state]')?.dataset.cycleLadderState;
+   const unavailableLadder=ladderState==='UNAVAILABLE' && pathRail.children.length===1 &&
+     pathRail.firstElementChild.matches('.path-empty') && !!pathRail.firstElementChild.textContent.trim() &&
+     !pathRail.querySelector('.path-node');
+   const contiguousPath=ladderState==='REFERENCE' && !!pathRail&&getComputedStyle(pathRail).display==='block'&&
      pathRail.querySelectorAll('.path-node').length===10&&
      getComputedStyle(pathRail,'::before').content!=='none';
    const sourceRef=pathRail?.querySelectorAll('.path-node[data-kind="reference"]').length??0;
@@ -395,7 +399,7 @@ try{
     overflow:Math.max(...overflow),views,lens,before,five,phases,
     enText,enPath,daText,daPath,enChart,daChart,graphQuickAccess,graphTop,promptHasProof:prompt.includes('scorebook-index.json')&&
       prompt.includes('SHA-256')&&prompt.includes('source_commit'),
-    unavailableOneLine,staleChartAccessible,rootBStyle,approvedBVisual,bOuterControls,approvedBProbe,rootIsNotDemo,contiguousPath,sourceSafePhases,proofSimple,liveProofSafe,compassGraphic,evidenceNeedle,
+    unavailableOneLine,staleChartAccessible,rootBStyle,approvedBVisual,bOuterControls,approvedBProbe,rootIsNotDemo,ladderState,unavailableLadder,contiguousPath,sourceSafePhases,proofSimple,liveProofSafe,compassGraphic,evidenceNeedle,
     scorePrice:$('#premium-proof-price-status').textContent,
     scoreDirection:$('#premium-proof-direction-status').textContent,
     scorePullback:$('#premium-proof-pullback-status').textContent,
@@ -415,7 +419,7 @@ try{
   assert.ok(Object.values(report.views).every(q=>q.visible&&q.exclusive&&q.overflow<=2),
    'Multiple panels visible or one of four tabs clipped at '+width);
   assert.equal(report.five,5,'Five official ordinal risk categories must be visible');
-  assert.equal(report.phases,10,'Full PATH must have ten stages, even when expired');
+  assert.equal(report.phases,report.ladderState==='UNAVAILABLE'?1:10,'PATH length must match the source-qualified state');
   assert.ok(Object.values(report.lens).every(q=>q.active==='true'&&q.action===report.before),
    'Investor lens changed official action');
   assert.equal(report.enText,'Results','English tab content switch missing');
@@ -427,7 +431,7 @@ try{
   assert.ok(report.approvedBVisual,'Approved B white editorial card / navy source chart mismatch at '+width+': '+JSON.stringify(report.approvedBProbe));
   assert.ok(report.bOuterControls,'Real B must have external source-bound BTC/ETH selector, scrubber and 7/14/21 controls');
   assert.ok(report.rootIsNotDemo,'Public product should not link to competing synthetic demo');
-  assert.ok(report.contiguousPath&&report.sourceSafePhases,'PATH should be one source-honest dotted sequence');
+  assert.ok((report.unavailableLadder||report.contiguousPath)&&report.sourceSafePhases,'PATH should be one source-honest dotted sequence');
   assert.ok(report.proofSimple,'Proof explanation and progressive detail not rendered');
   assert.ok(report.liveProofSafe,'Current-week source-joined D1–2/D3–4/D5–7 proof sequencing missing or fake');
   assert.ok(report.compassGraphic,'Official evidence dial missing or not source-labelled');

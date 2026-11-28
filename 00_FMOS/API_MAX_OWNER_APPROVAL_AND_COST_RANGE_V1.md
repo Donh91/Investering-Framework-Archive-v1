@@ -1,6 +1,6 @@
 # API MAX, enkel ejergodkendelse og sikkert usikkerhedsinterval · v1
 
-**Owner decision 2026-11-28 (M1):** only `weekly-api-calibration-shadow.yml` and `shadow-admission-ai-decider.yml` use November USD44; all other November USD42 callers remain unchanged. Both return to USD40 at 2026-12-01 00:00 UTC. Existing global USD100, reserves, single-request USD3 and lane caps are unchanged; no extra paid requests authorized.
+**Owner decision 2026-11-28 (M1):** only `weekly-api-calibration-shadow.yml` and `shadow-admission-ai-decider.yml` use the superseding November USD46 selector; all other November USD42 callers remain unchanged. Both return to USD40 at 2026-12-01 00:00 UTC. Existing global USD100, reserves and single-request USD3 are unchanged; the weekly lane cap is specified below. No extra paid requests authorized.
 
 ## Midlertidig caller-grænse, ejerbeslutning 28. november 2026
 
@@ -98,5 +98,7 @@ During November 2026 UTC, the existing weekly calibration workflow selects a
 USD 5.50 weekly lane cap and a USD 46 monthly caller hard stop. At December 1
 UTC these automatically return to USD 2.50 and USD 40. The lane reserve stays
 USD 0.20, the monthly reserve USD 4, and the account and single-call limits
-USD 100 and USD 3. The independent Shadow admission November selector remains
-USD 44. The existing weekly slot may attempt at most one paid call.
+USD 100 and USD 3. The independent Shadow admission November selector is USD 46, returning to
+USD 40 on December 1 UTC; its lane cap and reserve remain unchanged. The
+shared monthly reserve applies to both callers, so admission remains conditional
+on actual exposure and concurrent reservations. The existing weekly slot may attempt at most one paid call.
