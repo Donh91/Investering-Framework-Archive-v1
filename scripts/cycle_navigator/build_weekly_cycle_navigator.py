@@ -705,6 +705,12 @@ def main() -> None:
     ap.add_argument("--max-output-tokens", type=int, default=12000)
     args = ap.parse_args()
     repo = args.repo_root.resolve()
+    slot = os.environ.get("CN_PUBLICATION_SLOT_CREATED_AT")
+    if slot or os.environ.get("GITHUB_WORKFLOW") == "Cycle Navigator Weekly Publication":
+        from scripts.cycle_navigator.publication_slot import verify
+        if not slot:
+            raise SystemExit("CN_PUBLICATION_SLOT_MISSING")
+        verify(repo, args.master_monday_pointer, slot)
     mm_ptr = read_json(repo / args.master_monday_pointer)
     completed_year = int(mm_ptr["iso_year"])
     completed_week = int(mm_ptr["iso_week"])
