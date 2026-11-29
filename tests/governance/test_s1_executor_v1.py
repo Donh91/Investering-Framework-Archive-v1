@@ -1039,9 +1039,9 @@ class WorkflowAndSwitch(unittest.TestCase):
 
     def test_as_shipped_the_executor_is_live_v1_with_the_merge_scope_only(self):
         # LIVE v1 enable (owner-present PR): the execute job holds the write scopes, the switch reads LIVE with the narrow
-        # scope and the canary; the fallback route and the review dispatch stay OFF/SHADOW
+        # scope and the canary; the fallback route and the review dispatch stay OFF/SHADOW. LIVE v1.1: the scope adds route (a)
         self.assertEqual(self.job["permissions"], {"contents": "write", "actions": "read", "pull-requests": "write", "issues": "write"})
-        self.assertEqual((SWITCH["executor"], SWITCH["live_scope"], SWITCH["canary"]["max_merges_per_utc_day"]), ("LIVE", "MERGE_LOW_NORMAL_ONLY", 1))
+        self.assertEqual((SWITCH["executor"], SWITCH["live_scope"], SWITCH["canary"]["max_merges_per_utc_day"]), ("LIVE", "MERGE_LOW_NORMAL_REVIEWED", 1))
         self.assertEqual((SWITCH["fallback_route"], SWITCH["review_dispatch"], SWITCH["review_dispatch_probe"]), ("OFF", "SHADOW", None))
         # the owner's review route of 2026-11-25 ships (Codex, a Claude receipt, or the Codex-offline fallback with recall)
         self.assertEqual(SWITCH["review_policy"], "CODEX_CLAUDE_OR_OFFLINE_RECALL")
