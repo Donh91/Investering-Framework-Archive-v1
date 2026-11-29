@@ -69,6 +69,11 @@ def _native_comment(event, *, repo, login, binding, native_get):
             or (native.get("user") or {}).get("login") != login
             or native.get("created_at") != event.get("at_utc")):
         raise ReceiptError("NATIVE_COMMENT_ID_ACTOR_OR_TIME_MISMATCH")
+    # An admin of the repository (the owner account every agent writes as) can edit
+    # another user's comment body while user.login stays the original author. The
+    # REST API exposes no edit author, so any edited comment is not recipient proof.
+    if native.get("updated_at") != native.get("created_at"):
+        raise ReceiptError("NATIVE_COMMENT_EDITED_AFTER_POSTING")
     try:
         body = json.loads(native.get("body") or "")
     except (ValueError, TypeError) as exc:
@@ -148,6 +153,10 @@ def authenticate_native_chain(
                 or run.get("repository", {}).get("full_name") != recipient_repo
                 or run.get("head_sha") != receiver_head
                 or (run.get("actor") or {}).get("login") != recipient_login
+                # A re-run keeps ``actor`` but runs under ``triggering_actor``: only a
+                # first attempt started by the recipient itself is recipient execution.
+                or (run.get("triggering_actor") or {}).get("login") != recipient_login
+                or run.get("run_attempt") != 1
                 or run.get("event") not in ("workflow_dispatch", "repository_dispatch", "pull_request")
                 or run.get("status") != "completed" or run.get("conclusion") != "success"
                 or job.get("id") != job_id or job.get("run_id") != run_id

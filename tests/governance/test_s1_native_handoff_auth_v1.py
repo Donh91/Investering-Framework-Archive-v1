@@ -61,6 +61,7 @@ def fixture():
             "html_url": event["native_event_url"],
             "user": {"login": ("Donh91" if i == 0 else "codex[bot]")},
             "created_at": TIMES[i],
+            "updated_at": TIMES[i],
             "body": json.dumps(body),
         }
     native[f"/repos/{REPO}/actions/runs/42"] = {
@@ -68,6 +69,8 @@ def fixture():
         "head_sha": "b" * 40,
         "repository": {"full_name": REPO},
         "actor": {"login": "codex[bot]"},
+        "triggering_actor": {"login": "codex[bot]"},
+        "run_attempt": 1,
         "event": "workflow_dispatch",
         "status": "completed",
         "conclusion": "success",
@@ -105,6 +108,49 @@ def evaluate(chain=None, binding=None, native=None, artifact=None, required=None
         artifact_bytes_get=lambda _repo, _id: base_artifact if artifact is None else artifact,
         required_execution_steps=(("Run bounded implementation", "Run bounded tests") if required is None else required),
     )
+
+
+class NativeHandoffEditAndRerunTests(unittest.TestCase):
+    """#1156 19427e2aa5b87c1b2426 residuals: edited comments and foreign re-runs are not proof."""
+
+    def status(self, mutate):
+        chain, binding, native, artifact = fixture()
+        mutate(native)
+        return evaluate(native=native)
+
+    def test_edited_recipient_comment_is_not_proof(self):
+        for cid in (101, 102, 103):
+            with self.subTest(comment=cid):
+                def edit(native, cid=cid):
+                    native[f"/repos/{REPO}/issues/comments/{cid}"]["updated_at"] = "2026-11-05T09:00:00Z"
+                result = self.status(edit)
+                self.assertEqual(result["status"], "UNKNOWN_OR_BLOCKED")
+                self.assertEqual(result["reason"], "NATIVE_COMMENT_EDITED_AFTER_POSTING")
+                self.assertFalse(result["authenticated_delivery"])
+
+    def test_missing_updated_at_fails_closed(self):
+        def drop(native):
+            del native[f"/repos/{REPO}/issues/comments/103"]["updated_at"]
+        self.assertEqual(self.status(drop)["status"], "UNKNOWN_OR_BLOCKED")
+
+    def test_rerun_or_foreign_trigger_is_not_recipient_execution(self):
+        cases = {
+            "sender_rerun": {"run_attempt": 2, "triggering_actor": {"login": "Donh91"}},
+            "recipient_rerun": {"run_attempt": 2},
+            "foreign_trigger": {"triggering_actor": {"login": "Donh91"}},
+            "no_trigger_actor": {"triggering_actor": None},
+            "attempt_as_text": {"run_attempt": "1"},
+        }
+        for name, patch in cases.items():
+            with self.subTest(case=name):
+                def mutate(native, patch=patch):
+                    native[f"/repos/{REPO}/actions/runs/42"].update(patch)
+                result = self.status(mutate)
+                self.assertEqual(result["status"], "UNKNOWN_OR_BLOCKED")
+                self.assertFalse(result["actual_job_execution_proven"])
+
+    def test_unedited_first_attempt_still_observed(self):
+        self.assertEqual(self.status(lambda native: None)["status"], "OBSERVED_EXECUTION_NOT_RELEASE")
 
 
 class NativeHandoffTests(unittest.TestCase):
