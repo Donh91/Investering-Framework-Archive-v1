@@ -1,0 +1,81 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-m6-governor-input-integrity-v1",
+  "submitted_at_utc": "2026-11-29T20:23:44Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "Edge Detective / original owner Archive #1530",
+    "source_paths": [
+      "scripts/research/edge_compound_governor.py",
+      "tests/research/test_edge_compound_governor.py"
+    ]
+  },
+  "title": "M6 governor malformed-input fail-closed validation (original #1530)",
+  "objective": "Repair the reproducible malformed-input acceptance and pre-validation aggregation exceptions in the existing Edge Compound Governor only. Preserve valid-input behavior and every existing scientific/source/authority gate. Validate actual event and feature row types, unique cohort identity, UTC-aware chronology, typed family identity and exact numeric weights before aggregation; return explicit invalid/unavailable diagnostics rather than exceptions or healthy zeros. Do NOT change cohort membership, the revision allowlist, source eligibility, warning semantics or scientific admission. The independently pending v1.3/broad-audit versus strict-projection semantic mismatch is excluded from this task and may remain blocked. Reuse original owner #1530 and existing review lane; if another active patch owns these exact paths/defects, deduplicate rather than create a second writer. Intake draft must not be merged or dispatched during W49 freeze or before independent owner disposition and existing WIP/governance gates.",
+  "finding_key": "M6_GOVERNOR_MALFORMED_INPUT_FAIL_CLOSED",
+  "primary_target": "scripts/research/edge_compound_governor.py",
+  "allowed_change_scope": [
+    "scripts/research/edge_compound_governor.py",
+    "tests/research/test_edge_compound_governor.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/c0be6e8ef0f4edec389a3347eaeedf07904cdabb",
+      "summary": "Pinned base; governor blob 49086512446814ed5d7432370b9c5272cd86d455 and tests fa7b78e72cb78d997e56588532bf331452279a1d reread. Exact source lines 97–137, 286–289."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1530#issuecomment-7261668690",
+      "summary": "Verbatim isolated Python reproduction: 2 controls and 6 adverse cases; malformed rows/weights/timestamps accepted or throw."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1530#issuecomment-7261873348",
+      "summary": "3 positive controls and 5 adverse pre-validation aggregation/numeric cases. Isolated functions, not repository CI; no observed live data corruption."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1544",
+      "summary": "Historical original repair merged 2026-10-08; old branch diverged and retains defective validator. Do not reopen or merge old branch."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/173#issuecomment-7261875621",
+      "summary": "Existing technical review material delta; no separate review assignment."
+    }
+  ],
+  "reproduction": "Re-read current main and original #1530, Bridge #173 review/claims, current queue and open PR diffs; if the exact source or scope changed, rebind or dedupe. Reproduce the 11 adverse and 5 control cases from the two linked receipts against exact current code before any edit. Use synthetic temporary owner ledgers only. Exercise m6_integrity, matured_counts, feature_counts, matured_payload_integrity and full semantic_snapshot/build, including previously documented exception paths before integrity checks. Existing malformed input cases: duplicate matching keys in both ledgers, null extra feature row, boolean weight, naive time, mixed aware/naive times, list family, boolean family, nested string features, nested list source_row_integrity and oversized integer in matured payload. Treat the list-family case in validation and aggregation as separate failing call sites. Do not read or score restricted or actual market outcome values. Existing native tests plus adversarial fixtures must be run red-first, then prove sensitivity by removing critical guards. No claims of exact current CI until executed.",
+  "acceptance_tests": {
+    "positive": [
+      "Existing tests/research/test_edge_compound_governor.py suite collected and passed with recorded runner/exit code; valid nonempty pair and empty/missing owner controls retain original decisions and authority behavior.",
+      "Valid aware timestamp, numeric first-warning weights, valid string family, complete matured payload and PIT metadata preserve actual counts and lineage; preserve UNKNOWN states, history, and original source gates.",
+      "Existing v1.3 mismatch remains explicitly blocked unless separately owner-governed; broad feature ledger remains intact; WARNING != SELL; no external auto-dispatch or market/portfolio authority."
+    ],
+    "negative": [
+      "Duplicate event/feature identity, null feature row, bool weight, missing timezone, mixed naive/aware times and invalid family identity cannot pass integrity or crash; malformed observations must not receive valid counts.",
+      "Unhashable or bool family, nested malformed feature/integrity values and oversized numeric payload cannot crash semantic_snapshot/build or silently become healthy zero counts; explicit blocker and no scientific credit.",
+      "Add full snapshot/build red-first tests for each reproduced critical case, plus guard-removal mutation sensitivity; test malformed scalar count fields and prior-state inputs as separate newly proposed probes, not already reproduced findings. Do not expand fix beyond the demonstrated bounded input path without owner review.",
+      "No weakening of m6 cohort parity, maturity, PIT, revision, source status, external routing, evidence gates or scientific authority; no historic ledger rewrite."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "source eligibility and revision allowlist",
+    "cohort membership and projection semantics",
+    "historical data or generated LATEST mutation",
+    "workflows, scheduler, private sources, Round 3 scoring",
+    "release during W49 freeze"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Existing owner #1530 and independent exact-head review; targeted native positive/negative/mutation-sensitive tests, full required CI, W49 GO and existing WIP/release gates, merged exact main blob readback and next natural Framework Learning Operations governor output; retain any remaining revision/PIT/cohort blockers; no scientific or economic edge credit."
+}
