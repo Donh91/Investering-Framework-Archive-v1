@@ -153,3 +153,45 @@ export function kompasHorizonStatusRows({compass,view,lang='da',observationCurre
   return {contract:'CN_KOMPAS_PRO_14_HORIZON_PRESENTATION_v1',
     officialSourceCurrent:verified,rows:out};
 }
+
+export function forwardPathRows(matrix,{longReading,lang='da'}={}){
+  const say=(da,en)=>tr(lang,da,en);
+  const noSource=say('Ingen kvalificeret offentlig kilde har udstedt denne horisont.',
+    'No qualified public source issued this horizon.');
+  const unavailable=(id,label,sourceLabel=noSource)=>({
+    id,label,sourceLabel,tone:'missing',status:'UNAVAILABLE',
+    value:say('Utilgængelig','Unavailable')
+  });
+  const admitted=new Set(['CURRENT_OBSERVATION','OFFICIAL_DIRECTION_ONLY','NONBINDING_CONTEXT',
+    'SOURCE_ISSUED_WEEK_PRICE_ONLY','VERIFIED_STRATEGIC_CONTEXT_ONLY']);
+  const read=(id,reason)=>{
+    const row=matrix.rows.find(x=>x.id===id);
+    return admitted.has(row.status)&&
+      !(row.status==='NONBINDING_CONTEXT'&&row.sourceStatus!=='OFFICIAL_SOURCE_NO_EDGE')?
+      row:unavailable(id,row.label,reason);
+  };
+  const longLabel=say('4–8 uger · altcoins','4–8 weeks · altcoins');
+  const long=longReading?.current&&longReading.hasDirection?{
+    id:'H4_8W',label:longLabel,sourceLabel:say('Officiel altcoin-vurdering','Official altcoin assessment'),
+    value:longReading.direction,tone:'mixed',status:'OFFICIAL_ALTCOIN_CONTEXT',
+    priceLabel:say('Ingen udstedt BTC/ETH-kurssti','No issued BTC/ETH price path')
+  }:unavailable('H4_8W',longLabel);
+  const tactical=say('En frisk, afstemt officiel Kompas-udstedelse med retningsvurdering mangler.',
+    'A fresh, aligned Official Compass issue with a directional assessment is unavailable.');
+  return [
+    read('NOW',say('Ingen frisk kildeverificeret momentumobservation.','No fresh source-verified momentum observation.')),
+    unavailable('H0_12H',say('Frem til 12 timer','Next 12 hours'),
+      say('Den korte kilde leverer målt momentum. Der er ingen separat 12-timersprognose.',
+        'The short-term source provides observed momentum. No separate 12-hour forecast is issued.')),
+    read('H1_3D',tactical),read('H5_7D',tactical),read('H8_14D'),read('H15_21D'),read('H2_3W',tactical),
+    unavailable('H22_30D',say('22–30 dage','22–30 days'),
+      say('Den strategiske kilde udsteder kun kontekst for 21–30 dage.',
+        'The strategic source only issues context for 21–30 days.')),
+    read('H21_30D',say('En afstemt og kildeverificeret strategisk udstedelse mangler.',
+      'An aligned, source-verified strategic issue is unavailable.')),
+    unavailable('H4_6W',say('4–6 uger','4–6 weeks'),
+      say('Den eksisterende længere kilde dækker altcoins over 4–8 uger.',
+        'The existing longer-horizon source covers altcoins over 4–8 weeks.')),
+    long
+  ];
+}

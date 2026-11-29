@@ -40,7 +40,10 @@ export function buildUnifiedRootHtml(graphSource,proSource){
   const forward=excerpt(proSource,
     '<section class="cn-forward"',
     '<section class="section"><div class="section-heading"><h2 data-t="tiersHeading"',
-    'pro-long-range');
+    'pro-long-range')
+    .replace('<div class="cn-forward-horizons">',
+      '<div id="cn-forward-path-rows" class="cn-horizon-status-rows" role="list" aria-labelledby="cn-forward-title"></div>'+
+      '<div class="cn-forward-horizons">');
   // Preserve the existing optional Master Monday/source-trace PRO drawer, not
   // a second source, page, action or execution owner.
   const interpretation=excerpt(proSource,
