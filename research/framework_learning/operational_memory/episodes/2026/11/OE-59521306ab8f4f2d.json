@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/compass-path-ui.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/official-compass-path.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/official-compass-path.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.css",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/root-compass-pro.mjs"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "05_CYCLE_NAVIGATOR",
+  "episode_id": "OE-59521306ab8f4f2d",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(kompas): separate weekly phase reference from confirmed rotation * fix(kompas): remove live marker semantics from weekly PATH reference * test(kompas): prevent weekly phase and forged flags from confirming rotation * fix(kompas): separate live participation from unconfirmed cycle and rotation",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/compass-path-ui.mjs": "92aea234274c050ee7d20f99b83ffc24dee61b7f",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/official-compass-path.mjs": "c5f5f2e55f5d81d774a900bf959124acd93a8180",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/compass/official-compass-path.test.mjs": "68b94334fa027ea613c0a8998f8df2090b77632a",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.css": "65f21d7f87eaeba0406a71ec47bdb3a65fd9aa96",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.mjs": "5f1c24341784ade4590f734e5492945b0f996997",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/cycle-map.test.mjs": "3e7b1a946aec0e50e22cbe45498cd397867a3893",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/root-compass-pro.mjs": "4b142551566a4a77185fc469b624b40afeb582f9"
+  },
+  "source_commit_sha": "59521306ab8f4f2d7df5c75248b8cd50d8d07ab3",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-29T09:19:30+01:00",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "Kompas PRO: keep weekly PATH references separate from live rotation (#2405)"
+}
