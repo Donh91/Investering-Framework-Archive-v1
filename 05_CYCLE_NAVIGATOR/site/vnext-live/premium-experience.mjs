@@ -397,9 +397,10 @@ export function renderProductExperience(view,feeds,lang='da'){
   forward.append(tr);
  }
  const steps=reset('premium-risk-steps');
+ const riskIndex=pro.severity===null?-1:pro.severity-1;
  if(steps){RISK.forEach((s,i)=>{const e=element('span','risk-step',riskStageLabel(s,lang));
    e.dataset.sourceState=s;
-   e.dataset.current=String(i===decision.riskIndex);e.dataset.prior=String(i<decision.riskIndex);
+   e.dataset.current=String(i===riskIndex);e.dataset.prior=String(i<riskIndex);
    steps.append(e)})}
  set('premium-lens-heading',t[selectedLens]);set('premium-lens-note',t[selectedLens+'Note']);
  set('premium-lens-caveat',t.info);
@@ -475,6 +476,7 @@ export function renderProductExperience(view,feeds,lang='da'){
  set('premium-proof-status',t.proofStatus);set('premium-proof-button',t.proofButton);
  set('premium-proof-open',t.proofOpen);set('premium-proof-archive',t.proofArchive);
  const prompt=holder('premium-proof-prompt');if(prompt)prompt.value=publicAuditPrompt(lang);
+ return pro;
 }
 export function initProductExperience(getContext){
  document.querySelectorAll('[data-investor-lens]').forEach(b=>b.addEventListener('click',()=>{

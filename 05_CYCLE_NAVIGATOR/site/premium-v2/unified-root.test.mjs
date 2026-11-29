@@ -162,7 +162,7 @@ test('design keeps W44 without invented daily forecast, and source-issued 7d pat
  assert.match(style,/#variant-panel #range-band/);
  assert.match(style,/#variant-panel \.alt-token \{display:none!important\}/);
  assert.match(runtime,/renderQuickDecision\(\)/);
- assert.match(runtime,/renderRiskQuick\(\)/);
+ assert.match(runtime,/renderRiskQuick\(protectionReadback\)/);
  assert.match(runtime,/renderAltMilestone\(\)/);
  assert.match(runtime,/altseasonDisplay\(feeds\?\.latest,feeds\?\.compass/);
  const alt=await import('../cycle-participation.mjs');
@@ -264,17 +264,21 @@ test('pullback first fold mirrors only eligible official PRO stages, never raise
   'cn-risk-quick-onset','cn-risk-quick-state','cn-risk-quick-steps'
  ])assert.equal(id(html,marker),1,'missing or duplicate source-bound risk field '+marker);
  const runtime=await read('./root-compass-pro.mjs');
- assert.match(runtime,/view\.compass\.permit_path_live_gates===true/);
- assert.match(runtime,/feeds\.compass\.data_status==='OK'/);
- assert.match(runtime,/feeds\.compass\.compass_id===view\.compass\.compass_id/);
- assert.match(runtime,/feeds\.compass\.weekly_context\?\.status==='ALIGNED'/);
+ const upstream=await read('../vnext-live/compass-pro-readback.mjs');
+ assert.match(upstream,/view\?\.compass\?\.permit_path_live_gates!==true/);
+ assert.match(upstream,/official\?\.data_status!=='OK'/);
+ assert.match(upstream,/view\.compass\.compass_id!==official\.compass_id/);
+ assert.match(upstream,/official\.weekly_context\?\.status!=='ALIGNED'/);
  assert.match(runtime,/copy\?\.action_authority===false/);
  assert.match(runtime,/copy\?\.risk_state===p\?\.pullback_risk_state/);
- assert.match(runtime,/\$\('pro-risk-stage'\)\?\.textContent/);
- assert.match(runtime,/\$\('pro-guidance'\)\?\.textContent/);
+ assert.match(runtime,/const protectionReadback=renderProductExperience\(view,feeds,lang\)/);
+ assert.match(runtime,/renderRiskQuick\(protectionReadback\)/);
+ assert.match(runtime,/stage\?pro\.guidance/);
  assert.match(runtime,/surface\.dataset\.current=stage\?'true':'false'/);
- assert.match(runtime,/const stage=!inherited&&sourceStage/);
- assert.match(runtime,/if\(inherited\)\{copy\.dataset\.current='false';copy\.dataset\.prior='false';copy\.removeAttribute\('aria-current'\);\}/);
+ assert.match(runtime,/const stage=pro\.severity===null\?null/);
+ assert.match(runtime,/if\(!stage\)\{copy\.dataset\.current='false';copy\.dataset\.prior='false';copy\.removeAttribute\('aria-current'\);\}/);
+ assert.equal(id(html,'cn-forward-path-rows'),1);
+ assert.match(runtime,/renderHorizonRows\(host,forwardPathRows\(matrix,\{longReading,lang\}\),lang\)/);
  assert.doesNotMatch(runtime,/const\s+pullbackThreshold\s*=/);
  assert.doesNotMatch(html,/eventProbability\s*:\s*\d/);
  const css=await read('./premium-tabs.css');
@@ -792,7 +796,7 @@ test('Kompas v2 14-horizon status is subordinate and cannot overwrite Graph B',a
  assert.equal(id(html,'variant-panel'),1);
  const runtime=await read('./root-compass-pro.mjs');
  const css=await read('./premium-tabs.css');
- assert.match(runtime,/import \{kompasHorizonStatusRows\}/);
+ assert.match(runtime,/import \{forwardPathRows,kompasHorizonStatusRows\}/);
  assert.match(runtime,/renderHorizonStatus\(\)/);
  assert.match(runtime,/host\.replaceChildren\(fragment\)/);
  assert.match(css,/cn-horizon-status-rows/);

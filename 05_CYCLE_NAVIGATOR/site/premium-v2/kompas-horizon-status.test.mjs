@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {KOMPAS_HORIZONS,kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
+import {KOMPAS_HORIZONS,forwardPathRows,kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
 // Exercise the new source-issued weekly price companion on the existing required CI path.
 import './original-week-price-readback.test.mjs';
 
@@ -22,6 +22,27 @@ const strategicTrace={
 };
 const sourceBoundStrategy={contract:'CN_PUBLIC_FORWARD_OUTLOOK_v1',
  status:'FROZEN_CONTEXT_ONLY',strategic:{available:true,btc_direction:'DOWN'}};
+
+test('Forward Path reuses source windows and marks unsupported exact horizons unavailable',()=>{
+ const options={compass,view,observationCurrent:true,now:Date.parse('2026-11-25T11:00:00Z'),
+  trace:strategicTrace,strategic:sourceBoundStrategy,lang:'en'};
+ const read=overrides=>forwardPathRows(kompasHorizonStatusRows({...options,...overrides}),{lang:'en'});
+ const rows=read();
+ for(const [id,status] of [
+  ['NOW','CURRENT_OBSERVATION'],['H1_3D','OFFICIAL_DIRECTION_ONLY'],['H5_7D','OFFICIAL_DIRECTION_ONLY'],
+  ['H2_3W','OFFICIAL_DIRECTION_ONLY'],['H21_30D','VERIFIED_STRATEGIC_CONTEXT_ONLY']
+ ])assert.equal(by(rows,id).status,status);
+ for(const id of ['H0_12H','H8_14D','H15_21D','H22_30D','H4_6W','H4_8W']){
+  assert.equal(by(rows,id).status,'UNAVAILABLE');
+  assert.ok(by(rows,id).sourceLabel);
+ }
+ assert.notEqual(by(rows,'H22_30D').value,by(rows,'H21_30D').value);
+ assert.equal(by(read({view:{compass:{...view.compass,compass_id:'DIFFERENT'}}}),'H1_3D').status,'UNAVAILABLE');
+ const changed={...compass,horizons:{...compass.horizons,NEXT_1_3D:{expected_direction:'DOWN'}}};
+ assert.equal(by(read({compass:changed}),'H1_3D').value,'Falling');
+ const missing=read({strategic:null});
+ assert.equal(by(missing,'H21_30D').status,'UNAVAILABLE');
+});
 
 test('all 14 exact source-contract horizons are represented once, in canonical order',()=>{
   const ids=KOMPAS_HORIZONS.map(x=>x[0]);
@@ -195,4 +216,26 @@ test('verified 5-7d NO_EDGE retains independently frozen price readback without 
   assert.equal(r.status,'NONBINDING_CONTEXT');
   assert.equal(r.sourceStatus,'OFFICIAL_SOURCE_NO_EDGE');
   assert.match(r.priceLabel,/Oprindeligt frosset 2026-W47/);
+});
+
+test('Forward Path never presents a frozen week close as a rolling 5–7d price',()=>{
+ const originalWeekPrice={status:'SOURCE_ISSUED_BOTH',forecast_week:'2026-W47',
+  BTC:{expected_last_daily_close:65000,week_daily_low_min:60000,week_daily_high_max:70000},
+  ETH:{expected_last_daily_close:2000}};
+ for(const now of [Date.parse('2026-11-22T12:00Z'),Date.parse('2026-11-23T00:30Z')]){
+  for(const [expected_direction,current,status] of [
+   ['UP',true,'OFFICIAL_DIRECTION_ONLY'],['NO_EDGE',true,'NONBINDING_CONTEXT'],
+   ['UP',false,'UNAVAILABLE']
+  ]){
+   const source={...compass,horizons:{...compass.horizons,NEXT_5_7D:{expected_direction}}};
+   const eligibleView=current?view:{...view,compass:{...view.compass,state:'EXPIRED'}};
+   const matrix=kompasHorizonStatusRows({compass:source,view:eligibleView,originalWeekPrice,now});
+   const row=by(forwardPathRows(matrix),'H5_7D');
+   assert.equal(row.status,status);
+   const label=status==='UNAVAILABLE'?undefined:expected_direction==='NO_EDGE'?
+    'Ingen retningsprognose eller kursmål':'Retning, ikke kursmål';
+   assert.equal(row.priceLabel,label);
+   assert.match(by(matrix.rows,'H5_7D').priceLabel,/Oprindeligt frosset 2026-W47/);
+  }
+ }
 });
