@@ -6,103 +6,103 @@
   "evidence_summary": {
     "candidate_divergence_stats_7d": {
       "C01_ETHBTC": {
-        "correct": 14,
+        "correct": 15,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 41,
         "false_positive_adverse_mae_mean": 8.279386599999999,
         "false_positive_adverse_mae_n": 8,
-        "resolved_divergences": 55,
+        "resolved_divergences": 56,
         "unique_failures": 41,
-        "unique_wins": 14
+        "unique_wins": 15
       },
       "C02_BREADTH": {
-        "correct": 82,
+        "correct": 83,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 46,
         "false_positive_adverse_mae_mean": 3.8656850735,
         "false_positive_adverse_mae_n": 40,
-        "resolved_divergences": 128,
+        "resolved_divergences": 129,
         "unique_failures": 46,
-        "unique_wins": 82
+        "unique_wins": 83
       },
       "C03_BTCD": {
         "correct": 70,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 2,
         "distinct_error_regimes": 1,
-        "errors": 41,
-        "false_positive_adverse_mae_mean": 3.24036728625,
-        "false_positive_adverse_mae_n": 32,
-        "resolved_divergences": 111,
-        "unique_failures": 41,
+        "errors": 47,
+        "false_positive_adverse_mae_mean": 2.847533265789474,
+        "false_positive_adverse_mae_n": 38,
+        "resolved_divergences": 117,
+        "unique_failures": 47,
         "unique_wins": 70
       },
       "C04_ETHBTC_BREADTH": {
-        "correct": 14,
+        "correct": 15,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 41,
         "false_positive_adverse_mae_mean": 8.279386599999999,
         "false_positive_adverse_mae_n": 8,
-        "resolved_divergences": 55,
+        "resolved_divergences": 56,
         "unique_failures": 41,
-        "unique_wins": 14
+        "unique_wins": 15
       },
       "C05_ETHBTC_BTCD": {
-        "correct": 20,
+        "correct": 21,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 33,
         "false_positive_adverse_mae_mean": null,
         "false_positive_adverse_mae_n": 0,
-        "resolved_divergences": 53,
+        "resolved_divergences": 54,
         "unique_failures": 33,
-        "unique_wins": 20
+        "unique_wins": 21
       },
       "C06_BREADTH_BTCD": {
-        "correct": 38,
+        "correct": 39,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 23,
         "false_positive_adverse_mae_mean": 1.97747598,
         "false_positive_adverse_mae_n": 8,
-        "resolved_divergences": 61,
+        "resolved_divergences": 62,
         "unique_failures": 23,
-        "unique_wins": 38
+        "unique_wins": 39
       },
       "C07_SIMPLE_3": {
-        "correct": 20,
+        "correct": 21,
         "distinct_error_contexts": 1,
         "distinct_error_prospective_blocks": 1,
         "distinct_error_regimes": 1,
         "errors": 33,
         "false_positive_adverse_mae_mean": null,
         "false_positive_adverse_mae_n": 0,
-        "resolved_divergences": 53,
+        "resolved_divergences": 54,
         "unique_failures": 33,
-        "unique_wins": 20
+        "unique_wins": 21
       }
     },
     "divergences_total": 360,
-    "eligible_rows_total": 89,
+    "eligible_rows_total": 90,
     "excluded_pre_repair_rows": 0,
     "excluded_unbound_divergences": 0,
     "matured_divergences": {
-      "24h": 348,
+      "24h": 354,
       "72h": 324,
-      "7d": 258
+      "7d": 264
     },
     "matured_rows": {
-      "24h": 86,
-      "72h": 82,
-      "7d": 72
+      "24h": 87,
+      "72h": 83,
+      "7d": 73
     },
     "pairwise_vs_baseline_7d": {
       "C01_ETHBTC": {
@@ -142,19 +142,19 @@
       "C03_BTCD": {
         "baseline_false_positive_mae_mean": null,
         "baseline_false_positive_mae_n": 0,
-        "baseline_unique_wins": 6,
+        "baseline_unique_wins": 7,
         "distinct_prospective_blocks": 2,
         "distinct_regimes": 1,
-        "net_unique_wins": 6,
-        "resolved": 18,
+        "net_unique_wins": 5,
+        "resolved": 19,
         "tail_non_deterioration": false,
-        "target_false_positive_mae_mean": 3.10004603,
-        "target_false_positive_mae_n": 6,
+        "target_false_positive_mae_mean": 2.7646706671428567,
+        "target_false_positive_mae_n": 7,
         "target_unique_wins": 12,
-        "unique_resolution_n": 18,
-        "unique_win_share": 0.6666666666666666,
-        "wilson_lower": 0.4374906934425036,
-        "wilson_upper": 0.8372144563633714
+        "unique_resolution_n": 19,
+        "unique_win_share": 0.631578947368421,
+        "wilson_lower": 0.4103915749815672,
+        "wilson_upper": 0.8085072762372616
       },
       "C04_ETHBTC_BREADTH": {
         "baseline_false_positive_mae_mean": null,
@@ -192,7 +192,7 @@
       }
     }
   },
-  "generated_at_utc": "2026-11-28T22:58:10Z",
+  "generated_at_utc": "2026-11-29T03:58:38Z",
   "paid_data_authorized": false,
   "primary_action": "INVESTIGATE_DIVERGENCE",
   "reason": "The first information-review floor is met; inspect matured disagreements before changing research scope.",
