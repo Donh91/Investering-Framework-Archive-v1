@@ -163,12 +163,17 @@ export function forwardPathRows(matrix,{longReading,lang='da'}={}){
     value:say('Utilgængelig','Unavailable')
   });
   const admitted=new Set(['CURRENT_OBSERVATION','OFFICIAL_DIRECTION_ONLY','NONBINDING_CONTEXT',
-    'SOURCE_ISSUED_WEEK_PRICE_ONLY','VERIFIED_STRATEGIC_CONTEXT_ONLY']);
+    'VERIFIED_STRATEGIC_CONTEXT_ONLY']);
   const read=(id,reason)=>{
     const row=matrix.rows.find(x=>x.id===id);
-    return admitted.has(row.status)&&
-      !(row.status==='NONBINDING_CONTEXT'&&row.sourceStatus!=='OFFICIAL_SOURCE_NO_EDGE')?
-      row:unavailable(id,row.label,reason);
+    if(!admitted.has(row.status)||
+      (row.status==='NONBINDING_CONTEXT'&&row.sourceStatus!=='OFFICIAL_SOURCE_NO_EDGE'))
+      return unavailable(id,row.label,reason);
+    // The frozen calendar-week close has a different target from a rolling outlook.
+    if(id!=='H5_7D')return row;
+    return {...row,priceLabel:row.sourceStatus==='OFFICIAL_SOURCE_NO_EDGE'?
+      say('Ingen retningsprognose eller kursmål','No directional forecast or price target'):
+      say('Retning, ikke kursmål','Direction, not a price target')};
   };
   const longLabel=say('4–8 uger · altcoins','4–8 weeks · altcoins');
   const long=longReading?.current&&longReading.hasDirection?{

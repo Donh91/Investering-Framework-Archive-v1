@@ -217,3 +217,25 @@ test('verified 5-7d NO_EDGE retains independently frozen price readback without 
   assert.equal(r.sourceStatus,'OFFICIAL_SOURCE_NO_EDGE');
   assert.match(r.priceLabel,/Oprindeligt frosset 2026-W47/);
 });
+
+test('Forward Path never presents a frozen week close as a rolling 5–7d price',()=>{
+ const originalWeekPrice={status:'SOURCE_ISSUED_BOTH',forecast_week:'2026-W47',
+  BTC:{expected_last_daily_close:65000,week_daily_low_min:60000,week_daily_high_max:70000},
+  ETH:{expected_last_daily_close:2000}};
+ for(const now of [Date.parse('2026-11-22T12:00Z'),Date.parse('2026-11-23T00:30Z')]){
+  for(const [expected_direction,current,status] of [
+   ['UP',true,'OFFICIAL_DIRECTION_ONLY'],['NO_EDGE',true,'NONBINDING_CONTEXT'],
+   ['UP',false,'UNAVAILABLE']
+  ]){
+   const source={...compass,horizons:{...compass.horizons,NEXT_5_7D:{expected_direction}}};
+   const eligibleView=current?view:{...view,compass:{...view.compass,state:'EXPIRED'}};
+   const matrix=kompasHorizonStatusRows({compass:source,view:eligibleView,originalWeekPrice,now});
+   const row=by(forwardPathRows(matrix),'H5_7D');
+   assert.equal(row.status,status);
+   const label=status==='UNAVAILABLE'?undefined:expected_direction==='NO_EDGE'?
+    'Ingen retningsprognose eller kursmål':'Retning, ikke kursmål';
+   assert.equal(row.priceLabel,label);
+   assert.match(by(matrix.rows,'H5_7D').priceLabel,/Oprindeligt frosset 2026-W47/);
+  }
+ }
+});
