@@ -69,13 +69,21 @@ export function renderCycleParticipation(doc,latest,compass,{lang='da',nowUtc}={
  const research=doc.getElementById('cn-map-t6-research');
  if(research){research.textContent=t6ResearchDisplay(latest,compass,{lang,nowUtc});research.hidden=!research.textContent;}
  const row=doc.getElementById('cn-map-participation'),details=doc.getElementById('cn-map-participation-details');
- if(!row||!details)return;
+ const marker=doc.getElementById('cn-map-leadership-marker');
  const m=readCycleParticipation(latest,compass,{nowUtc}),en=lang==='en';
+ // Independent 24h BTC/ETH observation, NOT the rotation checkpoint.
+ // A separate triangle never borrows a weekly, action or research marker.
+ if(marker){
+  const x=m?.relative_leader==='BTC'?20:m?.relative_leader==='ETH'?80:null;
+  if(x===null||!row||!details){marker.setAttribute('hidden','');marker.setAttribute('transform','translate(0 0)');}
+  else{marker.setAttribute('transform','translate('+x+' 0)');marker.removeAttribute('hidden');}
+ }
+ if(!row||!details)return;
  row.hidden=details.hidden=!m;
  row.textContent=details.textContent='';
  if(!m)return;
  const leader=m.relative_leader==='TIED'?(en?'BTC and ETH tied':'BTC og ETH lige'):(en?'Stronger of BTC and ETH over 24h: ':'Stærkest af BTC og ETH over 24 t.: ')+m.relative_leader;
- row.textContent=leader+' · '+m.observed_at_utc;
+ row.textContent=leader+' · '+m.observed_at_utc+(marker&&m.relative_leader!=='TIED'?(en?' · Triangle: observed relative leadership, not confirmed rotation.':' · Trekant: observeret relativ styrke, ikke bekræftet rotation.'):'');
  const labels=en?['Large','Mid','Top-100 tail']:['Store','Mellem','Top-100-hale'];
  const state=en?{MAJORITY:'majority',MINORITY:'minority',HALF:'half'}:{MAJORITY:'flertal',MINORITY:'mindretal',HALF:'halvdelen'};
  details.textContent=BUCKETS.map((k,i)=>labels[i]+': '+(m.buckets[k].state==='OBSERVED_PROXY'?
