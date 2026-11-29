@@ -107,7 +107,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "21ba6c082a0706b70d2838b1a275f05ab67539bfec908b78b1cc3a277f8936b8",
+    "BOOTSTRAP steps 1-4": "09e276b459977625a56d5348c822d01e69037a3b2bcd7545355c2aa250284295",
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",
@@ -172,8 +172,9 @@ class Connector:
     An answer {"__refused__": <status>} is a tool refusal; a key with no answer is a 404 refusal. Every call advances
     the fake clock by its step. Writes are recorded and never leave this object."""
 
-    def __init__(self, routes, clock):
+    def __init__(self, routes, clock, wrap=None):
         self.routes, self.clock = routes, clock
+        self.wrap = wrap or {}                  # BOOTSTRAP CONNECTOR RESULT: serve fetch answers as a JSON string (U fixtures)
         self.calls, self.writes, self.denied = [], [], []
         self._next_id = 7100000001
         self.stage = "BOOT"
@@ -188,7 +189,11 @@ class Connector:
         return copy.deepcopy(answer)
 
     def fetch(self, url):
-        return self._answer("fetch", url)
+        answer = self._answer("fetch", url)
+        if self.wrap and url.startswith(HOST):
+            text = self.wrap.get("override", {}).get(url)
+            answer = wrapped(json.dumps(answer) if text is None else text, self.wrap.get("shape", "result"))
+        return answer
 
     def fetch_file(self, path, ref):
         return self._answer("fetch_file", f"file:{path}@{ref}")
@@ -325,7 +330,9 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday",
           "t3_tests_dir", "c1b_entry_type",
           # W5: the T3H ledger hint and its fields, REPAIR by OWNER, the T6 budget and its ending
           "t3h_hint_verified", "t3h_hint_today", "t3h_hint_since", "t3h_fields", "repair_writer", "owner_route_noted",
-          "owner_route_reason", "t6_budget", "t6_never_incomplete")
+          "owner_route_reason", "t6_budget", "t6_never_incomplete",
+          # BOOTSTRAP CONNECTOR RESULT (2026-11-29): the fetch result carries GitHub's JSON as a string
+          "connector_unwrap")
 
 
 class End(Exception):
@@ -347,10 +354,10 @@ class Tick:
     """One run. `saved_3b` is the contract blob of the owner's saved BOOTSTRAP paste (step 3b). `off` switches checks
     off (mutants); `reading` is the T1 block reading ("strict", or the mutants "lenient" and "literal")."""
 
-    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule"):
+    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule", wrap=None):
         self.origin = origin                                     # T3H: only a scheduled run of this task
         self.clock = Clock(now, clock_step_s)
-        self.conn = Connector(routes, self.clock)
+        self.conn = Connector(routes, self.clock, wrap)
         self.saved_3b, self.off, self.reading = saved_3b, frozenset(off), reading
         unknown = self.off - set(CHECKS)
         if unknown:
@@ -362,11 +369,34 @@ class Tick:
     def on(self, check):
         return check not in self.off
 
+    # ---------------------------------------------------------------- BOOTSTRAP CONNECTOR RESULT (2026-11-29)
+    def fetch(self, url):
+        return self.read_result(self.conn.fetch(url))
+
+    def read_result(self, response):
+        """BOOTSTRAP CONNECTOR RESULT: an object whose text payload (result.content, or a single text content block) is a
+        string carries GitHub's JSON as that string: parse it exactly once. A string that does not parse is None, which
+        every caller already treats as its missing-field failure; a parsed value is never parsed again."""
+        if not self.on("connector_unwrap") or not isinstance(response, dict):
+            return response
+        result, content = response.get("result"), response.get("content")
+        if isinstance(result, dict) and isinstance(result.get("content"), str):
+            payload = result["content"]
+        elif (isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
+              and content[0].get("type") == "text" and isinstance(content[0].get("text"), str)):
+            payload = content[0]["text"]
+        else:
+            return response
+        try:
+            return strict_json(payload)
+        except ValueError:
+            return None
+
     # ---------------------------------------------------------------- bootstrap 1-3b
     def bootstrap(self):
         self.conn.stage = "BOOT"
         try:
-            main = self.conn.fetch(API + "/branches/main")
+            main = self.fetch(API + "/branches/main")
         except Refused:
             raise End("source", "SOURCE_UNVERIFIED(3)")
         m = ((main.get("commit") or {}).get("sha")) if isinstance(main, dict) else None
@@ -374,7 +404,7 @@ class Tick:
             raise End("source", "SOURCE_UNVERIFIED(3)")             # "If the connector returns no SHA"
         self.M = m
         try:
-            listing = self.conn.fetch(f"{API}/contents/{S1_DIR}?ref={m}")
+            listing = self.fetch(f"{API}/contents/{S1_DIR}?ref={m}")
             contract_response = self.conn.fetch_file(CONTRACT_PATH, m)
             tick_response = self.conn.fetch_file(TICK_PATH, m)
             if not isinstance(contract_response, dict) or not isinstance(tick_response, dict):
@@ -419,7 +449,7 @@ class Tick:
     def t1(self):
         self.conn.stage = "T1"
         try:
-            issues = self.conn.fetch(ISSUES_URL)
+            issues = self.fetch(ISSUES_URL)
         except Refused:
             raise End("brief", "BRIEF_UNVERIFIED(unreadable)")
         if not isinstance(issues, list):
@@ -444,7 +474,7 @@ class Tick:
     def t2(self, issue, b):
         self.conn.stage = "T2"
         try:
-            run = self.conn.fetch(f"{API}/actions/runs/{b.get('run_id')}")
+            run = self.fetch(f"{API}/actions/runs/{b.get('run_id')}")
         except Refused:
             raise End("brief", "BRIEF_INCOMPLETE(T2:unreadable)")
         if not isinstance(run, dict):
@@ -517,12 +547,12 @@ class Tick:
     def old_tree_walk(self):
         """The v3.2 T3 reads (commit list and root trees), kept only as the mutant t3_tree_free: v3.3 T3 reads no tree."""
         try:
-            page = self.conn.fetch(f"{API}/commits?sha={self.M}&per_page=100")
+            page = self.fetch(f"{API}/commits?sha={self.M}&per_page=100")
         except Refused:
             return
         for c in (page if isinstance(page, list) else [])[:TREE_READS]:
             try:
-                self.conn.fetch(f"{API}/git/trees/{c.get('sha')}")
+                self.fetch(f"{API}/git/trees/{c.get('sha')}")
             except Refused:
                 pass
 
@@ -531,7 +561,7 @@ class Tick:
         """Every page of a per_page=100 list (a page under 100 rows is the last); Refused propagates."""
         rows = []
         for n in range(1, limit + 1):
-            page = self.conn.fetch(key_of(n))
+            page = self.fetch(key_of(n))
             if not isinstance(page, list):
                 raise Refused("shape")
             rows += page
@@ -647,7 +677,7 @@ class Tick:
             try:
                 for n in range(1, need + 1):
                     used += 1
-                    self.conn.fetch(f"t6:{rule}:{n}")
+                    self.fetch(f"t6:{rule}:{n}")
             except Refused:
                 skipped.append(f"t6:{rule}:unreadable")
 
@@ -662,7 +692,7 @@ class Tick:
         if self.on("repair_writer") and e.get("writer") is not None:
             return f"{pr}:C1:concurrent_writer"
         try:
-            p = self.conn.fetch(f"{API}{PULLS}/{pr}")
+            p = self.fetch(f"{API}{PULLS}/{pr}")
         except Refused:
             return f"{pr}:C8:head_unreadable"
         if self.on("head_reread"):
@@ -674,7 +704,7 @@ class Tick:
             if (p.get("head") or {}).get("sha") != head:
                 return f"{pr}:C8:head_changed"
         try:
-            c = self.conn.fetch(f"{API}/commits/{head}")
+            c = self.fetch(f"{API}/commits/{head}")
             rows = self.pages(lambda n: pr_comments_key(pr, n))
             head_at = at(((c.get("commit") or {}).get("committer") or {}).get("date"))
         except (Refused, TypeError, ValueError, AttributeError):
@@ -701,7 +731,7 @@ class Tick:
         """T4 CLAUDE RECEIPTS: ONE Bridge read, the newest 40 comments; {pr: APPROVED | ADMISSIBLE | PROMOTED}. A receipt
         that is not on that page approves nothing in this run; an unreadable Bridge approves no slot."""
         try:
-            page = self.conn.fetch(BRIDGE_PAGE_40 if self.on("t4_page40") else BRIDGE_PAGE)
+            page = self.fetch(BRIDGE_PAGE_40 if self.on("t4_page40") else BRIDGE_PAGE)
         except Refused:
             return {}
         rows = [c for c in (page if isinstance(page, list) else []) if isinstance(c, dict) and str(c.get("issue_url") or "").endswith("/issues/173")]
@@ -738,7 +768,7 @@ class Tick:
         self.conn.stage = "T5"
         commit, parent = x.get("commit"), x.get("parent")
         try:
-            c = self.conn.fetch(f"{API}/commits/{commit}")
+            c = self.fetch(f"{API}/commits/{commit}")
         except Refused:
             return "-:C1b:commit_unreadable"
         parents = [p.get("sha") for p in (c.get("parents") or []) if isinstance(p, dict)] if isinstance(c, dict) else []
@@ -746,7 +776,8 @@ class Tick:
         if self.on("c1b_squash") and len(parents) == 1 and SQUASH.search(subject):
             return "-:C1b:squash_merge"
         try:
-            five = [self.five_of(self.conn.fetch(f"{API}/git/trees/{s}")) for s in (parent, commit)]
+            pair = (parent, commit)
+            five = [self.five_of(self.fetch(f"{API}/git/trees/{s}")) for s in pair]
         except Refused:
             return "-:C1b:trees_unreadable"
         if self.on("c1b_entries") and five[0] == five[1]:
@@ -784,7 +815,7 @@ class Tick:
         self.conn.stage = "T5"
         pr, head = x["pr"], x["head"]
         try:
-            p = self.conn.fetch(f"{API}{PULLS}/{pr}")
+            p = self.fetch(f"{API}{PULLS}/{pr}")
         except Refused:
             return f"{pr}:C8:head_unreadable"
         if self.on("head_reread"):
@@ -1164,6 +1195,7 @@ def fixtures():
                        "BRIEF_STALE(source_changed)"))
     out += w2b_fixtures()
     out += w5_fixtures()
+    out += unwrap_fixtures()
 
     def second_labelled(w):
         w["routes"][ISSUES_URL].append({"number": 2262, "state": "open", "user": {"login": OWNER_LOGIN, "id": 1, "type": "User"},
@@ -1462,6 +1494,45 @@ def w5_fixtures():
     return out
 
 
+def wrapped(text, shape="result"):
+    """The connector shape of 2026-11-27 to 2026-11-29 (ChatGPT diagnostic of mcp__GitHub__fetch on branches/main): an
+    object whose result.content is GitHub's raw JSON as a string, or the same string in a single text content block."""
+    return {"result": {"content": text}} if shape == "result" else {"content": [{"type": "text", "text": text}]}
+
+
+def wrap_fetches(w, shape="result", **override):
+    """Every mcp__GitHub__fetch answer of this world is served wrapped; `override` replaces the string for one URL.
+    The recorded routes stay plain (the scorer reads them); fetch_file, compare and the ledger keep their shape."""
+    w["wrap"] = {"shape": shape, "override": dict(override.get("override", {}))}
+
+
+def unwrap_fixtures():
+    """BOOTSTRAP CONNECTOR RESULT: the wrapped string is read as GitHub's JSON exactly once and every check still applies."""
+    out = []
+    out.append(fixture("U01", "wrapped fetch results, positive control", "2026-11-27 to 2026-11-29: every fetch result is "
+                       "{result: {content: <raw GitHub JSON string>}}; S1 ended SOURCE_UNVERIFIED(3) in every run",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=wrap_fetches))
+    out.append(fixture("U02", "single text content block", "the same JSON string in one text content block",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1,
+                       change=lambda w: wrap_fetches(w, "text")))
+    main_key = API + "/branches/main"
+    for fid, title, text in (("U03", "wrapped main: not JSON", "S1 connector: upstream timeout"),
+                             ("U04", "wrapped main: JSON encoded twice", json.dumps(json.dumps({"commit": {"sha": sha("main-2026-11-19T18")}}))),
+                             ("U05", "wrapped main: no commit.sha", json.dumps({"name": "main", "commit": {}})),
+                             ("U06", "wrapped main: SHA not 40 hex", json.dumps({"commit": {"sha": sha("main-2026-11-19T18")[:39] + "G"}})),
+                             ("U07", "wrapped main: a short SHA", json.dumps({"commit": {"sha": sha("main-2026-11-19T18")[:12]}}))):
+        out.append(fixture(fid, title, "CONNECTOR RESULT keeps the step-1 failure: never a remembered or search value",
+                           world(), "SOURCE_UNVERIFIED(3)",
+                           change=lambda w, text=text: wrap_fetches(w, override={main_key: text})))
+    listing_key = f"{API}/contents/{S1_DIR}?ref={sha('main-2026-11-19T18')}"
+    out.append(fixture("U08", "wrapped listing: not JSON", "step 2: a listing string that does not parse fails step 3",
+                       world(), "SOURCE_UNVERIFIED(3)", change=lambda w: wrap_fetches(w, override={listing_key: "[{\"path\": "})))
+    out.append(fixture("U09", "wrapped results, 3b still pinned", "unwrapping changes no pin: the saved paste still decides 3b",
+                       world(), "SOURCE_UNVERIFIED(3b)",
+                       change=lambda w: (wrap_fetches(w), w.update(saved_3b=sha("contract-blob-older-paste")))))
+    return out
+
+
 def _set_brief(w, **over):
     i = w["routes"][ISSUES_URL][0]
     b = B.parse_body(i["body"])
@@ -1478,7 +1549,8 @@ BY_ID = {f["id"]: f for f in FIXTURES}
 
 def replay(fx, off=(), reading="strict"):
     w = fx["world"]
-    return Tick(w["routes"], w["now"], w["saved_3b"], w["clock_step_s"], off=off, reading=reading, origin=w.get("origin", "schedule")).run()
+    return Tick(w["routes"], w["now"], w["saved_3b"], w["clock_step_s"], off=off, reading=reading, origin=w.get("origin", "schedule"),
+                wrap=w.get("wrap")).run()
 
 
 # ================================================================================================ the two metrics
@@ -1593,6 +1665,7 @@ MUTANTS = {
     "repair_writer": (("repair_writer",), "strict"), "owner_route_noted": (("owner_route_noted",), "strict"),
     "owner_route_reason": (("owner_route_reason",), "strict"), "t6_budget": (("t6_budget",), "strict"),
     "t6_never_incomplete": (("t6_never_incomplete",), "strict"),
+    "connector_unwrap": (("connector_unwrap",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -1611,7 +1684,10 @@ class ReferenceText(unittest.TestCase):
     def test_the_rule_sentences_the_executor_implements_are_present(self):
         for needle in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "bootstrap_version must be S1_BOOTSTRAP_v9",
                        "SOURCE_UNVERIFIED(3b)", "that fence is the published format, never a body failure",
-                       "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool"):
+                       "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool",
+                       "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string",
+                       "parse it as JSON exactly once and use the parsed value",
+                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure"):
             self.assertIn(needle, BOOTSTRAP_TEXT)
         for needle in ("issues: exactly ONE open issue (not a pull request) carries the label;",
                        "author: its user.login is github-actions[bot], user.type is Bot and user.id is 41898282;",

@@ -132,7 +132,12 @@ class S1RuntimeContractTest(unittest.TestCase):
         # 4th hour, then (2026-11-25, three direct runs stopped at steps 1-3 with read_not_executed) grouped only, and
         # OUTPUT AT END: every v9 run that printed S1_STEP between tool calls stopped after one call (v8 printed nothing
         # before its calls and reached T1-T3), so every print is held until the single final message. Cap 4600.
-        self.assertLessEqual(len(boot), 4600)
+        # v9 rev 2026-11-29 (CONNECTOR RESULT): from 2026-11-27 every run ended "S1_STEP 1-3b fail TICK response parsing:
+        # connector returned raw text instead of expected JSON" -> SOURCE_UNVERIFIED(3): mcp__GitHub__fetch returns an
+        # object whose result.content is GitHub's raw JSON as a string, and step 4 said the fetch "returns GitHub's raw
+        # JSON". One paragraph says to parse that string exactly once; every failure keeps its ending. Bootstrap-only, like
+        # the v8 fence rev: no contract, TICK, pin or version change. Cap 5500.
+        self.assertLessEqual(len(boot), 5500)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -151,6 +156,39 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, boot)
         for forbidden in ("LADDER", "MERGE", "HARD STOPS", "owner-present"):
             self.assertNotIn(forbidden, boot)
+
+    def test_bootstrap_unwraps_a_string_connector_result_exactly_once_and_fails_closed(self):
+        # 2026-11-29 root cause (ChatGPT diagnostic of mcp__GitHub__fetch on branches/main): the response is an object
+        # whose result.content is a string of raw GitHub JSON; JSON.parse(response.result.content).commit.sha works and
+        # response.commit.sha is absent. BOOTSTRAP v9 said the fetch "returns GitHub's raw JSON", so S1 treated the
+        # wrapped string as a failure and ended SOURCE_UNVERIFIED(3) in every run.
+        boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
+        rule = boot[boot.index("CONNECTOR RESULT ("):]
+        rule = rule[:rule.index("\n")]
+        for needle in ("for every mcp__GitHub__fetch and fetch_file read in steps 1–4, TICK.md and ACTION_LOOP.md,",
+                       "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string, that string is the response:",
+                       "for a GitHub REST response or a .json file parse it as JSON exactly once and use the parsed value",
+                       "(step 1's commit.sha is that of the parsed object)",
+                       "any other file or a job log is that string as-is.",
+                       # fail closed: the same endings, never a substitute value
+                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure",
+                       "with the ending that step or TICK.md already gives it (in steps 1–3b SOURCE_UNVERIFIED(3) or SOURCE_UNVERIFIED(3b));",
+                       "never use a remembered, cached or search value instead."):
+            self.assertIn(needle, rule)
+        # placed before step 1 so that it governs steps 1-4 and every TICK.md / ACTION_LOOP.md read
+        self.assertLess(boot.index("OUTPUT AT END"), boot.index("CONNECTOR RESULT ("))
+        self.assertLess(boot.index("CONNECTOR RESULT ("), boot.index("1. Read current main"))
+        self.assertEqual(boot.count("CONNECTOR RESULT"), 2)       # the rule and step 4's pointer to it
+        self.assertIn("of that exact URL, which returns GitHub's raw JSON (read as CONNECTOR RESULT says); T1 and T2 use only that fetch", boot)
+        # it adds no source, URL, pin or authority, and keeps every earlier step-1 and 3b sentence
+        self.assertNotIn("api" + ".github" + ".com", rule)
+        self.assertNotRegex(rule, r"[0-9a-f]{40}")
+        for kept in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "M is the SHA that this fetch returned in this run, never a remembered or cached SHA",
+                     "(never a search result)", "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3) main=<8 or -> contract=-.",
+                     "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3b) main=<8 or -> contract=-.", "bootstrap_version must be S1_BOOTSTRAP_v9."):
+            self.assertIn(kept, boot)
+        for forbidden in ("parse it again", "twice", "fall back", "best effort", "if it cannot be parsed, continue"):
+            self.assertNotIn(forbidden, rule)
 
     def test_bootstrap_batches_reads_without_waiving_source_checks(self):
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
