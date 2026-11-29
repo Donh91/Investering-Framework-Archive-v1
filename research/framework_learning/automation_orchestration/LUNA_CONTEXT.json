@@ -1,57 +1,7 @@
 {
   "contract": "AUTOMATION_ORCHESTRATOR_LUNA_CONTEXT_v1",
   "instructions_context": "Triage only. Distinguish transient execution failure, likely shared dependency, missing evidence, or code-defect candidate. Do not create remediation authority.",
-  "items": [
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "RECOVERING_AFTER_RECENT_FAILURES",
-        "route": "OBSERVE",
-        "signature": "30b52dd2a3533c1297c0",
-        "state": "OBSERVED"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED"
-      ],
-      "latest_head_sha": "aea4510ddc0adf86d23a38955dfe0458bd4e21b2",
-      "latest_run_id": 46210082104,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46210082104",
-      "model_lane": "GPT_6_LUNA",
-      "openai_enabled": true,
-      "recent_failure_count": 8,
-      "route": "LUNA_TRIAGE",
-      "scheduled": true,
-      "workflow": "research-execution-coordinator.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    },
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "RECOVERING_AFTER_RECENT_FAILURES",
-        "route": "OBSERVE",
-        "signature": "c0356bf5e489dd3dc92c",
-        "state": "PERSISTING"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED",
-        "SCHEDULE_STALE"
-      ],
-      "latest_head_sha": "3c8cd00ada5c6368331e7a87c5b401d513c6308c",
-      "latest_run_id": 46207727485,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46207727485",
-      "model_lane": "GPT_6_LUNA",
-      "openai_enabled": true,
-      "recent_failure_count": 8,
-      "route": "LUNA_TRIAGE",
-      "scheduled": true,
-      "workflow": "shadow-compass-v2.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}"
-    }
-  ],
-  "plan_fingerprint": "f1f6785b575364da88a265634b586c7fee0f1cff5c62bc38a1d98b9e3337aa2f",
-  "source_health_generated_at_utc": "2026-11-29T13:38:49.803437Z"
+  "items": [],
+  "plan_fingerprint": "d4a9d0011f96bc3917fcf8d41b250b99d51de2a5603ef3e5c6338dd02a199a24",
+  "source_health_generated_at_utc": "2026-11-29T22:46:29.421272Z"
 }
