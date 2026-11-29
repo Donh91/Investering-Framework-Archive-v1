@@ -1,4 +1,4 @@
-import {readCycleParticipation} from '../cycle-participation.mjs';
+import {cycleParticipationMarkup,readCycleParticipation} from '../cycle-participation.mjs';
 
 const rotationLadder=[
  ['BTC','BTC'],['ETH','ETH'],['Store','Large caps','LARGE_ALT_PROXY'],
@@ -33,7 +33,8 @@ export function cycleMapModel({view,latest,compass,nowUtc}={}){
   evidence:'HYPOTHESIS',authority:'PRESENTATION_ONLY'};
 }
 export const cycleMapMarkup=`<section class="cn-cycle-map" id="cn-cycle-map" data-contract="CN_WHERE_ARE_WE_MAP_v1" aria-labelledby="cn-map-title">
- <header><small>HYPOTHESIS · MODEL VIEW</small><h3 id="cn-map-title">Hvor er vi?</h3></header>
+ <header><h3 id="cn-map-title">Markedscyklus</h3><p id="cn-map-phase-text">Aktuel fase ikke dokumenteret.</p></header>
+ <p class="cn-map-caption" id="cn-map-model-label">Cyklusmodel · skematisk</p>
  <svg viewBox="0 0 340 140" aria-hidden="true" focusable="false" class="cn-map-wave">
   <rect class="cn-map-bull" x="12" y="16" width="158" height="96" rx="3"/><rect class="cn-map-bear" x="170" y="16" width="158" height="96" rx="3"/>
   <g class="cn-map-engrave"><path d="M20 16V112 M63 16V112 M170 16V112 M277 16V112 M320 16V112"/></g>
@@ -42,19 +43,28 @@ export const cycleMapMarkup=`<section class="cn-cycle-map" id="cn-cycle-map" dat
   <text id="cn-map-acc-label" x="34" y="129">Akkum.</text><text id="cn-map-exp-label" x="111" y="129">Ekspansion</text><text id="cn-map-dist-label" x="192" y="129">Distribution</text><text id="cn-map-con-label" x="282" y="129">Kontraktion</text></g>
   <circle id="cn-map-phase-dot" class="cn-map-dot" cx="0" cy="0" r="5" hidden/>
  </svg>
- <p class="cn-map-state" id="cn-map-phase-text">Aktuel fase ikke dokumenteret.</p>
- <p class="cn-map-state" id="cn-map-live-observation" hidden></p>
- <svg viewBox="0 0 340 57" aria-hidden="true" focusable="false" class="cn-map-rotation">
-  <path class="cn-map-engrave" d="M20 14H320 M20 7V21 M80 7V21 M150 7V21 M230 7V21 M320 7V21"/>
-  <g class="cn-map-label" text-anchor="middle"><text x="20" y="36">BTC</text><text x="80" y="36">ETH</text><text id="cn-map-large-label" x="150" y="36">Store</text><text id="cn-map-alt-label" x="230" y="36">Mellem / små</text><text x="230" y="49">Altseason</text><text id="cn-map-reset-label" x="312" y="36">BTC / stables</text></g>
+ <section class="cn-map-analysis" aria-labelledby="cn-map-analysis-title">
+ <h4 id="cn-map-analysis-title">Markedet lige nu</h4>
+ <p id="cn-map-momentum-summary">Momentum utilgængeligt.</p>
+ <div class="cn-map-leadership">
+ <div><strong id="cn-map-leader-title">Relativ styrke · 24 t.</strong><p id="cn-map-leader-summary">Måling utilgængelig.</p></div>
+ <svg viewBox="0 0 100 36" aria-hidden="true" focusable="false" class="cn-map-rotation">
+  <path class="cn-map-engrave" d="M20 14H80 M20 9V19 M80 9V19"/>
+  <g class="cn-map-label" text-anchor="middle"><text x="20" y="31">BTC</text><text x="80" y="31">ETH</text></g>
   <circle id="cn-map-rotation-dot" class="cn-map-dot" cx="0" cy="14" r="5" hidden/>
-  <path id="cn-map-leadership-marker" class="cn-map-dot" d="M-4 0H4L0 6Z" transform="translate(0 0)" hidden/>
+  <path id="cn-map-leadership-marker" class="cn-map-dot" d="M-7 2H7L0 13Z" transform="translate(0 0)" hidden/>
  </svg>
- <p class="cn-map-state" id="cn-map-rotation-text">Rotation ikke bekræftet.</p>
- <p class="cn-map-caption" id="cn-map-caption">Skematisk forløb, ikke pris, tid eller sandsynlighed.</p>
+ </div>
+ <p id="cn-map-breadth-summary" hidden></p>
+ <p id="cn-map-rotation-text">Kapitalrotation er endnu ikke bekræftet.</p>
+ </section>
+ <details class="cn-map-detail-panel"><summary id="cn-map-evidence">Rotationsstige og kilder</summary>
  <h4 id="cn-map-ladder-title">Rotationsstige</h4>
  <ol id="cn-map-ladder" class="cn-map-ladder" aria-labelledby="cn-map-ladder-title"></ol>
- <details><summary id="cn-map-evidence">Kilde og evidens</summary><p id="cn-map-facts">FACT · Afventer kilde.</p><p id="cn-map-limits">HYPOTHESIS · Ingen testet faseklassifikation.</p><a href="#premium-path-rail" id="cn-map-link">Detaljeret cyklusforløb</a></details>
+ <p class="cn-map-caption" id="cn-map-live-observation" hidden></p>
+ ${cycleParticipationMarkup}
+ <p id="cn-map-facts">FACT · Afventer kilde.</p><p id="cn-map-limits">HYPOTHESIS · Ingen testet faseklassifikation.</p><a href="#premium-path-rail" id="cn-map-link">Detaljeret cyklusforløb</a>
+ </details>
  </section>`;
 export function renderCycleMap(doc,{view,latest,compass,nowUtc,lang='da'}={}){
  const el=id=>doc.getElementById(id),root=el('cn-cycle-map');if(!root)return;
@@ -64,22 +74,36 @@ export function renderCycleMap(doc,{view,latest,compass,nowUtc,lang='da'}={}){
  el('cn-map-rotation-dot')?.setAttribute('hidden','');
  root.dataset.phase='UNAVAILABLE';
  root.dataset.rotation='UNAVAILABLE';
- set('cn-map-title',t('Hvor er vi?','Where are we?'));
+ set('cn-map-title',t('Markedscyklus','Market cycle'));
+ set('cn-map-model-label',t('Cyklusmodel · skematisk','Cycle model · schematic'));
+ set('cn-map-analysis-title',t('Markedet lige nu','Market now'));
+ set('cn-map-leader-title',t('Relativ styrke · 24 t.','Relative strength · 24h'));
  set('cn-map-acc-label',t('Akkum.','Accum.'));
  set('cn-map-exp-label',t('Ekspansion','Expansion'));
  set('cn-map-dist-label','Distribution');set('cn-map-con-label',t('Kontraktion','Contraction'));
- set('cn-map-large-label',t('Store','Large caps'));set('cn-map-alt-label',t('Mellem / små','Mid / small'));set('cn-map-reset-label','BTC / stables');
  set('cn-map-phase-text',t('Aktuel fase ikke dokumenteret.','Current phase not established.'));
+ const labels={BULLISH:t('stigende','rising'),BEARISH:t('faldende','falling'),MIXED:t('blandet','mixed'),NEUTRAL:t('neutral','neutral'),SIDEWAYS:t('sideværts','sideways')};
+ const o=m.observation;
+ set('cn-map-momentum-summary',o?
+  'Momentum: '+labels[o.direction]+'.':
+  t('Momentum utilgængeligt.','Momentum unavailable.'));
+ const leader=m.participation?.relative_leader;
+ set('cn-map-leader-summary',leader==='TIED'?t('BTC og ETH står lige.','BTC and ETH are tied.'):
+  leader?t(leader+' fører.',leader+' leads.'):t('Måling utilgængelig.','Observation unavailable.'));
+ const breadth=el('cn-map-breadth-summary');
+ if(breadth){
+  const buckets=['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'].map(key=>m.participation?.buckets[key]);
+  const narrow=buckets.every(bucket=>bucket?.state==='OBSERVED_PROXY'&&bucket.advancing==='MINORITY');
+  breadth.textContent=narrow?t('I alle tre målte grupper stiger færre end halvdelen.','In all three measured groups, fewer than half are advancing.'):'';
+  breadth.hidden=!narrow;
+ }
  const observed=el('cn-map-live-observation');
  if(observed){
-  const labels={BULLISH:t('stigende','rising'),BEARISH:t('faldende','falling'),MIXED:t('blandet','mixed'),NEUTRAL:t('neutral','neutral'),SIDEWAYS:t('sideværts','sideways')};
   const relative={STRENGTHENING:t('ETH/BTC styrkes','ETH/BTC strengthening'),WEAKENING:t('ETH/BTC svækkes','ETH/BTC weakening'),MIXED:t('ETH/BTC blandet','ETH/BTC mixed'),NEUTRAL:t('ETH/BTC neutral','ETH/BTC neutral'),STABLE:t('ETH/BTC stabil','ETH/BTC stable')};
-  const o=m.observation;
   observed.textContent=o?[t('Observeret momentum','Observed momentum')+': '+labels[o.direction],relative[o.eth_relative_state],t('Observationstime','Observation hour')+': '+o.observation_open_utc,t('Ikke en cyklusfase eller prognose','Not a cycle phase or forecast')].filter(Boolean).join(' · '):'';
   observed.hidden=!o;
  }
- set('cn-map-rotation-text',t('Kapitalrotation · utilgængelig. Ingen kilde bekræfter transmission.','Capital rotation unavailable. No source confirms transmission.'));
- set('cn-map-caption',t('Stigen viser segmenter og mulige skift i markedet.','The ladder shows market segments and possible transitions.'));
+ set('cn-map-rotation-text',t('Kapitalrotation er endnu ikke bekræftet.','Capital rotation unconfirmed.'));
  set('cn-map-ladder-title',t('Rotationsstige · observeret deltagelse','Rotation ladder · observed participation'));
  const ladder=el('cn-map-ladder');
  if(ladder){
@@ -95,7 +119,7 @@ export function renderCycleMap(doc,{view,latest,compass,nowUtc,lang='da'}={}){
    return item;
   }));
  }
- set('cn-map-evidence',t('Kilde og evidens','Source and evidence'));
+ set('cn-map-evidence',t('Rotationsstige og kilder','Rotation ladder and sources'));
  set('cn-map-facts','FACT · '+(m.asOf?m.weeklyHealth+' · '+m.asOf:t('Kilde utilgængelig','Source unavailable')));
  set('cn-map-limits',t('HYPOTHESIS · Ugeklassifikation og rotationssekvens er ikke testet. Ingen position udledes af HOLD, pris eller en fremtidig prognose.','HYPOTHESIS · Weekly classification and rotation sequence are not tested. No position inferred from HOLD, price or a forward forecast.'));
  set('cn-map-link',t('Detaljeret cyklusforløb','Detailed cycle route'));
