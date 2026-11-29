@@ -1,4 +1,3 @@
-import {cycleParticipationMarkup} from '../cycle-participation.mjs';
 import {cycleMapMarkup} from './cycle-map.mjs';
 /**
  * SITE #1578 · Source-composed SINGLE homepage. The original approved B SVG
@@ -40,7 +39,10 @@ export function buildUnifiedRootHtml(graphSource,proSource){
   const forward=excerpt(proSource,
     '<section class="cn-forward"',
     '<section class="section"><div class="section-heading"><h2 data-t="tiersHeading"',
-    'pro-long-range');
+    'pro-long-range')
+    .replace('<div class="cn-forward-horizons">',
+      '<div id="cn-forward-path-rows" class="cn-horizon-status-rows" role="list" aria-labelledby="cn-forward-title"></div>'+
+      '<div class="cn-forward-horizons">');
   // Preserve the existing optional Master Monday/source-trace PRO drawer, not
   // a second source, page, action or execution owner.
   const interpretation=excerpt(proSource,
@@ -66,7 +68,7 @@ export function buildUnifiedRootHtml(graphSource,proSource){
       '<strong id="cn-cycle-health">Kontrollerer ugegrundlag</strong>'+
       '<p id="cn-cycle-meaning">Ingen markedsfase vurderes uden verificerede kilder.</p>'+
       '<small id="cn-cycle-reason">Afventer kildekontrol.</small></section>'+
-      cycleMapMarkup.replace('<p class="cn-map-caption" id="cn-map-caption">',cycleParticipationMarkup+'<p class="cn-map-caption" id="cn-map-caption">')+
+      cycleMapMarkup+
       '<div class="path-hero">')
     // Reuse the ONE Altseason Watch card inside the existing ten-stage cycle,
     // while keeping prior source-owned milestone readback IDs for the root

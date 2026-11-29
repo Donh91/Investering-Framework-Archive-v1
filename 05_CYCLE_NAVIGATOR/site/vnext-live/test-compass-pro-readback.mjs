@@ -19,7 +19,7 @@ const official={
   reentry_state:'INACTIVE',
   public_explanation:{
    contract:'CN_PUBLIC_PROTECTION_COPY_v1',forecast_week:'2026-W43',
-   risk_state:'ELEVATED',onset_start_utc:null,onset_end_utc:null}
+   risk_state:'ELEVATED',onset_start_utc:null,onset_end_utc:null,action_authority:false}
  },
  sell_assessment:{
   contract:'COMPASS_SELL_ASSESSMENT_v1',state:'UNAVAILABLE',
@@ -105,6 +105,14 @@ const realWindow=structuredClone(official);
 realWindow.protection_tracker.public_explanation.onset_start_utc='2026-10-25T20:00:00Z';
 realWindow.protection_tracker.public_explanation.onset_end_utc='2026-10-25T22:00:00Z';
 assert.match(run(view,realWindow).onsetEta,/25/,'Only governed typed prospective window can show ETA');
+assert.equal(run(view,realWindow).onsetWindowCurrent,true);
+const elapsed=run(view,realWindow,'2026-10-25T22:00:00Z');
+assert.equal(elapsed.onsetWindowCurrent,false);
+assert.doesNotMatch(elapsed.watchWindow,/Prognosevindue/,'An elapsed window cannot reappear in the watch field');
+const unsupported=structuredClone(realWindow);
+unsupported.protection_tracker.public_explanation.action_authority=true;
+assert.equal(run(view,unsupported).onsetWindowCurrent,false);
+assert.doesNotMatch(run(view,forgedWindow).watchWindow,/Prognosevindue/,'Out-of-week window must not leak into watch');
 const retro=structuredClone(realWindow);
 retro.protection_tracker.public_explanation.onset_start_utc='2026-10-24T20:00:00Z';
 assert.equal(run(view,retro).onsetEta,'Ikke dokumenteret',
@@ -114,4 +122,13 @@ const monday=run(view,official,'2026-10-26T10:00:00Z');
 assert.equal(monday.sourceWeekly.status,'HISTORICAL_FROZEN_WEEK');
 assert.equal(monday.onsetEta,'Ikke dokumenteret');
 assert.match(monday.watchWindow,/Ingen aktuelt/,'Never reissue last week ETA as live');
+for(const [index,state] of ['NORMAL','BUILDING','ELEVATED','HIGH','CONFIRMED'].entries()){
+ const sameWeek=structuredClone(official);
+ sameWeek.protection_tracker.pullback_risk_state=state;
+ sameWeek.protection_tracker.public_explanation.risk_state=state;
+ const reading=run(view,sameWeek);
+ assert.equal(reading.severity,index+1);
+ assert.equal(reading.sell,'UNAVAILABLE');
+ assert.deepEqual(reading.sourceWeekly,good.sourceWeekly);
+}
 console.log('PASS Kompas PRO source-bound UI, missing sell/depth/ETA, source mismatch, chronology and archived-week negatives');

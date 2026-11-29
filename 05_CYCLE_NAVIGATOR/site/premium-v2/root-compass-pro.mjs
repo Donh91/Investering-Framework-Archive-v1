@@ -13,7 +13,7 @@ import {publicOverview,directionVisual,readRotation,POSITION_GUIDE,shortVsForwar
 import {enhanceLegacyArrow,enhanceLegacyLabel} from './direction-mark.mjs';
 import {completedDailyFloorLines,hourlyFloorBanner,kompasTruthBanner} from '../kompas-truth-banner.mjs';
 import {originalSourceAgeLabel} from '../source-age-readback.mjs';
-import {kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
+import {forwardPathRows,kompasHorizonStatusRows} from './kompas-horizon-status.mjs';
 import {verifiedOriginalWeekPrices} from './original-week-price-readback.mjs';
 import {kompasSourceClockReadback} from './kompas-clock-readback.mjs';
 import {importantStatusLine,btcNextDays,extraHorizonRows} from './kompas-owner-brief.mjs';
@@ -270,7 +270,7 @@ function renderQuickDecision(){
   'Now · latest observed price move':
   'Nu · seneste prisbevægelse';
 }
-function renderRiskQuick(){
+function renderRiskQuick(pro){
  const en=document.documentElement.lang==='en';
  set('cn-risk-quick-label',en?'RISK OF A FURTHER DECLINE':
    'RISIKO FOR YDERLIGERE FALD');
@@ -278,17 +278,9 @@ function renderRiskQuick(){
  set('cn-risk-quick-action-label',en?'HOW TO RESPOND':'SÅDAN FORHOLDER DU DIG');
  // Reuse the existing Official Kompas PRO source-bound result, including
  // its original 1–5 ordinal. This is not a new market classifier.
- const eligible=view?.compass?.state==='FRESH'&&
-   view.compass.permit_path_live_gates===true&&
-   feeds?.compass?.contract==='PUBLIC_COMPASS_PROJECTION_v1'&&
-   feeds.compass.data_status==='OK'&&
-   feeds.compass.compass_id===view.compass.compass_id&&
-   feeds.compass.weekly_context?.status==='ALIGNED'&&
-   feeds.compass.weekly_context?.forecast_week===view?.weekly?.forecast_week;
- const p=eligible?feeds.compass.protection_tracker:null;
- const sourceStage=eligible?$('pro-risk-stage')?.textContent:null;
  const inherited=feeds?.compass?.full_stack?.truth_banner?.inherited===true;
- const stage=!inherited&&sourceStage&&/^[1-5]\/5 · /.test(sourceStage)?sourceStage:null;
+ const stage=pro.severity===null?null:pro.severity+'/5 · '+pro.riskLabel;
+ const p=stage?feeds.compass.protection_tracker:null;
  set('cn-risk-quick-state',stage||(inherited?
    (en?'— / 5 · inherited risk, not refreshed':'— / 5 · tidligere risikovurdering, ikke fornyet'):
    (en?'— / 5 · awaiting fresh data':'— / 5 · afventer nye data')));
@@ -326,25 +318,19 @@ function renderRiskQuick(){
    (en?copy.summary:daStage[p.pullback_risk_state]):
    (en?'No current evidence-backed pullback classification.':
        'Ingen aktuel kildeverificeret pullback-vurdering.'));
- set('cn-risk-quick-action',stage?($('pro-guidance')?.textContent||
-   (en?'Await the next verified decision':'Afvent næste verificerede handling')):
+ set('cn-risk-quick-action',stage?pro.guidance:
    (en?'Wait for an updated Compass before making a new decision':
     'Afvent opdateret Kompas før nye beslutninger'));
- const quality=stage?$('pro-risk-quality')?.textContent:null;
- const onset=stage?$('pro-onset-eta')?.textContent:null;
- set('cn-risk-quick-quality',(en?'Evidence quality: ':'Evidenskvalitet: ')+
-   (quality||(en?'unknown':'ukendt')));
- set('cn-risk-quick-onset',(en?'Possible onset: ':'Mulig start: ')+
-   (onset||(en?'not established':'ikke dokumenteret')));
- // No calibrated onset model exists yet: keep the element, never show a start time.
- {const o=$('cn-risk-quick-onset');if(o)o.hidden=true;}
+ set('cn-risk-quick-quality',(en?'Evidence quality: ':'Evidenskvalitet: ')+pro.evidenceQuality);
+ set('cn-risk-quick-onset',pro.onsetWindowCurrent?pro.onsetEta:
+   (en?'Onset window unavailable':'Startvindue ikke udstedt'));
  // Same official five source stages, never inferred from hourly prices.
  const source=$('premium-risk-steps'),target=$('cn-risk-quick-steps');
  if(source&&target){
   target.replaceChildren(...[...source.children].map(el=>{
    const copy=el.cloneNode(true);copy.removeAttribute('id');
    // Preserve the five explanatory stages, but never highlight inherited risk as current.
-   if(inherited){copy.dataset.current='false';copy.dataset.prior='false';copy.removeAttribute('aria-current');}
+   if(!stage){copy.dataset.current='false';copy.dataset.prior='false';copy.removeAttribute('aria-current');}
    return copy;
   }));
  }
@@ -424,7 +410,7 @@ function renderAltMilestone(){
  const panel=$('cn-alt-milestone-title')?.closest('.cn-alt-milestone');
  if(panel)panel.dataset.state=m.panel;
 }
-function renderForward(){
+function renderForward({matrix,out}={}){
  const lang=document.documentElement.lang==='en'?'en':'da';
  const say=(da,en)=>lang==='en'?en:da;
  const direction=value=>
@@ -433,11 +419,11 @@ function renderForward(){
   value==='MIXED'?say('BLANDET','MIXED'):
   value==='SIDEWAYS'?say('SIDEVÆRTS','SIDEWAYS'):
   value==='NO_EDGE'?say('INGEN PÅVIST FORDEL','NO DEMONSTRATED EDGE'):say('UTILGÆNGELIG','UNAVAILABLE');
- let out=null;
- try{
-   const trace=sourceTrace(feeds?.latest,feeds?.compass,view);
-   out=forwardOutlook(feeds?.latest,feeds?.compass,trace);
- }catch{out=null}
+ const host=$('cn-forward-path-rows');
+ if(host&&matrix){
+  const longReading=readHorizon({latest:feeds?.latest,compass:feeds?.compass,view,lang,id:'CYCLE_ALTCOINS_3_8W'});
+  renderHorizonRows(host,forwardPathRows(matrix,{longReading,lang}),lang);
+ }
  set('cn-forward-source-status',displayPublicStatus(out?.status||'UNAVAILABLE',lang));
  set('cn-forward-week-direction',direction(out?.weekly?.direction));
  set('cn-forward-strategic-direction',direction(out?.strategic?.direction));
@@ -470,10 +456,10 @@ function renderForward(){
    falsifiers.append(name,list);
  }
  const i18n={
-  da:{title:'Længere udsyn · kildevurdering',detail:'Scenarier og kildebevis',
+  da:{title:'Forward Path · tidshorisonter',detail:'Scenarier og kildebevis',
       caveat:'Kun udstedte, kildeverificerede tidshorisonter. Ingen garanteret kurssti.',
       reentry:'Genkøb · officiel status'},
-  en:{title:'Longer outlook · source context',detail:'Scenarios and evidence',
+  en:{title:'Forward Path · source horizons',detail:'Scenarios and evidence',
       caveat:'Only originally issued, source-verified horizons. No guaranteed price path.',
       reentry:'Re-entry · official status'}
  }[lang];
@@ -575,8 +561,22 @@ function renderHorizonStatus(){
   compass:feeds?.compass,view:matrixView,lang,strategic,trace,originalWeekPrice,
   observationCurrent:clock.state==='FRESH_OBSERVATION'
  });
+ renderHorizonRows(host,matrix.rows,lang);
+ host.dataset.officialSourceCurrent=String(matrix.officialSourceCurrent);
+ renderOwnerBrief(matrix,originalWeekPrice,lang);
+ set('cn-horizon-status-heading',lang==='en'?
+  'Compass PRO · 14 horizons':'Kompas PRO · 14 tidshorisonter');
+ set('cn-horizon-status-caption',lang==='en'?
+  'Source status only. An official direction is not a numeric price forecast.':
+  'Kun kilde- og retningsstatus. Officiel retning er ikke et kursmål.');
+ set('cn-horizon-status-note',lang==='en'?
+  'Forecast prices, forecasts without qualified issuance and trading actions are never inferred here.':
+  'Manglende kursmål, udbudte prognoser og handelssignaler udledes aldrig her.');
+ return {matrix,out:strategic};
+}
+function renderHorizonRows(host,rows,lang){
  const fragment=document.createDocumentFragment();
- for(const item of matrix.rows){
+ for(const item of rows){
   const row=document.createElement('div');
   row.className='cn-horizon-status-row';
   row.setAttribute('role','listitem');
@@ -595,23 +595,16 @@ function renderHorizonStatus(){
   reading.className='cn-horizon-status-direction';
   reading.textContent=item.value||
     (lang==='en'?'Not issued':'Ikke udstedt');
-  const price=document.createElement('small');
-  price.textContent=item.priceLabel;
-  right.append(reading,price);
+  right.append(reading);
+  if(item.priceLabel){
+   const price=document.createElement('small');
+   price.textContent=item.priceLabel;
+   right.append(price);
+  }
   row.append(left,right);
   fragment.append(row);
  }
  host.replaceChildren(fragment);
- host.dataset.officialSourceCurrent=String(matrix.officialSourceCurrent);
- renderOwnerBrief(matrix,originalWeekPrice,lang);
- set('cn-horizon-status-heading',lang==='en'?
-  'Compass PRO · 14 horizons':'Kompas PRO · 14 tidshorisonter');
- set('cn-horizon-status-caption',lang==='en'?
-  'Source status only. An official direction is not a numeric price forecast.':
-  'Kun kilde- og retningsstatus. Officiel retning er ikke et kursmål.');
- set('cn-horizon-status-note',lang==='en'?
-  'Forecast prices, forecasts without qualified issuance and trading actions are never inferred here.':
-  'Manglende kursmål, udbudte prognoser og handelssignaler udledes aldrig her.');
 }
 
 // v2.2b owner brief: 0–12 h / 4–8 w rows in the main horizon table and the
@@ -785,7 +778,7 @@ function renderCycleSource(){
  const en=lang==='en';
  const cycleView=publicationQualifiedObservationView({compass:feeds?.compass,view,publicationLineage:feeds?.publicationLineage});
  const model=cycleSourceReadback({view:cycleView,lang});
- renderCycleMap(document,{view:cycleView,latest:feeds?.latest,lang});
+ renderCycleMap(document,{view:cycleView,latest:feeds?.latest,compass:feeds?.compass,lang});
  renderCycleParticipation(document,feeds?.latest,feeds?.compass,{lang});
  set('cn-cycle-health',model.weekLabel);
  set('cn-cycle-meaning',model.meaning);
@@ -836,7 +829,7 @@ function paint(){
  catch{view=null}
  // Official source gate remains upstream. An expired issuer can never be
  // refreshed via a newer Pages bundle timestamp or cached prior DOM text.
- renderProductExperience(view,feeds,lang);
+ const protectionReadback=renderProductExperience(view,feeds,lang);
  renderSwingRotation($('swing-rotation-overview'),readSwingRotation(view,feeds?.compass,{lang}),{lang});
  renderCycleSource();
  // Repeated unavailable checkpoint labels carry no additional evidence.
@@ -847,13 +840,13 @@ function paint(){
  }
  renderSourceClocks();
  renderQuickDecision();
- renderRiskQuick();
+ renderRiskQuick(protectionReadback);
  renderOverview();
  renderReader();
- renderHorizonStatus();
+ const forwardReadback=renderHorizonStatus();
  renderAltMilestone();
  horizons();
- renderForward();
+ renderForward(forwardReadback);
  renderReentry();
  sourceRows();
  mondayReadback();

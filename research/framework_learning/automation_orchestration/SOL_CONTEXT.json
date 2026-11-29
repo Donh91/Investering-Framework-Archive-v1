@@ -2,7 +2,34 @@
   "clusters": [],
   "contract": "AUTOMATION_ORCHESTRATOR_SOL_CONTEXT_v1",
   "instructions_context": "Root-cause and deduplication only. Test shared-cause before independent repair. Existing remediation state remains authoritative.",
-  "items": [],
-  "plan_fingerprint": "759138a66f368e02120af9cc84e16f90953a193d064ce6817120ed283db363fd",
-  "source_health_generated_at_utc": "2026-11-28T22:32:22.413543Z"
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "13bc382cb0e1c4803f5e",
+        "state": "OBSERVED"
+      },
+      "failure_streak": 2,
+      "findings": [
+        "LATEST_RUN_FAILED",
+        "REPEATED_CONSECUTIVE_FAILURES",
+        "SCHEDULE_STALE"
+      ],
+      "latest_head_sha": "c33076fd64e57e14003299cf44948bd54534f2c2",
+      "latest_run_id": 46219109031,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46219109031",
+      "model_lane": "GPT_6_1_SOL",
+      "openai_enabled": true,
+      "recent_failure_count": 15,
+      "route": "SOL_DIAGNOSIS",
+      "scheduled": true,
+      "workflow": "daily-director-shadow.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
+    }
+  ],
+  "plan_fingerprint": "f1f6785b575364da88a265634b586c7fee0f1cff5c62bc38a1d98b9e3337aa2f",
+  "source_health_generated_at_utc": "2026-11-29T13:38:49.803437Z"
 }
