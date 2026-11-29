@@ -41,7 +41,9 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
   native_cycle_participation_binding:{contract:'CN_CYCLE_PARTICIPATION_BINDING_v1',status:'VERIFIED_NATIVE_AUTO',
    issued_at_utc:'2026-11-25T10:20:00Z',readback}}};
  const map={dataset:{}},ladder={replaceChildren(...children){this.children=children;}}, rotation={};
- const elements={'cn-cycle-map':map,'cn-map-ladder':ladder,'cn-map-rotation-text':rotation};
+ const leader={},breadth={};
+ const elements={'cn-cycle-map':map,'cn-map-ladder':ladder,'cn-map-rotation-text':rotation,
+  'cn-map-leader-summary':leader,'cn-map-breadth-summary':breadth};
  const doc={getElementById:id=>elements[id],createElement:()=>({append(...children){this.children=children;}})};
  const render=nowUtc=>renderCycleMap(doc,{latest,compass,nowUtc,lang:'en'});
  const textAt=(i,j)=>ladder.children[i].children[j].textContent;
@@ -52,8 +54,21 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
  assert.equal(textAt(4,1),'Majority advancing · Top-100 tail');
  assert.equal(textAt(5,1),'No participation observation');
  assert.equal(map.dataset.rotation,'UNAVAILABLE');
- assert.match(rotation.textContent,/No source confirms transmission/);
+ assert.match(rotation.textContent,/Capital rotation unconfirmed/);
+ assert.equal(leader.textContent,'ETH leads.');
+ assert.equal(breadth.hidden,true);
+ for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].advancing='MINORITY';
+ render('2026-11-25T11:00:00Z');
+ assert.equal(breadth.hidden,false);
+ assert.match(breadth.textContent,/fewer than half/);
+ readback.relative_leader='TIED';
+ for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].outperforming_eth='MAJORITY';
+ render('2026-11-25T11:00:00Z');
+ assert.equal(leader.textContent,'BTC and ETH are tied.');
  render('2026-11-25T18:00:00Z');
+ assert.equal(leader.textContent,'Observation unavailable.');
+ assert.equal(breadth.hidden,true);
+ assert.equal(breadth.textContent,'');
  assert.equal(textAt(2,1),'No participation observation');
  readback.rotation_confirmed=true;
  render('2026-11-25T11:00:00Z');
