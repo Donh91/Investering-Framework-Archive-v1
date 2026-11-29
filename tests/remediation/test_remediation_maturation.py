@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.remediation.build_remediation_maturation import build, canonical_hash, signature
+from scripts.remediation.build_remediation_maturation import build, canonical_hash, failing_step_lines, monthly_guard_budget_block, signature
 from scripts.remediation.write_transition_receipt import build_receipt
 from tests.remediation.test_codex_execution_quality_observability import CodexExecutionQualityObservabilityTests
 
@@ -184,6 +184,136 @@ class RemediationMaturationTests(unittest.TestCase):
         out = build(root)
         self.assertFalse(out['automatic_code_write'])
         self.assertFalse(out['automatic_merge'])
+
+
+# Excerpt shaped like native job log 140863591052 of adaptive-evidence-gap.yml run
+# 46106937888 (2026-11-28): the lane guard passes, the monthly guard prints BLOCKED
+# and exits with its fail-closed marker inside the same failing step.
+BUDGET_BLOCK_JOB_LOG = """\
+2026-11-28T04:27:14.3105994Z ##[group]Run actions/setup-python@v5
+2026-11-28T04:27:14.4224831Z ##[endgroup]
+2026-11-28T04:27:14.7868741Z ##[group]Run python scripts/api_agent/check_api_lane_budget.py \\
+2026-11-28T04:27:14.7870340Z python scripts/api_agent/check_monthly_cost_guard.py \\
+2026-11-28T04:27:15.1612443Z shell: /usr/bin/bash -e {0}
+2026-11-28T04:27:15.1614448Z ##[endgroup]
+2026-11-28T04:27:16.9262072Z {"cap_usd": 1.0, "remaining_usd": 0.9227666, "reserve_usd": 0.05, "status": "PASS", "task": "EVIDENCE_GAP_AUDIT"}
+2026-11-28T04:27:17.7632966Z {"effective_hard_stop_usd": 40.0, "remaining_usd": 3.956258, "reserve_usd": 4.0, "status": "BLOCKED"}
+2026-11-28T04:27:17.7645716Z monthly_api_cost_guard_blocked
+2026-11-28T04:27:17.7758602Z ##[error]Process completed with exit code 1.
+2026-11-28T04:27:18.0998691Z Post job cleanup.
+"""
+
+# A genuine code failure in a later step; the budget marker text appears only in an
+# earlier, passing step (for example a guard dry-run echo).
+UNRELATED_STEP_MARKER_JOB_LOG = """\
+2026-11-28T04:27:14.7868741Z ##[group]Run echo guard-dry-run
+2026-11-28T04:27:14.7869000Z ##[endgroup]
+2026-11-28T04:27:14.7870000Z monthly_api_cost_guard_blocked
+2026-11-28T04:27:15.0000000Z ##[group]Run python scripts/research/adaptive_evidence_gap.py
+2026-11-28T04:27:15.1000000Z ##[endgroup]
+2026-11-28T04:27:16.0000000Z Traceback (most recent call last):
+2026-11-28T04:27:16.0000001Z KeyError: 'gaps'
+2026-11-28T04:27:16.0100000Z ##[error]Process completed with exit code 1.
+"""
+
+GENERIC_CODE_FAILURE_JOB_LOG = """\
+2026-11-28T04:27:15.0000000Z ##[group]Run python scripts/research/adaptive_evidence_gap.py
+2026-11-28T04:27:16.0000001Z KeyError: 'gaps'
+2026-11-28T04:27:16.0100000Z ##[error]Process completed with exit code 1.
+"""
+
+
+class RemediationBudgetHoldRoutingTests(unittest.TestCase):
+    WF = 'adaptive-evidence-gap.yml'
+    save_prior = RemediationMaturationTests.save_prior
+    RUN = 46106937888
+
+    def make_repo(self, findings=('LATEST_RUN_FAILED', 'REPEATED_CONSECUTIVE_FAILURES'), streak=4):
+        return RemediationMaturationTests.make_repo(self, {
+            'workflow': self.WF, 'scheduled': True, 'cron_count': 1, 'findings': list(findings),
+            'live': {'failure_streak': streak, 'success_streak': 0, 'latest_run': {'id': self.RUN}},
+        })
+
+    def provider(self, log):
+        calls = []
+        def load(workflow, run_id):
+            calls.append((workflow, run_id))
+            return [log]
+        load.calls = calls
+        return load
+
+    def test_failing_step_is_section_before_first_error(self):
+        step = failing_step_lines(BUDGET_BLOCK_JOB_LOG)
+        self.assertTrue(step[0].startswith('##[group]Run python scripts/api_agent/check_api_lane_budget.py'))
+        self.assertIn('monthly_api_cost_guard_blocked', step)
+        self.assertTrue(step[-1].startswith('##[error]'))
+        self.assertEqual(failing_step_lines('no error here\n'), [])
+
+    def test_monthly_guard_block_in_failing_step_is_api_budget_hold_not_codex(self):
+        provider = self.provider(BUDGET_BLOCK_JOB_LOG)
+        out = build(self.make_repo(), failure_log_provider=provider)
+        self.assertEqual(provider.calls, [(self.WF, self.RUN)])
+        self.assertEqual(out['codex_ready_tasks'], [])
+        self.assertEqual(len(out['items']), 1)
+        row = out['items'][0]
+        self.assertEqual(row['finding'], 'API_BUDGET_HOLD')
+        self.assertEqual(row['signature'], signature(self.WF, 'API_BUDGET_HOLD'))
+        self.assertEqual(row['risk_class'], 'C_FRAMEWORK_OWNER')
+        self.assertEqual(row['state'], 'NEEDS_MORE_EVIDENCE')
+        self.assertEqual(row['route'], 'FRAMEWORK_OWNER_PROPOSAL_ONLY')
+        self.assertEqual(row['latest_run_id'], self.RUN)
+        ev = row['budget_hold_evidence']
+        self.assertEqual(ev['marker'], 'monthly_api_cost_guard_blocked')
+        self.assertEqual(ev['run_id'], self.RUN)
+        self.assertEqual(ev['source_findings'], ['LATEST_RUN_FAILED', 'REPEATED_CONSECUTIVE_FAILURES'])
+        self.assertEqual(ev['source_signatures'], [signature(self.WF, 'LATEST_RUN_FAILED'), signature(self.WF, 'REPEATED_CONSECUTIVE_FAILURES')])
+        self.assertIn(row, out['needs_more_evidence'])
+
+    def test_budget_hold_clears_prior_codex_ready_generic_signatures(self):
+        root = self.make_repo()
+        self.save_prior(root, [
+            {'signature': signature(self.WF, f), 'workflow': self.WF, 'finding': f, 'state': 'CODEX_READY'}
+            for f in ('LATEST_RUN_FAILED', 'REPEATED_CONSECUTIVE_FAILURES')])
+        out = build(root, failure_log_provider=self.provider(BUDGET_BLOCK_JOB_LOG))
+        states = {x['finding']: x['state'] for x in out['items']}
+        self.assertEqual(states, {'API_BUDGET_HOLD': 'NEEDS_MORE_EVIDENCE', 'LATEST_RUN_FAILED': 'CLEARED_NO_CHANGE', 'REPEATED_CONSECUTIVE_FAILURES': 'CLEARED_NO_CHANGE'})
+        self.assertEqual(out['codex_ready_tasks'], [])
+
+    def test_repeated_suppresses_duplicate_latest_run_failed_for_same_run(self):
+        out = build(self.make_repo())
+        self.assertEqual([x['finding'] for x in out['items']], ['REPEATED_CONSECUTIVE_FAILURES'])
+        self.assertEqual(len(out['codex_ready_tasks']), 1)
+        self.assertEqual(out['codex_ready_tasks'][0]['latest_run_id'], self.RUN)
+
+    def test_latest_run_failed_alone_is_kept(self):
+        out = build(self.make_repo(findings=('LATEST_RUN_FAILED',), streak=1))
+        self.assertEqual([x['finding'] for x in out['items']], ['LATEST_RUN_FAILED'])
+
+    def test_genuine_code_failure_stays_codex_ready(self):
+        out = build(self.make_repo(), failure_log_provider=self.provider(GENERIC_CODE_FAILURE_JOB_LOG))
+        self.assertEqual([(x['finding'], x['state'], x['route']) for x in out['codex_ready_tasks']],
+                         [('REPEATED_CONSECUTIVE_FAILURES', 'CODEX_READY', 'CODEX_PR')])
+        self.assertNotIn('budget_hold_evidence', out['items'][0])
+
+    def test_marker_in_unrelated_passing_step_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([UNRELATED_STEP_MARKER_JOB_LOG]))
+        out = build(self.make_repo(), failure_log_provider=self.provider(UNRELATED_STEP_MARKER_JOB_LOG))
+        self.assertEqual([x['finding'] for x in out['codex_ready_tasks']], ['REPEATED_CONSECUTIVE_FAILURES'])
+
+    def test_unreadable_logs_keep_existing_routing(self):
+        out = build(self.make_repo(), failure_log_provider=lambda w, r: None)
+        self.assertEqual([x['finding'] for x in out['codex_ready_tasks']], ['REPEATED_CONSECUTIVE_FAILURES'])
+
+    def test_bound_remediation_signature_is_never_renamed_or_suppressed(self):
+        root = self.make_repo()
+        sig = signature(self.WF, 'LATEST_RUN_FAILED')
+        self.save_prior(root, [{'signature': sig, 'workflow': self.WF, 'finding': 'LATEST_RUN_FAILED', 'state': 'IN_REMEDIATION'}])
+        out = build(root, failure_log_provider=self.provider(BUDGET_BLOCK_JOB_LOG))
+        by = {x['finding']: x for x in out['items']}
+        self.assertIn('LATEST_RUN_FAILED', by)
+        self.assertNotEqual(by['LATEST_RUN_FAILED']['state'], 'POST_FIX_OBSERVATION')
+        self.assertEqual(by['API_BUDGET_HOLD']['budget_hold_evidence']['source_findings'], ['REPEATED_CONSECUTIVE_FAILURES'])
+        self.assertNotIn('REPEATED_CONSECUTIVE_FAILURES', by)
 
 
 if __name__ == '__main__':

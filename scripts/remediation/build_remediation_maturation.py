@@ -4,9 +4,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 UTC = timezone.utc
 STATES = {
@@ -18,6 +23,15 @@ IMMEDIATE = {"HASH_MISMATCH", "FALSE_PASS", "SECURITY", "DATA_LOSS", "CANONICAL_
 TRANSIENT = {"RATE_LIMIT", "TIMEOUT", "SCHEDULE_DELAY", "SOURCE_UNAVAILABLE", "PUSH_CONFLICT"}
 CLASS_C_MARKERS = {"MODEL_WEIGHT", "CANONICAL_PREDECESSOR", "PORTFOLIO", "AUTHORITY_BOUNDARY", "API_BUDGET"}
 NON_ACTIONABLE_FINDINGS = {"EXPECTED_BLOCK", "PENDING_FIRST_EXPECTED_RUN", "RETIRED_WORKFLOW_LOCAL_FILE_PRESENT"}
+# A generic job failure whose failing step ended on the monthly API cost guard's
+# fail-closed exit is a deliberate budget hold, not a code defect. It is routed
+# under the existing API_BUDGET class-C marker (framework owner), never to Codex.
+GENERIC_FAILURE_FINDINGS = ("REPEATED_CONSECUTIVE_FAILURES", "LATEST_RUN_FAILED")
+API_BUDGET_HOLD_FINDING = "API_BUDGET_HOLD"
+MONTHLY_GUARD_BLOCK_MARKER = "monthly_api_cost_guard_blocked"
+ROUTING_LOCKED_STATES = {"IN_REMEDIATION", "POST_FIX_OBSERVATION", "REOPENED", "RESOLVED"}
+_LOG_TS = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
+FailureLogProvider = Callable[[str, Any], "list[str] | None"]
 
 
 def now_iso() -> str:
@@ -198,7 +212,110 @@ def _carry_prior_on_blind_health(prior: dict[str, Any], health: dict[str, Any], 
     return carried
 
 
-def build(repo: Path) -> dict[str, Any]:
+def failing_step_lines(job_log: str) -> list[str]:
+    """Return the lines of the step that failed first in a GitHub Actions job log.
+
+    The failing step is the last ``##[group]Run`` section that starts before the
+    first ``##[error]`` line, up to and including that error line. A log with no
+    error line has no failing step.
+    """
+    lines = [_LOG_TS.sub("", line, count=1) for line in str(job_log).splitlines()]
+    error_at = next((i for i, line in enumerate(lines) if line.startswith("##[error]")), None)
+    if error_at is None:
+        return []
+    start = next((i for i in range(error_at, -1, -1) if lines[i].startswith("##[group]Run ")), None)
+    if start is None:
+        return []
+    return lines[start:error_at + 1]
+
+
+def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
+    """True only when a failing step ends on the monthly cost guard's BLOCKED exit."""
+    for job_log in job_logs or []:
+        step = failing_step_lines(job_log)
+        if any(line.strip() == MONTHLY_GUARD_BLOCK_MARKER for line in step):
+            return True
+    return False
+
+
+def _routing_locked(sig: str, prior_by_sig: dict[Any, Any], transition_by_sig: dict[str, Any]) -> bool:
+    old = prior_by_sig.get(sig) or {}
+    return sig in transition_by_sig or old.get("state") in ROUTING_LOCKED_STATES
+
+
+def route_findings(
+    name: str,
+    findings: list[str],
+    budget_hold: bool,
+    prior_by_sig: dict[Any, Any],
+    transition_by_sig: dict[str, Any],
+) -> list[tuple[str, list[str]]]:
+    """Map raw health findings to routed findings for one workflow's latest run.
+
+    Returns ``(routed_finding, source_findings)`` pairs. A generic failure finding
+    whose signature is already bound to remediation keeps its own row, so a
+    post-fix gate is never advanced by a rename.
+    """
+    routed: list[tuple[str, list[str]]] = []
+    generic = [f for f in findings if f in GENERIC_FAILURE_FINDINGS
+               and not _routing_locked(signature(name, f), prior_by_sig, transition_by_sig)]
+    if budget_hold and generic:
+        routed.append((API_BUDGET_HOLD_FINDING, sorted(generic)))
+    for finding in findings:
+        if finding in generic and budget_hold:
+            continue
+        if (finding == "LATEST_RUN_FAILED" and finding in generic
+                and "REPEATED_CONSECUTIVE_FAILURES" in findings):
+            # Both findings describe the same latest run; REPEATED is the stronger one.
+            continue
+        routed.append((finding, [finding]))
+    return routed
+
+
+def github_failure_log_provider(repository: str, token: str, timeout: float = 30.0,
+                                max_jobs: int = 5, max_bytes: int = 5_000_000) -> FailureLogProvider:
+    """Read-only provider of failed-job logs for one run (latest attempt)."""
+    api = "https://api.github.com"
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "remediation-maturation"}
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
+
+    def load(workflow: str, run_id: Any) -> list[str] | None:
+        try:
+            run = int(run_id)
+        except (TypeError, ValueError):
+            return None
+        try:
+            url = f"{api}/repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+                jobs = json.loads(resp.read().decode("utf-8")).get("jobs", [])
+            logs: list[str] = []
+            for job in [j for j in jobs if isinstance(j, dict) and j.get("conclusion") == "failure"][:max_jobs]:
+                log_url = f"{api}/repos/{repository}/actions/jobs/{int(job['id'])}/logs"
+                try:
+                    resp = opener.open(urllib.request.Request(log_url, headers=headers), timeout=timeout)
+                    body = resp.read(max_bytes)
+                except urllib.error.HTTPError as exc:
+                    location = exc.headers.get("Location") if exc.code in {301, 302, 303, 307, 308} else None
+                    if not location or urllib.parse.urlparse(location).scheme != "https":
+                        return None
+                    # The signed log URL must not receive the API token.
+                    with urllib.request.urlopen(location, timeout=timeout) as signed:
+                        body = signed.read(max_bytes)
+                logs.append(body.decode("utf-8", errors="replace"))
+            return logs
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            return None
+
+    return load
+
+
+def build(repo: Path, failure_log_provider: FailureLogProvider | None = None) -> dict[str, Any]:
     health = read_json(repo / "research/architecture_health/LATEST_AUTOMATION_HEALTH.json", {})
     prior = read_json(repo / "research/remediation/LATEST_REMEDIATION_QUEUE.json", {})
     usable, refusal_reason = _health_live_input_status(health if isinstance(health, dict) else {})
@@ -221,10 +338,12 @@ def build(repo: Path) -> dict[str, Any]:
         failure_streak = int(live.get("failure_streak") or 0)
         success_streak = int(live.get("success_streak") or 0)
         latest = live.get("latest_run") if isinstance(live.get("latest_run"), dict) else {}
-        for finding in workflow.get("findings", []):
-            finding = str(finding)
-            if finding in NON_ACTIONABLE_FINDINGS:
-                continue
+        raw_findings = [str(f) for f in workflow.get("findings", []) if str(f) not in NON_ACTIONABLE_FINDINGS]
+        budget_hold = False
+        if failure_log_provider is not None and latest.get("id") is not None and any(
+                f in GENERIC_FAILURE_FINDINGS for f in raw_findings):
+            budget_hold = monthly_guard_budget_block(failure_log_provider(name, latest.get("id")))
+        for finding, source_findings in route_findings(name, raw_findings, budget_hold, prior_by_sig, transition_by_sig):
             sig = signature(name, finding)
             current_signatures.add(sig)
             old = prior_by_sig.get(sig, {})
@@ -284,6 +403,14 @@ def build(repo: Path) -> dict[str, Any]:
                 "source_health_generated_at_utc": health.get("generated_at_utc"),
                 **contract,
             }
+            if finding == API_BUDGET_HOLD_FINDING:
+                row["budget_hold_evidence"] = {
+                    "marker": MONTHLY_GUARD_BLOCK_MARKER,
+                    "source": "FAILING_STEP_JOB_LOG",
+                    "run_id": latest.get("id"),
+                    "source_findings": source_findings,
+                    "source_signatures": [signature(name, f) for f in source_findings],
+                }
             if transition is not None:
                 row["transition_receipt"] = transition
             row["task_contract_sha256"] = canonical_hash({k: row[k] for k in (
@@ -366,7 +493,10 @@ def main() -> None:
     p.add_argument("--repo-root", type=Path, required=True)
     p.add_argument("--output-dir", type=Path, required=True)
     args = p.parse_args()
-    write_outputs(build(args.repo_root), args.output_dir)
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GH_TOKEN", "")
+    provider = github_failure_log_provider(repository, token) if repository and token else None
+    write_outputs(build(args.repo_root, failure_log_provider=provider), args.output_dir)
 
 
 if __name__ == "__main__":
