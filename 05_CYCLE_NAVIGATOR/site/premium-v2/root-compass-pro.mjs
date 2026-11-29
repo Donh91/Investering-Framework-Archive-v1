@@ -785,7 +785,7 @@ function renderCycleSource(){
  const en=lang==='en';
  const cycleView=publicationQualifiedObservationView({compass:feeds?.compass,view,publicationLineage:feeds?.publicationLineage});
  const model=cycleSourceReadback({view:cycleView,lang});
- renderCycleMap(document,{view:cycleView,latest:feeds?.latest,lang});
+ renderCycleMap(document,{view:cycleView,latest:feeds?.latest,compass:feeds?.compass,lang});
  renderCycleParticipation(document,feeds?.latest,feeds?.compass,{lang});
  set('cn-cycle-health',model.weekLabel);
  set('cn-cycle-meaning',model.meaning);

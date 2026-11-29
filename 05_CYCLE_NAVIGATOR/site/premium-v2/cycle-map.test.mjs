@@ -8,14 +8,58 @@ function fixture(phase='PRE_ROTATION'){
  const view={delivery_health:'FRESH',weekly:{state:'OK',public_issue_number:34,machine_issue_number:35,forecast_week:'2026-W47'},compass:{state:'FRESH',permit_path_live_gates:true,compass_id:'c'},path:{state:'SOURCE_BOUND',source_identity:'c',source_issue:34,source_week:'2026-W47',current_checkpoint:{key:'BTC',status:'FROZEN_WEEK_REFERENCE'}}};
  return {latest,view};
 }
-test('map only exact published enum; never borrows confidence or forward state',()=>{
- for(const p of ['PRE_ROTATION','ROTATION','BROAD_ALTSEASON','PARABOLIC_ALTSEASON','DISTRIBUTION']){const m=cycleMapModel(fixture(p));assert.equal(m.phase.code,p);assert.equal(m.confidence,'UNQUANTIFIED');assert.equal(m.evidence,'HYPOTHESIS');}
- for(const p of ['DEFENSIVE','EXIT_RISK','UNAVAILABLE','CONTRACTION','ACCUMULATION','__proto__'])assert.equal(cycleMapModel(fixture(p)).phase,null);
+test('even an aligned complete weekly phase and BTC reference cannot light either live marker',()=>{
+ for(const p of ['PRE_ROTATION','ROTATION','BROAD_ALTSEASON','PARABOLIC_ALTSEASON','DISTRIBUTION','UNAVAILABLE']){
+  const x=fixture(p);
+  const elements=new Map(['cn-cycle-map','cn-map-phase-dot','cn-map-rotation-dot'].map(id=>
+   [id,{dataset:{},hidden:false,setAttribute(){this.hidden=true;}}]));
+  renderCycleMap({getElementById:id=>elements.get(id)},x);
+  assert.equal(elements.get('cn-cycle-map').dataset.phase,'UNAVAILABLE');
+  assert.equal(elements.get('cn-cycle-map').dataset.rotation,'UNAVAILABLE');
+  assert.equal(elements.get('cn-map-phase-dot').hidden,true);
+  assert.equal(elements.get('cn-map-rotation-dot').hidden,true);
+  assert.ok(cycleMapModel(x).asOf);
+ }
 });
-test('degraded package has gate only; no dot or false confidence',()=>{const x=fixture();x.latest.package.status=x.view.weekly.state='DEGRADED';const m=cycleMapModel(x);assert.equal(m.phase,null);assert.equal(m.rotation,null);assert.equal(m.gate,'Source gate');});
-test('stale/mismatched/different week clears marker and source gate',()=>{for(const change of [x=>x.view.delivery_health='STALE',x=>x.view.weekly.forecast_week='2026-W46',x=>x.latest.package.generated_unix=9999999999]){const x=fixture();change(x);const m=cycleMapModel(x);assert.equal(m.phase,null);assert.equal(m.rotation,null);assert.equal(m.gate,null);}});
-test('rotation marker needs explicit frozen BTC reference and fresh exact join; no HOLD or live inference',()=>{let x=fixture('UNAVAILABLE');assert.equal(cycleMapModel(x).rotation.kind,'FROZEN_WEEK_REFERENCE');for(const change of [x=>x.view.path.current_checkpoint={key:'ETH',status:'HOLD'},x=>x.view.compass.state='STALE',x=>x.view.path.source_identity='different',x=>x.view.path.current_checkpoint=null]){x=fixture();change(x);assert.equal(cycleMapModel(x).rotation,null);}});
+test('stale, mismatched or future weekly deliveries clear the weekly readback',()=>{for(const change of [x=>x.view.delivery_health='STALE',x=>x.view.weekly.forecast_week='2026-W46',x=>x.latest.package.generated_unix=9999999999]){const x=fixture();change(x);assert.equal(cycleMapModel(x).asOf,null);}});
 test('initial markup contains no active dot, no trading wording and no external dependency',()=>{assert.match(cycleMapMarkup,/cn-map-phase-dot[^>]+hidden/);assert.match(cycleMapMarkup,/cn-map-rotation-dot[^>]+hidden/);assert.doesNotMatch(cycleMapMarkup,/https?:|buy now|sell now/i);});
+
+test('the ten rungs show only source-bound participation and clear it on expiry',()=>{
+ const latest={schema:'CN_PUBLIC_SNAPSHOT_V2',generated_at:'2026-11-25T10:30:00Z'};
+ const bucket={state:'OBSERVED_PROXY',coverage:'TOP100_FULL_RANK_WINDOW',advancing:'MAJORITY',
+  outperforming_btc:'MAJORITY',outperforming_eth:'MINORITY'};
+ const readback={contract:'CN_CYCLE_PARTICIPATION_READBACK_v1',
+  semantics:'OBSERVED_24H_RELATIVE_PERFORMANCE_NOT_CAPITAL_FLOW',
+  authority:'DESCRIPTIVE_ONLY_NO_ACTION_OR_FORECAST',status:'OBSERVED_PARTICIPATION',
+  relative_leader:'ETH',phase:'UNAVAILABLE',rotation_confirmed:false,
+  observed_at_utc:'2026-11-25T10:00:00Z',valid_until_utc:'2026-11-25T18:00:00Z',
+  buckets:{LARGE_ALT_PROXY:bucket,MID_ALT_PROXY:bucket,
+   SMALL_ALT_PROXY:{...bucket,coverage:'TOP100_TAIL_ONLY_NOT_FULL_SMALL_CAP_UNIVERSE'},
+   MICROCAP_PROXY:{state:'UNAVAILABLE'},MEMES:{state:'UNAVAILABLE'}}};
+ const compass={contract:'PUBLIC_COMPASS_PROJECTION_v1',full_stack:{
+  source_status:{native:'VERIFIED_NEWER_OR_DIFFERENT_SOURCE'},native:{checked_at_utc:'2026-11-25T10:20:00Z'},
+  native_cycle_participation_binding:{contract:'CN_CYCLE_PARTICIPATION_BINDING_v1',status:'VERIFIED_NATIVE_AUTO',
+   issued_at_utc:'2026-11-25T10:20:00Z',readback}}};
+ const map={dataset:{}},ladder={replaceChildren(...children){this.children=children;}}, rotation={};
+ const elements={'cn-cycle-map':map,'cn-map-ladder':ladder,'cn-map-rotation-text':rotation};
+ const doc={getElementById:id=>elements[id],createElement:()=>({append(...children){this.children=children;}})};
+ const render=nowUtc=>renderCycleMap(doc,{latest,compass,nowUtc,lang:'en'});
+ const textAt=(i,j)=>ladder.children[i].children[j].textContent;
+ render('2026-11-25T11:00:00Z');
+ assert.deepEqual(ladder.children.map(x=>x.children[0].textContent),
+  ['BTC','ETH','Large caps','Mid caps','Small caps','Microcaps','Memes','Distribution','Protection','Re-entry']);
+ assert.equal(textAt(2,1),'Majority advancing');
+ assert.equal(textAt(4,1),'Majority advancing · Top-100 tail');
+ assert.equal(textAt(5,1),'No participation observation');
+ assert.equal(map.dataset.rotation,'UNAVAILABLE');
+ assert.match(rotation.textContent,/No source confirms transmission/);
+ render('2026-11-25T18:00:00Z');
+ assert.equal(textAt(2,1),'No participation observation');
+ readback.rotation_confirmed=true;
+ render('2026-11-25T11:00:00Z');
+ assert.equal(textAt(2,1),'No participation observation');
+ assert.equal(map.dataset.rotation,'UNAVAILABLE');
+});
 
 function liveFixture(){
  const latest={schema:'CN_PUBLIC_SNAPSHOT_V2',generated_at:'2026-11-25T10:30:00Z',public_series:{contract:'CN_PUBLIC_SERIES_INDEX_v1'},package:{status:'DEGRADED'}};
