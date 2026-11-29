@@ -38,11 +38,45 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+CONTRACT = "S1_NATIVE_PRIVACY_SCAN_STEP_V1"
+
+
+def stdlib_shadows(directory: Path) -> list[str]:
+    """Grok #187 F4 residual: module files in ``directory`` that would shadow a stdlib or
+    startup-hook module once ``directory`` is on sys.path (``python -I`` keeps the script
+    directory off sys.path, but the sibling import below puts it at sys.path[0] before
+    e.g. ``shutil`` and ``stat`` are first imported by the siblings)."""
+    import importlib.machinery
+    names = set(sys.stdlib_module_names) | {"sitecustomize", "usercustomize"}
+    suffixes = tuple(importlib.machinery.all_suffixes())
+    found = set()
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return ["<unreadable>"]
+    for entry in entries:
+        name = entry.name
+        if entry.is_dir() and name in names and (entry / "__init__.py").exists():
+            found.add(name)
+        elif name.endswith(suffixes) and name.split(".", 1)[0] in names:
+            found.add(name.split(".", 1)[0])
+    return sorted(found)
+
+
+_SHADOWS = stdlib_shadows(Path(__file__).resolve().parent)
+if _SHADOWS and __name__ == "__main__":
+    # Fail closed BEFORE any sibling import can run planted code. No path is printed.
+    _mode = os.environ.get("S1_PRIVACY_SCAN_MODE", "enforce")
+    _code = 0 if _mode == "shadow" else 1
+    print(f"{CONTRACT} result=UNKNOWN head=None mode={'shadow' if _code == 0 else 'enforce'} "
+          f"exit={_code} reason=STDLIB_SHADOW_IN_SCANNER_DIR count={len(_SHADOWS)}")
+    raise SystemExit(_code)
+if _SHADOWS:
+    raise ImportError("STDLIB_SHADOW_IN_SCANNER_DIR")
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s1_diff_scan_v1 as scanner  # noqa: E402  (sibling module, logic unchanged)
 import s1_site_public_readback_v1 as site_readback  # noqa: E402  (sibling module: reads bytes, executes nothing)
-
-CONTRACT = "S1_NATIVE_PRIVACY_SCAN_STEP_V1"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SCAN_CODE_PATHS = (
     "scripts/governance/s1_diff_scan_v1.py",

@@ -262,8 +262,51 @@ def derive_required_job_executed_paths(root: Path | str, manifest: Mapping[str, 
     return sorted(path for path in closure if not path.startswith(".github/"))
 
 
+# Grok #187 F2/N2: a NEW file can change what a required job executes without being in
+# the derived closure (which only sees files that already exist): a package __init__.py
+# that the unittest loader imports first, a root module the ``-m`` runner finds on the
+# cwd entry of sys.path, or a stdlib-named module next to an executed script (the
+# script directory is sys.path[0]). These are import-shadow paths and are governance.
+_STARTUP_HOOKS = frozenset({"sitecustomize", "usercustomize"})
+_SHADOW_NAMES = frozenset(sys.stdlib_module_names) | _STARTUP_HOOKS
+_EXECUTED_ROOTS = ("scripts/", "tests/")
+
+
+def is_import_shadow_path(path: str, executed: Iterable[str] | None = None) -> bool:
+    """True when adding/changing ``path`` can shadow what an executed job imports.
+
+    ``executed`` is the manifest ``required_job_executed_paths`` list; without it the
+    rule falls back to the two trees required jobs execute from. Unusable input is True."""
+    cleaned = _clean_path(path)
+    if cleaned is None:
+        return True
+    pure = PurePosixPath(cleaned)
+    parts = pure.parts
+    if pure.suffix not in (".py", ".pth") and not (len(parts) > 1 and parts[0] in _SHADOW_NAMES):
+        return False
+    if pure.suffix == ".pth":
+        return True
+    stem = pure.stem
+    if len(parts) == 1:  # repo root: on sys.path for ``python -m`` from the checkout
+        return stem in _SHADOW_NAMES
+    if parts[0] in _SHADOW_NAMES:  # e.g. unittest/__init__.py or json/decoder.py at root
+        return True
+    executed_list = [p for p in (executed or []) if isinstance(p, str)]
+    parent = pure.parent.as_posix() + "/"
+    if stem == "__init__":
+        if any(p.startswith(parent) for p in executed_list):
+            return True
+        return parent.startswith(_EXECUTED_ROOTS)
+    if stem in _SHADOW_NAMES:
+        if any(PurePosixPath(p).parent.as_posix() + "/" == parent for p in executed_list):
+            return True
+        return parent.startswith(_EXECUTED_ROOTS)
+    return False
+
+
 def is_governance_path(path: str, manifest: Mapping[str, Any]) -> bool:
-    """GOVERNANCE per the manifest: listed prefixes, exact files, required workflows, executed files.
+    """GOVERNANCE per the manifest: listed prefixes, exact files, required workflows, executed files,
+    and import-shadow paths of the executed files.
 
     Unusable input is governance (fail closed)."""
     cleaned = _clean_path(path)
@@ -275,6 +318,8 @@ def is_governance_path(path: str, manifest: Mapping[str, Any]) -> bool:
     if not all(isinstance(item, list) for item in (executed, prefixes, exact)):
         return True
     if cleaned in executed or cleaned in exact or cleaned in required_workflow_paths(manifest):
+        return True
+    if is_import_shadow_path(cleaned, executed):
         return True
     return any(isinstance(prefix, str) and prefix and cleaned.startswith(prefix) for prefix in prefixes)
 

@@ -6,6 +6,14 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from urllib.parse import urlparse, unquote
+import importlib.util as _importlib_util
+from pathlib import Path as _Path
+
+# Grok #187 N1/N2: the shared import-shadow rule, loaded by exact file location.
+_spec = _importlib_util.spec_from_file_location(
+    "_s1_standing_policy_for_classifier", _Path(__file__).resolve().parent / "s1_standing_policy_v1.py")
+_standing = _importlib_util.module_from_spec(_spec)
+_spec.loader.exec_module(_standing)
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -88,12 +96,18 @@ def _release_sensitive_path(path):
     # Fable Round3 F2: self-modifying release policy must NEVER be a LOW
     # documentation release, including its recipe, skills and machine schemas.
     # This is advisory classification; the caller authenticates the full diff.
+    # Grok #187 N1: every manifest governance_prefixes entry is release-sensitive here
+    # too (test_s1_postmerge183_shadow_and_superset_v1 checks both directions).
     return (path in ("AGENTS.md", "CLAUDE.md")
             or path.startswith((".github/", ".agents/", "00_FMOS/",
                                 "01_CORE_FRAMEWORK/governance/",
                                 "00_ARCHIVE_CONTROL/", "schemas/S1_",
-                                "scripts/governance/s1_", "tests/governance/test_s1_"))
-            or path == "scripts/governance/check_codex_review_finality.py")
+                                "scripts/governance/s1_", "tests/governance/test_s1_",
+                                "scripts/governance/", "research/api_agent/",
+                                "private/", "secrets/", "vault/", "config/private/",
+                                "data/private/", "08_SOURCE_MATERIAL/private/"))
+            or path == "scripts/governance/check_codex_review_finality.py"
+            or (_standing._clean_path(path) is not None and _standing.is_import_shadow_path(path)))
 
 
 def _low_lane_sensitive_path(paths, manifest_paths=None):
@@ -110,7 +124,9 @@ def _low_lane_sensitive_path(paths, manifest_paths=None):
     """
     extra = {p for p in manifest_paths if type(p) is str} if isinstance(manifest_paths, list) else set()
     return isinstance(paths, list) and any(
-        type(p) is str and (_release_sensitive_path(p) or p in extra) for p in paths)
+        type(p) is str and (_release_sensitive_path(p) or p in extra
+                            or (_standing._clean_path(p) is not None
+                                and _standing.is_import_shadow_path(p, sorted(extra)))) for p in paths)
 
 
 def _low_lane_paths_with_rename_sources(record):

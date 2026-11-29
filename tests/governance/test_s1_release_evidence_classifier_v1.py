@@ -628,7 +628,8 @@ class S1GeneralIntegrationTests(unittest.TestCase):
         r["independent_review_required"] = False
         h = r["current"]["head"]
         m = r["current"]["main"]
-        r["expected_changed_paths"] = ["scripts/governance/example.py"]
+        # Grok #187 N1: scripts/governance/ is manifest governance, never a LOW path.
+        r["expected_changed_paths"] = ["scripts/research/example.py"]
         r["s1_general_preflight_required"] = True
         r["s1_general_preflight"] = {
             "head": h, "main": m, "review_head": h, "owner_head": h,
