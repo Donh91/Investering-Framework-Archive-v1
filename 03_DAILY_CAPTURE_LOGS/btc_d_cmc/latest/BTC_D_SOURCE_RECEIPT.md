@@ -1,11 +1,11 @@
 # BTC.D CoinMarketCap Raw Source Receipt
 
 - Provider: CoinMarketCap public website data endpoint
-- Endpoint: `https://api.coinmarketcap.com/data-api/v3/global-metrics/quotes/historical?convertId=2781&timeStart=1672531200&timeEnd=1795737600&interval=1d`
-- Retrieval timestamp: `2026-11-28T15:48:05Z`
-- Raw SHA-256: `cc9f21ae4b530ddd98d543c00e2da005f519b3793fa797e1afe5eec7e01bf3e8`
-- Raw bytes: `861925`
-- Raw quote records: `1426`
+- Endpoint: `https://api.coinmarketcap.com/data-api/v3/global-metrics/quotes/historical?convertId=2781&timeStart=1672531200&timeEnd=1795824000&interval=1d`
+- Retrieval timestamp: `2026-11-29T15:50:33Z`
+- Raw SHA-256: `8cf93cedc9d7cf8b7aa42e4362c83fa0d417cc9228f9f0f60496b6958317b03e`
+- Raw bytes: `862529`
+- Raw quote records: `1427`
 - Authentication: none
 - Source convention: `CMC_DIRECT_SOURCE_CONVENTION`
 - TradingView equivalence: `NO`
