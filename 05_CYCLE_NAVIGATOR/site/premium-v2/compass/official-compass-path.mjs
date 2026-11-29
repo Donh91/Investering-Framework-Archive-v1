@@ -22,7 +22,7 @@ const iso=s=>typeof s==='string'?Date.parse(s):NaN;
 const nullModel=reason=>({contract:'CN_PREMIUM_V2_COMPASS_PATH_UI_v1',status:'UNAVAILABLE',
  reason,official_action:null,official_action_current:false,horizons:[],
  capitalization_ladder:[],bull_bear:null,path_phases:PHASES,
- path_current_phase:'UNAVAILABLE',path_next_gate:null,rotation_confirmed:false,
+ path_current_phase:'UNAVAILABLE',path_reference_kind:'NONE',path_next_gate:null,rotation_confirmed:false,
  price_source_current:false,probability_model:false,decision_authority:false});
 export function readOfficialCompassPath(compass,latest,{now_utc}={}){
  const bad=reason=>nullModel(reason);
@@ -90,7 +90,9 @@ export function readOfficialCompassPath(compass,latest,{now_utc}={}){
   path_phases:PHASES,path_current_phase:phase,
   path_weekly_alignment:weeklyAligned?'ALIGNED':'UNVERIFIED',
   path_next_gate:pathCurrent&&typeof ctx.next_gate==='string'?ctx.next_gate:null,
-  rotation_confirmed:phase!=='UNAVAILABLE',
+  // A weekly phase mapping is a historical model reference, never observed capital flow.
+  path_reference_kind:phase!=='UNAVAILABLE'?'FROZEN_WEEK_REFERENCE':'NONE',
+  rotation_confirmed:false,
   price_source_current:current,probability_model:false,decision_authority:false
  };
 }
