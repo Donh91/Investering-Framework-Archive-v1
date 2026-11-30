@@ -2,7 +2,9 @@
 """S1 owner decision queue v1: the only things that still need the owner, with escalating visibility.
 
 Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json). Operations:
-  add        an OWNER_REQUIRED S1_DECISION_RECEIPT_v1 becomes one pending item (idempotent by action + targets);
+  add        an OWNER_REQUIRED S1_DECISION_RECEIPT_v1 becomes one pending item (idempotent by action + targets); when the
+             same item is raised again with other target heads, another S1 recommendation or another rule result, its
+             decision fields, evidence, cost and receipt are refreshed and its age and showings are kept;
   shown      count one more showing of every pending item (S1 calls it once per printed banner);
   resolve    the owner's decision text plus its source closes an item; with "remember this" it also mints a new
              precedent rule, which must pass the hard-line validator or nothing changes;
@@ -42,6 +44,11 @@ ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "question_da", "ques
 PRIVATE_LOOKING = re.compile(r"0x[0-9a-fA-F]{40}|-----BEGIN|(?i:api[_-]?key|password|private[_-]?key)\s*[:=]")
 MAX_EVIDENCE = 8
 MAX_TEXT = 300
+UNKNOWN_ACTION = "UNKNOWN"          # an incomplete escalation whose action is not in the vocabulary (the receipt says None)
+# A re-raised item is refreshed when one of these changes. Evidence and cost are free text that S1 rewords every run: on
+# their own they refresh nothing, or every run would re-post the queue (AGENTS.md section 4a item 4: a tick alone is no work).
+REFRESH_TRIGGERS = ("target_heads", "s1_recommendation", "rule_result")
+REFRESH_FIELDS = REFRESH_TRIGGERS + ("evidence", "cost_of_waiting", "receipt_sha256")
 
 REPLY_WORDS = PL.REPLY_WORDS
 QUESTIONS = {
@@ -53,6 +60,7 @@ QUESTIONS = {
     "REQUEST_REVIEW": ("Skal der bedes om review af {t}?", "Should a review of {t} be requested?"),
     "PAID_API": ("Må S1 bruge et betalt API ({s})?", "May S1 use a paid API ({s})?"),
     "CAP_RAISE": ("Må et budgetloft hæves ({s})?", "May a spend cap be raised ({s})?"),
+    UNKNOWN_ACTION: ("S1's eskalering om {t} er ufuldstændig: hvad skal der ske?", "S1's escalation about {t} is incomplete: what should happen?"),
 }
 
 
@@ -117,7 +125,7 @@ def validate_queue(doc: Any) -> list[str]:
             errors.append(f"{p}:DUPLICATE_KEY")
         ids.add(p)
         keys.add(it["key"])
-        if it["action"] not in PL.ACTIONS:
+        if not isinstance(it["action"], str) or (it["action"] not in PL.ACTIONS and it["action"] != UNKNOWN_ACTION):
             errors.append(f"{p}:BAD_ACTION")
         if it["level"] not in LEVELS or type(it["times_shown"]) is not int or it["times_shown"] < 0:
             errors.append(f"{p}:BAD_LEVEL")
@@ -153,19 +161,18 @@ def _short(text: str) -> str:
 
 # ------------------------------------------------------------------------------------------------ operations
 def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, bool]:
-    """(queue, added). Only a verified OWNER_REQUIRED receipt of exactly this escalation enters the queue."""
+    """(queue, added). Only a verified OWNER_REQUIRED receipt of exactly this escalation enters the queue. An item already
+    queued under the same key is refreshed (added is False) when a REFRESH_TRIGGERS field changed, else left as it is."""
     if not RE.verify_receipt(receipt) or receipt.get("decision") != "OWNER_REQUIRED":
         raise ValueError("only a verified OWNER_REQUIRED receipt enters the owner queue")
     if receipt.get("escalation_sha256") != PL.canonical_sha256(escalation):
         raise ValueError("the receipt is not bound to this escalation")
     if PL.parse_utc(now) is None:
         raise ValueError("now must be UTC Z time")
-    action = receipt.get("action") or "UNKNOWN"
+    action = receipt.get("action") if isinstance(receipt.get("action"), str) and receipt["action"] in PL.ACTIONS else UNKNOWN_ACTION
     targets = sorted({t["pr"] for t in receipt.get("targets") or []})
     subject = escalation.get("subject") if isinstance(escalation.get("subject"), str) else None
     key = item_key(action, targets, subject)
-    if any(it.get("key") == key for it in queue.get("items") or []):
-        return queue, False
     out = copy.deepcopy(queue)
     t = " ".join(f"#{n}" for n in targets) or "-"
     da, en = QUESTIONS.get(action, ("Godkender du {a} ({s})?", "Do you approve {a} ({s})?"))
@@ -201,6 +208,13 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
         "target_heads": {str(t["pr"]): t.get("head") for t in receipt.get("targets") or []},
     }
     item["level"] = level(item, PL.parse_utc(now))
+    queued = next((it for it in out.get("items") or [] if it.get("key") == key), None)
+    if queued is not None:
+        if all(queued.get(f) == item[f] for f in REFRESH_TRIGGERS):
+            return queue, False                                   # the same decision again: nothing changes
+        queued.update({f: item[f] for f in REFRESH_FIELDS})       # id, key, question, age and showings are kept
+        queued["level"] = level(queued, PL.parse_utc(now))
+        return _bump(out, now), False
     out.setdefault("items", []).append(item)
     return _bump(out, now), True
 
@@ -352,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--now is required")
     if a.op == "add":
         queue, added = add(queue, PL.load_json(a.receipt), PL.load_json(a.escalation), a.now)
-        print("ADDED" if added else "ALREADY_QUEUED")
+        print("ADDED" if added else "REFRESHED" if queue != queue_in else "ALREADY_QUEUED")
     elif a.op == "shown":
         queue = mark_shown(queue, a.now)
     elif a.op == "resolve":

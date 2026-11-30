@@ -41,6 +41,7 @@ ESCALATION_CONTRACT = "S1_ESCALATION_v1"
 RECEIPT_CONTRACT = "S1_DECISION_RECEIPT_v1"
 ROUTER_VERSION = "1"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
+CODE_PREFIXES = ("scripts/", "tests/")
 FACT_FLAGS = ("moves_funds", "live_trading", "publishes_private_data", "touches_credentials", "deletes_data",
               "workflow_permissions_changed", "reversible")
 
@@ -64,8 +65,9 @@ def _check_escalation(e: Any) -> tuple[list[str], dict]:
     if now is None:
         problems.append("now_utc")
     action = e.get("action")
-    if action not in PL.ACTIONS:
+    if not isinstance(action, str) or action not in PL.ACTIONS:    # a string first: [] or {} is unhashable in a set test
         problems.append("action")
+        action = None                                               # every later membership test sees None, never the raw value
     targets = e.get("targets")
     if not isinstance(targets, list):
         problems.append("targets")
@@ -176,6 +178,18 @@ def effective_target(t: Mapping[str, Any], research_prefixes, governance) -> dic
             "path_classes": sorted(derived), "risk_class": risk, "files": t["files"]}
 
 
+def removes_tracked_data(f: Mapping[str, Any]) -> bool:
+    """AGENTS.md section 0.2e item 7: deleting or moving away a tracked file outside scripts/ and tests/. A rename (or any
+    file that names a different previous_filename and is not a copy) moves its previous path away; an unreadable origin
+    fails closed."""
+    if f["status"] == "removed":
+        return not f["path"].startswith(CODE_PREFIXES)
+    old = f.get("previous_filename")
+    if f["status"] == "renamed" or (old is not None and old != f["path"] and f["status"] != "copied"):
+        return not isinstance(old, str) or not old or not old.startswith(CODE_PREFIXES)
+    return False
+
+
 def hard_lines_hit(action: Any, targets: list[dict], facts: Mapping[str, Any]) -> list[str]:
     """Every hard line this escalation touches. Independent of every rule: no ledger content changes this."""
     hit = []
@@ -190,7 +204,7 @@ def hard_lines_hit(action: Any, targets: list[dict], facts: Mapping[str, Any]) -
     if action in ("CREDENTIAL_CHANGE", "SECRET_CHANGE", "PERMISSION_CHANGE", "SETTINGS_CHANGE") or facts.get("touches_credentials") is True \
             or (merge and "CUSTODY" in classes):
         hit.append("CREDENTIALS_SECRETS_PERMISSIONS_SETTINGS")
-    removed_outside_code = any(f["status"] == "removed" and not f["path"].startswith(("scripts/", "tests/")) for t in targets for f in t["files"])
+    removed_outside_code = any(removes_tracked_data(f) for t in targets for f in t["files"])
     if action == "DELETE_DATA" or facts.get("deletes_data") is True or (merge and removed_outside_code):
         hit.append("DATA_DELETION")
     if action == "WORKFLOW_PERMISSION_CHANGE" or facts.get("workflow_permissions_changed") is True \

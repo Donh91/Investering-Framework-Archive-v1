@@ -191,6 +191,38 @@ class TwoKeyGuards(unittest.TestCase):
                 self.assertIn(line, r["hard_lines_hit"])
                 self.assertIn(f"HARD_LINE:{line}", r["reasons"])
 
+    def test_a_merge_that_moves_a_tracked_file_away_hits_data_deletion(self):
+        # Codex 4738652260, AGENTS.md section 0.2e item 7: "deleting, moving away or truncating any tracked file outside
+        # scripts/ and tests/". Only status "removed" was checked, so a rename moved a data file away unseen and R2 parked the
+        # merge in the weekly window with auto=true and no hard line.
+        def moved(new, old):
+            t = research_target(files=(new,), risk="MEDIUM")
+            t["files"] = [{"path": new, "status": "renamed", "previous_filename": old}]
+            return t
+
+        def route(target, action="MERGE"):
+            e = escalation(action=action, targets=[target], now_utc="2026-11-29T22:00:00Z", s1_recommendation="PARK:WEEKLY_FREEZE")
+            return RE.route(e, ledger())
+
+        for new, old in (("research/new.jsonl", "research/old.jsonl"), ("scripts/moved/LEDGER.jsonl", "04_MARKET_LEARNING/x/LEDGER.jsonl"),
+                         ("tests/fixtures/receipt.json", "05_CYCLE_NAVIGATOR/receipts/receipt.json")):
+            with self.subTest(old=old, new=new):
+                r = route(moved(new, old))
+                self.assertEqual((r["decision"], r["auto"]), ("OWNER_REQUIRED", False))
+                self.assertIn("DATA_DELETION", r["hard_lines_hit"])
+                self.assertIn("HARD_LINE:DATA_DELETION", r["reasons"])
+        for name, target in (("no previous_filename", moved("research/new.jsonl", None)),     # an unknown origin fails closed
+                             ("a non-string previous_filename", moved("research/new.jsonl", ["research/old.jsonl"]))):
+            with self.subTest(name):
+                self.assertIn("DATA_DELETION", route(target)["hard_lines_hit"])
+        for new, old in (("scripts/b.py", "scripts/a.py"), ("research/x/fixture.json", "tests/fixtures/x.json")):
+            with self.subTest(code_move=old):                                                  # moving code is not deletion
+                r = route(moved(new, old))
+                self.assertNotIn("DATA_DELETION", r["hard_lines_hit"])
+                self.assertEqual(r["decision"], "PARK:WEEKLY_FREEZE")
+        # a branch update brings main into the PR and lands nothing on main: no deletion there
+        self.assertNotIn("DATA_DELETION", route(moved("research/new.jsonl", "research/old.jsonl"), "BRANCH_UPDATE")["hard_lines_hit"])
+
     def test_hard_line_flags_reported_by_s1_are_honoured(self):
         for flag, line in (("moves_funds", "LIVE_TRADING_OR_FUND_MOVEMENT"), ("publishes_private_data", "PRIVATE_DATA_PUBLICATION"),
                            ("touches_credentials", "CREDENTIALS_SECRETS_PERMISSIONS_SETTINGS"), ("deletes_data", "DATA_DELETION"),
@@ -311,6 +343,35 @@ class EscalationContract(unittest.TestCase):
                 self.assertEqual(r["decision"], "OWNER_REQUIRED")
                 self.assertIn("S1_ESCALATION_INCOMPLETE", r["flags"])
         self.assertIn("S1_ESCALATION_INCOMPLETE", RE.route("not a dict", ledger())["flags"])
+
+    def test_a_non_string_action_is_incomplete_not_a_crash(self):
+        # Codex 4738652276: an array or object in "action" raised TypeError (unhashable) in the set membership test, so the
+        # CLI printed no receipt and the escalation never reached the owner. Every invalid action is normalised to None.
+        empty_q = {"contract": "S1_OWNER_DECISION_QUEUE_v1", "version": 1, "updated_utc": "2026-11-30T14:00:00Z", "items": [], "resolved": []}
+        for action in ([], ["MERGE"], {}, {"action": "MERGE"}, 7, None, True, "REBOOT", "merge"):
+            for queue in (None, empty_q):
+                with self.subTest(action=action, queue=queue is not None):
+                    r = RE.route(escalation(action=action), ledger(), queue=queue)
+                    self.assertEqual((r["decision"], r["auto"]), ("OWNER_REQUIRED", False))
+                    self.assertIn("S1_ESCALATION_INCOMPLETE", r["flags"])
+                    self.assertIn("ESCALATION_MISSING:action", r["reasons"])
+                    self.assertIsNone(r["action"])
+                    self.assertTrue(RE.verify_receipt(r))
+
+    def test_cli_prints_a_receipt_for_a_non_string_action(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            for action in ([], {"x": 1}):
+                with self.subTest(action=action):
+                    path = Path(tmp, "e.json")
+                    path.write_text(json.dumps(escalation(action=action)), encoding="utf-8")
+                    out = subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "route_escalation.py"),
+                                          "--escalation", str(path), "--ledger", str(LEDGER_PATH)], capture_output=True, text=True)
+                    self.assertEqual(out.returncode, 0, out.stderr)
+                    r = json.loads(out.stdout)
+                    self.assertEqual(r["decision"], "OWNER_REQUIRED")
+                    self.assertIn("S1_ESCALATION_INCOMPLETE", r["flags"])
 
     def test_a_missing_risk_class_is_extreme(self):
         e = escalation()
