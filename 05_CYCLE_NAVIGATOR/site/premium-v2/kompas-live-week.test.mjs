@@ -12,7 +12,9 @@ const AS_OF=WS+3*D+14*H,NOW=AS_OF+20*6e4;
 const dayEnds=(t,n=7)=>Array.from({length:n},(_,i)=>(Math.floor(t/D)+1+i)*D);
 function live({asOf=AS_OF,now=NOW,p0=price(AS_OF),lang='da',zone=null,hz=3,points}={}){
  const days=dayEnds(asOf,hz).map((e,i)=>({s:i?e-D:now,e,centre:p0*(1-.004*(i+1)),lo:p0*(1-.004*(i+1)-.02*Math.sqrt(i+1)),hi:p0*(1-.004*(i+1)+.02*Math.sqrt(i+1))}));
- return {state:'OK',asset:'BTC',chart:{now,asOf,p0,flat:false,lang,days,zone,
+ return {state:'OK',asset:'BTC',legend:[{key:'actual',label:'Faktisk kurs'},{key:'line',label:"live, Challenger B's formel (forsøg)"},
+  {key:'frames',label:"live, beregnet hver time med Challenger A's formel"},...(zone?[{key:'zone',label:'Frossen ugeprognose'}]:[])],
+  chart:{now,asOf,p0,flat:false,lang,days,zone,
   points:points||Array.from({length:97},(_,i)=>[asOf-(96-i)*H,i===96?p0:price(asOf-(96-i)*H)])}};
 }
 function snapshot(issue,over={}){
@@ -187,6 +189,9 @@ test('presentation only: no inline style, no probability, labelled research disp
  assert.equal((svg.match(/class="klw-zone"/g)||[]).length,2);
  assert.match(model.labels.note,/husket, ikke scoret/);
  assert.ok(model.legend.some(x=>x.key==='zone'));
+ // the registered "live formula" labels are kept word for word
+ assert.equal(model.legend.find(x=>x.key==='line').label,"live, Challenger B's formel (forsøg)");
+ assert.equal(model.legend.find(x=>x.key==='envelope').label,"live, beregnet hver time med Challenger A's formel");
  const ages=[...svg.matchAll(/data-age="(\d)"/g)].map(m=>+m[1]);
  assert.ok(ages.every((a,i)=>a<TRAIL_BUCKETS&&(i===0||a>=ages[i-1]))); // oldest faintest, in order
  const source=readFileSync(new URL('./kompas-live-week.mjs',import.meta.url),'utf8');
