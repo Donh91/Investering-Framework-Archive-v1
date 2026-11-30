@@ -203,6 +203,16 @@ BUDGET_BLOCK_JOB_LOG = """\
 2026-11-28T04:27:18.0998691Z Post job cleanup.
 """
 
+# Jobs API ``steps`` for BUDGET_BLOCK_JOB_LOG: its two ``##[group]Run`` sections are the
+# setup-python step and the failing budget step (shape of the real jobs API response).
+BUDGET_BLOCK_JOB_STEPS = [
+    {"number": 1, "name": "Set up job", "conclusion": "success"},
+    {"number": 2, "name": "Run actions/setup-python@v5", "conclusion": "success"},
+    {"number": 3, "name": "Enforce lane and global budgets", "conclusion": "failure"},
+    {"number": 4, "name": "Post Run actions/setup-python@v5", "conclusion": "success"},
+    {"number": 5, "name": "Complete job", "conclusion": "success"},
+]
+
 # A genuine code failure in a later step; the budget marker text appears only in an
 # earlier, passing step (for example a guard dry-run echo).
 UNRELATED_STEP_MARKER_JOB_LOG = """\
@@ -411,7 +421,7 @@ class FailureLogProviderCompletenessTests(unittest.TestCase):
             return load("wf.yml", 1)
 
     def failed(self, n):
-        return [{"id": i, "conclusion": "failure"} for i in range(1, n + 1)]
+        return [{"id": i, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS} for i in range(1, n + 1)]
 
     def test_more_failed_jobs_than_the_bound_is_unknown(self):
         jobs = self.failed(6)
@@ -497,7 +507,7 @@ class FailureLogTransferCompletenessTests(unittest.TestCase):
             def __exit__(self, *a):
                 return False
 
-        jobs = json.dumps({"jobs": [{"id": 7, "conclusion": "failure"}], "total_count": 1}).encode()
+        jobs = json.dumps({"jobs": [{"id": 7, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}], "total_count": 1}).encode()
 
         def urlopen(req, timeout=None):
             url = req if isinstance(req, str) else req.full_url
@@ -558,7 +568,7 @@ class FailureLogProviderUnsuccessfulSiblingJobTests(unittest.TestCase):
         return m.github_failure_log_provider("o/r", "t")
 
     def test_budget_job_plus_timed_out_job_is_unknown(self):
-        jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": "timed_out"}]
+        jobs = [{"id": 1, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}, {"id": 2, "conclusion": "timed_out"}]
         out = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG, 2: GENERIC_CODE_FAILURE_JOB_LOG})("wf.yml", 1)
         self.assertIsNone(out)
         self.assertFalse(monthly_guard_budget_block(out))
@@ -566,26 +576,104 @@ class FailureLogProviderUnsuccessfulSiblingJobTests(unittest.TestCase):
     def test_every_non_benign_non_failure_sibling_conclusion_is_unknown(self):
         for conclusion in ("timed_out", "cancelled", "startup_failure", "action_required", "stale", None, "mystery"):
             with self.subTest(conclusion=conclusion):
-                jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": conclusion}]
+                jobs = [{"id": 1, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}, {"id": 2, "conclusion": conclusion}]
                 self.assertIsNone(self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1))
 
     def test_non_dict_job_entry_is_unknown(self):
-        jobs = [{"id": 1, "conclusion": "failure"}, "garbage"]
+        jobs = [{"id": 1, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}, "garbage"]
         self.assertIsNone(self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1))
 
     def test_benign_siblings_keep_budget_evidence(self):
         for conclusion in ("success", "skipped", "neutral"):
             with self.subTest(conclusion=conclusion):
-                jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": conclusion}]
+                jobs = [{"id": 1, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}, {"id": 2, "conclusion": conclusion}]
                 out = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1)
                 self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG])
                 self.assertTrue(monthly_guard_budget_block(out))
 
     def test_timed_out_sibling_keeps_generic_codex_routing_end_to_end(self):
-        jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": "timed_out"}]
+        jobs = [{"id": 1, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}, {"id": 2, "conclusion": "timed_out"}]
         provider = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG, 2: GENERIC_CODE_FAILURE_JOB_LOG})
         out = build(RemediationBudgetHoldRoutingTests.make_repo(RemediationBudgetHoldRoutingTests()),
                     failure_log_provider=provider)
         self.assertNotIn('API_BUDGET_HOLD', json.dumps(out))
         self.assertEqual([(x['finding'], x['state'], x['route']) for x in out['codex_ready_tasks']],
                          [('REPEATED_CONSECUTIVE_FAILURES', 'CODEX_READY', 'CODEX_PR')])
+
+
+# Codex P2 4731257152 / 4736323135: a continue-on-error step prints ``##[error]`` but the
+# jobs API reports it ``conclusion: "success"`` (verified on daily-director-shadow.yml run
+# 46173542864, step 11). Only API steps with ``conclusion == "failure"`` decide the job
+# conclusion, so every log error section must be bound to one of them.
+TOLERATED_BUDGET_ONLY_SECTION_JOB_LOG = """\
+2026-11-29T05:10:00.0000000Z ##[group]Run python scripts/api_agent/check_monthly_cost_guard.py
+2026-11-29T05:10:00.1000000Z ##[endgroup]
+2026-11-29T05:10:01.0000000Z {"remaining_usd": 3.956258, "reserve_usd": 4.0, "status": "BLOCKED"}
+2026-11-29T05:10:01.1000000Z monthly_api_cost_guard_blocked
+2026-11-29T05:10:01.2000000Z ##[error]Process completed with exit code 1.
+2026-11-29T05:10:02.0000000Z ##[group]Run python scripts/director/materialize_outputs.py
+2026-11-29T05:10:02.1000000Z ##[endgroup]
+"""
+
+
+class FailureLogProviderConclusionBindingTests(unittest.TestCase):
+    TOLERATED = {"number": 11, "name": "Enforce conflict-review lane and global budgets", "conclusion": "success"}
+    CODE_FAILED = {"number": 14, "name": "Materialize immutable Director outputs", "conclusion": "failure"}
+    GUARD_FAILED = {"number": 7, "name": "Enforce Director lane and global budgets", "conclusion": "failure"}
+
+    def _load(self, steps, log):
+        from unittest import mock
+        from scripts.remediation import build_remediation_maturation as m
+        job = {"id": 1, "conclusion": "failure"}
+        if steps is not None:
+            job["steps"] = steps
+        payload = json.dumps({"jobs": [job], "total_count": 1}).encode()
+
+        class _Opener:
+            def open(self, req, timeout=None):
+                return _Resp(log.encode())
+
+        patches = (mock.patch.object(m.urllib.request, "urlopen", lambda req, timeout=None: _Resp(payload)),
+                   mock.patch.object(m.urllib.request, "build_opener", lambda *a: _Opener()))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return m.github_failure_log_provider("o/r", "t")
+
+    def test_tolerated_guard_error_cannot_explain_a_different_failed_step(self):
+        out = self._load([self.TOLERATED, self.CODE_FAILED], TOLERATED_BUDGET_ONLY_SECTION_JOB_LOG)("wf.yml", 1)
+        self.assertIsNone(out)
+        self.assertFalse(monthly_guard_budget_block(out))
+
+    def test_tolerated_guard_error_plus_failed_guard_step_is_unknown(self):
+        log = TOLERATED_BUDGET_ONLY_SECTION_JOB_LOG + BUDGET_BLOCK_JOB_LOG
+        self.assertIsNone(self._load([self.TOLERATED, self.GUARD_FAILED], log)("wf.yml", 1))
+
+    def test_missing_or_malformed_steps_are_unknown(self):
+        for steps in (None, "garbage", [], ["garbage"], [{"conclusion": "cancelled"}, self.GUARD_FAILED]):
+            with self.subTest(steps=steps):
+                self.assertIsNone(self._load(steps, BUDGET_BLOCK_JOB_LOG)("wf.yml", 1))
+
+    def test_one_failed_guard_step_with_one_guard_section_is_budget_evidence(self):
+        out = self._load(BUDGET_BLOCK_JOB_STEPS + [{"number": 6, "name": "Later", "conclusion": "skipped"}], BUDGET_BLOCK_JOB_LOG)("wf.yml", 1)
+        self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG])
+        self.assertTrue(monthly_guard_budget_block(out))
+
+    def test_tolerated_guard_then_unlogged_failure_keeps_codex_routing_end_to_end(self):
+        provider = self._load([self.TOLERATED, self.CODE_FAILED], TOLERATED_BUDGET_ONLY_SECTION_JOB_LOG)
+        out = build(RemediationBudgetHoldRoutingTests.make_repo(RemediationBudgetHoldRoutingTests()),
+                    failure_log_provider=provider)
+        self.assertNotIn('API_BUDGET_HOLD', json.dumps(out))
+        self.assertEqual([(x['finding'], x['state'], x['route']) for x in out['codex_ready_tasks']],
+                         [('REPEATED_CONSECUTIVE_FAILURES', 'CODEX_READY', 'CODEX_PR')])
+
+    def test_executed_step_without_a_log_section_is_unbound(self):
+        # Error position coincides, but the API shows an executed step the log never opened.
+        steps = BUDGET_BLOCK_JOB_STEPS[:3] + [{"number": 9, "name": "Unlogged", "conclusion": "success"}]
+        self.assertIsNone(self._load(steps, BUDGET_BLOCK_JOB_LOG)("wf.yml", 1))
+
+    def test_job_without_failed_step_is_unbound(self):
+        from scripts.remediation.build_remediation_maturation import error_sections_bound_to_failed_steps
+        log = "2026-11-29T05:10:00.0000000Z ##[group]Run true\n"
+        self.assertFalse(error_sections_bound_to_failed_steps(log, [{"name": "Run true", "conclusion": "success"}]))
+        self.assertTrue(error_sections_bound_to_failed_steps(BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_STEPS))

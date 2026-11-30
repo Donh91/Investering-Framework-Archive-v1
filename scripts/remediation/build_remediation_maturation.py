@@ -253,6 +253,37 @@ def error_steps(job_log: str) -> list[list[str]]:
     return steps
 
 
+_SYSTEM_STEP_NAMES = frozenset({"Set up job", "Complete job"})
+
+
+def error_sections_bound_to_failed_steps(job_log: str, steps: list[dict[str, Any]]) -> bool:
+    """True only when the log's error sections are exactly the jobs API ``failure`` steps.
+
+    A ``continue-on-error`` step prints ``##[error]`` yet the API reports it
+    ``conclusion: "success"``, so it never decides the job conclusion. Each executed
+    main step (not skipped, not set-up/complete/post) opens one ``##[group]Run`` section
+    in order; the i-th section is bound to the i-th such step. Any mismatch (header
+    count, an error outside a section, a second error in one section, a tolerated
+    error, or a failed step with no error) is unbound evidence.
+    """
+    executed = [s for s in steps if s.get("conclusion") != "skipped"
+                and s.get("name") not in _SYSTEM_STEP_NAMES and not str(s.get("name", "")).startswith("Post ")]
+    failed_positions = [i for i, s in enumerate(executed) if s.get("conclusion") == "failure"]
+    headers = 0
+    current: int | None = None
+    error_positions: list[int] = []
+    for line in str(job_log).splitlines():
+        line = _LOG_TS.sub("", line, count=1)
+        if line.startswith("##[group]Run "):
+            current, headers = headers, headers + 1
+        elif line.startswith("##[error]"):
+            if current is None:
+                return False
+            error_positions.append(current)
+            current = None
+    return bool(failed_positions) and headers == len(executed) and error_positions == failed_positions
+
+
 def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
     """True only when every failed job carries affirmative, causal monthly-guard evidence.
 
@@ -343,8 +374,9 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
     Returns ``None`` (unknown, generic routing kept) whenever the evidence is not
     complete: more failed jobs than ``max_jobs``, a job list beyond one page, a
     log longer than ``max_bytes``, or any job concluded other than failure/success/
-    neutral/skipped (timed_out, cancelled, ...). The bounds stay; incomplete evidence never
-    becomes a budget hold.
+    neutral/skipped (timed_out, cancelled, ...), or a failed job whose log error sections
+    are not one-to-one with its API ``failure`` steps (a tolerated continue-on-error error).
+    The bounds stay; incomplete evidence never becomes a budget hold.
     """
     api = "https://api.github.com"
     headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
@@ -378,6 +410,16 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
                 return None  # bounded fetch would skip failed jobs: evidence unknown
             logs: list[str] = []
             for job in failed:
+                # A continue-on-error step prints ``##[error]`` yet the jobs API reports it
+                # ``conclusion: "success"``; only API ``failure`` steps decide the job
+                # conclusion. Each failed step must account for exactly one log error
+                # section, so a tolerated guard error can never stand in for the step that
+                # actually failed the job (Codex P2 4731257152 / 4736323135).
+                steps = job.get("steps")
+                if not isinstance(steps, list) or any(
+                        not isinstance(s, dict) or s.get("conclusion") not in _ATTRIBUTABLE_JOB_CONCLUSIONS
+                        for s in steps):
+                    return None
                 log_url = f"{api}/repos/{repository}/actions/jobs/{int(job['id'])}/logs"
                 try:
                     resp = opener.open(urllib.request.Request(log_url, headers=headers), timeout=timeout)
@@ -391,7 +433,10 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
                         body = _read_complete(signed, max_bytes)
                 if body is None:
                     return None  # oversized or incomplete log: a later failure may be hidden
-                logs.append(body.decode("utf-8", errors="replace"))
+                text = body.decode("utf-8", errors="replace")
+                if not error_sections_bound_to_failed_steps(text, steps):
+                    return None  # a tolerated error section, or a failed step without one: unbound
+                logs.append(text)
             return logs
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, json.JSONDecodeError):
             # IncompleteRead and other protocol errors are not OSError: treat as unknown evidence.
