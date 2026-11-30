@@ -162,7 +162,15 @@ export function buildUnifiedRootHtml(graphSource,proSource){
     '<button type="button" data-cn-live-hz="3" aria-pressed="true">3 dage</button>'+
     '<button type="button" data-cn-live-hz="7" aria-pressed="false">7 dage</button></div>'+
     '<ul class="cn-live-legend" id="cn-live-legend" aria-label="Signaturforklaring"></ul>'+
-    '<figure class="cn-live-chart" id="cn-live-chart"></figure>'+
+    // v8 live week: the plot, its hour-by-hour slider and the readout. Painted from data/kompas-live.json and
+    // data/kompas-live-week.json (remembered live forecasts); nothing is computed or scored in the browser.
+    '<p class="cn-live-week-readout" id="cn-live-week-readout"><strong id="cn-live-week-readout-head"></strong>'+
+    '<span id="cn-live-week-readout-body"></span></p>'+
+    '<div class="cn-live-week-plot"><figure class="cn-live-chart" id="cn-live-chart"></figure>'+
+    '<div class="cn-live-week-scrub" id="cn-live-week-scrub" role="slider" tabindex="0" aria-orientation="horizontal" '+
+    'aria-label="Gennemse ugens live prognoser time for time" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext=""></div></div>'+
+    '<p class="cn-live-week-note" id="cn-live-week-note"><span id="cn-live-week-memory"></span> '+
+    '<a id="cn-live-week-frozen" href="#variant-panel">Se den frosne ugeprognose</a></p>'+
     '<p class="cn-live-unavailable" id="cn-live-unavailable" role="status" hidden>'+
     '<strong id="cn-live-unavailable-title"></strong><span id="cn-live-unavailable-text"></span></p></div>'+
     '<section class="cn-live-feed cn-live-side" aria-labelledby="cn-live-feed-heading">'+
