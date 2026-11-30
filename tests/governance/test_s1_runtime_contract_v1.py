@@ -159,7 +159,10 @@ class S1RuntimeContractTest(unittest.TestCase):
         # Same v10 (Codex 4738652250 on #2416, queue recovery): Q is the newest queue comment at any age (since-window, then
         # the comment pages from the last one back), the seed only when no page holds one, an unreadable Q writes no queue,
         # and the banner gets --posted to report a recovered stale Q. Cap 9000.
-        self.assertLessEqual(len(boot), 9000)
+        # Same v10 (bounded #1156 read, connector payload): one issue read for N, then at most 4 pages of 10 comments from
+        # ceil(N/10) back (owner_queue.py pages), no since= window; the seed is marked recovered_from_seed=true and posted,
+        # and --from-seed marks the banner; the queue is re-posted before it leaves the first two pages. Cap 9200.
+        self.assertLessEqual(len(boot), 9200)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -256,17 +259,17 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertIn("read in steps 1–5, TICK.md and ACTION_LOOP.md", boot)
         for needle in ("Do its reads and runs after the T1–T3 group, passed or not, and before T3H.",
                        "With the connector's fetch_file at M read", "run them only on these copies, at the same paths (no network needed).",
-                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91", "API/issues/1156/comments?since=<now minus 26 h>&per_page=100 (API as in TICK.md), every page",
-                       # Codex 4738652250: after an outage of more than 26 h the queue is recovered, never replaced by the seed
-                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 on #1156, at any age: look in the connector's fetch of",
-                       "if none is there, fetch API/issues/1156 and read API/issues/1156/comments?per_page=100&page=<p> for p from "
-                       "ceil(comments/100) down to 1, stopping at the first page that holds one.",
-                       "Q is 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M only when no page holds one.",
+                       # Codex 4738652250 (queue reset after an outage), bounded because S1 runs as a ChatGPT task: at most 40 comments
+                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 in the last 40 comments of #1156: fetch API/issues/1156 "
+                       "(API as in TICK.md) for its comments count N, then API/issues/1156/comments?per_page=10&page=<p> for each p that "
+                       "owner_queue.py pages --comments N prints, newest first, stopping at the first page that holds one; fetch no other comment page.",
+                       "If none holds one, Q is 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M (Q from seed).",
                        "If any of these reads fails, Q is unknown: route without --queue, change and post no Q, and keep each "
                        "OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line.",
                        "For each unedited S1_OWNER_ANSWER_v1 by Donh91 in those reads, newer than Q's comment,",
-                       "The banner block is the output of render_banner.py --posted <created_at of Q's comment> on Q (no --posted for the seed),",
-                       "T3H's S1_HEARTBEAT_v1 adds the line of render_banner.py --heartbeat with the same --posted.",
+                       "The banner block is the output of render_banner.py --posted <created_at of Q's comment> on Q (no --posted for the seed; "
+                       "--from-seed when Q is from seed or its comment's first line has recovered_from_seed=true), exactly as printed",
+                       "T3H's S1_HEARTBEAT_v1 adds the line of render_banner.py --heartbeat with the same flags.",
                        "unedited S1_OWNER_ANSWER_v1 by Donh91", "never --remember",
                        "For each entry of this run's OWNER APPROVAL REQUIRED line build one S1_ESCALATION_v1",
                        "apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL with that entry",
@@ -276,14 +279,18 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "once you acted on a matched_rule OWNER_ANSWER:<id>, owner_queue.py consume that receipt on Q.",
                        "After the action, as T7 does,",
                        "That disposition and this comment are step 5's only writes, and H1 and every TICK.md write rule apply to both; write no file on GitHub.",
-                       "when Q changed or its comment is missing or older than 20 h, post Q on #1156: first line S1_OWNER_DECISION_QUEUE_v1, then Q in one ```json block.",
+                       "when Q changed or is from seed, or its comment is older than 20 h or not on the first two pages read, post Q on #1156: "
+                       "first line S1_OWNER_DECISION_QUEUE_v1 (plus recovered_from_seed=true when Q is from seed), then Q in one ```json block.",
                        "(nothing pending: S1_OWNER_QUEUE: 0)", "it is S1_OWNER_QUEUE: UNKNOWN (<why>)",
                        "A receipt is never release authority, and no rule resolves a hard line."):
             self.assertIn(needle, step5)
         self.assertNotIn("; if none, 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M.", step5)   # the pre-fix seed fallback
-        self.assertLess(step5.index("comments?since=<now minus 26 h>"), step5.index("&page=<p>"))
-        self.assertLess(step5.index("&page=<p>"), step5.index("only when no page holds one"))
-        self.assertLess(step5.index("only when no page holds one"), step5.index("in those reads, newer than Q's comment"))
+        for unbounded in ("since=", "per_page=100", "every page", "at any age", "ceil(comments/100)"):
+            self.assertNotIn(unbounded, step5)
+        self.assertEqual(step5.count("per_page="), 1)
+        self.assertLess(step5.index("for its comments count N"), step5.index("&page=<p>"))
+        self.assertLess(step5.index("&page=<p>"), step5.index("(Q from seed)"))
+        self.assertLess(step5.index("(Q from seed)"), step5.index("in those reads, newer than Q's comment"))
         # no new host, URL or pin: the two api.github.com reads of steps 1-2 stay the only URLs, and 3b the only hex
         self.assertNotIn("http", step5)
         self.assertNotRegex(step5, r"[0-9a-f]{40}")
