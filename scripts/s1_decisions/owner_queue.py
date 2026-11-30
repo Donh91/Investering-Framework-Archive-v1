@@ -16,6 +16,10 @@ Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.j
 The live queue Q is the newest queue comment in the last 40 comments of #1156 (recover): the read stays small, because S1
 runs as a ChatGPT task and a large connector payload can exhaust its context. Without one, Q starts from the seed, and S1
 posts it with recovered_from_seed=true on the first line, so a possibly lost queue is never replaced silently.
+Every queue change also compacts it (compact): the posted queue keeps every pending item, but only the 20 newest resolved
+entries and none older than 14 days, whichever bound is hit first. A dropped entry is folded into rule_stats first
+(owner answers given, executed and minted into rules; expiries), so no learning is lost: a minted rule lives in the
+ledger, and owner overrides of AUTO decisions are ledger entries that compaction never touches.
 An item records the target heads it was raised at. The router executes a resolved owner answer only at those heads.
 Levels: L1 younger than 24 h (bold in S1 output); L2 24 h or older, or shown 3 or more times (also in every framework
 thread); L3 72 h or older (top of every framework thread, plus a line in the daily S1 heartbeat).
@@ -31,7 +35,7 @@ import hashlib
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +57,11 @@ UNKNOWN_ACTION = "UNKNOWN"          # an incomplete escalation whose action is n
 # their own they refresh nothing, or every run would re-post the queue (AGENTS.md section 4a item 4: a tick alone is no work).
 REFRESH_TRIGGERS = ("target_heads", "s1_recommendation", "rule_result")
 REFRESH_FIELDS = REFRESH_TRIGGERS + ("evidence", "cost_of_waiting", "receipt_sha256")
+RESOLVED_KEEP = 20                         # the posted queue keeps the 20 newest resolved entries ...
+RESOLVED_MAX_AGE = timedelta(days=14)      # ... and none older than 14 days, whichever bound is hit first
+QUEUE_FIELDS = {"contract", "version", "updated_utc", "items", "resolved"}
+# What a dropped resolved entry leaves behind, per deciding rule (OWNER_ANSWER is key 1, as in a receipt's matched_rule).
+RULE_STATS = {"OWNER_ANSWER": ("resolved", "auto", "minted"), "EXPIRED_FACTS_GONE": ("resolved",)}
 QUEUE_LINE = "S1_OWNER_DECISION_QUEUE_v1"   # the first line of a queue comment on #1156
 QUEUE_AUTHOR = "Donh91"
 FROM_SEED_MARK = "recovered_from_seed=true"
@@ -114,8 +123,12 @@ def validate_queue(doc: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(doc, dict) or doc.get("contract") != QUEUE_CONTRACT:
         return ["BAD_CONTRACT"]
-    if set(doc) != {"contract", "version", "updated_utc", "items", "resolved"}:
+    if not QUEUE_FIELDS <= set(doc) <= QUEUE_FIELDS | {"rule_stats"}:
         errors.append("BAD_FIELDS")
+    stats = doc.get("rule_stats", {})
+    if not isinstance(stats, dict) or any(key not in RULE_STATS or not isinstance(counts, dict) or set(counts) != set(RULE_STATS[key])
+                                          or any(type(n) is not int or n < 0 for n in counts.values()) for key, counts in stats.items()):
+        errors.append("BAD_RULE_STATS")
     if type(doc.get("version")) is not int or doc["version"] < 1:
         errors.append("BAD_VERSION")
     if PL.parse_utc(doc.get("updated_utc")) is None:
@@ -162,6 +175,59 @@ def _bump(doc: dict, now: str) -> dict:
     doc["version"] = int(doc.get("version") or 0) + 1
     doc["updated_utc"] = now
     return doc
+
+
+def _fold(stats: dict, entry: Any) -> dict:
+    """Count one resolved entry into rule_stats (in place)."""
+    resolution = entry.get("resolution") if isinstance(entry, dict) else None
+    key = "OWNER_ANSWER" if resolution == "OWNER_DECIDED" else "EXPIRED_FACTS_GONE" if resolution == "EXPIRED_FACTS_GONE" else None
+    if key is None:
+        return stats
+    counts = stats.setdefault(key, dict.fromkeys(RULE_STATS[key], 0))
+    counts["resolved"] += 1
+    if key == "OWNER_ANSWER":
+        counts["auto"] += entry.get("consumed_utc") is not None     # S1 executed the answer (OWNER_ANSWER:<id>) and spent it
+        counts["minted"] += entry.get("minted_rule") is not None    # the owner said "remember this": the rule is in the ledger
+    return stats
+
+
+def resolution_totals(queue: dict) -> dict:
+    """rule_stats plus the resolved entries still in the queue: the same totals before and after any compaction."""
+    stats = copy.deepcopy(queue.get("rule_stats") or {})
+    for key, fields in RULE_STATS.items():
+        stats.setdefault(key, dict.fromkeys(fields, 0))
+    for entry in queue.get("resolved") or []:
+        _fold(stats, entry)
+    return stats
+
+
+def compact(queue: dict, now: str) -> dict:
+    """Keep every pending item; keep a suffix of resolved: the 20 newest, then drop from its oldest end every entry older
+    than 14 days (or with an unreadable time). A suffix, so a newer entry for the same heads, which hides every older one
+    from the router, is never dropped while an older one stays. Each dropped entry is counted into rule_stats first."""
+    when = PL.parse_utc(now)
+    if when is None:
+        raise ValueError("now must be UTC Z time")
+    resolved = queue.get("resolved") or []
+    cut = max(0, len(resolved) - RESOLVED_KEEP)
+    while cut < len(resolved):
+        at = PL.parse_utc(resolved[cut].get("resolved_utc")) if isinstance(resolved[cut], dict) else None
+        if at is not None and at >= when - RESOLVED_MAX_AGE:
+            break
+        cut += 1
+    if cut == 0:
+        return queue
+    out = copy.deepcopy(queue)
+    stats = out.get("rule_stats") or {}
+    for entry in out["resolved"][:cut]:
+        _fold(stats, entry)
+    out["rule_stats"] = stats
+    out["resolved"] = out["resolved"][cut:]
+    return out
+
+
+def _bump_queue(doc: dict, now: str) -> dict:
+    return compact(_bump(doc, now), now)
 
 
 def _short(text: str) -> str:
@@ -269,9 +335,9 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
             return queue, False                                   # the same decision again: nothing changes
         queued.update({f: item[f] for f in REFRESH_FIELDS})       # id, key, question, age and showings are kept
         queued["level"] = level(queued, PL.parse_utc(now))
-        return _bump(out, now), False
+        return _bump_queue(out, now), False
     out.setdefault("items", []).append(item)
-    return _bump(out, now), True
+    return _bump_queue(out, now), True
 
 
 def mark_shown(queue: dict, now: str) -> dict:
@@ -281,7 +347,7 @@ def mark_shown(queue: dict, now: str) -> dict:
         it["times_shown"] = int(it.get("times_shown") or 0) + 1
         it["last_shown_utc"] = now
         it["level"] = level(it, when)
-    return _bump(out, now)
+    return _bump_queue(out, now)
 
 
 def _require_owner_text(text: Any, source: Any) -> None:
@@ -323,7 +389,7 @@ def resolve(queue: dict, ledger: dict, item_id: str, decision_text: str, source:
     out["items"] = [it for it in out["items"] if it.get("id") != item_id]
     out.setdefault("resolved", []).append({"item": copy.deepcopy(item), "resolution": "OWNER_DECIDED", "owner_decision": decision_text,
                                            "source": source, "resolved_utc": now, "minted_rule": rid})
-    return _bump(out, now), new_ledger
+    return _bump_queue(out, now), new_ledger
 
 
 def override(ledger: dict, receipt: dict, decision_text: str, source: str, now: str) -> dict:
@@ -369,7 +435,7 @@ def expire(queue: dict, pr_states: dict, now: str) -> dict:
     for it in gone:
         out.setdefault("resolved", []).append({"item": it, "resolution": "EXPIRED_FACTS_GONE", "owner_decision": None,
                                                "source": "pr_states", "resolved_utc": now, "minted_rule": None})
-    return _bump(out, now)
+    return _bump_queue(out, now)
 
 
 def consume(queue: dict, receipt: dict, now: str) -> dict:
@@ -387,7 +453,7 @@ def consume(queue: dict, receipt: dict, now: str) -> dict:
                 and entry.get("source") == answer.get("source") and entry.get("consumed_utc") is None:
             entry["consumed_utc"] = now
             entry["consumed_receipt_sha256"] = receipt["receipt_sha256"]
-            return _bump(out, now)
+            return _bump_queue(out, now)
     raise KeyError(answer["item"])
 
 

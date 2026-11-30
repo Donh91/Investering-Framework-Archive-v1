@@ -21,9 +21,9 @@ and the banner climbs into every framework thread if the owner keeps overlooking
 | `00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json` | `S1_PRECEDENT_LEDGER_v1` | Versioned owner decisions as rules, the hard lines, and owner overrides |
 | `00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json` | `S1_OWNER_DECISION_QUEUE_v1` | What still waits for the owner, with age, showings and level |
 | `scripts/s1_decisions/route_escalation.py` | in `S1_ESCALATION_v1`, out `S1_DECISION_RECEIPT_v1` | The deterministic two-key router |
-| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add (a new head, recommendation or rule result refreshes a pending item and keeps its age), shown, resolve (optionally "remember this"), override, reconfirm, expire, consume, validate; `pages` lists the #1156 pages to read, and `recover` is the reference for the bounded queue search |
+| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add (a new head, recommendation or rule result refreshes a pending item and keeps its age), shown, resolve (optionally "remember this"), override, reconfirm, expire, consume, validate; `pages` lists the #1156 pages to read, and `recover` is the reference for the bounded queue search. Every queue change compacts the queue: all pending items, at most the 20 newest resolved entries and none older than 14 days, with the dropped ones counted in `rule_stats` |
 | `scripts/s1_decisions/render_banner.py` | | The bold Danish banner: owner mode, `--thread` and `--heartbeat`; `--posted` reports a recovered stale queue, `--from-seed` a queue restarted from the seed |
-| `scripts/s1_decisions/precedent_health.py` | `S1_PRECEDENT_HEALTH_v1` | The learning loop: AUTO decisions and overrides per rule, CONTESTED rules, escalation rate |
+| `scripts/s1_decisions/precedent_health.py` | `S1_PRECEDENT_HEALTH_v1` | The learning loop: AUTO decisions and overrides per rule, CONTESTED rules, escalation rate; `--queue` adds the queue's owner-answer and expiry counters |
 | `scripts/s1_decisions/precedent_ledger.py` | | Shared code: validator, hard lines, path classes, matching |
 | `tests/s1_decisions/` | | Red-first tests, including today's real case |
 
@@ -174,7 +174,9 @@ Any other key is rejected.
 
 **Learning loop.** `owner_queue.py override` records an owner reversal of an AUTO decision. The rule turns `CONTESTED`
 and stops auto-resolving. `owner_queue.py reconfirm` restores it. `precedent_health.py --receipts receipts.jsonl --now
-...` reports AUTO decisions and overrides per rule, contested rules and the escalation rate.
+... [--queue Q]` reports AUTO decisions and overrides per rule, contested rules and the escalation rate. With `--queue` it
+also reports owner answers given, executed and minted into rules, and expiries. These come from the queue's `rule_stats`
+plus its resolved entries, so compaction never changes them. Overrides live in the ledger, which compaction never touches.
 
 **Seed rules:**
 
@@ -225,7 +227,10 @@ before it drops off the first two of those pages, so it stays in reach. A queue 
 and resolution, and the banner says how old it was (`render_banner.py --posted`). If no queue is in those 40 comments, S1
 starts from the seed and posts it marked `recovered_from_seed=true`, and the banner says `GENOPRETTET_FRA_SEED`, so a
 possibly lost queue is never replaced silently. If S1 cannot read the comments, it writes no queue at all (AGENTS.md
-section 4a item 3: no silent deletion).
+section 4a item 3: no silent deletion). The queue comment itself stays small. Every change keeps all pending items, but at
+most the 20 newest resolved entries and none older than 14 days, whichever bound is hit first. Each dropped entry is first
+counted in `rule_stats`, under `OWNER_ANSWER` (resolved, auto, minted) or `EXPIRED_FACTS_GONE`. This is a documented
+retention rule, not a silent cut: a minted rule is in the ledger, and the counters keep the totals.
 
 ## Dansk resumé
 
