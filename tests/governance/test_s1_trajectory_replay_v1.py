@@ -89,7 +89,7 @@ S1_DIR = "00_FMOS/S1"
 CONTRACT_PATH = "00_FMOS/S1/RUNTIME_CONTRACT.json"
 TICK_PATH = "00_FMOS/S1/TICK.md"
 LANE_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
-BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v9"
+BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v10"
 BOT_LOGIN, BOT_ID, BOT_TYPE = "github-actions[bot]", 41898282, "Bot"
 OWNER_LOGIN = "Donh91"
 CPH = ZoneInfo("Europe/Copenhagen")
@@ -107,7 +107,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "09e276b459977625a56d5348c822d01e69037a3b2bcd7545355c2aa250284295",
+    "BOOTSTRAP steps 1-4": "9987a051f969c4655ec561fd1aa9a13e0674603eadc9e5ebb99ee30d9b658bb0",   # v10: step 5 added; steps 1-3b replayed here change only in BOOTSTRAP_VERSION
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",
@@ -1682,7 +1682,7 @@ class ReferenceText(unittest.TestCase):
         self.assertEqual(got, REFERENCE_TEXT_SHA256, "BOOTSTRAP or TICK changed: re-derive the reference executor of this file")
 
     def test_the_rule_sentences_the_executor_implements_are_present(self):
-        for needle in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "bootstrap_version must be S1_BOOTSTRAP_v9",
+        for needle in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "bootstrap_version must be S1_BOOTSTRAP_v10",
                        "SOURCE_UNVERIFIED(3b)", "that fence is the published format, never a body failure",
                        "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool",
                        "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string",

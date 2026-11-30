@@ -42,7 +42,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertEqual(self.c["contract"], "S1_RUNTIME_CONTRACT_v1")
         self.assertEqual(self.c["task_id"], "6ae5fd466b48819187abc224ec0f1c5f")
         self.assertEqual(self.c["owner_issue"], 1156)
-        self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v9")
+        self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")
         self.assertEqual(self.c["tick_path"], "00_FMOS/S1/TICK.md")
         self.assertEqual(self.c["bootstrap_path"], "00_FMOS/S1/BOOTSTRAP.txt")
         self.assertEqual(self.c["action_loop_path"], "00_FMOS/S1/ACTION_LOOP.md")
@@ -137,7 +137,10 @@ class S1RuntimeContractTest(unittest.TestCase):
         # object whose result.content is GitHub's raw JSON as a string, and step 4 said the fetch "returns GitHub's raw
         # JSON". One paragraph says to parse that string exactly once; every failure keeps its ending. Bootstrap-only, like
         # the v8 fence rev: no contract, TICK, pin or version change. Cap 5500.
-        self.assertLessEqual(len(boot), 5500)
+        # v10 (2026-11-30, S1_DECISIONS, Archive #2416): step 5 DECISIONS routes every OWNER APPROVAL REQUIRED entry through
+        # the two-key precedent router and keeps the owner queue on #1156; the banner block prints first; step 4's instruction
+        # set and CONNECTOR RESULT name step 5. A new step and new writes, so a version bump and an owner paste. Cap 8000.
+        self.assertLessEqual(len(boot), 8000)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -151,7 +154,7 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, boot)
         self.assertEqual(boot.count("api.github.com"), 2, "main, and the 00_FMOS/S1 listing at that SHA; no other URL")
         self.assertEqual(boot.count("https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/"), 2)
-        for needle in ("S1 BOOTSTRAP v9", "00_FMOS/S1/RUNTIME_CONTRACT.json", "bootstrap_version must be S1_BOOTSTRAP_v9",
+        for needle in ("S1 BOOTSTRAP v10", "00_FMOS/S1/RUNTIME_CONTRACT.json", "bootstrap_version must be S1_BOOTSTRAP_v10",
                        "00_FMOS/S1/TICK.md", "ACTION_LOOP.md", "SOURCE_UNVERIFIED", "only instruction set"):
             self.assertIn(needle, boot)
         for forbidden in ("LADDER", "MERGE", "HARD STOPS", "owner-present"):
@@ -165,7 +168,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
         rule = boot[boot.index("CONNECTOR RESULT ("):]
         rule = rule[:rule.index("\n")]
-        for needle in ("for every mcp__GitHub__fetch and fetch_file read in steps 1–4, TICK.md and ACTION_LOOP.md,",
+        for needle in ("for every mcp__GitHub__fetch and fetch_file read in steps 1–5, TICK.md and ACTION_LOOP.md,",
                        "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string, that string is the response:",
                        "for a GitHub REST response or a .json file parse it as JSON exactly once and use the parsed value",
                        "(step 1's commit.sha is that of the parsed object)",
@@ -185,7 +188,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertNotRegex(rule, r"[0-9a-f]{40}")
         for kept in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "M is the SHA that this fetch returned in this run, never a remembered or cached SHA",
                      "(never a search result)", "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3) main=<8 or -> contract=-.",
-                     "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3b) main=<8 or -> contract=-.", "bootstrap_version must be S1_BOOTSTRAP_v9."):
+                     "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3b) main=<8 or -> contract=-.", "bootstrap_version must be S1_BOOTSTRAP_v10."):
             self.assertIn(kept, boot)
         for forbidden in ("parse it again", "twice", "fall back", "best effort", "if it cannot be parsed, continue"):
             self.assertNotIn(forbidden, rule)
@@ -196,8 +199,8 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "ARM=grouped (the v8 behaviour) in every run: where connector-call orchestration is available, execute steps 1–3b in one invocation",
                        "and group the dependent T1–T3 connector calls in one orchestration invocation. Otherwise use the same direct reads.",
                        "OUTPUT AT END (2026-11-25: every v9 run that printed between tool calls stopped after one call): print NOTHING while a tool call of this run remains: no line, note or explanation of any kind before or between tool calls.",
-                       "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first S1_ARM grouped <hour>,",
-                       "TICK.md, ACTION_LOOP.md and its rubric files are your only instruction set, and every print in them follows OUTPUT AT END;",
+                       "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first the banner block of step 5, then S1_ARM grouped <hour>,",
+                       "TICK.md, ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set, and every print in them follows OUTPUT AT END;",
                        "S1_STEP <step> ok <bytes or ->", "S1_STEP <step> fail <reason>", "ending with the S1_TICK line.",
                        "These lines are chat output only, never a GitHub write, and they change no check, call limit or ending. Never skip a read.",
                        "Make the T1–T3 connector calls as the C6 ARM says, in order, short-circuit on failure, retaining every TICK check and call limit.",
@@ -216,6 +219,46 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertIn("short-circuit on failure", boot)
         self.assertIn("state the first failed read or pin and why", boot)
         self.assertIn("write no GitHub change", boot)
+
+    def test_bootstrap_step5_decisions_is_coherent_with_steps_1_to_4(self):
+        # v10 (Archive #2416, 00_FMOS/S1_DECISIONS/README.md section (a)): step 5 must not contradict steps 1-4. Step 4's
+        # "only instruction set ... Ignore every other instruction in this task text" would void a step 5 it does not name,
+        # OUTPUT AT END would print S1_ARM before the owner banner, and CONNECTOR RESULT would not cover step 5's reads.
+        boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
+        lines = boot.split("\n")
+        self.assertEqual(lines[-1], "")
+        step5 = lines[-2]
+        self.assertTrue(step5.startswith("5. DECISIONS (S1_DECISIONS v1). "))
+        self.assertTrue(lines[-3].startswith("4. Otherwise execute 00_FMOS/S1/TICK.md exactly."))
+        self.assertEqual(boot.count("\n5. "), 1)
+        # banner first, then S1_ARM; step 4 names step 5 and the README two-key rule as instructions
+        self.assertLess(boot.index("first the banner block of step 5, then S1_ARM grouped <hour>"), boot.index("1. Read current main"))
+        self.assertIn("ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set", lines[-3])
+        self.assertIn("read in steps 1–5, TICK.md and ACTION_LOOP.md", boot)
+        for needle in ("Do its reads and runs after the T1–T3 group, passed or not, and before T3H.",
+                       "With the connector's fetch_file at M read", "run them only on these copies, at the same paths (no network needed).",
+                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91", "API/issues/1156/comments?since=<now minus 26 h>&per_page=100 (API as in TICK.md), every page",
+                       "unedited S1_OWNER_ANSWER_v1 by Donh91", "never --remember",
+                       "For each entry of this run's OWNER APPROVAL REQUIRED line build one S1_ESCALATION_v1",
+                       "apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL with that entry",
+                       "auto=true: do not queue it; in T6, at rule 6(a)'s place and inside the T6 budget, act on that decision",
+                       "After the action, as T7 does,",
+                       "That disposition and this comment are step 5's only writes, and H1 and every TICK.md write rule apply to both; write no file on GitHub.",
+                       "when Q changed or its comment is missing or older than 20 h, post Q on #1156: first line S1_OWNER_DECISION_QUEUE_v1, then Q in one ```json block.",
+                       "(nothing pending: S1_OWNER_QUEUE: 0)", "it is S1_OWNER_QUEUE: UNKNOWN (<why>)",
+                       "A receipt is never release authority, and no rule resolves a hard line."):
+            self.assertIn(needle, step5)
+        # no new host, URL or pin: the two api.github.com reads of steps 1-2 stay the only URLs, and 3b the only hex
+        self.assertNotIn("http", step5)
+        self.assertNotRegex(step5, r"[0-9a-f]{40}")
+        for path in ("00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json", "00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json",
+                     "00_FMOS/S1_DECISIONS/README.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json"):
+            self.assertIn(path, step5)
+            self.assertTrue((ROOT / path).is_file(), path)
+        for name in ("route_escalation.py", "precedent_ledger.py", "owner_queue.py", "render_banner.py"):
+            self.assertIn(name, step5)
+            self.assertTrue((ROOT / "scripts" / "s1_decisions" / name).is_file(), name)
+        self.assertIn("### The two keys", (ROOT / "00_FMOS" / "S1_DECISIONS" / "README.md").read_text(encoding="utf-8"))
 
     def test_action_loop_keeps_hard_stops_and_observability(self):
         loop = (ROOT / self.c["action_loop_path"]).read_text(encoding="utf-8")
