@@ -1,38 +1,38 @@
 {
   "ai_analysis": {
-    "actual_model_calls": 6,
-    "api_agent_receipts": 6,
+    "actual_model_calls": 0,
+    "api_agent_receipts": 0,
     "daily_conflict_review_model_calls": 0,
-    "daily_director_model_calls": 2,
-    "daily_director_receipts": 2,
-    "estimated_cost_usd": 0.138064,
-    "input_tokens": 133818,
-    "output_tokens": 13678,
+    "daily_director_model_calls": 0,
+    "daily_director_receipts": 0,
+    "estimated_cost_usd": 0.0,
+    "input_tokens": 0,
+    "output_tokens": 0,
     "zero_cost_skips": 0
   },
   "authority": "OPERATIONAL_OBSERVABILITY_ONLY",
   "contract": "DAILY_MACHINE_THROUGHPUT_RECEIPT_v1",
   "durable_repository_throughput": {
-    "created_evidence_paths": 2432,
-    "durable_end_state_bytes": 6369016,
+    "created_evidence_paths": 711,
+    "durable_end_state_bytes": 4630793,
     "modified_evidence_paths": 7,
-    "normalized_json_scalar_values": 125266,
-    "normalized_values_total_structural": 126543,
-    "touched_evidence_paths": 2439,
-    "unique_end_state_content_hashes": 2434
+    "normalized_json_scalar_values": 91005,
+    "normalized_values_total_structural": 92282,
+    "touched_evidence_paths": 718,
+    "unique_end_state_content_hashes": 716
   },
   "efficiency": {
-    "actual_model_calls_per_100_core_observation_units": 20.0,
-    "api_cost_usd_per_100_core_observation_units": 0.460213,
-    "new_experiment_candidates_per_1000_normalized_values": 0.03161,
-    "new_experiment_candidates_per_100_core_observation_units": 13.333333
+    "actual_model_calls_per_100_core_observation_units": 0.0,
+    "api_cost_usd_per_100_core_observation_units": 0.0,
+    "new_experiment_candidates_per_1000_normalized_values": 0.0,
+    "new_experiment_candidates_per_100_core_observation_units": 0.0
   },
   "failures": {
     "owner_failures": 0,
-    "scheduled_workflow_failed_runs": 1,
-    "workflow_failed_runs": 3
+    "scheduled_workflow_failed_runs": 5,
+    "workflow_failed_runs": 5
   },
-  "generated_at_utc": "2026-11-29T04:01:13.298976Z",
+  "generated_at_utc": "2026-11-30T04:34:36.964889Z",
   "instrumentation": {
     "exact_metrics": [
       "workflow run counts within the closed window",
@@ -45,72 +45,70 @@
     ],
     "physical_external_source_calls": {
       "exact_total_physical_http_calls": null,
-      "instrumented_count": 243,
+      "instrumented_count": 234,
       "instrumented_scope": "HOURLY_SEQUENCE source_records with one recorded URL/response per record",
       "reason": "Existing point-in-time and specialist owners do not all expose one physical-request counter per network request. No inferred total is permitted.",
       "status": "PARTIAL_INSTRUMENTATION",
-      "unmetered_owner_collection_attempts": 42
+      "unmetered_owner_collection_attempts": 30
     },
     "semantic_warning": "Counts measure machine throughput and observability only. They do not measure forecast skill, information value or portfolio edge by themselves."
   },
   "learning_activity": {
-    "experiment_candidates_created": 4,
-    "experiment_dispatch_artifacts_created": 1,
-    "experiment_observations_created": 1650,
-    "forecast_memory_created": 10,
-    "outcome_memory_created": 16
+    "experiment_candidates_created": 0,
+    "experiment_dispatch_artifacts_created": 0,
+    "experiment_observations_created": 0,
+    "forecast_memory_created": 0,
+    "outcome_memory_created": 7
   },
   "market_observation_throughput": {
-    "core_observation_units": 30,
+    "core_observation_units": 28,
     "hourly_nonempty_normalized_cells": 1277,
-    "hourly_sequence_runs": 27,
-    "instrumented_physical_source_calls": 243,
-    "instrumented_source_response_bytes": 1559569,
-    "instrumented_source_rows_returned": 5088,
-    "live_anchor_captures": 7,
-    "live_anchor_normalized_scalar_values": 1596,
-    "owner_collection_attempts": 42,
-    "owner_declared_artifact_bytes": 12945833,
-    "owner_declared_raw_source_bytes": 3019872,
-    "owner_expected_skips": 13,
+    "hourly_sequence_runs": 26,
+    "instrumented_physical_source_calls": 234,
+    "instrumented_source_response_bytes": 1502340,
+    "instrumented_source_rows_returned": 4902,
+    "live_anchor_captures": 5,
+    "live_anchor_normalized_scalar_values": 1141,
+    "owner_collection_attempts": 30,
+    "owner_declared_artifact_bytes": 15427555,
+    "owner_declared_raw_source_bytes": 2642013,
+    "owner_expected_skips": 9,
     "owner_failures": 0,
-    "owner_successes": 29,
+    "owner_successes": 21,
     "unique_hourly_observation_rows": 23
   },
   "market_rule_change": false,
   "model_weight_change": false,
   "portfolio_action": false,
-  "receipt_sha256": "e50c2e4d1eced225879d0dbb654202cd6c4128a98ac81929fca72ce371364aad",
+  "receipt_sha256": "ee4a20441cf1af71e70c415f6ecb1ce2877e44d0215d4a5d8928924e6b78ffdb",
   "status": "PASS",
   "window": {
     "closed_window": true,
-    "end_commit_sha": "dc5ce92b73f6bd8def13b2a41db73d7d2ffa68c7",
-    "end_utc": "2026-11-28T23:00:00Z",
-    "local_date": "2026-11-28",
-    "start_commit_sha": "83029be4bb0cf5dfa78fde582f1623aa9c14e1fe",
-    "start_utc": "2026-11-27T23:00:00Z",
+    "end_commit_sha": "5ee10c5999c6f1511bb2548ac8dcd9188f2d3134",
+    "end_utc": "2026-11-29T23:00:00Z",
+    "local_date": "2026-11-29",
+    "start_commit_sha": "dc5ce92b73f6bd8def13b2a41db73d7d2ffa68c7",
+    "start_utc": "2026-11-28T23:00:00Z",
     "timezone": "Europe/Copenhagen"
   },
   "workflow_activity": {
     "by_conclusion": {
-      "cancelled": 4,
-      "failure": 3,
-      "skipped": 679,
-      "success": 314
+      "failure": 5,
+      "skipped": 723,
+      "success": 272
     },
     "by_event": {
-      "issue_comment": 675,
-      "pull_request": 139,
-      "push": 16,
-      "schedule": 27,
-      "workflow_dispatch": 118,
+      "issue_comment": 720,
+      "pull_request": 15,
+      "schedule": 50,
+      "workflow_dispatch": 190,
       "workflow_run": 25
     },
-    "cancelled_runs": 4,
-    "failed_runs": 3,
+    "cancelled_runs": 0,
+    "failed_runs": 5,
     "runs_started": 1000,
-    "scheduled_failed_runs": 1,
-    "scheduled_runs": 27,
-    "scheduled_success_rate_pct": 96.296
+    "scheduled_failed_runs": 5,
+    "scheduled_runs": 50,
+    "scheduled_success_rate_pct": 90.0
   }
 }

@@ -1,0 +1,234 @@
+# S1 decisions: precedent ledger, two-key auto-resolution, owner decision queue
+
+Status: DRAFT, not yet wired into S1. Nothing here changes S1's behaviour until the owner pastes the BOOTSTRAP addendum
+in (a) during the re-chain that follows PR #2407. Until then S1 behaves exactly as today.
+
+## Why
+
+On 2026-11-30 S1 printed `OWNER APPROVAL REQUIRED: BRANCH_UPDATE(#2161 #2331) HIGH_IMPACT BLOCKED: NONE`, with no
+recommendation, evidence or cost. Both PRs are research-only: #2161 has 1 file and is 3799 commits behind; #2331 has 6
+files and is 1374 behind. The research freeze was active, so the answer was deterministic: park them as
+RESEARCH_FREEZE_HOLD. The owner should never have seen it.
+
+This folder lets S1 settle such cases itself, from the owner's own earlier decisions, without the owner and without
+Claude. Only genuinely owner-only matters reach the owner. Those are printed in **bold** at the top of every S1 output,
+and the banner climbs into every framework thread if the owner keeps overlooking it.
+
+## Files
+
+| Path | Contract | What it is |
+|---|---|---|
+| `00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json` | `S1_PRECEDENT_LEDGER_v1` | Versioned owner decisions as rules, the hard lines, and owner overrides |
+| `00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json` | `S1_OWNER_DECISION_QUEUE_v1` | What still waits for the owner, with age, showings and level |
+| `scripts/s1_decisions/route_escalation.py` | in `S1_ESCALATION_v1`, out `S1_DECISION_RECEIPT_v1` | The deterministic two-key router |
+| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add, shown, resolve (optionally "remember this"), override, reconfirm, expire, validate |
+| `scripts/s1_decisions/render_banner.py` | | The bold Danish banner: owner mode, `--thread` and `--heartbeat` |
+| `scripts/s1_decisions/precedent_health.py` | `S1_PRECEDENT_HEALTH_v1` | The learning loop: AUTO decisions and overrides per rule, CONTESTED rules, escalation rate |
+| `scripts/s1_decisions/precedent_ledger.py` | | Shared code: validator, hard lines, path classes, matching |
+| `tests/s1_decisions/` | | Red-first tests, including today's real case |
+
+The folder sits beside `00_FMOS/S1/`, not inside it. `tests/governance/test_s1_runtime_contract_v1.py` requires every
+file in `00_FMOS/S1/` to be blob-pinned by `RUNTIME_CONTRACT.json`. `tests/governance/test_s1_reviewed_merge_lane_v1.py`
+forbids subfolders there. Both are pinned through BOOTSTRAP step 3b, and PR #2407 is changing them now. A new, unpinned
+sibling folder keeps this PR off every pinned path. The module that `00_FMOS/S1/decisions/queue.py` would have been is
+named `owner_queue.py`, because `queue` is a standard-library module name. AGENTS.md section 0.2e item 2 treats a file
+with such a name as import shadowing.
+
+Everything is stdlib only and deterministic. The clock is always an input, never the wall clock. There is no network,
+no git and no repository write. A receipt is never release authority. It only decides whether S1 asks the owner.
+
+## How a decision is made
+
+S1 builds an `S1_ESCALATION_v1` for anything it would otherwise put on the `OWNER APPROVAL REQUIRED` line:
+
+```json
+{"contract": "S1_ESCALATION_v1", "now_utc": "2026-11-30T13:45:00Z", "action": "BRANCH_UPDATE",
+ "targets": [{"pr": 2161, "head": "<40 hex>", "state": "open", "draft": false, "labels": [], "risk_class": "LOW",
+              "ahead": 1, "behind": 3799, "files": [{"path": "04_MARKET_LEARNING/macro_shadow/....md", "status": "added"}]}],
+ "gates": {"research_freeze": true, "budget_state": "NORMAL"},
+ "s1_recommendation": "PARK:RESEARCH_FREEZE_HOLD",
+ "s1_evidence": ["#2161: 1 research-only file, 3799 behind", "research freeze active"],
+ "cost_of_waiting": "Ingen: ...", "facts": {}}
+```
+
+`python3 scripts/s1_decisions/route_escalation.py --escalation esc.json` prints the receipt. The receipt holds:
+
+- `decision` and `auto`;
+- `matched_rule` and `matched_rules`;
+- `keys`, the rule key and the S1 key;
+- `hard_lines_hit`, `flags` and `reasons`;
+- `owner_item`, S1's recommendation plus the rule result;
+- `ledger_sha256` and `escalation_sha256`;
+- `receipt_sha256`, a SHA-256 over the canonical JSON of every other field.
+
+### The two keys
+
+An escalation is settled **without the owner and without Claude** only when ALL of these hold:
+
+1. **(a) Rule key.** At least one ACTIVE rule matches. It must be unexpired and uncontested, and its `condition` must
+   hold. All matching rules agree, which means they share the same verb. For `PARK` the reasons may differ, for
+   example R1 and R2 on a Sunday night, and S1's recommendation picks which one applies.
+2. **(b) S1 key.** S1's own recommendation equals the outcome of a matching rule. A rule never overrules S1, and S1
+   never overrules a rule. Both keys must turn.
+3. **(c) Reversible.** Every rule that gives the outcome is marked `reversible`. S1 has not reported
+   `facts.reversible: false`. S1 can lower reversibility but never raise it. An `AUTO_APPROVE` is only possible for an
+   action that can be undone without a forbidden step (`CLOSE`, `PARK`, `REQUEST_REVIEW`). A branch update, a merge
+   and a Pages change are never auto-approved. `PARK` and `AUTO_DENY` do nothing, so they are reversible.
+4. **(d) No hard line** is hit.
+
+Anything else is `OWNER_REQUIRED`, and the receipt gives the reasons:
+
+- `NO_PRECEDENT`;
+- `KEYS_DISAGREE`;
+- `RULES_DISAGREE`;
+- `RULE_REQUIRES_OWNER`;
+- `RULE_CONTESTED:<id>`;
+- `IRREVERSIBLE`;
+- `HARD_LINE:<id>`;
+- `LEDGER_INVALID`.
+
+The owner item always carries S1's recommendation and what the rules said.
+
+**Escalation contract (fail closed).** An escalation that lacks a recommendation from the outcome vocabulary, or lacks
+non-empty evidence, is flagged `S1_ESCALATION_INCOMPLETE` and goes to the owner. So is one with a malformed clock,
+action, target or gate. Today's line is exactly that case. The rules are still evaluated, so the owner sees what the
+precedent would have said.
+
+**Forgery resistance**, as in `00_FMOS/S1/STEWARD_STATES.md`. The router classifies every changed path itself. It reads
+the `governance_prefixes` of `00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json` and the ledger's RESEARCH prefixes. A target's
+classes are the union of S1's classes and the router's. Its risk is the highest of S1's risk and the class floor, so
+GOVERNANCE, CUSTODY, PRIVATE and ROUND3 all have a HIGH_IMPACT floor. A missing risk is EXTREME. The weekly window is
+computed from the clock, and S1 can only add to it. An unknown fact never satisfies a predicate.
+
+## (a) BOOTSTRAP addendum (for the owner to paste during the post-#2407 re-chain)
+
+Add this paragraph to `00_FMOS/S1/BOOTSTRAP.txt` as step 5, in the same squash PR that re-chains the pins after #2407.
+Then paste the new BOOTSTRAP into the S1 task.
+
+BOOTSTRAP v9 says "NEVER the Python or code sandbox" for its reads, because the sandbox has no network. The router
+needs none: it runs on file copies that S1 already fetched with the connector. If the owner prefers S1 not to run code
+at all, the durable follow-up is to have the tick-brief workflow (`s1_tick_brief_v1.py`, a pinned path, so this comes
+after #2407) attach receipts to B. S1 then only reads them.
+
+```text
+5. DECISIONS (S1_DECISIONS v1). Before you add ANY entry to the OWNER APPROVAL REQUIRED line, build one S1_ESCALATION_v1 for it (action, every target PR with head, state, draft, labels, risk_class, ahead, behind and its changed files with status, the gates research_freeze and budget_state, now_utc, your own recommendation as AUTO_APPROVE, AUTO_DENY, PARK:<REASON> or OWNER_REQUIRED, your evidence as short lines, and the cost of waiting) and decide it with scripts/s1_decisions/route_escalation.py against 00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json and 00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json, all read at main M with the connector's fetch_file (the router needs no network: run it on those copies; if you cannot run it, apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL in that entry). An escalation without a recommendation and evidence is invalid. When the receipt says auto=true, act on its decision in this run as an ordinary S1 disposition (PARK: comment and label as STEWARD_STATES.md says), cite rule=<matched_rule> receipt=<first 12 of receipt_sha256>, and do NOT list the item for the owner. When it says OWNER_REQUIRED, add it to the owner decision queue and list it. The live queue is the newest S1_OWNER_DECISION_QUEUE_v1 comment on Archive issue #1156 (fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h> and take the last such comment; if none, start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M). Run scripts/s1_decisions/owner_queue.py add on that copy, and whenever the queue changed or the newest queue comment is older than 20 h, post the whole updated queue as a new #1156 comment: first line S1_OWNER_DECISION_QUEUE_v1 contract=S1_OWNER_DECISION_QUEUE_v1, then the queue JSON in one ```json block. This comment is the only place S1 writes the queue; never write the queue file on main. Print the output of scripts/s1_decisions/render_banner.py as the FIRST block of every S1 output, before S1_ARM and the STATUS LINES, exactly as printed, bold lines included; with nothing pending it is the single line S1_OWNER_QUEUE: 0. The daily S1_HEARTBEAT_v1 carries the --heartbeat line. A receipt is never release authority, and no rule can resolve a hard line.
+```
+
+## (b) Framework thread preamble (add once to the ChatGPT project instructions)
+
+```text
+S1 OWNER QUEUE (every thread that does GitHub framework work). At the start of the thread, read the live queue: the newest comment on Archive issue #1156 whose first line starts with S1_OWNER_DECISION_QUEUE_v1 (GitHub connector fetch of https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h>, last matching comment; the queue is the JSON in its ```json block). If no such comment exists in the last 26 h, print **S1_OWNER_QUEUE: UNKNOWN (S1 queue not refreshed in 26 h)** — that itself means S1 is not running and the owner must know. If any pending item is L2 or higher (first_raised_utc 24 h or older, or times_shown 3 or more; L3 at 72 h), print the --thread banner of scripts/s1_decisions/render_banner.py FIRST, in bold, before anything else, and keep it at the top of your first answer: **⚠️ S1 AFVENTER EJERENS BESLUTNING (<n>) — ældste <age> — svar her, så skriver tråden svaret i køen**, then one bold line per item with S1's recommendation and the reply format, e.g. Svar: "#2161 PARKÉR" / "#2161 OPDATÉR". If the file cannot be read, print **S1_OWNER_QUEUE: UNKNOWN** and say why; never treat an unreadable queue as empty. When the owner answers an item in this thread, post one comment on Archive #1156: first line S1_OWNER_ANSWER_v1 item=<id>, then the owner's exact words and a link to this message; S1 applies it on its next run with scripts/s1_decisions/owner_queue.py resolve. A remembered rule (only when the owner says to remember it) is added to PRECEDENT_LEDGER.json through the normal owner-present lane. Never resolve an item yourself, and never answer for the owner.
+```
+
+## (c) How to add a rule
+
+A rule is an owner decision, so it needs the owner's words and a source.
+
+- **From the queue.** Use `owner_queue.py resolve --item Q-... --decision "<owner's words>" --source <comment URL or id>
+  --remember '{"outcome": "PARK:<REASON>", "predicates": {...}, "reversible": true}'`. This mints the next `R<n>` with
+  that source, scoped to the item's action. It refuses atomically if the new ledger would not validate.
+- **By hand.** Edit `PRECEDENT_LEDGER.json` in a PR, bump `version`, and run
+  `python3 scripts/s1_decisions/owner_queue.py validate`.
+
+**Rule fields:**
+- `id`
+- `source`
+- `owner_decision`
+- `scope`, which holds `actions` and `predicates`
+- `outcome`
+- `reversible`
+- `created_utc`
+- `expires_utc`, or `null`
+- `condition`: `{"active_while": {...}}`, or `null`
+- `status`: `ACTIVE` or `REVOKED`
+- `reconfirmed_utc`
+
+**Predicates:**
+- `research_freeze`
+- `weekly_freeze_window`
+- `path_classes_subset`, a subset of RESEARCH and OTHER
+- `max_risk_class`
+- `target_state`
+- `draft`
+- `budget_state`
+- `min_behind`
+
+Any other key is rejected.
+
+**Learning loop.** `owner_queue.py override` records an owner reversal of an AUTO decision. The rule turns `CONTESTED`
+and stops auto-resolving. `owner_queue.py reconfirm` restores it. `precedent_health.py --receipts receipts.jsonl --now
+...` reports AUTO decisions and overrides per rule, contested rules and the escalation rate.
+
+**Seed rules:**
+
+| Id | Scope | Outcome | Source |
+|---|---|---|---|
+| R1 | `BRANCH_UPDATE`, every target open and research-only, research freeze on | `PARK:RESEARCH_FREEZE_HOLD` | Owner, Claude chat 2026-11-30, recorded on Bridge #173 comment 7276646407 |
+| R2 | `MERGE`, `BRANCH_UPDATE` or `PAGES_CHANGE` during Sun 20:00Z to Mon 12:00Z | `PARK:WEEKLY_FREEZE` | W49 freeze decision (Bridge handoff 2026-11-29, line 3) |
+| R3 | `PAID_API`, `CAP_RAISE` | `OWNER_REQUIRED` | AGENTS.md section 0.2e item 5 (owner 2026-11-16); research freeze, no paid calls |
+
+## (d) Hard lines
+
+These always go to the owner, whatever any rule says. The validator also rejects a ledger whose hard-line list
+differs from the code, and it rejects any rule that would auto-resolve one:
+
+| Id | Covers |
+|---|---|
+| `LIVE_TRADING_OR_FUND_MOVEMENT` | Live trading, order execution or fund movement |
+| `PRIVATE_DATA_PUBLICATION` | Publishing private-plane data. This includes a merge or Pages change touching a private path |
+| `CREDENTIALS_SECRETS_PERMISSIONS_SETTINGS` | Credentials, secrets, permissions or repository settings. This includes a merge touching a custody path |
+| `DATA_DELETION` | Deleting data, including a merge that removes a tracked file outside `scripts/` and `tests/` |
+| `WORKFLOW_PERMISSION_CHANGE` | A workflow permission change, including any merge touching `.github/workflows/` |
+| `HIGH_IMPACT_MERGE` | A HIGH_IMPACT, EXTREME or unclear-risk merge. The owner must be present |
+
+The validator applies three refusals to rules:
+
+- It refuses any non-owner outcome for a hard-line action or for money (`PAID_API`, `CAP_RAISE`).
+- It refuses any `path_classes_subset` that admits CUSTODY, PRIVATE, GOVERNANCE or ROUND3.
+- It refuses any `max_risk_class` of HIGH_IMPACT or above.
+
+## (e) Rollback
+
+Delete `00_FMOS/S1_DECISIONS/`, `scripts/s1_decisions/` and `tests/s1_decisions/`, and drop step 5 from BOOTSTRAP in the
+next owner-present re-chain. S1 then falls back to today's behaviour: it lists every entry on the
+`OWNER APPROVAL REQUIRED` line. No other file reads this folder, so the deletion breaks nothing. Before the BOOTSTRAP
+paste, rollback is just closing or reverting this PR.
+
+## Decision: where the live queue is written
+
+Decided 2026-11-30 under the owner's full mandate for this solution (Bridge #173 comment 7276646407). Option (ii): the
+live queue is the newest `S1_OWNER_DECISION_QUEUE_v1` comment on Archive #1156 (contract line + one ```json block with the
+same schema as `OWNER_DECISION_QUEUE.json`). Owner answers arrive as `S1_OWNER_ANSWER_v1` comments on #1156 and S1 resolves
+them. Nothing here needs a merge per tick, so the loop runs without the owner and without Claude. `OWNER_DECISION_QUEUE.json`
+stays as the schema and seed record (OWNER_GATED). Moving the queue to a lane-eligible file (option i) can follow after a
+week of receipts. A missing queue comment for 26 h is itself surfaced as `S1_OWNER_QUEUE: UNKNOWN` in every thread.
+
+## Dansk resumé
+
+S1 spurgte i dag ejeren om #2161 og #2331, to forsknings-PR'er under forskningsfrysning, selvom svaret var givet:
+PARKÉR. Med denne mappe afgør S1 selv den slags ud fra ejerens egne tidligere beslutninger (præcedens-reglerne i
+`PRECEDENT_LEDGER.json`).
+
+Det sker kun, når to nøgler drejer samtidig:
+
+- en regel matcher, og reglerne er enige;
+- S1's egen anbefaling er den samme som reglens.
+
+Desuden skal beslutningen kunne gøres om, og ingen hård grænse må være ramt. Ellers går sagen til ejeren, med S1's
+anbefaling, bevis og pris ved at vente.
+
+Hårde grænser går altid til ejeren:
+
+- live handel og pengeflytning;
+- offentliggørelse af private data;
+- nøgler, hemmeligheder, rettigheder og indstillinger;
+- sletning af data;
+- workflow-rettigheder;
+- HIGH_IMPACT-merges.
+
+Det, der venter på ejeren, står **med fed** øverst i hvert S1-output. Efter 24 timer, eller når det er vist 3 gange,
+står det også øverst i alle ChatGPT-tråde om framework-arbejde. Efter 72 timer kommer der desuden en daglig linje i S1's
+heartbeat. Når intet venter, står der kun `S1_OWNER_QUEUE: 0`.
+
+Ejeren skal gøre to ting: indsætte BOOTSTRAP-afsnittet (a) ved re-chain efter #2407, og indsætte trådteksten (b) én gang
+i ChatGPT-projektets instruktioner. Rollback: slet mapperne og afsnittet, så opfører S1 sig som i dag.

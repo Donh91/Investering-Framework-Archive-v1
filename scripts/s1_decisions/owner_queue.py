@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""S1 owner decision queue v1: the only things that still need the owner, with escalating visibility.
+
+Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json). Operations:
+  add        an OWNER_REQUIRED S1_DECISION_RECEIPT_v1 becomes one pending item (idempotent by action + targets);
+  shown      count one more showing of every pending item (S1 calls it once per printed banner);
+  resolve    the owner's decision text plus its source closes an item; with "remember this" it also mints a new
+             precedent rule, which must pass the hard-line validator or nothing changes;
+  override   the owner reversed an AUTO decision: recorded in the ledger, the rule becomes CONTESTED;
+  reconfirm  the owner re-confirms a CONTESTED rule;
+  expire     items whose PRs are all closed or merged leave the queue.
+Levels: L1 younger than 24 h (bold in S1 output); L2 24 h or older, or shown 3 or more times (also in every framework
+thread); L3 72 h or older (top of every framework thread, plus a line in the daily S1 heartbeat).
+
+The module itself is a pure function of its inputs (the clock is always an argument). The CLI reads and writes local
+files only. The queue is public on Archive main: it must never hold private-plane data.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import precedent_ledger as PL  # noqa: E402
+import route_escalation as RE  # noqa: E402
+
+QUEUE_CONTRACT = "S1_OWNER_DECISION_QUEUE_v1"
+QUEUE_PATH = PL.REPO_ROOT / "00_FMOS" / "S1_DECISIONS" / "OWNER_DECISION_QUEUE.json"
+LEVELS = ("L1", "L2", "L3")
+ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "question_da", "question_en", "s1_recommendation", "rule_result",
+               "evidence", "cost_of_waiting", "first_raised_utc", "last_shown_utc", "times_shown", "level", "receipt_sha256", "reply_da")
+PRIVATE_LOOKING = re.compile(r"0x[0-9a-fA-F]{40}|-----BEGIN|(?i:api[_-]?key|password|private[_-]?key)\s*[:=]")
+MAX_EVIDENCE = 8
+MAX_TEXT = 300
+
+REPLY_WORDS = {"BRANCH_UPDATE": ("OPDATÉR", "PARKÉR"), "MERGE": ("MERGE", "PARKÉR"), "PAGES_CHANGE": ("UDGIV", "PARKÉR"),
+               "CLOSE": ("LUK", "BEHOLD"), "PARK": ("PARKÉR", "BEHOLD"), "REQUEST_REVIEW": ("ANMOD", "PARKÉR")}
+QUESTIONS = {
+    "BRANCH_UPDATE": ("Skal {t} opdateres med main?", "Should {t} take main (branch update)?"),
+    "MERGE": ("Skal {t} merges?", "Should {t} be merged?"),
+    "PAGES_CHANGE": ("Skal Pages-ændringen i {t} udgives?", "Should the Pages change in {t} go live?"),
+    "CLOSE": ("Skal {t} lukkes?", "Should {t} be closed?"),
+    "PARK": ("Skal {t} parkeres?", "Should {t} be parked?"),
+    "REQUEST_REVIEW": ("Skal der bedes om review af {t}?", "Should a review of {t} be requested?"),
+    "PAID_API": ("Må S1 bruge et betalt API ({s})?", "May S1 use a paid API ({s})?"),
+    "CAP_RAISE": ("Må et budgetloft hæves ({s})?", "May a spend cap be raised ({s})?"),
+}
+
+
+def reply_words(action: str) -> tuple[str, str]:
+    return REPLY_WORDS.get(action, ("JA", "NEJ"))
+
+
+def recommended_word(action: str, rec: Any) -> str | None:
+    if not isinstance(rec, str) or PL.outcome_verb(rec) == "OWNER_REQUIRED":
+        return None
+    yes, no = reply_words(action)
+    return yes if PL.outcome_verb(rec) == "AUTO_APPROVE" else no
+
+
+def item_key(action: str, targets: list[int], subject: str | None) -> str:
+    return f"{action}:{','.join(str(n) for n in sorted(set(targets)))}:{subject or '-'}"
+
+
+def level(item: dict, now: datetime) -> str:
+    first = PL.parse_utc(item.get("first_raised_utc"))
+    age_h = (now - first).total_seconds() / 3600 if first else 1e9     # an unreadable age is the oldest age
+    if age_h >= 72:
+        return "L3"
+    if age_h >= 24 or int(item.get("times_shown") or 0) >= 3:
+        return "L2"
+    return "L1"
+
+
+def _strings(value: Any):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def validate_queue(doc: Any) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(doc, dict) or doc.get("contract") != QUEUE_CONTRACT:
+        return ["BAD_CONTRACT"]
+    if set(doc) != {"contract", "version", "updated_utc", "items", "resolved"}:
+        errors.append("BAD_FIELDS")
+    if type(doc.get("version")) is not int or doc["version"] < 1:
+        errors.append("BAD_VERSION")
+    if PL.parse_utc(doc.get("updated_utc")) is None:
+        errors.append("BAD_TIME:updated_utc")
+    items, resolved = doc.get("items"), doc.get("resolved")
+    if not isinstance(items, list) or not isinstance(resolved, list):
+        return errors + ["BAD_LISTS"]
+    ids, keys = set(), set()
+    for it in items:
+        if not isinstance(it, dict) or set(it) != set(ITEM_FIELDS):
+            errors.append("BAD_ITEM_FIELDS")
+            continue
+        p = it["id"]
+        if not re.match(r"^Q-[0-9a-f]{12}$", str(p)) or p in ids:
+            errors.append(f"{p}:BAD_OR_DUPLICATE_ID")
+        if it["key"] in keys:
+            errors.append(f"{p}:DUPLICATE_KEY")
+        ids.add(p)
+        keys.add(it["key"])
+        if it["action"] not in PL.ACTIONS:
+            errors.append(f"{p}:BAD_ACTION")
+        if it["level"] not in LEVELS or type(it["times_shown"]) is not int or it["times_shown"] < 0:
+            errors.append(f"{p}:BAD_LEVEL")
+        if PL.parse_utc(it["first_raised_utc"]) is None:
+            errors.append(f"{p}:BAD_TIME")
+        for key in ("question_da", "question_en", "cost_of_waiting"):
+            if not isinstance(it[key], str) or not it[key].strip():
+                errors.append(f"{p}:EMPTY:{key}")
+        if not isinstance(it["evidence"], list):
+            errors.append(f"{p}:BAD_EVIDENCE")
+    for r in resolved:
+        if not isinstance(r, dict) or r.get("resolution") not in ("OWNER_DECIDED", "EXPIRED_FACTS_GONE") or "item" not in r:
+            errors.append("BAD_RESOLVED_ENTRY")
+    if any(PRIVATE_LOOKING.search(s) for s in _strings(doc)):
+        errors.append("PRIVATE_LOOKING_TEXT")
+    return errors
+
+
+def _bump(doc: dict, now: str) -> dict:
+    doc["version"] = int(doc.get("version") or 0) + 1
+    doc["updated_utc"] = now
+    return doc
+
+
+def _short(text: str) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
+
+
+# ------------------------------------------------------------------------------------------------ operations
+def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, bool]:
+    """(queue, added). Only a verified OWNER_REQUIRED receipt of exactly this escalation enters the queue."""
+    if not RE.verify_receipt(receipt) or receipt.get("decision") != "OWNER_REQUIRED":
+        raise ValueError("only a verified OWNER_REQUIRED receipt enters the owner queue")
+    if receipt.get("escalation_sha256") != PL.canonical_sha256(escalation):
+        raise ValueError("the receipt is not bound to this escalation")
+    if PL.parse_utc(now) is None:
+        raise ValueError("now must be UTC Z time")
+    action = receipt.get("action") or "UNKNOWN"
+    targets = sorted({t["pr"] for t in receipt.get("targets") or []})
+    subject = escalation.get("subject") if isinstance(escalation.get("subject"), str) else None
+    key = item_key(action, targets, subject)
+    if any(it.get("key") == key for it in queue.get("items") or []):
+        return queue, False
+    out = copy.deepcopy(queue)
+    t = " ".join(f"#{n}" for n in targets) or "-"
+    da, en = QUESTIONS.get(action, ("Godkender du {a} ({s})?", "Do you approve {a} ({s})?"))
+    owner = receipt.get("owner_item") or {}
+    yes, no = reply_words(action)
+    evidence = [_short(x) for x in (owner.get("evidence") or [])][:MAX_EVIDENCE]
+    if receipt.get("flags"):
+        evidence.append("S1-eskaleringen var ufuldstændig: " + ", ".join(receipt["flags"]))
+    cost = escalation.get("cost_of_waiting")
+    item = {
+        "id": "Q-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12],
+        "key": key,
+        "action": action,
+        "targets": targets,
+        "subject": subject,
+        "question_da": da.format(t=t, s=subject or "-", a=action),
+        "question_en": en.format(t=t, s=subject or "-", a=action),
+        "s1_recommendation": owner.get("s1_recommendation"),
+        "rule_result": owner.get("rule_result"),
+        "evidence": evidence,
+        "cost_of_waiting": _short(cost) if isinstance(cost, str) and cost.strip() else "ikke angivet af S1 / not stated by S1",
+        "first_raised_utc": now,
+        "last_shown_utc": None,
+        "times_shown": 0,
+        "level": "L1",
+        "receipt_sha256": receipt["receipt_sha256"],
+        "reply_da": {"yes": yes, "no": no},
+    }
+    item["level"] = level(item, PL.parse_utc(now))
+    out.setdefault("items", []).append(item)
+    return _bump(out, now), True
+
+
+def mark_shown(queue: dict, now: str) -> dict:
+    out = copy.deepcopy(queue)
+    when = PL.parse_utc(now)
+    for it in out.get("items") or []:
+        it["times_shown"] = int(it.get("times_shown") or 0) + 1
+        it["last_shown_utc"] = now
+        it["level"] = level(it, when)
+    return _bump(out, now)
+
+
+def _require_owner_text(text: Any, source: Any) -> None:
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("the owner's decision text is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("a source (comment URL or id) for the owner's decision is required")
+
+
+def mint_rule(ledger: dict, item: dict, decision_text: str, source: str, now: str, remember: dict) -> tuple[dict, str]:
+    out = copy.deepcopy(ledger)
+    numbers = [int(r["id"][1:]) for r in out.get("rules") or [] if isinstance(r, dict) and PL.RULE_ID_RE.match(str(r.get("id")))]
+    rid = f"R{max(numbers, default=0) + 1}"
+    rule = {"id": rid, "source": source, "owner_decision": decision_text,
+            "scope": {"actions": [item["action"]], "predicates": copy.deepcopy(remember.get("predicates") or {})},
+            "outcome": remember.get("outcome"), "reversible": remember.get("reversible"), "created_utc": now,
+            "expires_utc": remember.get("expires_utc"), "condition": copy.deepcopy(remember.get("condition")),
+            "status": "ACTIVE", "reconfirmed_utc": None}
+    out.setdefault("rules", []).append(rule)
+    _bump(out, now)
+    errors, _w = PL.validate_ledger(out)
+    if errors:
+        raise ValueError("the remembered rule is refused: " + "; ".join(errors))
+    return out, rid
+
+
+def resolve(queue: dict, ledger: dict, item_id: str, decision_text: str, source: str, now: str,
+            remember: dict | None = None) -> tuple[dict, dict]:
+    """(queue, ledger). Atomic: on any refusal neither document changes."""
+    _require_owner_text(decision_text, source)
+    if PL.parse_utc(now) is None:
+        raise ValueError("now must be UTC Z time")
+    items = queue.get("items") or []
+    item = next((it for it in items if it.get("id") == item_id), None)
+    if item is None:
+        raise KeyError(item_id)
+    new_ledger, rid = (mint_rule(ledger, item, decision_text, source, now, remember) if remember is not None else (ledger, None))
+    out = copy.deepcopy(queue)
+    out["items"] = [it for it in out["items"] if it.get("id") != item_id]
+    out.setdefault("resolved", []).append({"item": copy.deepcopy(item), "resolution": "OWNER_DECIDED", "owner_decision": decision_text,
+                                           "source": source, "resolved_utc": now, "minted_rule": rid})
+    return _bump(out, now), new_ledger
+
+
+def override(ledger: dict, receipt: dict, decision_text: str, source: str, now: str) -> dict:
+    """The owner reversed an AUTO decision. The rule that made it becomes CONTESTED until re-confirmed."""
+    _require_owner_text(decision_text, source)
+    if not RE.verify_receipt(receipt) or receipt.get("auto") is not True or not receipt.get("matched_rule"):
+        raise ValueError("only a verified AUTO receipt can be overridden")
+    out = copy.deepcopy(ledger)
+    out.setdefault("overrides", []).append({"rule_id": receipt["matched_rule"], "receipt_sha256": receipt["receipt_sha256"],
+                                            "owner_decision": decision_text, "source": source, "at_utc": now})
+    _bump(out, now)
+    errors, _w = PL.validate_ledger(out)
+    if errors:
+        raise ValueError("override refused: " + "; ".join(errors))
+    return out
+
+
+def reconfirm(ledger: dict, rule_id: str, source: str, now: str) -> dict:
+    _require_owner_text("reconfirm", source)
+    out = copy.deepcopy(ledger)
+    rule = next((r for r in out.get("rules") or [] if r.get("id") == rule_id), None)
+    if rule is None:
+        raise KeyError(rule_id)
+    rule["reconfirmed_utc"] = now
+    rule["reconfirm_source"] = source
+    _bump(out, now)
+    errors, _w = PL.validate_ledger(out)
+    if errors:
+        raise ValueError("reconfirm refused: " + "; ".join(errors))
+    return out
+
+
+def expire(queue: dict, pr_states: dict, now: str) -> dict:
+    """Items whose every target PR is closed or merged leave the queue. An unknown state never expires an item."""
+    out = copy.deepcopy(queue)
+    keep, gone = [], []
+    for it in out.get("items") or []:
+        states = [pr_states.get(str(n)) for n in it.get("targets") or []]
+        (gone if states and all(s in ("closed", "merged") for s in states) else keep).append(it)
+    if not gone:
+        return queue
+    out["items"] = keep
+    for it in gone:
+        out.setdefault("resolved", []).append({"item": it, "resolution": "EXPIRED_FACTS_GONE", "owner_decision": None,
+                                               "source": "pr_states", "resolved_utc": now, "minted_rule": None})
+    return _bump(out, now)
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+def _write(path: str, doc: dict) -> None:
+    Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "validate"))
+    ap.add_argument("--queue", default=str(QUEUE_PATH))
+    ap.add_argument("--ledger", default=str(PL.LEDGER_PATH))
+    ap.add_argument("--now")
+    ap.add_argument("--receipt")
+    ap.add_argument("--escalation")
+    ap.add_argument("--item")
+    ap.add_argument("--rule")
+    ap.add_argument("--decision")
+    ap.add_argument("--source")
+    ap.add_argument("--remember", help="JSON: {outcome, predicates, reversible, expires_utc?, condition?}")
+    ap.add_argument("--pr-states", help="JSON: {\"2161\": \"closed\", ...}")
+    a = ap.parse_args(argv)
+    queue, ledger = PL.load_json(a.queue), PL.load_json(a.ledger)
+    queue_in, ledger_in = copy.deepcopy(queue), copy.deepcopy(ledger)
+    if a.op == "validate":
+        errors = validate_queue(queue) + PL.validate_ledger(ledger)[0]
+        print("S1_DECISIONS_VALID" if not errors else "S1_DECISIONS_INVALID " + "; ".join(errors))
+        return 0 if not errors else 1
+    if not a.now:
+        ap.error("--now is required")
+    if a.op == "add":
+        queue, added = add(queue, PL.load_json(a.receipt), PL.load_json(a.escalation), a.now)
+        print("ADDED" if added else "ALREADY_QUEUED")
+    elif a.op == "shown":
+        queue = mark_shown(queue, a.now)
+    elif a.op == "resolve":
+        queue, ledger = resolve(queue, ledger, a.item, a.decision, a.source, a.now, json.loads(a.remember) if a.remember else None)
+    elif a.op == "override":
+        ledger = override(ledger, PL.load_json(a.receipt), a.decision, a.source, a.now)
+    elif a.op == "reconfirm":
+        ledger = reconfirm(ledger, a.rule, a.source, a.now)
+    elif a.op == "expire":
+        queue = expire(queue, json.loads(a.pr_states or "{}"), a.now)
+    if validate_queue(queue):
+        raise SystemExit("refused: the queue would be invalid: " + "; ".join(validate_queue(queue)))
+    if queue != queue_in:
+        _write(a.queue, queue)
+    if ledger != ledger_in:
+        _write(a.ledger, ledger)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
