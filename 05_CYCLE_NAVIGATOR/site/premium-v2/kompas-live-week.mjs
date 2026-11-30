@@ -89,13 +89,16 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
  const past=week.snapshots.filter(s=>s.issue<c.asOf);
  const step=Math.max(1,Math.ceil(past.length/Math.max(1,maxTrail)));
  const trail=past.filter((_,i)=>(past.length-1-i)%step===0);
+ // The registered "live formula" labels of the live card are kept word for word (AGENTS.md section 4,
+ // Kompas live exception): the line and the swing carry the labels liveViewModel already issues.
+ const registered=key=>live.legend?.find(item=>item.key===key)?.label;
  const L={
   heading:tr(lang,'Live uge','Live week'),
-  actual:tr(lang,'Faktisk pris','Actual price'),
-  line:tr(lang,'Live prognose nu','Live forecast now'),
-  trail:tr(lang,'Tidligere live prognoser i ugen','Earlier live forecasts this week'),
-  envelope:tr(lang,'Typisk udsving','Typical swing'),
-  zone:tr(lang,'Ugens frosne prognose','This week’s frozen forecast'),
+  actual:registered('actual')||tr(lang,'Faktisk kurs','Actual price'),
+  line:registered('line')||tr(lang,"live, Challenger B's formel (forsøg)","live, Challenger B's formula (trial)"),
+  trail:tr(lang,'tidligere live-beregninger i ugen, ældst svagest','earlier live calculations this week, oldest faintest'),
+  envelope:registered('frames')||tr(lang,"live, beregnet hver time med Challenger A's formel","live, calculated hourly using Challenger A's formula"),
+  zone:registered('zone')||tr(lang,'Frossen ugeprognose','Frozen weekly forecast'),
   now:tr(lang,'Nu','Now'),
   scrub:tr(lang,'Gennemse ugens live prognoser time for time','Step through this week’s live forecasts hour by hour'),
   frozenLink:tr(lang,'Se den frosne ugeprognose','See the frozen weekly forecast'),
