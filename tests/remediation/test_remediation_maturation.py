@@ -269,7 +269,8 @@ class RemediationBudgetHoldRoutingTests(unittest.TestCase):
 
     def test_budget_hold_needs_every_error_step_to_be_the_guard(self):
         self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_LOG]))
-        self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, 'clean job, no error\n']))
+        # Every supplied log is a failed job; one without causal budget evidence is unknown (Codex P2 4737586529).
+        self.assertFalse(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, 'clean job, no error\n']))
         self.assertFalse(monthly_guard_budget_block(['clean job, no error\n']))
         self.assertFalse(monthly_guard_budget_block([]))
         self.assertFalse(monthly_guard_budget_block(None))
@@ -432,3 +433,47 @@ class FailureLogProviderCompletenessTests(unittest.TestCase):
         out = self.provider(self.failed(2), {1: BUDGET_BLOCK_JOB_LOG, 2: BUDGET_BLOCK_JOB_LOG}, total_count=2)
         self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_LOG])
         self.assertTrue(monthly_guard_budget_block(out))
+
+
+class BudgetHoldPerJobEvidenceTests(unittest.TestCase):
+    """Codex P2 4737586529: every failed job needs its own affirmative budget evidence."""
+
+    def test_budget_job_plus_empty_log_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, '']))
+
+    def test_budget_job_plus_unrecognised_failure_log_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, 'Traceback (most recent call last):\nboom\n']))
+
+    def test_every_job_causally_budget_blocked_is_budget_hold(self):
+        self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_LOG]))
+
+    def test_empty_list_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([]))
+
+
+class FailureLogProviderProtocolErrorTests(unittest.TestCase):
+    """Codex P2 4737586541: a truncated HTTP body must return unknown, not abort maturation."""
+
+    def _provider_raising(self, exc):
+        from unittest import mock
+        from scripts.remediation import build_remediation_maturation as m
+
+        class _Bad:
+            def read(self, n=-1):
+                raise exc
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(m.urllib.request, "urlopen", lambda req, timeout=None: _Bad()), \
+             mock.patch.object(m.urllib.request, "build_opener", lambda *a: None):
+            return m.github_failure_log_provider("o/r", "t")("wf.yml", 1)
+
+    def test_incomplete_read_on_jobs_list_is_unknown(self):
+        import http.client
+        self.assertIsNone(self._provider_raising(http.client.IncompleteRead(b"{", 10)))
+
+    def test_other_http_protocol_error_is_unknown(self):
+        import http.client
+        self.assertIsNone(self._provider_raising(http.client.RemoteDisconnected("closed")))

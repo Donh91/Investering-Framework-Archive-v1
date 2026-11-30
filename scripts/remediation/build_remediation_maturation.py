@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -249,13 +250,21 @@ def error_steps(job_log: str) -> list[list[str]]:
 
 
 def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
-    """True only when every failed step in every job is the monthly cost guard's BLOCKED exit.
+    """True only when every failed job carries affirmative, causal monthly-guard evidence.
 
     Fail-safe: any other failed step (a genuine code failure after a tolerated budget
     step, or a second failing job) keeps the run on the generic failure path.
     """
-    failed = [step for job_log in job_logs or [] for step in error_steps(job_log)]
-    return bool(failed) and all(_guard_caused_step_exit(step) for step in failed)
+    logs = list(job_logs or [])
+    if not logs:
+        return False
+    for job_log in logs:
+        # Every supplied log is a failed job. A job with no recognised failed step is
+        # unknown evidence, not a clean job, so it can never support a budget hold.
+        steps = error_steps(job_log)
+        if not steps or not all(_guard_caused_step_exit(step) for step in steps):
+            return False
+    return True
 
 
 def _guard_caused_step_exit(step: list[str]) -> bool:
@@ -354,7 +363,8 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
                     return None  # truncated log: a later failure may be hidden
                 logs.append(body.decode("utf-8", errors="replace"))
             return logs
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            # IncompleteRead and other protocol errors are not OSError: treat as unknown evidence.
             return None
 
     return load
