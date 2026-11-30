@@ -27,6 +27,7 @@ const wire=v=>{
 };
 const clock=(t,lang,opts)=>new Intl.DateTimeFormat(lang==='en'?'en-GB':'da-DK',
  {timeZone:'Europe/Copenhagen',...opts}).format(new Date(t));
+const wireOf=t=>new Date(t).toISOString().slice(0,19)+'Z';
 const DAY_LABEL={da:['søn','man','tir','ons','tor','fre','lør'],en:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']};
 export const TRAIL_BUCKETS=6;
 // nested fractions of the producer's lo/hi span: many thin layers read as one feathered fill
@@ -42,7 +43,8 @@ export function readWeek(json,asset,{now,asOf}){
     a.trading!==false||a.promotion!==false)return none('AUTHORITY');
  const ws=wire(json.week?.start_utc),we=wire(json.week?.end_utc);
  if(!Number.isFinite(ws)||we-ws!==7*DAY)return none('WEEK');
- if(!(now>=ws&&asOf<=we))return none('OTHER_WEEK');
+ // the live observation must belong to this week [ws, we): at Monday 00:00 UTC the old week is over
+ if(!(asOf>=ws&&asOf<we))return none('OTHER_WEEK');
  if(json.status==='UNAVAILABLE')return none('UNAVAILABLE');
  const block=json.assets?.[asset];
  if(!block||!Array.isArray(block.snapshots)||!Array.isArray(block.actual))return none('ASSET');
@@ -105,12 +107,16 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
   memory:week.ok&&week.total?
    tr(lang,week.total===1?'1 live prognose husket i denne uge':week.total+' live prognoser husket i denne uge',
       week.total===1?'1 live forecast remembered this week':week.total+' live forecasts remembered this week'):
-   week.ok?tr(lang,'Ingen live prognose er husket i denne uge endnu. Den første gemmes ved næste timekurs.',
-              'No live forecast has been remembered this week yet. The first is saved with the next hourly price.'):
+   week.ok?tr(lang,'Ingen live prognose er husket i denne uge.','No live forecast has been remembered this week.'):
    tr(lang,'Ugens hukommelse kan ikke vises lige nu. Grafen viser kun den aktuelle live prognose.',
            'The week memory cannot be shown right now. The chart shows only the current live forecast.'),
-  note:tr(lang,'Hver time gemmes live prognosen uændret. Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
-          'Every hour the live forecast is saved unchanged. Faint lines are earlier forecasts, oldest faintest. Research display: remembered, and scored afterwards for calibration only.'),
+  // "saved every hour" is said only on the evidence of remembered rows in the file; an empty or
+  // unreadable memory makes no claim about a writer (the hourly writer is a separate release)
+  note:week.ok&&week.total?
+   tr(lang,'Hver time gemmes live prognosen uændret. Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
+      'Every hour the live forecast is saved unchanged. Faint lines are earlier forecasts, oldest faintest. Research display: remembered, and scored afterwards for calibration only.'):
+   tr(lang,'Svage linjer vises, når en live prognose er husket. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
+      'Faint lines appear once a live forecast is remembered. Research display: remembered, and scored afterwards for calibration only.'),
   hint:tr(lang,'Træk hen over grafen, eller brug piletasterne, for at se hvilken live prognose der gjaldt time for time.',
           'Drag across the chart, or use the arrow keys, to see which live forecast applied hour by hour.')
  };
@@ -126,10 +132,14 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
    tr(lang,'Kurs nu ','Price now ')+formatInt(c.p0,lang)+' USDT.',L.memory+'.'].join(' ')};
 }
 
-/** The remembered snapshot that was live at instant t (the latest one issued at or before t). */
+/**
+ * The remembered snapshot that was live at instant t: the newest bar whose snapshot had been
+ * PUBLISHED by t (issued_at_utc). `issue` is only the conditioning-hour coordinate: a snapshot
+ * written at 14:13 for the 14:00 bar did not exist at 14:00.
+ */
 export function snapshotAt(model,t){
  let hit=null;
- for(const s of model.snapshots){if(s.issue<=t)hit=s;else break}
+ for(const s of model.snapshots)if(s.issued<=t)hit=s;
  return hit;
 }
 
@@ -185,7 +195,8 @@ export function weekLayout(model,{width=360}={}){
  const Wd=Math.max(280,Math.round(width||0)),Ht=Math.round(Math.max(236,Math.min(360,Wd*.6)));
  const W0=model.ws,W1=model.end;
  const vals=[model.p0,...model.actual.map(p=>p[1]),...model.days.flatMap(d=>[d.lo,d.hi])];
- for(const s of model.trail){vals.push(s.p0);for(const d of s.days)if(d.e<=W1)vals.push(d.centre)}
+ // every snapshot a reading can select, not only the thinned trail, so a highlighted path stays inside the plot
+ for(const s of model.snapshots){vals.push(s.p0);for(const d of s.days)if(d.e<=W1)vals.push(d.centre)}
  if(model.zone)vals.push(model.zone.lo,model.zone.hi);
  let lo=Math.min(...vals),hi=Math.max(...vals);
  const pad=(hi-lo)*.06||lo*.01;lo-=pad;hi+=pad;
@@ -235,7 +246,7 @@ export function liveWeekChart(model,{width=360}={}){
   const pts=snapshotPoints(s,L);
   if(pts.length<2)return;
   const bucket=model.trail.length<2?TRAIL_BUCKETS-1:Math.min(TRAIL_BUCKETS-1,Math.floor(i/(model.trail.length-1)*(TRAIL_BUCKETS-1)+.5));
-  trail.push(el('path',{class:'klw-trail','data-age':bucket,'data-issue':new Date(s.issue).toISOString().slice(0,19)+'Z',d:monotonePath(pts)}));
+  trail.push(el('path',{class:'klw-trail','data-age':bucket,'data-issue':wireOf(s.issue),'data-issued':wireOf(s.issued),d:monotonePath(pts)}));
  });
  // behind "now" the trail is read against the realized price; ahead of it the old paths step back
  // so the current path stays the one clear line (a mask, so each snapshot is still one path)
@@ -293,7 +304,9 @@ export function scrubGeometry(model,layout,t){
  const cx=fx(layout.x(t)),cy=fx(layout.y(r.price));
  const pts=r.snapshot?snapshotPoints(r.snapshot,layout):[];
  return {cx,cy,highlight:pts.length>1?monotonePath(pts):'',
-  origin:r.snapshot?{cx:fx(layout.x(r.snapshot.issue)),cy:fx(layout.y(r.snapshot.p0))}:null,readout:r};
+  origin:r.snapshot?{cx:fx(layout.x(r.snapshot.issue)),cy:fx(layout.y(r.snapshot.p0))}:null,
+  // trail lines published after the read hour were not known then (keyed by data-issue)
+  later:model.trail.filter(s=>s.issued>t).map(s=>wireOf(s.issue)),readout:r};
 }
 
 /** Nearest scrub stop to a pixel x inside the plot. */

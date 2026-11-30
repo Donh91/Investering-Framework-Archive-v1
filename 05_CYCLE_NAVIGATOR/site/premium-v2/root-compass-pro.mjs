@@ -26,6 +26,7 @@ import {liveViewModel} from './kompas-live.mjs';
 import {liveWeekModel,liveWeekChart,scrubGeometry,stopAtX} from './kompas-live-week.mjs';
 import './kompas-live.css';
 import './kompas-live-week.css';
+import {readWeights} from './kompas-weights.mjs';
 import {
   renderProductExperience,initProductExperience
 } from '../vnext-live/premium-experience.mjs';
@@ -671,6 +672,67 @@ function liveSpan(className,text,attrs={}){
  return span;
 }
 let liveWeekScrub=null,liveWeekFrame=0;
+// Kompas weight strip. Built once per render from the source's own integers. A reading only flips
+// attributes and the status text when the answer changes (no re-render, no transition); the sentence
+// it returns goes into the slider's value text, so keys and screen readers get the same reading.
+let liveWeights=null;
+function weightArgs(t){
+ return {nowMs:Date.now(),lang:document.documentElement.lang==='en'?'en':'da',asset:liveAsset,hz:liveHz,t};
+}
+function renderLiveWeights(show){
+ const host=$('cn-live-weights');
+ if(!host)return;
+ const w=show?readWeights(feeds?.kompasLive??null,weightArgs(null)):null;
+ liveWeights=w?{at:'',known:''}:null;
+ host.hidden=!w;
+ if(!w){$('cn-live-weights-rows')?.replaceChildren();return}
+ host.dataset.state=w.state;
+ set('cn-live-weights-h',w.labels.heading);set('cn-live-weights-kind',w.labels.kind);
+ const pips=n=>Array.from({length:n},()=>liveSpan('cn-lw-pip',''));
+ $('cn-live-weights-rows')?.replaceChildren(...(w.state==='OK'?w.rows:[]).map(r=>{
+  const row=document.createElement('div');row.className='cn-lw-row';row.setAttribute('role','listitem');
+  row.dataset.state=r.state;row.dataset.horizon=r.key;row.dataset.known='true';
+  row.append(liveSpan('cn-lw-hz',r.label));
+  if(r.state!=='OK'){
+   row.append(liveSpan('cn-lw-none',w.labels.notIssued));
+   return row;
+  }
+  // each side is one cell: numeral and word in text, its pips drawn towards the shared fulcrum
+  const side=(cls,n,label,first)=>{
+   const cell=liveSpan('cn-lw-side '+cls,''),text=liveSpan('cn-lw-count',''),num=document.createElement('b');
+   num.textContent=String(n);text.append(num,' '+label);
+   const half=liveSpan('cn-lw-half','',{'aria-hidden':'true'});
+   if(r.pips)half.append(...pips(n));
+   cell.append(...(first?[text,half]:[half,text]));
+   return cell;
+  };
+  row.dataset.pips=String(r.pips);
+  row.append(side('cn-lw-bear',r.bear,w.labels.bear,true),liveSpan('cn-lw-fulcrum','',{'aria-hidden':'true'}),side('cn-lw-bull',r.bull,w.labels.bull,false));
+  const meta=liveSpan('cn-lw-meta','');
+  if(r.word)meta.append(liveSpan('cn-lw-word',r.word));
+  if(r.tilts)meta.append(liveSpan('cn-lw-tilts',w.labels.tilts));
+  row.append(meta);
+  return row;
+ }));
+ paintLiveWeights(null);
+}
+function paintLiveWeights(stop){
+ const host=$('cn-live-weights');
+ if(!host||!liveWeights)return '';
+ const w=readWeights(feeds?.kompasLive??null,weightArgs(stop));
+ if(!w)return '';
+ const known=w.rows.map(r=>r.known?'1':'0').join('');
+ if(w.at!==liveWeights.at||known!==liveWeights.known){
+  liveWeights.at=w.at;liveWeights.known=known;
+  host.dataset.at=w.at;
+  for(const r of w.rows){
+   const row=host.querySelector('[data-horizon="'+r.key+'"]');
+   if(row&&r.state==='OK')row.dataset.known=String(r.known);
+  }
+  set('cn-live-weights-status',w.status);
+ }
+ return w.reading;
+}
 // Scrub: attribute writes on the scrub nodes, the trail lines whose state changed and two text
 // nodes. No re-render and no transition.
 function paintLiveWeekScrub(stop){
@@ -690,18 +752,20 @@ function paintLiveWeekScrub(stop){
   if(g.origin){origin.setAttribute('cx',g.origin.cx);origin.setAttribute('cy',g.origin.cy)}
  }
  // a forecast issued after the read hour was not known then: hide it while that hour is read
- s.trail??=[...s.svg.querySelectorAll('.klw-trail')].map(node=>({node,issue:Date.parse(node.getAttribute('data-issue')),later:false}));
+ s.trail??=[...s.svg.querySelectorAll('.klw-trail')].map(node=>({node,issue:node.getAttribute('data-issue'),later:false}));
+ const hidden=new Set(g?g.later:[]);
  for(const line of s.trail){
-  const later=!!g&&line.issue>stop;
+  const later=hidden.has(line.issue);
   if(later!==line.later){line.later=later;line.node.setAttribute('data-later',String(later))}
  }
  const lang=s.model.lang,last=s.model.stops.length-1;
  const head=g?g.readout.head:s.model.labels.line;
  const body=g?g.readout.body:s.model.labels.hint;
  set('cn-live-week-readout-head',head);set('cn-live-week-readout-body',body);
+ const weights=paintLiveWeights(g?stop:null);
  if(slider){
   slider.setAttribute('aria-valuenow',String(g?s.model.stops.indexOf(stop):Math.max(0,last)));
-  slider.setAttribute('aria-valuetext',g?g.readout.value:head+'. '+(lang==='en'?'Use the arrow keys to step back through the week.':'Brug piletasterne til at gå tilbage gennem ugen.'));
+  slider.setAttribute('aria-valuetext',g?g.readout.value+(weights?' '+weights:''):head+'. '+(lang==='en'?'Use the arrow keys to step back through the week.':'Brug piletasterne til at gå tilbage gennem ugen.'));
  }
 }
 function bindLiveWeekScrub(){
@@ -767,7 +831,7 @@ function renderLiveForecast(){
   set('cn-live-unavailable-title',model.unavailable?.title||'');
   set('cn-live-unavailable-text',[model.unavailable?.text,model.unavailable?.note].filter(Boolean).join(' '));
   chartHost?.replaceChildren();feedList?.replaceChildren();$('cn-live-chips')?.replaceChildren();
-  liveWeekScrub=null;paintLiveWeekScrub(null);set('cn-live-week-memory','');
+  liveWeekScrub=null;renderLiveWeights(false);paintLiveWeekScrub(null);set('cn-live-week-memory','');
   {const slider=$('cn-live-week-scrub');if(slider)slider.hidden=true}
   $('cn-live-legend')?.replaceChildren();
   set('cn-live-price','—');set('cn-live-dir-title',model.unavailable?.title||'');
@@ -806,6 +870,7 @@ function renderLiveForecast(){
   slider.setAttribute('aria-label',week?.labels.scrub||'');
   slider.setAttribute('aria-valuemax',String(Math.max(0,(week?.stops.length||1)-1)));
  }
+ renderLiveWeights(!!chart);
  paintLiveWeekScrub(null);
  feedList?.replaceChildren(...model.feed.map(item=>{
   const li=document.createElement('li');li.className='cn-live-cm';li.dataset.now=String(item.now);li.dataset.kind=item.kind;

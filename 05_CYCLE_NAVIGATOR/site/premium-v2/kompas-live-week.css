@@ -68,3 +68,53 @@ body.premium-next #cn-live-forecast .klw-hl-origin{fill:#fff;stroke:var(--kl-ink
 body.premium-next #cn-live-forecast .klw-svg[data-scrub="true"] :is(.klw-line,.klw-line-dot,.klw-envelope){opacity:.3}
 body.premium-next #cn-live-forecast .klw-trail[data-later="true"]{visibility:hidden}
 @media (max-width:480px){body.premium-next #cn-live-forecast .cn-live-week-readout{min-height:7.4em}}
+/* Kompas weight strip (under the plot). The Official Compass evidence points as counts: bear pips
+ * grow left from the shared fulcrum, bull pips right, so the heavier side reaches further. Shape and
+ * text carry the reading (bear solid, bull hollow, numerals and words); colour is ink only. The one
+ * accent is the mark that ties a row to the blue live line. Nothing here animates. */
+body.premium-next #cn-live-forecast .cn-live-weights{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid var(--kl-line)}
+body.premium-next #cn-live-forecast .cn-live-weights[hidden],
+body.premium-next #cn-live-forecast:not([data-state="OK"]) .cn-live-weights{display:none}
+body.premium-next #cn-live-forecast .cn-lw-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+body.premium-next #cn-live-forecast .cn-lw-head h4{margin:0;font-size:14px;line-height:1.3;font-weight:800;color:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-head small{font-size:12.5px;line-height:1.4;color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-lw-rows{display:grid;gap:8px;min-width:0}
+body.premium-next #cn-live-forecast .cn-lw-rows:empty{display:none}
+body.premium-next #cn-live-forecast .cn-lw-row{--pip:5px;--side:calc(10*(var(--pip) + 2px) + 4.2em);display:grid;grid-template-columns:3.2em var(--side) 1px var(--side) minmax(0,1fr);align-items:center;column-gap:6px;row-gap:2px;min-width:0;font-size:12.5px;line-height:1.3;color:var(--kl-muted);font-variant-numeric:tabular-nums}
+body.premium-next #cn-live-forecast .cn-lw-hz{font-weight:700;color:var(--kl-ink);white-space:nowrap}
+body.premium-next #cn-live-forecast .cn-lw-side{display:flex;align-items:center;gap:7px;min-width:0;white-space:nowrap}
+body.premium-next #cn-live-forecast .cn-lw-bear{justify-content:flex-end}
+body.premium-next #cn-live-forecast .cn-lw-count b{font-size:15px;font-weight:800;color:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-half{display:flex;gap:2px;flex:none}
+body.premium-next #cn-live-forecast .cn-lw-half:empty{display:none}
+body.premium-next #cn-live-forecast .cn-lw-fulcrum{width:1px;height:20px;background:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-pip{flex:none;width:var(--pip);height:11px;border-radius:1px;box-sizing:border-box}
+body.premium-next #cn-live-forecast .cn-lw-bear .cn-lw-pip{background:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-bull .cn-lw-pip{border:1.25px solid var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-none{grid-column:2 / -1;color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-lw-meta{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;min-width:0;padding-left:6px}
+body.premium-next #cn-live-forecast .cn-lw-word{font-weight:700;color:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-lw-tilts{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+body.premium-next #cn-live-forecast .cn-lw-tilts::before{content:"";width:14px;height:3px;border-radius:2px;background:var(--kl-accent)}
+body.premium-next #cn-live-forecast .cn-lw-status{margin:0;font-size:12.5px;line-height:1.45;color:var(--kl-muted);overflow-wrap:anywhere}
+/* while an hour before the view's issue is read: the pips and numerals step back from ink to the
+ * quiet zone grey (text stays AA), the live-line mark goes, and the status line and the reading say
+ * why in words. Instant, like the rest of a reading. */
+body.premium-next #cn-live-forecast .cn-lw-row[data-known="false"] .cn-lw-bear .cn-lw-pip{background:var(--kl-zone)}
+body.premium-next #cn-live-forecast .cn-lw-row[data-known="false"] .cn-lw-bull .cn-lw-pip{border-color:var(--kl-zone)}
+body.premium-next #cn-live-forecast .cn-lw-row[data-known="false"] :is(.cn-lw-count b,.cn-lw-word,.cn-lw-hz){color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-lw-row[data-known="false"] .cn-lw-fulcrum{background:var(--kl-zone)}
+body.premium-next #cn-live-forecast .cn-lw-row[data-known="false"] .cn-lw-tilts{visibility:hidden}
+@media (max-width:560px){
+ body.premium-next #cn-live-forecast .cn-lw-row{grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);justify-content:center}
+ /* phone: horizon, direction word and live-line mark share the first line; the balance sits under it */
+ body.premium-next #cn-live-forecast .cn-lw-hz{grid-column:1 / -1;grid-row:1}
+ body.premium-next #cn-live-forecast .cn-lw-meta{grid-column:1 / -1;grid-row:1;padding-left:3.6em}
+ body.premium-next #cn-live-forecast .cn-lw-bear{grid-column:1;grid-row:2}
+ body.premium-next #cn-live-forecast .cn-lw-fulcrum{grid-column:2;grid-row:2}
+ body.premium-next #cn-live-forecast .cn-lw-bull{grid-column:3;grid-row:2}
+ body.premium-next #cn-live-forecast .cn-lw-none{grid-column:1 / -1;grid-row:1;padding-left:3.6em}
+ /* two lines reserved, so reading an earlier hour does not move what is below the strip */
+ body.premium-next #cn-live-forecast .cn-lw-status{min-height:2.9em}
+}
+@media (max-width:360px){body.premium-next #cn-live-forecast .cn-lw-row{--pip:4px}}
