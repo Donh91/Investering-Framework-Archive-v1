@@ -21,7 +21,7 @@ and the banner climbs into every framework thread if the owner keeps overlooking
 | `00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json` | `S1_PRECEDENT_LEDGER_v1` | Versioned owner decisions as rules, the hard lines, and owner overrides |
 | `00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json` | `S1_OWNER_DECISION_QUEUE_v1` | What still waits for the owner, with age, showings and level |
 | `scripts/s1_decisions/route_escalation.py` | in `S1_ESCALATION_v1`, out `S1_DECISION_RECEIPT_v1` | The deterministic two-key router |
-| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add, shown, resolve (optionally "remember this"), override, reconfirm, expire, validate |
+| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add, shown, resolve (optionally "remember this"), override, reconfirm, expire, consume, validate |
 | `scripts/s1_decisions/render_banner.py` | | The bold Danish banner: owner mode, `--thread` and `--heartbeat` |
 | `scripts/s1_decisions/precedent_health.py` | `S1_PRECEDENT_HEALTH_v1` | The learning loop: AUTO decisions and overrides per rule, CONTESTED rules, escalation rate |
 | `scripts/s1_decisions/precedent_ledger.py` | | Shared code: validator, hard lines, path classes, matching |
@@ -89,6 +89,22 @@ Anything else is `OWNER_REQUIRED`, and the receipt gives the reasons:
 
 The owner item always carries S1's recommendation and what the rules said.
 
+**Owner answer (key 1 is the owner).** `route_escalation.py --queue Q` also reads the resolved items of the owner
+decision queue. Suppose Q holds an `OWNER_DECIDED` item with exactly this escalation's action, subject, target PRs and
+target heads (each item records the heads it was raised at). Then the owner's answer is the decision: S1's
+recommendation and every rule are ignored. The owner's words must hold exactly one of the action's two reply words, and
+they may name no PR set other than the item's; otherwise the answer is unclear and is not used. The reply words come
+from the code, never from the item.
+
+- `PARKÉR` is `PARK:OWNER_ANSWER`, `BEHOLD` or `NEJ` is `AUTO_DENY`, and the approving word is `AUTO_APPROVE`.
+- It is auto, with `matched_rule` `OWNER_ANSWER:<item id>`, only when (c) and (d) above hold. A hard line, an
+  irreversible approval (`OPDATÉR`, `MERGE`, `UDGIV`) or an incomplete escalation stays `OWNER_REQUIRED`, with
+  `OWNER_ANSWER_HELD:<item id>`. The owner then acts by hand, and the re-queued item says so.
+- An answer is bound to the heads: a new head makes it stale, and the owner is asked again. It is single use: once S1
+  has acted on it, `owner_queue.py consume --receipt <receipt>` spends it.
+- Residual risk: the queue is a comment that any agent posting as Donh91 can forge. A forged answer can at most do what
+  (c) and (d) allow: park, deny, or a reversible approval. It never crosses a hard line.
+
 **Escalation contract (fail closed).** An escalation that lacks a recommendation from the outcome vocabulary, or lacks
 non-empty evidence, is flagged `S1_ESCALATION_INCOMPLETE` and goes to the owner. So is one with a malformed clock,
 action, target or gate. Today's line is exactly that case. The rules are still evaluated, so the owner sees what the
@@ -117,7 +133,7 @@ after #2407) attach receipts to B. S1 then only reads them.
 ## (b) Framework thread preamble (add once to the ChatGPT project instructions)
 
 ```text
-S1 OWNER QUEUE (every thread that does GitHub framework work). At the start of the thread, read the live queue: the newest comment on Archive issue #1156 whose first line starts with S1_OWNER_DECISION_QUEUE_v1 (GitHub connector fetch of https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h>, last matching comment; the queue is the JSON in its ```json block). If no such comment exists in the last 26 h, print **S1_OWNER_QUEUE: UNKNOWN (S1 queue not refreshed in 26 h)** — that itself means S1 is not running and the owner must know. If any pending item is L2 or higher (first_raised_utc 24 h or older, or times_shown 3 or more; L3 at 72 h), print the --thread banner of scripts/s1_decisions/render_banner.py FIRST, in bold, before anything else, and keep it at the top of your first answer: **⚠️ S1 AFVENTER EJERENS BESLUTNING (<n>) — ældste <age> — svar her, så skriver tråden svaret i køen**, then one bold line per item with S1's recommendation and the reply format, e.g. Svar: "#2161 PARKÉR" / "#2161 OPDATÉR". If the file cannot be read, print **S1_OWNER_QUEUE: UNKNOWN** and say why; never treat an unreadable queue as empty. When the owner answers an item in this thread, post one comment on Archive #1156: first line S1_OWNER_ANSWER_v1 item=<id>, then the owner's exact words and a link to this message; S1 applies it on its next run with scripts/s1_decisions/owner_queue.py resolve. A remembered rule (only when the owner says to remember it) is added to PRECEDENT_LEDGER.json through the normal owner-present lane. Never resolve an item yourself, and never answer for the owner.
+S1 OWNER QUEUE (every thread that does GitHub framework work). At the start of the thread, read the live queue: the newest comment on Archive issue #1156 whose first line starts with S1_OWNER_DECISION_QUEUE_v1 (GitHub connector fetch of https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h>, last matching comment; the queue is the JSON in its ```json block). If no such comment exists in the last 26 h, print **S1_OWNER_QUEUE: UNKNOWN (S1 queue not refreshed in 26 h)** — that itself means S1 is not running and the owner must know. If any pending item is L2 or higher (first_raised_utc 24 h or older, or times_shown 3 or more; L3 at 72 h), print the --thread banner of scripts/s1_decisions/render_banner.py FIRST, in bold, before anything else, and keep it at the top of your first answer: **⚠️ S1 AFVENTER EJERENS BESLUTNING (<n>) — ældste <age> — svar her, så skriver tråden svaret i køen**, then one bold line per item with S1's recommendation and the reply format, e.g. Svar: "#2161 PARKÉR" / "#2161 OPDATÉR". If the file cannot be read, print **S1_OWNER_QUEUE: UNKNOWN** and say why; never treat an unreadable queue as empty. When the owner answers an item in this thread, post one comment on Archive #1156: first line S1_OWNER_ANSWER_v1 item=<id>, then the owner's exact words and a link to this message; S1 applies it on its next run with scripts/s1_decisions/owner_queue.py resolve and, when it is reversible and no hard line, executes it. A remembered rule (only when the owner says to remember it) is added to PRECEDENT_LEDGER.json through the normal owner-present lane. Never resolve an item yourself, and never answer for the owner.
 ```
 
 ## (c) How to add a rule

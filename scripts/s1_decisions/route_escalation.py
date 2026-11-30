@@ -14,6 +14,12 @@ Two keys. An escalation is resolved without the owner (and without Claude) only 
 Anything else is OWNER_REQUIRED, and the receipt carries S1's recommendation and the rule result for the owner.
 An escalation without a recommendation and evidence is S1_ESCALATION_INCOMPLETE and goes to the owner.
 
+Owner answer (key 1 is the owner). When the queue Q holds a resolved item for the same action, the same targets and the
+same target heads, the owner's answer is the decision: S1's recommendation and every rule are ignored. It is auto
+(matched_rule OWNER_ANSWER:<item id>) only when (c) and (d) hold; otherwise it is OWNER_REQUIRED with
+OWNER_ANSWER_HELD:<item id>, and the owner acts by hand. A new head makes the answer stale, and owner_queue.py consume
+spends it once S1 has acted, so an answer is used at most once.
+
 Stdlib only, deterministic (the clock is the escalation's now_utc), no network, no git, no write except stdout.
 A receipt is never release authority: it only decides whether S1 asks the owner.
 """
@@ -23,6 +29,7 @@ import argparse
 import json
 import re
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
@@ -100,7 +107,50 @@ def _check_escalation(e: Any) -> tuple[list[str], dict]:
     if "facts" in e and not isinstance(e.get("facts"), dict):
         problems.append("facts")
     return problems, {"now": now, "action": action, "targets": clean_targets, "gates": gates, "rec": rec,
-                      "evidence": evidence, "facts": facts}
+                      "evidence": evidence, "facts": facts, "subject": e.get("subject") if isinstance(e.get("subject"), str) else None}
+
+
+# ------------------------------------------------------------------------------------------------ owner answers
+def _fold(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
+
+
+def owner_answer_outcome(action: Any, targets: list[int], words: Any) -> str | None:
+    """The owner's words as an outcome, or None when they are not exactly one of the action's two reply words (accents and
+    case aside), or name a PR set other than the item's. The words come from PL.REPLY_WORDS, never from the queue item."""
+    if not isinstance(words, str):
+        return None
+    yes, no = PL.reply_words(action)
+    said = set(re.findall(r"\w+", _fold(words)))
+    said_yes, said_no = _fold(yes) in said, _fold(no) in said
+    named = {int(n) for n in re.findall(r"#(\d+)", words)}
+    if said_yes == said_no or (named and named != set(targets)):
+        return None
+    if said_yes:
+        return "AUTO_APPROVE"
+    return "PARK:OWNER_ANSWER" if _fold(no) == "parker" else "AUTO_DENY"
+
+
+def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict]) -> dict | None:
+    """The newest resolved owner decision in Q for exactly this action, subject, target set and target heads, if it is
+    unspent and its words are a clear answer. A newer entry for the same heads, spent or unclear, hides every older one."""
+    resolved = queue.get("resolved") if isinstance(queue, dict) else None
+    prs = sorted(t["pr"] for t in targets)
+    heads = {str(t["pr"]): t.get("head") for t in targets}
+    if not isinstance(resolved, list) or not prs or len(set(prs)) != len(prs) \
+            or not all(isinstance(h, str) and SHA40.match(h) for h in heads.values()):
+        return None
+    for entry in reversed(resolved):
+        item = entry.get("item") if isinstance(entry, dict) else None
+        if not isinstance(item, dict) or entry.get("resolution") != "OWNER_DECIDED" or item.get("action") != action \
+                or item.get("subject") != subject or item.get("targets") != prs or item.get("target_heads") != heads:
+            continue
+        outcome = owner_answer_outcome(action, prs, entry.get("owner_decision"))
+        if entry.get("consumed_utc") is not None or outcome is None or not isinstance(item.get("id"), str):
+            return None
+        return {"item": item["id"], "source": entry.get("source"), "outcome": outcome,
+                "words": " ".join(str(entry["owner_decision"]).split())[:300]}
+    return None
 
 
 def effective_target(t: Mapping[str, Any], research_prefixes, governance) -> dict:
@@ -162,7 +212,8 @@ def decision_reversible(action: str, outcome: str, rules: list[dict], facts: Map
 
 
 # ------------------------------------------------------------------------------------------------ the router
-def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_PATH, validate: bool = True) -> dict:
+def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_PATH, validate: bool = True,
+          queue: Any = None) -> dict:
     reasons: list[str] = []
     flags: list[str] = []
     problems, x = _check_escalation(escalation)
@@ -191,6 +242,7 @@ def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_
 
     hit = hard_lines_hit(action, targets, facts)
     reasons += [f"HARD_LINE:{h}" for h in hit]
+    answer = find_owner_answer(queue, action, x.get("subject"), targets) if queue is not None else None
 
     matched: list[tuple[dict, str]] = []
     if now is not None and action in PL.ACTIONS and ledger_ok:
@@ -202,24 +254,35 @@ def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_
     outcomes = sorted({r["outcome"] for r in rules})
     verbs = {PL.outcome_verb(o) for o in outcomes}
 
-    if not rules:
-        reasons.append("NO_PRECEDENT")
-    reasons += [f"RULE_CONTESTED:{r['id']}" for r, s in matched if s == "CONTESTED"]
-    if len(verbs) > 1:
-        reasons.append("RULES_DISAGREE")
-    if verbs == {"OWNER_REQUIRED"}:
-        reasons.append("RULE_REQUIRES_OWNER")
     agree = rec is not None and rec in outcomes
-    if rules and rec is not None and not agree:
-        reasons.append("KEYS_DISAGREE")
-    chosen = rec if agree else None
-    chosen_rules = [r for r in rules if r["outcome"] == chosen]
-    if chosen is not None and verbs != {"OWNER_REQUIRED"} and not decision_reversible(action, chosen, chosen_rules, facts):
-        reasons.append("IRREVERSIBLE")
+    if answer is not None:                                     # key 1 is the owner: S1's recommendation and the rules step aside
+        chosen, chosen_rules = answer["outcome"], []
+        if not decision_reversible(action, chosen, chosen_rules, facts):
+            reasons.append("IRREVERSIBLE")
+    else:
+        if not rules:
+            reasons.append("NO_PRECEDENT")
+        reasons += [f"RULE_CONTESTED:{r['id']}" for r, s in matched if s == "CONTESTED"]
+        if len(verbs) > 1:
+            reasons.append("RULES_DISAGREE")
+        if verbs == {"OWNER_REQUIRED"}:
+            reasons.append("RULE_REQUIRES_OWNER")
+        if rules and rec is not None and not agree:
+            reasons.append("KEYS_DISAGREE")
+        chosen = rec if agree else None
+        chosen_rules = [r for r in rules if r["outcome"] == chosen]
+        if chosen is not None and verbs != {"OWNER_REQUIRED"} and not decision_reversible(action, chosen, chosen_rules, facts):
+            reasons.append("IRREVERSIBLE")
 
     blocking = [r for r in reasons if not r.startswith("MANIFEST_UNREADABLE")]
     auto = not flags and not blocking and chosen is not None and PL.outcome_verb(chosen) != "OWNER_REQUIRED"
     decision = chosen if auto else "OWNER_REQUIRED"
+    if answer is not None and not auto:
+        reasons.append(f"OWNER_ANSWER_HELD:{answer['item']}")
+    if answer is not None and auto:
+        matched_rule = f"OWNER_ANSWER:{answer['item']}"
+    else:
+        matched_rule = min((r["id"] for r in chosen_rules), key=lambda i: int(i[1:])) if auto else None
     receipt = {
         "contract": RECEIPT_CONTRACT,
         "router_version": ROUTER_VERSION,
@@ -229,7 +292,7 @@ def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_
         "gates": {"research_freeze": gates.get("research_freeze"), "budget_state": gates.get("budget_state"), "weekly_freeze_window": window},
         "decision": decision,
         "auto": auto,
-        "matched_rule": min((r["id"] for r in chosen_rules), key=lambda i: int(i[1:])) if auto else None,
+        "matched_rule": matched_rule,
         "matched_rules": sorted((r["id"] for r in rules), key=lambda i: int(i[1:])),
         "keys": {"rule_key": {"outcomes": outcomes, "rule_ids": sorted((r["id"] for r in rules), key=lambda i: int(i[1:]))},
                  "s1_key": {"recommendation": rec, "evidence_n": len(x.get("evidence", []))},
@@ -237,9 +300,11 @@ def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_
         "hard_lines_hit": hit,
         "flags": flags,
         "reasons": reasons,
+        "owner_answer": answer,
         "owner_item": None if auto else {"s1_recommendation": rec, "rule_result": outcomes or "NO_MATCH",
                                          "evidence": list(x.get("evidence", [])),
-                                         "cost_of_waiting": escalation.get("cost_of_waiting") if isinstance(escalation, dict) else None},
+                                         "cost_of_waiting": escalation.get("cost_of_waiting") if isinstance(escalation, dict) else None,
+                                         **({"owner_answer": answer} if answer is not None else {})},
         "ledger_version": ledger.get("version") if ledger_ok else None,
         "ledger_sha256": PL.canonical_sha256(ledger) if ledger_ok else None,
         "escalation_sha256": PL.canonical_sha256(escalation),
@@ -260,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--escalation", help="S1_ESCALATION_v1 JSON file ('-' for stdin)")
     ap.add_argument("--ledger", default=str(PL.LEDGER_PATH))
     ap.add_argument("--manifest", default=str(PL.MANIFEST_PATH))
+    ap.add_argument("--queue", help="the owner decision queue Q (S1_OWNER_DECISION_QUEUE_v1): its resolved owner answers are key 1")
     ap.add_argument("--verify", help="verify the self-hash of a receipt JSON file and exit 0/1")
     a = ap.parse_args(argv)
     if a.verify:
@@ -276,7 +342,11 @@ def main(argv: list[str] | None = None) -> int:
         ledger = PL.load_json(a.ledger)
     except (OSError, ValueError):
         ledger = None
-    print(json.dumps(route(esc, ledger, a.manifest), ensure_ascii=False, indent=2, sort_keys=True))
+    try:
+        queue = PL.load_json(a.queue) if a.queue else None
+    except (OSError, ValueError):
+        queue = None                                           # an unreadable queue carries no owner answer
+    print(json.dumps(route(esc, ledger, a.manifest, queue=queue), ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 
 
