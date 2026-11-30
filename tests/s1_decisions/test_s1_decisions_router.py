@@ -52,7 +52,7 @@ class LedgerValidator(unittest.TestCase):
     def test_repository_ledger_is_valid(self):
         errors, warnings = PL.validate_ledger(ledger())
         self.assertEqual(errors, [])
-        self.assertEqual(warnings, ["SOURCE_PENDING:R1"])        # the parent fills the Bridge #173 comment id
+        self.assertEqual(warnings, [])        # R1 cites Bridge #173 comment 7276646407
 
     def test_seed_rules_are_the_three_owner_decisions(self):
         doc = ledger()
