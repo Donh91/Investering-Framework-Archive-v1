@@ -104,7 +104,12 @@ The reply words come from the code, never from the item.
   `OWNER_ANSWER_HELD:<item id>`. The owner then acts by hand, and the re-queued item says so.
 - An answer is bound to the heads: a new head makes it stale, and the owner is asked again. It is single use: once S1
   has acted on it, `owner_queue.py consume --receipt <receipt>` spends it. Until then compaction keeps it, even past the
-  20 newest resolved entries, for at most 14 days.
+  20 newest resolved entries, for at most 14 days, and the router itself refuses an answer resolved more than 14 days
+  before the escalation's clock (or after it), whether or not the queue was compacted since.
+- **Delayed replies.** S1 applies an `S1_OWNER_ANSWER_v1` with `owner_queue.py resolve --item <id> --decision <words>
+  --source <comment id> --answered <its created_at>`. Each item records `revised_utc`, the last change of its head,
+  recommendation or rule result. A reply that is not newer than it answers a question the queue no longer asks: the CLI
+  prints `STALE_REPLY`, nothing changes, and the owner answers the current question.
 - **Settling.** When S1 acts on any auto receipt, `owner_queue.py settle --receipt <receipt> --escalation <escalation>`
   retires a pending item for the same action, targets and subject (`AUTO_DECIDED`). An item queued earlier that a rule
   now decides, for example a research branch update once the research freeze is on, stops asking the owner.
@@ -114,14 +119,17 @@ The reply words come from the code, never from the item.
 **Escalation contract (fail closed).** An escalation that lacks a recommendation from the outcome vocabulary, or lacks
 non-empty evidence, is flagged `S1_ESCALATION_INCOMPLETE` and goes to the owner. So is one with a malformed clock,
 action, target or gate, and so is a merge whose changed files lack integer `additions` and `deletions` (without them a
-truncation is invisible). Today's line is exactly that case. The rules are still evaluated, so the owner sees what the
+truncation is invisible), and so is a safety fact (`facts.reversible` or a hard-line flag) that is present but not a JSON
+boolean: `"false"` is never read as false. Today's line is exactly that case. The rules are still evaluated, so the owner sees what the
 precedent would have said. An action that is not a string from the vocabulary is `null` in the receipt and `UNKNOWN` in
 the queue item, so the owner still sees it; an answer to an `UNKNOWN` item is never executed.
 
 **Forgery resistance**, as in `00_FMOS/S1/STEWARD_STATES.md`. The router classifies every changed path itself. It reads
 the `governance_prefixes` of `00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json`, the governance patterns that AGENTS.md section
-0.2e item 1 names outside the manifest (`07_PROMPTS_AND_AGENTS/**` and `**/*__canonical.*`), and the ledger's RESEARCH
-prefixes. A target's
+0.2e item 1 names outside the manifest (`07_PROMPTS_AND_AGENTS/**` and `**/*__canonical.*`), the lane's own CI surfaces of
+item 2 (`scripts/health/**`, the storage gate's code and policy, pytest configuration, `requirements*`, root-level `*.py`,
+`sitecustomize.py`, `usercustomize.py`, `*.pth`, `__init__.py` under `tests/` or `scripts/`, and `conftest.py`), and the
+ledger's RESEARCH prefixes. A target's
 classes are the union of S1's classes and the router's. Its risk is the highest of S1's risk and the class floor, so
 GOVERNANCE, CUSTODY, PRIVATE and ROUND3 all have a HIGH_IMPACT floor. A missing risk is EXTREME. The weekly window is
 computed from the clock, and S1 can only add to it. An unknown fact never satisfies a predicate.
@@ -242,7 +250,11 @@ still execute and has not spent stays outside that count, in a slim form (the fi
 to 20 more, until it is spent or 14 days old: an answer is never dropped before S1 acts on it. Past 20 such answers the
 oldest is void, and the owner is asked again if S1 raises the item again. Each dropped entry is first counted in
 `rule_stats`, under `OWNER_ANSWER` (resolved, auto, minted), `AUTO_DECIDED` or `EXPIRED_FACTS_GONE`. This is a documented
-retention rule, not a silent cut: a minted rule is in the ledger, and the counters keep the totals.
+retention rule, not a silent cut: a minted rule is in the ledger, and the counters keep the totals. The posted JSON also
+stays under 60,000 characters (GitHub refuses a comment over 65,536): past that, compaction slims every resolved entry,
+then drops the oldest resolved entries (history before live answers), then trims pending evidence and cost to 2 lines
+of 120 characters. No pending item is ever dropped; a queue that still does not fit is refused whole
+(`QueueOverBudget`), and the entry stays on S1's OWNER APPROVAL REQUIRED line.
 
 ## Dansk resumé
 
