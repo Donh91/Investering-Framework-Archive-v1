@@ -93,7 +93,10 @@ export function kompasTruthBanner(compass,{nowMs=Date.now(),lang='da',weeklyAlig
     tracker.authority?.new_market_classifier===false&&tracker.authority?.portfolio_execution===false&&
     tracker.pullback_risk_state===p.pullback_risk_state?
     (en?`Previous pullback stage ${ordinal}/5`:`Tidligere pullback-trin ${ordinal}/5`):null;
-  return {state,inherited:true,text:[priorStage,risk,
+  // Structured copy of the same already-qualified prior stage, for compact
+  // consumers that must show it as previous and not renewed.
+  const prior=priorStage?{ordinal,public_issue_number:p.public_issue_number,issued_date_utc:p.issued_date_utc}:null;
+  return {state,inherited:true,prior,text:[priorStage,risk,
     state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state]].filter(Boolean).join(' · ')};
 }
 

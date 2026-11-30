@@ -56,10 +56,10 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
  assert.equal(map.dataset.rotation,'UNAVAILABLE');
  assert.match(rotation.textContent,/Capital rotation unconfirmed/);
  assert.equal(leader.textContent,'ETH leads.');
- assert.equal(breadth.hidden,true);
+ // Breadth is always a visible summary row now; mixed majority is stated, never hidden.
+ assert.match(breadth.textContent,/more than half are advancing/);
  for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].advancing='MINORITY';
  render('2026-11-25T11:00:00Z');
- assert.equal(breadth.hidden,false);
  assert.match(breadth.textContent,/fewer than half/);
  readback.relative_leader='TIED';
  for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].outperforming_eth='MAJORITY';
@@ -67,8 +67,7 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
  assert.equal(leader.textContent,'BTC and ETH are tied.');
  render('2026-11-25T18:00:00Z');
  assert.equal(leader.textContent,'Observation unavailable.');
- assert.equal(breadth.hidden,true);
- assert.equal(breadth.textContent,'');
+ assert.equal(breadth.textContent,'Unavailable');
  assert.equal(textAt(2,1),'No participation observation');
  readback.rotation_confirmed=true;
  render('2026-11-25T11:00:00Z');

@@ -19,6 +19,7 @@ import {kompasSourceClockReadback} from './kompas-clock-readback.mjs';
 import {importantStatusLine,btcNextDays,extraHorizonRows} from './kompas-owner-brief.mjs';
 import {cycleSourceReadback} from './cycle-source-readback.mjs';
 import {renderCycleMap} from './cycle-map.mjs';
+import {renderCycleEdge} from './cycle-edge-summary.mjs';
 import {renderCycleParticipation,altseasonDisplay} from '../cycle-participation.mjs';
 import './cycle-map.css';
 import {readSwingRotation,renderSwingRotation} from '../vnext-live/swing-rotation-readback.mjs';
@@ -930,6 +931,12 @@ function paint(){
  renderAltMilestone();
  horizons();
  renderForward(forwardReadback);
+ // Compact cycle edge rows restate the SAME Forward Path matrix and Pullback
+ // readback rendered above; no separate source, number or probability.
+ renderCycleEdge(document,{matrix:forwardReadback?.matrix,pro:protectionReadback,
+  truth:kompasTruthBanner(feeds?.compass,{lang,weeklyAligned:feeds?.compass?.weekly_context?.status==='ALIGNED'&&
+   feeds.compass.weekly_context.forecast_week===view?.weekly?.forecast_week}),
+  compass:feeds?.compass,lang});
  renderReentry();
  sourceRows();
  mondayReadback();
