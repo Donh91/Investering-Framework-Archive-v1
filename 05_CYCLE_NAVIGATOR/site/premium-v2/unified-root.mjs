@@ -169,6 +169,12 @@ export function buildUnifiedRootHtml(graphSource,proSource){
     '<div class="cn-live-week-plot"><figure class="cn-live-chart" id="cn-live-chart"></figure>'+
     '<div class="cn-live-week-scrub" id="cn-live-week-scrub" role="slider" tabindex="0" aria-orientation="horizontal" '+
     'aria-label="Gennemse ugens live prognoser time for time" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext=""></div></div>'+
+    // Kompas weight strip: the Official Compass evidence points of data/kompas-live.json (kompas_views),
+    // shown as counts with their own clocks. Never a probability, never computed; withdrawn at the deadline.
+    '<section class="cn-live-weights" id="cn-live-weights" aria-labelledby="cn-live-weights-h" data-state="NONE" data-at="now" hidden>'+
+    '<div class="cn-lw-head"><h4 id="cn-live-weights-h">Kompas-vægt</h4><small id="cn-live-weights-kind">evidenspoint, ikke sandsynligheder</small></div>'+
+    '<div class="cn-lw-rows" id="cn-live-weights-rows" role="list"></div>'+
+    '<p class="cn-lw-status" id="cn-live-weights-status"></p></section>'+
     '<p class="cn-live-week-note" id="cn-live-week-note"><span id="cn-live-week-memory"></span> '+
     '<a id="cn-live-week-frozen" href="#variant-panel">Se den frosne ugeprognose</a></p>'+
     '<p class="cn-live-unavailable" id="cn-live-unavailable" role="status" hidden>'+
