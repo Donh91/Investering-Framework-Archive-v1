@@ -11,7 +11,11 @@ Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.j
   override   the owner reversed an AUTO decision: recorded in the ledger, the rule becomes CONTESTED;
   reconfirm  the owner re-confirms a CONTESTED rule;
   expire     items whose PRs are all closed or merged leave the queue;
-  consume    S1 acted on an auto OWNER_ANSWER receipt: that resolved answer is spent (single use).
+  consume    S1 acted on an auto OWNER_ANSWER receipt: that resolved answer is spent (single use);
+  pages      the #1156 comment pages (per_page=10) S1 reads to find the live queue: ceil(N/10) and at most 3 earlier ones.
+The live queue Q is the newest queue comment in the last 40 comments of #1156 (recover): the read stays small, because S1
+runs as a ChatGPT task and a large connector payload can exhaust its context. Without one, Q starts from the seed, and S1
+posts it with recovered_from_seed=true on the first line, so a possibly lost queue is never replaced silently.
 An item records the target heads it was raised at. The router executes a resolved owner answer only at those heads.
 Levels: L1 younger than 24 h (bold in S1 output); L2 24 h or older, or shown 3 or more times (also in every framework
 thread); L3 72 h or older (top of every framework thread, plus a line in the daily S1 heartbeat).
@@ -49,6 +53,12 @@ UNKNOWN_ACTION = "UNKNOWN"          # an incomplete escalation whose action is n
 # their own they refresh nothing, or every run would re-post the queue (AGENTS.md section 4a item 4: a tick alone is no work).
 REFRESH_TRIGGERS = ("target_heads", "s1_recommendation", "rule_result")
 REFRESH_FIELDS = REFRESH_TRIGGERS + ("evidence", "cost_of_waiting", "receipt_sha256")
+QUEUE_LINE = "S1_OWNER_DECISION_QUEUE_v1"   # the first line of a queue comment on #1156
+QUEUE_AUTHOR = "Donh91"
+FROM_SEED_MARK = "recovered_from_seed=true"
+RECOVERY_PER_PAGE = 10
+RECOVERY_MAX_PAGES = 4                     # the last page and at most 3 earlier ones: 40 comments at most
+JSON_BLOCK = re.compile(r"^```json\n(.*?)\n```", re.S | re.M)
 
 REPLY_WORDS = PL.REPLY_WORDS
 QUESTIONS = {
@@ -157,6 +167,51 @@ def _bump(doc: dict, now: str) -> dict:
 def _short(text: str) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT - 1] + "…"
+
+
+# ------------------------------------------------------------------------------------------------ the live queue on #1156
+def recovery_pages(comments: Any) -> list[int]:
+    """The pages of API/issues/1156/comments?per_page=10 to read, newest first: ceil(N/10) and at most 3 earlier ones."""
+    if type(comments) is not int or comments < 0:
+        raise ValueError("the comment count must be a non-negative int")
+    last = -(-comments // RECOVERY_PER_PAGE)
+    return list(range(last, max(last - RECOVERY_MAX_PAGES, 0), -1))
+
+
+def _queue_comment(rows: Any) -> dict | None:
+    """The newest queue comment by the owner account on one page of issue comments (GitHub lists a page oldest first)."""
+    if not isinstance(rows, list):
+        raise ValueError("a comment page must be a list")
+    for c in reversed(rows):
+        user = c.get("user") if isinstance(c, dict) else None
+        body = c.get("body") if isinstance(c, dict) else None
+        if isinstance(user, dict) and user.get("login") == QUEUE_AUTHOR and isinstance(body, str) \
+                and body.split("\n", 1)[0].split(" ", 1)[0] == QUEUE_LINE:
+            return c
+    return None
+
+
+def recover(comments: Any, read_page, seed: dict) -> tuple[dict, dict]:
+    """(Q, how). Q is the ```json block of the newest queue comment in the last 40 comments of #1156, or else a copy of the
+    seed (how.from_seed: S1 posts it in this run with recovered_from_seed=true). how.repost: the comment is not on the first
+    two pages read, so S1 posts Q again before it leaves the window. A failed read or a broken queue raises: Q is unknown,
+    and S1 writes no queue."""
+    pages = recovery_pages(comments)
+    for page in pages:
+        c = _queue_comment(read_page(page))
+        if c is None:
+            continue
+        block = JSON_BLOCK.search(c["body"])
+        if block is None:
+            raise ValueError(f"queue comment {c.get('id')} has no ```json block")
+        queue = json.loads(block.group(1))
+        errors = validate_queue(queue)
+        if errors:
+            raise ValueError(f"queue comment {c.get('id')} is invalid: " + "; ".join(errors))
+        return queue, {"source": "comment", "page": page, "comment_id": c.get("id"), "posted_utc": c.get("created_at"),
+                       "from_seed": FROM_SEED_MARK in c["body"].split("\n", 1)[0].split(), "repost": page not in pages[:2]}
+    return copy.deepcopy(seed), {"source": "seed", "page": None, "comment_id": None, "posted_utc": None, "from_seed": True,
+                                 "repost": True}
 
 
 # ------------------------------------------------------------------------------------------------ operations
@@ -343,7 +398,7 @@ def _write(path: str, doc: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "consume", "validate"))
+    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "consume", "validate", "pages"))
     ap.add_argument("--queue", default=str(QUEUE_PATH))
     ap.add_argument("--ledger", default=str(PL.LEDGER_PATH))
     ap.add_argument("--now")
@@ -355,7 +410,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source")
     ap.add_argument("--remember", help="JSON: {outcome, predicates, reversible, expires_utc?, condition?}")
     ap.add_argument("--pr-states", help="JSON: {\"2161\": \"closed\", ...}")
+    ap.add_argument("--comments", type=int, help="pages: the comments count of #1156")
     a = ap.parse_args(argv)
+    if a.op == "pages":
+        if a.comments is None:
+            ap.error("--comments is required")
+        print(json.dumps(recovery_pages(a.comments)))
+        return 0
     queue, ledger = PL.load_json(a.queue), PL.load_json(a.ledger)
     queue_in, ledger_in = copy.deepcopy(queue), copy.deepcopy(ledger)
     if a.op == "validate":

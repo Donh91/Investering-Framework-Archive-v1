@@ -336,23 +336,147 @@ class Banner(unittest.TestCase):
         self.assertEqual(out.stdout.splitlines(), ["**⚠️ S1_OWNER_QUEUE: GENOPRETTET — køen blev sidst skrevet for 2 d siden: "
                                                    "S1 har ikke opdateret den siden**", "S1_OWNER_QUEUE: 0"])
 
-    def test_readme_step5_recovers_the_newest_queue_at_any_age(self):
-        # Codex 4738652250: "comments?since=<now minus 26 h> ... if none, start from OWNER_DECISION_QUEUE.json" replaced the
-        # live queue with the empty seed after a 26 h outage and dropped every pending item, its age and its resolutions.
+    def test_from_seed_banner_marks_a_possibly_lost_queue(self):
+        # No queue comment in the last 40 comments of #1156: S1 starts from the seed and says so, and never posts an empty
+        # queue over a possibly lost one without the recovered_from_seed=true mark.
+        now = "2026-12-01T14:00:00Z"
+        line = "**S1_OWNER_QUEUE: GENOPRETTET_FRA_SEED (kø ikke fundet i de seneste 40 kommentarer)**"
+        self.assertEqual(B.render(empty_queue(), now, "owner", from_seed=True).splitlines(), [line, "S1_OWNER_QUEUE: 0"])
+        q = self.two_items()
+        self.assertEqual(B.render(q, now, "owner", from_seed=True), line + "\n" + B.render(q, now, "owner"))
+        both = B.render(q, now, "owner", posted_utc="2026-11-29T12:00:00Z", from_seed=True).splitlines()
+        self.assertEqual(both[0], line)
+        self.assertIn("GENOPRETTET —", both[1])
+        self.assertEqual(B.render(q, now, "heartbeat", from_seed=True), B.render(q, now, "heartbeat") + " recovered_from_seed=true")
+        self.assertEqual(B.render(q, now, "owner", from_seed=False), B.render(q, now, "owner"))
+        import subprocess
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "render_banner.py"), "--queue", str(QUEUE_PATH),
+                              "--now", now, "--from-seed"], capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.splitlines(), [line, "S1_OWNER_QUEUE: 0"])
+
+    def test_readme_step5_reads_at_most_the_last_40_comments(self):
+        # Codex 4738652250 (queue reset after a 26 h outage), bounded for the connector payload: an unbounded walk of #1156
+        # (about 1620 comments, several MB) can exhaust a ChatGPT task's context, so S1 reads the issue for its comment count,
+        # then at most 4 pages of 10 comments, newest first, and starts from the seed, marked, only when none holds a queue.
         readme = (ROOT / "00_FMOS" / "S1_DECISIONS" / "README.md").read_text(encoding="utf-8")
         step5 = next(line for line in readme.splitlines() if line.startswith("5. DECISIONS (S1_DECISIONS v1)."))
-        for needle in ("the newest S1_OWNER_DECISION_QUEUE_v1 comment on Archive issue #1156, at any age",
-                       "comments?since=<now minus 26 h>",
-                       "if none is there, recover it: fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156 "
-                       "and read its comments?per_page=100&page=<p> for p from ceil(comments/100) down to 1, stopping at the first page that holds one",
-                       "Start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M only when no page holds one.",
+        for needle in ("the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 in the last 40 comments of Archive issue #1156",
+                       "fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156 for its comments count N, "
+                       "then its comments?per_page=10&page=<p> for each p that scripts/s1_decisions/owner_queue.py pages --comments N prints",
+                       "stopping at the first page that holds one",
+                       "If none of those pages holds one, start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M and post it in this "
+                       "run even if unchanged, with recovered_from_seed=true on its first line",
                        "If any of these reads fails, the queue is unknown: route without --queue, add and post nothing, and keep each "
                        "OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line.",
-                       "render_banner.py --posted <created_at of the queue comment>"):
+                       "or the queue comment is older than 20 h or not on the first two of those pages",
+                       "render_banner.py --posted <created_at of the queue comment>", "--from-seed"):
             self.assertIn(needle, step5)
-        self.assertNotIn("take the last such comment; if none, start from", step5)
-        self.assertLess(step5.index("comments?since="), step5.index("recover it"))
-        self.assertLess(step5.index("recover it"), step5.index("only when no page holds one"))
+        for gone in ("since=", "per_page=100", "at any age", "take the last such comment; if none, start from"):
+            self.assertNotIn(gone, step5)
+        self.assertLess(step5.index("pages --comments N"), step5.index("If none of those pages holds one"))
+        thread = next(line for line in readme.splitlines() if line.startswith("S1 OWNER QUEUE (every thread"))
+        self.assertNotIn("since=", thread)
+        self.assertIn("comments?per_page=10&page=<p> for p = ceil(N/10) and at most 3 earlier pages", thread)
+
+
+class QueueRecovery(unittest.TestCase):
+    """The bounded #1156 walk: the issue read gives N, then pages of 10 comments from ceil(N/10) back, at most 4 pages."""
+
+    @staticmethod
+    def stream(n, queue_at=None, author="Donh91", flagged=False):
+        """n comments of #1156, oldest first; comment number queue_at (1-based) is a queue comment."""
+        rows = [{"id": i, "user": {"login": "Donh91" if i % 3 else "github-actions[bot]"}, "created_at": "2026-11-30T10:00:00Z",
+                 "body": f"S1_HEARTBEAT_v1 n={i}"} for i in range(1, n + 1)]
+        if queue_at is not None:
+            q, _ = raised()
+            first = "S1_OWNER_DECISION_QUEUE_v1 contract=S1_OWNER_DECISION_QUEUE_v1" + (" recovered_from_seed=true" if flagged else "")
+            rows[queue_at - 1] = {"id": queue_at, "user": {"login": author}, "created_at": "2026-11-30T12:00:00Z",
+                                  "body": first + "\n```json\n" + json.dumps(q, ensure_ascii=False, indent=2) + "\n```"}
+        return rows
+
+    def reader(self, rows, log=None):
+        def read(page):
+            if log is not None:
+                log.append(page)
+            return rows[(page - 1) * Q.RECOVERY_PER_PAGE: page * Q.RECOVERY_PER_PAGE]
+        return read
+
+    def test_page_arithmetic(self):
+        for n, pages in ((0, []), (1, [1]), (9, [1]), (10, [1]), (11, [2, 1]), (20, [2, 1]), (30, [3, 2, 1]), (40, [4, 3, 2, 1]),
+                         (41, [5, 4, 3, 2]), (50, [5, 4, 3, 2]), (51, [6, 5, 4, 3]), (1620, [162, 161, 160, 159]),
+                         (1621, [163, 162, 161, 160])):
+            with self.subTest(n=n):
+                self.assertEqual(Q.recovery_pages(n), pages)
+                self.assertLessEqual(len(pages), 4)
+                covered = [i for p in pages for i in range((p - 1) * 10 + 1, min(p * 10, n) + 1)]
+                self.assertEqual(sorted(covered), list(range(max(1, n - len(covered) + 1), n + 1)))   # the newest comments
+                self.assertLessEqual(len(covered), 40)
+        for bad in (-1, True, "10", 1.0, None):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    Q.recovery_pages(bad)
+
+    def test_a_queue_on_the_4th_last_page_is_found_and_on_the_5th_last_page_is_not(self):
+        n = 100                                                       # pages 1-10; the 4th-last page is 7, the 5th-last is 6
+        for queue_at, page in ((61, 7), (70, 7), (100, 10), (91, 10), (81, 9)):
+            with self.subTest(queue_at=queue_at):
+                log = []
+                q, how = Q.recover(n, self.reader(self.stream(n, queue_at), log), empty_queue())
+                self.assertEqual((how["source"], how["page"], how["comment_id"], how["from_seed"]), ("comment", page, queue_at, False))
+                self.assertEqual(len(q["items"]), 1)
+                self.assertEqual(log, list(range(10, page - 1, -1)))  # newest first, stopping at the first page with a queue
+                self.assertEqual(how["posted_utc"], "2026-11-30T12:00:00Z")
+                self.assertEqual(how["repost"], page < 9)               # not on the first two pages read: re-post it
+        for queue_at in (60, 51, 1, None):                            # the 5th-last page or older: never read
+            with self.subTest(queue_at=queue_at):
+                log = []
+                q, how = Q.recover(n, self.reader(self.stream(n, queue_at), log), empty_queue())
+                self.assertEqual(log, [10, 9, 8, 7])
+                self.assertEqual((how["source"], how["from_seed"], how["repost"], how["comment_id"]), ("seed", True, True, None))
+                self.assertEqual(q, empty_queue())
+
+    def test_a_short_last_page_still_reads_at_most_four_pages(self):
+        n = 101                                                       # the last page holds one comment: 31 comments are read
+        log = []
+        _q, how = Q.recover(n, self.reader(self.stream(n, 71), log), empty_queue())
+        self.assertEqual((log, how["source"]), ([11, 10, 9, 8], "comment"))
+        _q, how = Q.recover(n, self.reader(self.stream(n, 70), []), empty_queue())
+        self.assertEqual(how["source"], "seed")
+        self.assertEqual(Q.recover(0, self.reader([]), empty_queue())[1]["source"], "seed")   # no comment at all
+
+    def test_only_the_owner_accounts_queue_comment_counts_and_the_newest_on_a_page_wins(self):
+        rows = self.stream(20, 18, author="someone-else")
+        self.assertEqual(Q.recover(20, self.reader(rows), empty_queue())[1]["source"], "seed")
+        rows = self.stream(20, 12)
+        newer = copy.deepcopy(rows[11])
+        newer["id"] = 15
+        rows[14] = newer
+        self.assertEqual(Q.recover(20, self.reader(rows), empty_queue())[1]["comment_id"], 15)
+        rows = self.stream(20, 19, flagged=True)                      # the seed-recovery mark survives until the next re-post
+        self.assertTrue(Q.recover(20, self.reader(rows), empty_queue())[1]["from_seed"])
+
+    def test_a_failed_read_or_a_broken_queue_leaves_q_unknown(self):
+        def refused(page):
+            raise OSError("connector refused")
+        with self.assertRaises(OSError):
+            Q.recover(30, refused, empty_queue())
+        for broken in ("S1_OWNER_DECISION_QUEUE_v1\nno block", "S1_OWNER_DECISION_QUEUE_v1\n```json\n{not json\n```",
+                       "S1_OWNER_DECISION_QUEUE_v1\n```json\n{\"contract\": \"X\"}\n```"):
+            with self.subTest(broken=broken[:40]):
+                rows = self.stream(30)
+                rows[25] = {"id": 26, "user": {"login": "Donh91"}, "created_at": "2026-11-30T12:00:00Z", "body": broken}
+                with self.assertRaises(ValueError):
+                    Q.recover(30, self.reader(rows), empty_queue())
+        with self.assertRaises(ValueError):
+            Q.recover(30, lambda page: {"message": "Not Found"}, empty_queue())
+
+    def test_cli_pages(self):
+        import subprocess
+        for n, pages in ((0, []), (1620, [162, 161, 160, 159])):
+            with self.subTest(n=n):
+                out = subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "owner_queue.py"), "pages", "--comments", str(n)],
+                                     capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(out.stdout), pages)
 
     def test_cli_render(self):
         import subprocess
