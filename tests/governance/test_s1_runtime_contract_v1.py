@@ -29,7 +29,7 @@ DECISIONS = ["00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json", "00_FMOS/S1_DECIS
              "scripts/s1_decisions/owner_queue.py", "scripts/s1_decisions/precedent_ledger.py",
              "scripts/s1_decisions/render_banner.py", "scripts/s1_decisions/route_escalation.py"]
 # Files in those directories that step 5 never reads (no S1 behaviour depends on them).
-DECISIONS_UNREAD = {"scripts/s1_decisions/precedent_health.py", "scripts/s1_decisions/.gitignore"}
+DECISIONS_UNREAD = {"scripts/s1_decisions/precedent_health.py"}     # #2416 dropped the scoped .gitignore files
 # Every file under 00_FMOS/S1/ is pinned (contract, bootstrap 3b or rubric_blobs) or is a legacy locator file.
 PINNED_BY_CHAIN = {"ACTION_LOOP.md", "TICK.md", "BOOTSTRAP.txt", "RUNTIME_CONTRACT.json", "REVIEWED_MERGE_LANE.json"}
 LEGACY = {"MISSION.md", "README.md", "OPERATING_MANIFEST.json"}
@@ -156,7 +156,10 @@ class S1RuntimeContractTest(unittest.TestCase):
         # set and CONNECTOR RESULT name step 5. A new step and new writes, so a version bump and an owner paste. Cap 8000.
         # Same v10 (decisions pins and owner answers): step 3 lists the parent directory of every decisions_blobs path, step 5
         # checks each fetched blob and routes with --queue on Q, then consumes an executed owner answer. Cap 8600.
-        self.assertLessEqual(len(boot), 8600)
+        # Same v10 (Codex 4738652250 on #2416, queue recovery): Q is the newest queue comment at any age (since-window, then
+        # the comment pages from the last one back), the seed only when no page holds one, an unreadable Q writes no queue,
+        # and the banner gets --posted to report a recovered stale Q. Cap 9000.
+        self.assertLessEqual(len(boot), 9000)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -254,6 +257,16 @@ class S1RuntimeContractTest(unittest.TestCase):
         for needle in ("Do its reads and runs after the T1–T3 group, passed or not, and before T3H.",
                        "With the connector's fetch_file at M read", "run them only on these copies, at the same paths (no network needed).",
                        "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91", "API/issues/1156/comments?since=<now minus 26 h>&per_page=100 (API as in TICK.md), every page",
+                       # Codex 4738652250: after an outage of more than 26 h the queue is recovered, never replaced by the seed
+                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 on #1156, at any age: look in the connector's fetch of",
+                       "if none is there, fetch API/issues/1156 and read API/issues/1156/comments?per_page=100&page=<p> for p from "
+                       "ceil(comments/100) down to 1, stopping at the first page that holds one.",
+                       "Q is 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M only when no page holds one.",
+                       "If any of these reads fails, Q is unknown: route without --queue, change and post no Q, and keep each "
+                       "OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line.",
+                       "For each unedited S1_OWNER_ANSWER_v1 by Donh91 in those reads, newer than Q's comment,",
+                       "The banner block is the output of render_banner.py --posted <created_at of Q's comment> on Q (no --posted for the seed),",
+                       "T3H's S1_HEARTBEAT_v1 adds the line of render_banner.py --heartbeat with the same --posted.",
                        "unedited S1_OWNER_ANSWER_v1 by Donh91", "never --remember",
                        "For each entry of this run's OWNER APPROVAL REQUIRED line build one S1_ESCALATION_v1",
                        "apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL with that entry",
@@ -267,6 +280,10 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "(nothing pending: S1_OWNER_QUEUE: 0)", "it is S1_OWNER_QUEUE: UNKNOWN (<why>)",
                        "A receipt is never release authority, and no rule resolves a hard line."):
             self.assertIn(needle, step5)
+        self.assertNotIn("; if none, 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M.", step5)   # the pre-fix seed fallback
+        self.assertLess(step5.index("comments?since=<now minus 26 h>"), step5.index("&page=<p>"))
+        self.assertLess(step5.index("&page=<p>"), step5.index("only when no page holds one"))
+        self.assertLess(step5.index("only when no page holds one"), step5.index("in those reads, newer than Q's comment"))
         # no new host, URL or pin: the two api.github.com reads of steps 1-2 stay the only URLs, and 3b the only hex
         self.assertNotIn("http", step5)
         self.assertNotRegex(step5, r"[0-9a-f]{40}")
