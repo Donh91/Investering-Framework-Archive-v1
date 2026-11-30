@@ -255,9 +255,17 @@ def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
     step, or a second failing job) keeps the run on the generic failure path.
     """
     failed = [step for job_log in job_logs or [] for step in error_steps(job_log)]
-    return bool(failed) and all(
-        any(line.strip() == MONTHLY_GUARD_BLOCK_MARKER for line in step) for step in failed
-    )
+    return bool(failed) and all(_guard_caused_step_exit(step) for step in failed)
+
+
+def _guard_caused_step_exit(step: list[str]) -> bool:
+    """True only when the guard marker is the last output before the step's error.
+
+    A marker followed by any other output (a handled rejection, then a later
+    command that fails in the same step) does not prove the guard caused the exit.
+    """
+    output = [line.strip() for line in step[:-1] if line.strip()]
+    return bool(output) and output[-1] == MONTHLY_GUARD_BLOCK_MARKER
 
 
 def _routing_locked(sig: str, prior_by_sig: dict[Any, Any], transition_by_sig: dict[str, Any]) -> bool:
@@ -296,7 +304,13 @@ def route_findings(
 
 def github_failure_log_provider(repository: str, token: str, timeout: float = 30.0,
                                 max_jobs: int = 5, max_bytes: int = 5_000_000) -> FailureLogProvider:
-    """Read-only provider of failed-job logs for one run (latest attempt)."""
+    """Read-only provider of failed-job logs for one run (latest attempt).
+
+    Returns ``None`` (unknown, generic routing kept) whenever the evidence is not
+    complete: more failed jobs than ``max_jobs``, a job list beyond one page, or a
+    log longer than ``max_bytes``. The bounds stay; incomplete evidence never
+    becomes a budget hold.
+    """
     api = "https://api.github.com"
     headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "remediation-maturation"}
@@ -315,20 +329,29 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
         try:
             url = f"{api}/repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"
             with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
-                jobs = json.loads(resp.read().decode("utf-8")).get("jobs", [])
+                page = json.loads(resp.read().decode("utf-8"))
+            jobs = page.get("jobs", [])
+            total = page.get("total_count")
+            if not isinstance(jobs, list) or (total is not None and (not isinstance(total, int) or total > len(jobs))):
+                return None  # job list not complete in one page: evidence unknown
+            failed = [j for j in jobs if isinstance(j, dict) and j.get("conclusion") == "failure"]
+            if len(failed) > max_jobs:
+                return None  # bounded fetch would skip failed jobs: evidence unknown
             logs: list[str] = []
-            for job in [j for j in jobs if isinstance(j, dict) and j.get("conclusion") == "failure"][:max_jobs]:
+            for job in failed:
                 log_url = f"{api}/repos/{repository}/actions/jobs/{int(job['id'])}/logs"
                 try:
                     resp = opener.open(urllib.request.Request(log_url, headers=headers), timeout=timeout)
-                    body = resp.read(max_bytes)
+                    body = resp.read(max_bytes + 1)
                 except urllib.error.HTTPError as exc:
                     location = exc.headers.get("Location") if exc.code in {301, 302, 303, 307, 308} else None
                     if not location or urllib.parse.urlparse(location).scheme != "https":
                         return None
                     # The signed log URL must not receive the API token.
                     with urllib.request.urlopen(location, timeout=timeout) as signed:
-                        body = signed.read(max_bytes)
+                        body = signed.read(max_bytes + 1)
+                if len(body) > max_bytes:
+                    return None  # truncated log: a later failure may be hidden
                 logs.append(body.decode("utf-8", errors="replace"))
             return logs
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):

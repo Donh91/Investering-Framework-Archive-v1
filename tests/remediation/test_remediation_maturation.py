@@ -350,3 +350,85 @@ class RemediationBudgetHoldRoutingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# Codex P2 r4736674413: a budget rejection handled inside a step, then a genuine
+# failure in the same step (framework-learning-supervisor.yml bounded orchestration).
+HANDLED_BUDGET_THEN_SAME_STEP_FAILURE_JOB_LOG = """\
+2026-11-30T05:00:00.0000000Z ##[group]Run set +e; python scripts/api_agent/check_monthly_cost_guard.py || echo handled
+2026-11-30T05:00:00.1000000Z ##[endgroup]
+2026-11-30T05:00:01.0000000Z {"remaining_usd": 3.956258, "reserve_usd": 4.0, "status": "BLOCKED"}
+2026-11-30T05:00:01.1000000Z monthly_api_cost_guard_blocked
+2026-11-30T05:00:01.2000000Z handled
+2026-11-30T05:00:02.0000000Z Traceback (most recent call last):
+2026-11-30T05:00:02.1000000Z RuntimeError: finalization failed
+2026-11-30T05:00:02.2000000Z ##[error]Process completed with exit code 1.
+"""
+
+
+class BudgetHoldCausalityAndCompletenessTests(unittest.TestCase):
+    def test_handled_same_step_marker_then_genuine_failure_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([HANDLED_BUDGET_THEN_SAME_STEP_FAILURE_JOB_LOG]))
+
+    def test_complete_causal_budget_only_log_is_budget_hold(self):
+        self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG]))
+
+    def test_marker_followed_only_by_blank_lines_is_still_causal(self):
+        log = BUDGET_BLOCK_JOB_LOG.replace(
+            "monthly_api_cost_guard_blocked\n",
+            "monthly_api_cost_guard_blocked\n2026-11-28T04:27:17.7700000Z \n")
+        self.assertTrue(monthly_guard_budget_block([log]))
+
+
+class _Resp:
+    def __init__(self, body: bytes):
+        self._body = body
+    def read(self, n: int = -1) -> bytes:
+        return self._body if n is None or n < 0 else self._body[:n]
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        return False
+
+
+class FailureLogProviderCompletenessTests(unittest.TestCase):
+    def provider(self, jobs, logs, total_count=None, **kw):
+        from unittest import mock
+        from scripts.remediation import build_remediation_maturation as m
+        payload = {"jobs": jobs}
+        if total_count is not None:
+            payload["total_count"] = total_count
+        def urlopen(req, timeout=None):
+            return _Resp(json.dumps(payload).encode())
+        class _Opener:
+            def open(self, req, timeout=None):
+                job_id = int(req.full_url.rstrip("/").split("/")[-2])
+                return _Resp(logs[job_id].encode())
+        with mock.patch.object(m.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(m.urllib.request, "build_opener", lambda *a: _Opener()):
+            load = m.github_failure_log_provider("o/r", "t", **kw)
+            return load("wf.yml", 1)
+
+    def failed(self, n):
+        return [{"id": i, "conclusion": "failure"} for i in range(1, n + 1)]
+
+    def test_more_failed_jobs_than_the_bound_is_unknown(self):
+        jobs = self.failed(6)
+        logs = {i: BUDGET_BLOCK_JOB_LOG for i in range(1, 6)}
+        logs[6] = GENERIC_CODE_FAILURE_JOB_LOG
+        out = self.provider(jobs, logs)
+        self.assertIsNone(out)
+        self.assertFalse(monthly_guard_budget_block(out))
+
+    def test_truncated_log_is_unknown(self):
+        log = BUDGET_BLOCK_JOB_LOG + GENERIC_CODE_FAILURE_JOB_LOG
+        out = self.provider(self.failed(1), {1: log}, max_bytes=len(BUDGET_BLOCK_JOB_LOG.encode()))
+        self.assertIsNone(out)
+
+    def test_job_list_beyond_one_page_is_unknown(self):
+        self.assertIsNone(self.provider(self.failed(1), {1: BUDGET_BLOCK_JOB_LOG}, total_count=150))
+
+    def test_complete_bounded_evidence_is_returned(self):
+        out = self.provider(self.failed(2), {1: BUDGET_BLOCK_JOB_LOG, 2: BUDGET_BLOCK_JOB_LOG}, total_count=2)
+        self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_LOG])
+        self.assertTrue(monthly_guard_budget_block(out))
