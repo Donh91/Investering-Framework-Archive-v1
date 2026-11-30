@@ -1,29 +1,29 @@
 # Architecture Health
-Status: **GREEN**
+Status: **AMBER**
 Status scope: **ARCHITECTURE_EVIDENCE_ONLY_NOT_AGGREGATE_SYSTEM_HEALTH**
 Aggregate system health claim: **NOT ASSERTED**
-Generated: 2026-11-29T22:48:42.646631Z
+Generated: 2026-11-30T11:57:17.290844Z
 
 Owners: 4/6 PASS
 Accepted DATA PINGs: 0
 CFGI credits remaining: UNKNOWN
 Experiment candidates: 844
-Codex-ready remediation tasks: 17
+Codex-ready remediation tasks: 14
 
 ## Freshness hours
-- capture: 1.5282351752777776
-- daily_director: 28.772124064166665
-- weekly_calibration: 157.05648018138888
-- etf_owner: 12.178721365555555
-- experiment_registry: 12.069068508611112
-- experiment_receipt_sync: 12.201290730833334
-- remediation_queue: 8.924624064166666
+- capture: 2.0706363455555556
+- daily_director: 41.91508079
+- weekly_calibration: 10.095166331388889
+- etf_owner: 0.10615069083333334
+- experiment_registry: 0.0020252344444444442
+- experiment_receipt_sync: 0.13285856777777777
+- remediation_queue: 12.995358567777778
 
 ## Evidence health (last 14d)
-- Forecasts due in window: 256
-- Matured outcomes: 265
+- Forecasts due in window: 252
+- Matured outcomes: 252
 - Censored outcomes: 0
 - Censor rate: 0.0
 
 ## Blockers
-- None
+- DAILY_DIRECTOR_STALE

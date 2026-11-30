@@ -21,8 +21,8 @@ and the banner climbs into every framework thread if the owner keeps overlooking
 | `00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json` | `S1_PRECEDENT_LEDGER_v1` | Versioned owner decisions as rules, the hard lines, and owner overrides |
 | `00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json` | `S1_OWNER_DECISION_QUEUE_v1` | What still waits for the owner, with age, showings and level |
 | `scripts/s1_decisions/route_escalation.py` | in `S1_ESCALATION_v1`, out `S1_DECISION_RECEIPT_v1` | The deterministic two-key router |
-| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add, shown, resolve (optionally "remember this"), override, reconfirm, expire, consume, validate |
-| `scripts/s1_decisions/render_banner.py` | | The bold Danish banner: owner mode, `--thread` and `--heartbeat` |
+| `scripts/s1_decisions/owner_queue.py` | | Queue operations: add (a new head, recommendation or rule result refreshes a pending item and keeps its age), shown, resolve (optionally "remember this"), override, reconfirm, expire, consume, validate |
+| `scripts/s1_decisions/render_banner.py` | | The bold Danish banner: owner mode, `--thread` and `--heartbeat`; `--posted` reports a recovered stale queue |
 | `scripts/s1_decisions/precedent_health.py` | `S1_PRECEDENT_HEALTH_v1` | The learning loop: AUTO decisions and overrides per rule, CONTESTED rules, escalation rate |
 | `scripts/s1_decisions/precedent_ledger.py` | | Shared code: validator, hard lines, path classes, matching |
 | `tests/s1_decisions/` | | Red-first tests, including today's real case |
@@ -108,7 +108,8 @@ from the code, never from the item.
 **Escalation contract (fail closed).** An escalation that lacks a recommendation from the outcome vocabulary, or lacks
 non-empty evidence, is flagged `S1_ESCALATION_INCOMPLETE` and goes to the owner. So is one with a malformed clock,
 action, target or gate. Today's line is exactly that case. The rules are still evaluated, so the owner sees what the
-precedent would have said.
+precedent would have said. An action that is not a string from the vocabulary is `null` in the receipt and `UNKNOWN` in
+the queue item, so the owner still sees it; an answer to an `UNKNOWN` item is never executed.
 
 **Forgery resistance**, as in `00_FMOS/S1/STEWARD_STATES.md`. The router classifies every changed path itself. It reads
 the `governance_prefixes` of `00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json` and the ledger's RESEARCH prefixes. A target's
@@ -127,7 +128,7 @@ at all, the durable follow-up is to have the tick-brief workflow (`s1_tick_brief
 after #2407) attach receipts to B. S1 then only reads them.
 
 ```text
-5. DECISIONS (S1_DECISIONS v1). Before you add ANY entry to the OWNER APPROVAL REQUIRED line, build one S1_ESCALATION_v1 for it (action, every target PR with head, state, draft, labels, risk_class, ahead, behind and its changed files with status, the gates research_freeze and budget_state, now_utc, your own recommendation as AUTO_APPROVE, AUTO_DENY, PARK:<REASON> or OWNER_REQUIRED, your evidence as short lines, and the cost of waiting) and decide it with scripts/s1_decisions/route_escalation.py against 00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json and 00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json, all read at main M with the connector's fetch_file (the router needs no network: run it on those copies; if you cannot run it, apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL in that entry). An escalation without a recommendation and evidence is invalid. When the receipt says auto=true, act on its decision in this run as an ordinary S1 disposition (PARK: comment and label as STEWARD_STATES.md says), cite rule=<matched_rule> receipt=<first 12 of receipt_sha256>, and do NOT list the item for the owner. When it says OWNER_REQUIRED, add it to the owner decision queue and list it. The live queue is the newest S1_OWNER_DECISION_QUEUE_v1 comment on Archive issue #1156 (fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h> and take the last such comment; if none, start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M). Run scripts/s1_decisions/owner_queue.py add on that copy, and whenever the queue changed or the newest queue comment is older than 20 h, post the whole updated queue as a new #1156 comment: first line S1_OWNER_DECISION_QUEUE_v1 contract=S1_OWNER_DECISION_QUEUE_v1, then the queue JSON in one ```json block. This comment is the only place S1 writes the queue; never write the queue file on main. Print the output of scripts/s1_decisions/render_banner.py as the FIRST block of every S1 output, before S1_ARM and the STATUS LINES, exactly as printed, bold lines included; with nothing pending it is the single line S1_OWNER_QUEUE: 0. The daily S1_HEARTBEAT_v1 carries the --heartbeat line. A receipt is never release authority, and no rule can resolve a hard line.
+5. DECISIONS (S1_DECISIONS v1). Before you add ANY entry to the OWNER APPROVAL REQUIRED line, build one S1_ESCALATION_v1 for it (action, every target PR with head, state, draft, labels, risk_class, ahead, behind and its changed files with status, the gates research_freeze and budget_state, now_utc, your own recommendation as AUTO_APPROVE, AUTO_DENY, PARK:<REASON> or OWNER_REQUIRED, your evidence as short lines, and the cost of waiting) and decide it with scripts/s1_decisions/route_escalation.py against 00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json and 00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json, all read at main M with the connector's fetch_file (the router needs no network: run it on those copies; if you cannot run it, apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL in that entry). An escalation without a recommendation and evidence is invalid. When the receipt says auto=true, act on its decision in this run as an ordinary S1 disposition (PARK: comment and label as STEWARD_STATES.md says), cite rule=<matched_rule> receipt=<first 12 of receipt_sha256>, and do NOT list the item for the owner. When it says OWNER_REQUIRED, add it to the owner decision queue and list it. The live queue is the newest S1_OWNER_DECISION_QUEUE_v1 comment on Archive issue #1156, at any age: take the last such comment in https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156/comments?since=<now minus 26 h>; if none is there, recover it: fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156 and read its comments?per_page=100&page=<p> for p from ceil(comments/100) down to 1, stopping at the first page that holds one, and take the last such comment on that page. Start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M only when no page holds one. If any of these reads fails, the queue is unknown: route without --queue, add and post nothing, and keep each OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line. Run scripts/s1_decisions/owner_queue.py add on that copy, and whenever the queue changed or the newest queue comment is older than 20 h, post the whole updated queue as a new #1156 comment: first line S1_OWNER_DECISION_QUEUE_v1 contract=S1_OWNER_DECISION_QUEUE_v1, then the queue JSON in one ```json block. This comment is the only place S1 writes the queue; never write the queue file on main. Print the output of scripts/s1_decisions/render_banner.py --posted <created_at of the queue comment> (no --posted for the seed) as the FIRST block of every S1 output, before S1_ARM and the STATUS LINES, exactly as printed, bold lines included; with nothing pending it is the single line S1_OWNER_QUEUE: 0. The daily S1_HEARTBEAT_v1 carries the --heartbeat line. A receipt is never release authority, and no rule can resolve a hard line.
 ```
 
 ## (b) Framework thread preamble (add once to the ChatGPT project instructions)
@@ -193,7 +194,7 @@ differs from the code, and it rejects any rule that would auto-resolve one:
 | `LIVE_TRADING_OR_FUND_MOVEMENT` | Live trading, order execution or fund movement |
 | `PRIVATE_DATA_PUBLICATION` | Publishing private-plane data. This includes a merge or Pages change touching a private path |
 | `CREDENTIALS_SECRETS_PERMISSIONS_SETTINGS` | Credentials, secrets, permissions or repository settings. This includes a merge touching a custody path |
-| `DATA_DELETION` | Deleting data, including a merge that removes a tracked file outside `scripts/` and `tests/` |
+| `DATA_DELETION` | Deleting data, including a merge that removes or moves away (renames) a tracked file outside `scripts/` and `tests/` |
 | `WORKFLOW_PERMISSION_CHANGE` | A workflow permission change, including any merge touching `.github/workflows/` |
 | `HIGH_IMPACT_MERGE` | A HIGH_IMPACT, EXTREME or unclear-risk merge. The owner must be present |
 
@@ -217,7 +218,10 @@ live queue is the newest `S1_OWNER_DECISION_QUEUE_v1` comment on Archive #1156 (
 same schema as `OWNER_DECISION_QUEUE.json`). Owner answers arrive as `S1_OWNER_ANSWER_v1` comments on #1156 and S1 resolves
 them. Nothing here needs a merge per tick, so the loop runs without the owner and without Claude. `OWNER_DECISION_QUEUE.json`
 stays as the schema and seed record (OWNER_GATED). Moving the queue to a lane-eligible file (option i) can follow after a
-week of receipts. A missing queue comment for 26 h is itself surfaced as `S1_OWNER_QUEUE: UNKNOWN` in every thread.
+week of receipts. A missing queue comment for 26 h is itself surfaced as `S1_OWNER_QUEUE: UNKNOWN` in every thread. S1
+itself never replaces an older queue with the empty seed: after an outage it recovers the newest queue comment at any age,
+keeps every pending item, age and resolution, and its banner says how old the queue was (`render_banner.py --posted`). If
+it cannot read the comments, it writes no queue at all (AGENTS.md section 4a item 3: no silent deletion).
 
 ## Dansk resumé
 

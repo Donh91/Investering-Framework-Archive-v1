@@ -71,6 +71,91 @@ class QueueOperations(unittest.TestCase):
         self.assertFalse(added)
         self.assertEqual(q3["items"][0]["first_raised_utc"], T0)
 
+    def test_a_changed_escalation_refreshes_the_pending_item_and_keeps_its_age_and_showings(self):
+        # Codex 4738652267: re-adding the same action and PR set with a new head, recommendation or evidence returned early,
+        # so the banner kept the first recommendation, evidence, cost and receipt hash for ever.
+        q, _ = raised(esc=no_freeze(now_utc=T0, s1_recommendation="AUTO_APPROVE"))
+        q = Q.mark_shown(Q.mark_shown(q, "2026-11-30T14:00:00Z"), "2026-11-30T15:00:00Z")
+        first = copy.deepcopy(q["items"][0])
+        later = "2026-11-30T16:45:00Z"
+        changed = no_freeze(now_utc=later, s1_recommendation="AUTO_DENY", s1_evidence=["#2331 got a new commit", "still research-only"],
+                            cost_of_waiting="Ny pris ved at vente.")
+        changed["targets"][1]["head"] = "c" * 40
+        receipt = RE.route(changed, ledger())
+        q2, added = Q.add(q, receipt, changed, later)
+        self.assertFalse(added)
+        self.assertEqual(len(q2["items"]), 1)
+        item = q2["items"][0]
+        for kept in ("id", "key", "first_raised_utc", "times_shown", "last_shown_utc", "question_da", "reply_da"):
+            self.assertEqual(item[kept], first[kept], kept)
+        self.assertEqual(item["s1_recommendation"], "AUTO_DENY")
+        self.assertEqual(item["evidence"], ["#2331 got a new commit", "still research-only"])
+        self.assertEqual(item["cost_of_waiting"], "Ny pris ved at vente.")
+        self.assertEqual(item["target_heads"]["2331"], "c" * 40)
+        self.assertEqual(item["receipt_sha256"], receipt["receipt_sha256"])
+        self.assertEqual((q2["version"], q2["updated_utc"]), (q["version"] + 1, later))
+        self.assertEqual(Q.validate_queue(q2), [])
+        self.assertIn("S1 anbefaler: PARKÉR.", B.render(q2, later))
+        self.assertNotIn("OPDATÉR.", B.render(q2, later).splitlines()[1].split("Svar:")[0])
+        # a clock tick alone (same decision-bearing fields) still changes nothing
+        q3, added = Q.add(q2, RE.route(dict(changed, now_utc="2026-11-30T17:45:00Z"), ledger()), dict(changed, now_utc="2026-11-30T17:45:00Z"),
+                          "2026-11-30T17:45:00Z")
+        self.assertFalse(added)
+        self.assertEqual(q3, q2)
+        # reworded evidence or cost alone refresh nothing: S1 rewrites them every run, and a re-post each run is no new work
+        reworded = dict(changed, now_utc="2026-11-30T18:45:00Z", s1_evidence=["#2331: one new commit"], cost_of_waiting="Anden ordlyd.")
+        self.assertEqual(Q.add(q2, RE.route(reworded, ledger()), reworded, "2026-11-30T18:45:00Z"), (q2, False))
+        for name, change in (("rule result", {"gates": {"research_freeze": True, "budget_state": "NORMAL"}, "s1_recommendation": "AUTO_DENY"}),
+                             ("recommendation", {"s1_recommendation": "OWNER_REQUIRED"})):
+            with self.subTest(trigger=name):
+                e = dict(copy.deepcopy(changed), now_utc="2026-11-30T19:45:00Z", **change)
+                q5, _ = Q.add(q2, RE.route(e, ledger()), e, "2026-11-30T19:45:00Z")
+                self.assertNotEqual(q5["items"][0]["receipt_sha256"], q2["items"][0]["receipt_sha256"])
+                self.assertEqual(q5["items"][0]["first_raised_utc"], T0)
+
+    def test_cli_add_reports_a_refresh(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            qp, ep, rp = Path(tmp, "q.json"), Path(tmp, "e.json"), Path(tmp, "r.json")
+            qp.write_text(QUEUE_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+            outputs = []
+            for now, rec in ((T0, "AUTO_APPROVE"), ("2026-11-30T14:45:00Z", "AUTO_APPROVE"), ("2026-11-30T15:45:00Z", "AUTO_DENY")):
+                e = no_freeze(now_utc=now, s1_recommendation=rec)
+                ep.write_text(json.dumps(e), encoding="utf-8")
+                rp.write_text(json.dumps(RE.route(e, ledger())), encoding="utf-8")
+                out = subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "owner_queue.py"), "add", "--queue", str(qp),
+                                      "--ledger", str(LEDGER_PATH), "--receipt", str(rp), "--escalation", str(ep), "--now", now],
+                                     capture_output=True, text=True, check=True)
+                outputs.append(out.stdout.strip())
+            self.assertEqual(outputs, ["ADDED", "ALREADY_QUEUED", "REFRESHED"])
+            self.assertEqual(json.loads(qp.read_text(encoding="utf-8"))["items"][0]["s1_recommendation"], "AUTO_DENY")
+
+    def test_an_escalation_with_an_invalid_action_reaches_the_owner_queue(self):
+        # Codex 4738652276: the router now gives a receipt for any action; the queue must take it, or one malformed
+        # escalation would make step 5's queue write fail and blank the whole banner.
+        for action in ([], {"x": 1}, "REBOOT", None):
+            with self.subTest(action=action):
+                e = no_freeze(action=action)
+                receipt = RE.route(e, ledger())
+                q, added = Q.add(empty_queue(), receipt, e, T0)
+                self.assertTrue(added)
+                item = q["items"][0]
+                self.assertEqual(item["action"], Q.UNKNOWN_ACTION)
+                self.assertEqual(Q.validate_queue(q), [])
+                self.assertTrue(any("S1_ESCALATION_INCOMPLETE" in line for line in item["evidence"]), item["evidence"])
+                self.assertIn("#2161 #2331", B.render(q, T0))
+                # its owner answer is never executed: no escalation names the UNKNOWN action
+                q2, _ = Q.resolve(q, ledger(), item["id"], "JA", SRC, "2026-11-30T16:00:00Z")
+                r = RE.route(dict(e, now_utc="2026-11-30T16:45:00Z"), ledger(), queue=q2)
+                self.assertIsNone(r["owner_answer"])
+                self.assertEqual(r["decision"], "OWNER_REQUIRED")
+        bad = copy.deepcopy(q)
+        for action in ([], {"x": 1}, "REBOOT"):
+            with self.subTest(queue_action=action):
+                bad["items"][0]["action"] = action
+                self.assertIn(f"{item['id']}:BAD_ACTION", Q.validate_queue(bad))
+
     def test_item_carries_question_recommendation_evidence_and_cost(self):
         q, _ = raised()
         item = q["items"][0]
@@ -221,6 +306,53 @@ class Banner(unittest.TestCase):
         out = B.render(self.two_items(), "2026-12-01T14:00:00Z", "heartbeat")
         self.assertEqual(out.count("\n"), 0)
         self.assertTrue(out.startswith("S1_OWNER_QUEUE: 2 L1=0 L2=1 L3=1 oldest=3d"))
+
+    def test_a_recovered_stale_queue_reports_its_staleness(self):
+        # Codex 4738652250: after an S1 outage of more than 26 h the queue comment is outside the freshness window. S1
+        # recovers it (README section (a)) instead of starting from the empty seed, and the banner says how old it was.
+        q = self.two_items()
+        now = "2026-12-01T14:00:00Z"
+        fresh = B.render(q, now, "owner")
+        self.assertEqual(B.render(q, now, "owner", posted_utc="2026-11-30T14:00:01Z"), fresh)      # 24 h: not stale
+        for mode in ("owner", "thread"):
+            with self.subTest(mode=mode):
+                out = B.render(q, now, mode, posted_utc="2026-11-30T12:00:00Z")                   # 26 h: stale
+                self.assertEqual(out.splitlines()[0], "**⚠️ S1_OWNER_QUEUE: GENOPRETTET — køen blev sidst skrevet for 1 d siden: "
+                                                      "S1 har ikke opdateret den siden**")
+                self.assertEqual(out.split("\n", 1)[1], B.render(q, now, mode))
+        beat = B.render(q, now, "heartbeat", posted_utc="2026-11-28T13:00:00Z")
+        self.assertEqual(beat, B.render(q, now, "heartbeat") + " recovered=3d")
+        self.assertEqual(beat.count("\n"), 0)
+        empty = B.render(empty_queue(), now, "owner", posted_utc="2026-11-29T00:00:00Z")          # nothing pending, still stale
+        self.assertEqual(empty.splitlines()[1:], ["S1_OWNER_QUEUE: 0"])
+        self.assertIn("GENOPRETTET", empty.splitlines()[0])
+        with self.assertRaises(ValueError):
+            B.render(q, now, "owner", posted_utc="yesterday")
+
+    def test_cli_render_posted(self):
+        import subprocess
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "render_banner.py"), "--queue", str(QUEUE_PATH),
+                              "--now", "2026-12-02T14:00:00Z", "--posted", "2026-11-30T14:00:00Z"], capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.splitlines(), ["**⚠️ S1_OWNER_QUEUE: GENOPRETTET — køen blev sidst skrevet for 2 d siden: "
+                                                   "S1 har ikke opdateret den siden**", "S1_OWNER_QUEUE: 0"])
+
+    def test_readme_step5_recovers_the_newest_queue_at_any_age(self):
+        # Codex 4738652250: "comments?since=<now minus 26 h> ... if none, start from OWNER_DECISION_QUEUE.json" replaced the
+        # live queue with the empty seed after a 26 h outage and dropped every pending item, its age and its resolutions.
+        readme = (ROOT / "00_FMOS" / "S1_DECISIONS" / "README.md").read_text(encoding="utf-8")
+        step5 = next(line for line in readme.splitlines() if line.startswith("5. DECISIONS (S1_DECISIONS v1)."))
+        for needle in ("the newest S1_OWNER_DECISION_QUEUE_v1 comment on Archive issue #1156, at any age",
+                       "comments?since=<now minus 26 h>",
+                       "if none is there, recover it: fetch https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1156 "
+                       "and read its comments?per_page=100&page=<p> for p from ceil(comments/100) down to 1, stopping at the first page that holds one",
+                       "Start from 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M only when no page holds one.",
+                       "If any of these reads fails, the queue is unknown: route without --queue, add and post nothing, and keep each "
+                       "OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line.",
+                       "render_banner.py --posted <created_at of the queue comment>"):
+            self.assertIn(needle, step5)
+        self.assertNotIn("take the last such comment; if none, start from", step5)
+        self.assertLess(step5.index("comments?since="), step5.index("recover it"))
+        self.assertLess(step5.index("recover it"), step5.index("only when no page holds one"))
 
     def test_cli_render(self):
         import subprocess

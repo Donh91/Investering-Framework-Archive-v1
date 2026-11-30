@@ -6,6 +6,8 @@ Modes:
   --thread   compact, only items at L2 or higher, for the top of every ChatGPT thread doing GitHub framework work;
   --heartbeat one line for the daily S1_HEARTBEAT_v1 (it names L3 items).
 With nothing pending every mode prints exactly one line: S1_OWNER_QUEUE: 0
+--posted <created_at of the queue comment>: when that comment is 26 h or older, S1 recovered a stale queue after an
+outage; owner and thread mode then print a bold GENOPRETTET line first, and heartbeat mode appends recovered=<age>.
 
 Pure: the clock is an argument, nothing is written.
 """
@@ -20,6 +22,7 @@ import owner_queue as Q  # noqa: E402
 import precedent_ledger as PL  # noqa: E402
 
 EMPTY = "S1_OWNER_QUEUE: 0"
+STALE_AFTER_H = 26                  # the freshness window of the queue comment search (README section (a))
 
 
 def age_hours(item: dict, now) -> float:
@@ -64,10 +67,26 @@ def _sorted(queue: dict, now) -> list[tuple[str, float, dict]]:
     return sorted(rows, key=lambda r: (-Q.LEVELS.index(r[0]), -r[1], r[2].get("id")))
 
 
-def render(queue: dict, now_utc: str, mode: str = "owner") -> str:
+def render(queue: dict, now_utc: str, mode: str = "owner", posted_utc: str | None = None) -> str:
     now = PL.parse_utc(now_utc)
     if now is None:
         raise ValueError("now must be UTC Z time")
+    stale = None
+    if posted_utc is not None:
+        posted = PL.parse_utc(posted_utc)
+        if posted is None:
+            raise ValueError("posted must be UTC Z time")
+        hours = (now - posted).total_seconds() / 3600
+        stale = hours if hours >= STALE_AFTER_H else None
+    body = _render(queue, now, mode)
+    if stale is None:
+        return body
+    if mode == "heartbeat":
+        return f"{body} recovered={age_text(stale, True)}"
+    return f"**⚠️ S1_OWNER_QUEUE: GENOPRETTET — køen blev sidst skrevet for {age_text(stale)} siden: S1 har ikke opdateret den siden**\n{body}"
+
+
+def _render(queue: dict, now, mode: str) -> str:
     rows = _sorted(queue, now)
     if not rows:
         return EMPTY
@@ -99,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--queue", default=str(Q.QUEUE_PATH))
     ap.add_argument("--now", required=True)
+    ap.add_argument("--posted", help="created_at of the queue comment Q was read from (omit for the seed file)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--thread", action="store_true")
     mode.add_argument("--heartbeat", action="store_true")
@@ -108,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     if errors:                                                  # an unreadable queue is never shown as empty
         print(f"**⚠️ S1_OWNER_QUEUE: UNKNOWN (køen kan ikke læses: {errors[0]})**")
         return 1
-    print(render(queue, a.now, "thread" if a.thread else "heartbeat" if a.heartbeat else "owner"))
+    print(render(queue, a.now, "thread" if a.thread else "heartbeat" if a.heartbeat else "owner", a.posted))
     return 0
 
 
