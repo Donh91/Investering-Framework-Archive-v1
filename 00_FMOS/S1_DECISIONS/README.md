@@ -89,13 +89,12 @@ Anything else is `OWNER_REQUIRED`, and the receipt gives the reasons:
 
 The owner item always carries S1's recommendation and what the rules said.
 
-### Owner answer (key 1 is the owner)
-
-`route_escalation.py --queue Q` also reads the resolved items of the owner decision queue. Suppose Q holds an
-`OWNER_DECIDED` item with exactly this escalation's action, subject, target PRs and target heads (each item records the
-heads it was raised at). Then the owner's answer is the decision: S1's recommendation and every rule are ignored. The
-owner's words must hold exactly one of the action's two reply words, and they may name no PR set other than the item's;
-otherwise the answer is unclear and is not used. The reply words come from the code, never from the item.
+**Owner answer (key 1 is the owner).** `route_escalation.py --queue Q` also reads the resolved items of the owner
+decision queue. Suppose Q holds an `OWNER_DECIDED` item with exactly this escalation's action, subject, target PRs and
+target heads (each item records the heads it was raised at). Then the owner's answer is the decision: S1's
+recommendation and every rule are ignored. The owner's words must hold exactly one of the action's two reply words, and
+they may name no PR set other than the item's; otherwise the answer is unclear and is not used. The reply words come
+from the code, never from the item.
 
 - `PARKÉR` is `PARK:OWNER_ANSWER`, `BEHOLD` or `NEJ` is `AUTO_DENY`, and the approving word is `AUTO_APPROVE`.
 - It is auto, with `matched_rule` `OWNER_ANSWER:<item id>`, only when (c) and (d) above hold. A hard line, an
