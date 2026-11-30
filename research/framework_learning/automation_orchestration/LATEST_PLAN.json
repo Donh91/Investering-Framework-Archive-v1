@@ -1,15 +1,15 @@
 {
   "agent_calls": {
     "astra_required": false,
-    "luna_required": false,
+    "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": true
+    "sol_6_1_required": false
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "d4a9d0011f96bc3917fcf8d41b250b99d51de2a5603ef3e5c6338dd02a199a24",
+  "fingerprint": "60f9ab8cd315a6257abeb87dc398433b53a3550c4e9ea897849343b204895894",
   "fleet": {
     "amber_count": 11,
     "green_count": 192,
@@ -18,7 +18,7 @@
     "workflow_count": 207,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-11-29T22:50:49Z",
+  "generated_at_utc": "2026-11-30T14:20:08Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -84,10 +84,10 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "LATEST_RUN_FAILED",
-        "route": "OBSERVE",
-        "signature": "a07acf4e07afa4138fb2",
-        "state": "OBSERVED"
+        "finding": "REPEATED_CONSECUTIVE_FAILURES",
+        "route": "CODEX_PR",
+        "signature": "0e7231042813ac834d36",
+        "state": "CODEX_READY"
       },
       "failure_streak": 2,
       "findings": [
@@ -97,10 +97,10 @@
       "latest_head_sha": "c151edabab803392d5c65a3a0d3524eaccd3a4b3",
       "latest_run_id": 46286534502,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46286534502",
-      "model_lane": "GPT_6_1_SOL",
+      "model_lane": "NONE",
       "openai_enabled": true,
       "recent_failure_count": 9,
-      "route": "SOL_DIAGNOSIS",
+      "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": true,
       "workflow": "research-execution-coordinator.yml",
       "write_target_class": "DIRECT_MAIN",
@@ -109,10 +109,10 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "SCHEDULE_STALE",
-        "route": "CODEX_PR",
-        "signature": "f5d79a5472c3be598fd6",
-        "state": "CODEX_READY"
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "01d220f80d3d3fde5d05",
+        "state": "OBSERVED"
       },
       "failure_streak": 1,
       "findings": [
@@ -121,10 +121,10 @@
       "latest_head_sha": "12c3113210559b1300bd12d7ee7c56fe7d8dd7db",
       "latest_run_id": 46283762531,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46283762531",
-      "model_lane": "NONE",
+      "model_lane": "GPT_6_LUNA",
       "openai_enabled": true,
       "recent_failure_count": 9,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
+      "route": "LUNA_TRIAGE",
       "scheduled": true,
       "workflow": "shadow-compass-v2.yml",
       "write_target_class": "DIRECT_MAIN",
@@ -135,9 +135,9 @@
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 3,
-    "luna_triage_count": 0,
+    "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 1
+    "sol_6_1_diagnosis_count": 0
   },
   "source_authority": {
     "codex_ready": "VALID",
