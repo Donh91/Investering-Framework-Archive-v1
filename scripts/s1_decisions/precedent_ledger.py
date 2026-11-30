@@ -32,6 +32,11 @@ HARD_LINE_ACTIONS = frozenset({"LIVE_TRADING", "ORDER_EXECUTION", "FUND_MOVEMENT
                                "DELETE_DATA", "WORKFLOW_PERMISSION_CHANGE"})
 ACTIONS = PR_ACTIONS | MONEY_ACTIONS | HARD_LINE_ACTIONS
 
+# The owner's two reply words per action (yes, no), as the banner offers them. The router reads an owner answer with
+# these, never with the words a queue item carries: the queue is a comment, and anyone posting as Donh91 can forge it.
+REPLY_WORDS = {"BRANCH_UPDATE": ("OPDATÉR", "PARKÉR"), "MERGE": ("MERGE", "PARKÉR"), "PAGES_CHANGE": ("UDGIV", "PARKÉR"),
+               "CLOSE": ("LUK", "BEHOLD"), "PARK": ("PARKÉR", "BEHOLD"), "REQUEST_REVIEW": ("ANMOD", "PARKÉR")}
+
 # Whether DOING the action can be undone without a forbidden step. A branch update adds a merge commit that only a
 # force-push removes, and a merge or a Pages change is public at once: none of them is reversible. Not doing an action
 # (PARK, AUTO_DENY) is always reversible.
@@ -90,6 +95,10 @@ def outcome_verb(outcome: str) -> str:
 
 def risk_at_least(a: str, b: str) -> bool:
     return RISKS.index(a) >= RISKS.index(b)
+
+
+def reply_words(action: Any) -> tuple[str, str]:
+    return REPLY_WORDS.get(action, ("JA", "NEJ"))
 
 
 def load_json(path: Path | str) -> Any:

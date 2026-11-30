@@ -8,7 +8,9 @@ Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.j
              precedent rule, which must pass the hard-line validator or nothing changes;
   override   the owner reversed an AUTO decision: recorded in the ledger, the rule becomes CONTESTED;
   reconfirm  the owner re-confirms a CONTESTED rule;
-  expire     items whose PRs are all closed or merged leave the queue.
+  expire     items whose PRs are all closed or merged leave the queue;
+  consume    S1 acted on an auto OWNER_ANSWER receipt: that resolved answer is spent (single use).
+An item records the target heads it was raised at. The router executes a resolved owner answer only at those heads.
 Levels: L1 younger than 24 h (bold in S1 output); L2 24 h or older, or shown 3 or more times (also in every framework
 thread); L3 72 h or older (top of every framework thread, plus a line in the daily S1 heartbeat).
 
@@ -35,13 +37,13 @@ QUEUE_CONTRACT = "S1_OWNER_DECISION_QUEUE_v1"
 QUEUE_PATH = PL.REPO_ROOT / "00_FMOS" / "S1_DECISIONS" / "OWNER_DECISION_QUEUE.json"
 LEVELS = ("L1", "L2", "L3")
 ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "question_da", "question_en", "s1_recommendation", "rule_result",
-               "evidence", "cost_of_waiting", "first_raised_utc", "last_shown_utc", "times_shown", "level", "receipt_sha256", "reply_da")
+               "evidence", "cost_of_waiting", "first_raised_utc", "last_shown_utc", "times_shown", "level", "receipt_sha256", "reply_da",
+               "target_heads")
 PRIVATE_LOOKING = re.compile(r"0x[0-9a-fA-F]{40}|-----BEGIN|(?i:api[_-]?key|password|private[_-]?key)\s*[:=]")
 MAX_EVIDENCE = 8
 MAX_TEXT = 300
 
-REPLY_WORDS = {"BRANCH_UPDATE": ("OPDATÉR", "PARKÉR"), "MERGE": ("MERGE", "PARKÉR"), "PAGES_CHANGE": ("UDGIV", "PARKÉR"),
-               "CLOSE": ("LUK", "BEHOLD"), "PARK": ("PARKÉR", "BEHOLD"), "REQUEST_REVIEW": ("ANMOD", "PARKÉR")}
+REPLY_WORDS = PL.REPLY_WORDS
 QUESTIONS = {
     "BRANCH_UPDATE": ("Skal {t} opdateres med main?", "Should {t} take main (branch update)?"),
     "MERGE": ("Skal {t} merges?", "Should {t} be merged?"),
@@ -55,7 +57,7 @@ QUESTIONS = {
 
 
 def reply_words(action: str) -> tuple[str, str]:
-    return REPLY_WORDS.get(action, ("JA", "NEJ"))
+    return PL.reply_words(action)
 
 
 def recommended_word(action: str, rec: Any) -> str | None:
@@ -126,6 +128,10 @@ def validate_queue(doc: Any) -> list[str]:
                 errors.append(f"{p}:EMPTY:{key}")
         if not isinstance(it["evidence"], list):
             errors.append(f"{p}:BAD_EVIDENCE")
+        heads = it["target_heads"]
+        if not isinstance(heads, dict) or not isinstance(it["targets"], list) or set(heads) != {str(n) for n in it["targets"]} \
+                or any(h is not None and not (isinstance(h, str) and RE.SHA40.match(h)) for h in heads.values()):
+            errors.append(f"{p}:BAD_TARGET_HEADS")
     for r in resolved:
         if not isinstance(r, dict) or r.get("resolution") not in ("OWNER_DECIDED", "EXPIRED_FACTS_GONE") or "item" not in r:
             errors.append("BAD_RESOLVED_ENTRY")
@@ -168,6 +174,11 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
     evidence = [_short(x) for x in (owner.get("evidence") or [])][:MAX_EVIDENCE]
     if receipt.get("flags"):
         evidence.append("S1-eskaleringen var ufuldstændig: " + ", ".join(receipt["flags"]))
+    answer = owner.get("owner_answer")
+    if isinstance(answer, dict):                                  # the owner answered, but S1 may not do it: he acts by hand
+        why = ", ".join(r for r in receipt.get("reasons") or [] if r.startswith(("HARD_LINE:", "IRREVERSIBLE"))) or "-"
+        evidence.append(_short(f"Ejeren svarede \"{answer.get('words')}\" ({answer.get('source')}); S1 udfører det ikke selv ({why}): "
+                               "ejeren gør det manuelt"))
     cost = escalation.get("cost_of_waiting")
     item = {
         "id": "Q-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12],
@@ -187,6 +198,7 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
         "level": "L1",
         "receipt_sha256": receipt["receipt_sha256"],
         "reply_da": {"yes": yes, "no": no},
+        "target_heads": {str(t["pr"]): t.get("head") for t in receipt.get("targets") or []},
     }
     item["level"] = level(item, PL.parse_utc(now))
     out.setdefault("items", []).append(item)
@@ -291,6 +303,25 @@ def expire(queue: dict, pr_states: dict, now: str) -> dict:
     return _bump(out, now)
 
 
+def consume(queue: dict, receipt: dict, now: str) -> dict:
+    """S1 acted on an auto OWNER_ANSWER decision: the resolved answer it used is spent, so it is never used again."""
+    rule = receipt.get("matched_rule") if isinstance(receipt, dict) else None
+    answer = receipt.get("owner_answer") if isinstance(receipt, dict) else None
+    if not RE.verify_receipt(receipt) or receipt.get("auto") is not True or not isinstance(rule, str) \
+            or not rule.startswith("OWNER_ANSWER:") or not isinstance(answer, dict) or answer.get("item") != rule.split(":", 1)[1]:
+        raise ValueError("only a verified auto OWNER_ANSWER receipt spends an owner answer")
+    if PL.parse_utc(now) is None:
+        raise ValueError("now must be UTC Z time")
+    out = copy.deepcopy(queue)
+    for entry in reversed(out.get("resolved") or []):
+        if isinstance(entry, dict) and entry.get("resolution") == "OWNER_DECIDED" and (entry.get("item") or {}).get("id") == answer["item"] \
+                and entry.get("source") == answer.get("source") and entry.get("consumed_utc") is None:
+            entry["consumed_utc"] = now
+            entry["consumed_receipt_sha256"] = receipt["receipt_sha256"]
+            return _bump(out, now)
+    raise KeyError(answer["item"])
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def _write(path: str, doc: dict) -> None:
     Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -298,7 +329,7 @@ def _write(path: str, doc: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "validate"))
+    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "consume", "validate"))
     ap.add_argument("--queue", default=str(QUEUE_PATH))
     ap.add_argument("--ledger", default=str(PL.LEDGER_PATH))
     ap.add_argument("--now")
@@ -332,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
         ledger = reconfirm(ledger, a.rule, a.source, a.now)
     elif a.op == "expire":
         queue = expire(queue, json.loads(a.pr_states or "{}"), a.now)
+    elif a.op == "consume":
+        queue = consume(queue, PL.load_json(a.receipt), a.now)
     if validate_queue(queue):
         raise SystemExit("refused: the queue would be invalid: " + "; ".join(validate_queue(queue)))
     if queue != queue_in:
