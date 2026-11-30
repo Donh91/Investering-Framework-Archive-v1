@@ -458,6 +458,7 @@ def build(repo: Path, failure_log_provider: FailureLogProvider | None = None) ->
     prior_by_sig = {x.get("signature"): x for x in prior.get("items", []) if isinstance(x, dict)}
     transition_by_sig, transition_errors = load_transition_receipts(repo)
     current_signatures: set[str] = set()
+    rerouted_signatures: set[str] = set()
     items: list[dict[str, Any]] = []
 
     for workflow in health.get("workflows", []):
@@ -541,6 +542,7 @@ def build(repo: Path, failure_log_provider: FailureLogProvider | None = None) ->
                     "source_findings": source_findings,
                     "source_signatures": [signature(name, f) for f in source_findings],
                 }
+                rerouted_signatures.update(row["budget_hold_evidence"]["source_signatures"])
             if transition is not None:
                 row["transition_receipt"] = transition
             row["task_contract_sha256"] = canonical_hash({k: row[k] for k in (
@@ -577,7 +579,8 @@ def build(repo: Path, failure_log_provider: FailureLogProvider | None = None) ->
                 "state": "CLEARED_NO_CHANGE",
                 "route": "NONE",
                 "last_evaluated_at_utc": now_iso(),
-                "terminal_reason": "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING",
+                "terminal_reason": ("REROUTED_TO_API_BUDGET_HOLD" if sig in rerouted_signatures
+                                    else "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING"),
             })
             items.append(row)
 

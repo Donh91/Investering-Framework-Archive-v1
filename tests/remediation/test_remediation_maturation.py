@@ -677,3 +677,65 @@ class FailureLogProviderConclusionBindingTests(unittest.TestCase):
         log = "2026-11-29T05:10:00.0000000Z ##[group]Run true\n"
         self.assertFalse(error_sections_bound_to_failed_steps(log, [{"name": "Run true", "conclusion": "success"}]))
         self.assertTrue(error_sections_bound_to_failed_steps(BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_STEPS))
+
+
+class BudgetHoldReviewFollowUpTests(unittest.TestCase):
+    """Detached review of 4ed85102: F2 reason label, F3 max_jobs bound, F4 token off the signed URL."""
+
+    def test_rerouted_codex_ready_rows_carry_reroute_reason(self):
+        t = RemediationBudgetHoldRoutingTests()
+        root = t.make_repo()
+        t.save_prior(root, [
+            {'signature': signature(t.WF, f), 'workflow': t.WF, 'finding': f, 'state': 'CODEX_READY'}
+            for f in ('LATEST_RUN_FAILED', 'REPEATED_CONSECUTIVE_FAILURES')])
+        out = build(root, failure_log_provider=t.provider(BUDGET_BLOCK_JOB_LOG))
+        reasons = {x['finding']: x.get('terminal_reason') for x in out['items'] if x['state'] == 'CLEARED_NO_CHANGE'}
+        self.assertEqual(reasons, {'LATEST_RUN_FAILED': 'REROUTED_TO_API_BUDGET_HOLD',
+                                   'REPEATED_CONSECUTIVE_FAILURES': 'REROUTED_TO_API_BUDGET_HOLD'})
+
+    def test_truly_absent_codex_ready_row_keeps_absent_reason(self):
+        t = RemediationBudgetHoldRoutingTests()
+        root = t.make_repo(findings=('LATEST_RUN_FAILED',), streak=1)
+        t.save_prior(root, [{'signature': signature(t.WF, 'STALE_FINDING'), 'workflow': t.WF,
+                             'finding': 'STALE_FINDING', 'state': 'CODEX_READY'}])
+        out = build(root, failure_log_provider=t.provider(BUDGET_BLOCK_JOB_LOG))
+        stale = [x for x in out['items'] if x['finding'] == 'STALE_FINDING']
+        self.assertEqual(stale[0]['terminal_reason'], 'FINDING_ABSENT_BEFORE_REMEDIATION_BINDING')
+
+    def test_more_all_budget_failed_jobs_than_the_bound_is_unknown(self):
+        # Every job is a causal budget block, so only the max_jobs bound can reject it (F3).
+        p = FailureLogProviderCompletenessTests()
+        jobs = p.failed(6)
+        out = p.provider(jobs, {i: BUDGET_BLOCK_JOB_LOG for i in range(1, 7)})
+        self.assertIsNone(out)
+        self.assertEqual(p.provider(p.failed(5), {i: BUDGET_BLOCK_JOB_LOG for i in range(1, 6)}),
+                         [BUDGET_BLOCK_JOB_LOG] * 5)
+
+    def test_signed_log_url_never_receives_the_api_token(self):
+        from unittest import mock
+        import urllib.error
+        from scripts.remediation import build_remediation_maturation as m
+        seen = []
+        jobs = json.dumps({"jobs": [{"id": 7, "conclusion": "failure", "steps": BUDGET_BLOCK_JOB_STEPS}],
+                           "total_count": 1}).encode()
+
+        def urlopen(req, timeout=None):
+            if isinstance(req, str) or req.full_url.startswith("https://signed.example/"):
+                seen.append(req)
+                return _Resp(BUDGET_BLOCK_JOB_LOG.encode())
+            return _Resp(jobs)
+
+        class _Opener:
+            def open(self, req, timeout=None):
+                assert req.get_header("Authorization") == "Bearer secret-token"
+                raise urllib.error.HTTPError(req.full_url, 302, "Found", {"Location": "https://signed.example/log"}, None)
+
+        with mock.patch.object(m.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(m.urllib.request, "build_opener", lambda *a: _Opener()):
+            out = m.github_failure_log_provider("o/r", "secret-token")("wf.yml", 1)
+        self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG])
+        self.assertEqual(len(seen), 1)
+        signed = seen[0]
+        headers = {} if isinstance(signed, str) else {k.lower(): v for k, v in signed.header_items()}
+        self.assertNotIn("authorization", headers)
+        self.assertNotIn("secret-token", json.dumps(headers))
