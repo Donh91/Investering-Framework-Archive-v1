@@ -187,7 +187,7 @@ test('presentation only: no inline style, no probability, labelled research disp
  assert.ok(!/style=|p_up|sandsynlig|probab/i.test(svg));
  assert.match(svg,/role="img" aria-labelledby="cn-live-week-title cn-live-week-desc"/);
  assert.equal((svg.match(/class="klw-zone"/g)||[]).length,2);
- assert.match(model.labels.note,/husket, ikke scoret/);
+ assert.match(model.labels.note,/husket, og scoret bagefter kun til kalibrering/);
  assert.ok(model.legend.some(x=>x.key==='zone'));
  // the registered "live formula" labels are kept word for word
  assert.equal(model.legend.find(x=>x.key==='line').label,"live, Challenger B's formel (forsøg)");

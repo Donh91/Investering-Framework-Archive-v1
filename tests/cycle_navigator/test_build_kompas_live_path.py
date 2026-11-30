@@ -792,15 +792,19 @@ class KompasLiveWeekMemoryTests(unittest.TestCase):
         early = K.week_document(self.repo.root, NOW - H + dt.timedelta(minutes=20))
         self.assertEqual(early["memory"]["snapshots"], 2)
 
-    def test_week_file_makes_no_probability_or_score_claim_and_carries_no_private_strings(self):
+    def test_week_file_makes_no_probability_claim_and_carries_no_private_strings(self):
         self.issue(NOW + dt.timedelta(minutes=13))
         week = K.week_document(self.repo.root, NOW + dt.timedelta(minutes=20))
         text = json.dumps(week)
         for banned in ("p_up", "Donh91", "Investering-Framework-Archive-v1", "week_dir", "source_commit", "c0ffee"):
             self.assertNotIn(banned, text)
         self.assertEqual(week["authority"]["compass_probability_claim"], False)
-        self.assertEqual(week["authority"]["scored"], False)
-        self.assertEqual(week["score"], {"status": "NOT_SCORED", "reason": "RESEARCH_DISPLAY_NEVER_SCORED"})
+        # Owner decision Bridge #173/7285143735: remembered snapshots are scored retrospectively by the
+        # registered test only; the week file carries aggregates labelled research calibration, not authority.
+        self.assertEqual(week["authority"]["scored"], "RETROSPECTIVE_CALIBRATION_ONLY")
+        self.assertEqual(week["authority"]["decision_authority"], False)
+        self.assertEqual((week["score"]["status"], week["score"]["label"]),
+                         ("NOT_STARTED", "research calibration, not authority"))
 
     def test_a_new_iso_week_starts_a_new_ledger_file(self):
         monday = dt.datetime(2026, 11, 16, 1, 13, tzinfo=UTC)
