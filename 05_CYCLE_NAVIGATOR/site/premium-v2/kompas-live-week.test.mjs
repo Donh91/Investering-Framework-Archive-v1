@@ -258,3 +258,39 @@ test('an empty week memory makes no claim that forecasts are being saved',()=>{
  // with real remembered rows the sentence stands on the evidence in the file
  assert.match(liveWeekModel(live(),weekDoc()).labels.note,/gemmes live prognosen uændret/);
 });
+
+// Detached review of navigator-app eec18f44 (F1, F2): the same two defects existed here.
+test('a missing closing bar is said to be missing in the source, never that the day has not closed',()=>{
+ const doc=weekDoc({skip:[WS+D]}),model=liveWeekModel(live(),doc);
+ const r=scrubReadout(model,WS+12*H);
+ assert.equal(r.snapshot.days[0].e,WS+D);
+ assert.ok(WS+D<model.asOf);
+ assert.equal(r.close,'MISSING');
+ assert.match(r.body,/Lukkekursen mangler i kilden\.$/);
+ assert.ok(!/ikke lukket endnu/.test(r.body));
+ // a day that really is still open, and a day with its close
+ const open=scrubReadout(model,AS_OF);
+ assert.equal(open.close,'OPEN');assert.match(open.body,/ikke lukket endnu/);
+ const closed=scrubReadout(model,WS+D+12*H);
+ assert.equal(closed.close,'CLOSED');assert.match(closed.body,/Faktisk luk /);
+ assert.equal(scrubReadout(model,WS).close,null);
+ const en=scrubReadout(liveWeekModel(live({lang:'en'}),doc),WS+12*H);
+ assert.match(en.body,/The close is missing in the source\.$/);
+});
+
+test('a week file one hour behind keeps the latest live close in the line and as the last stop',()=>{
+ const lag=weekDoc({asOf:AS_OF-H});
+ lag.assets.BTC.actual.at(-1)[1]=price(AS_OF-H); // weekDoc pins its last close to the live price; this file ends an hour earlier
+ const model=liveWeekModel(live(),lag,{maxTrail:24});
+ assert.equal(model.memory.ok,true);
+ assert.equal(model.stops.at(-1),AS_OF);
+ assert.deepEqual(model.actual.at(-1),[AS_OF,price(AS_OF)]);
+ assert.equal(model.actual.length,(AS_OF-WS)/H+1);
+ assert.equal((liveWeekChartSvg(model,{width:600}).match(/class="klw-actual"/g)||[]).length,1); // one unbroken run up to "now"
+ // remembered closes are kept as they are; only hours after the week file's last close come from the live file
+ const skipped=liveWeekModel(live(),weekDoc({asOf:AS_OF-3*H,skip:[WS+5*H]}));
+ assert.ok(!skipped.stops.includes(WS+5*H));
+ assert.deepEqual(skipped.stops.slice(-4),[AS_OF-3*H,AS_OF-2*H,AS_OF-H,AS_OF]);
+ assert.equal(liveWeekModel(live(),weekDoc()).actual.length,(AS_OF-WS)/H+1);
+});
+
