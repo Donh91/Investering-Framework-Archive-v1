@@ -53,6 +53,10 @@ def weekly_freeze_window(now: datetime) -> bool:
 
 
 # ------------------------------------------------------------------------------------------------ escalation facts
+def _count(n: Any) -> bool:
+    return type(n) is int and n >= 0
+
+
 def _check_escalation(e: Any) -> tuple[list[str], dict]:
     """(problems, cleaned). Any problem makes the escalation incomplete. The cleaned part is used best-effort, so the
     owner still sees what the rules and the hard lines say about an incomplete escalation."""
@@ -87,7 +91,10 @@ def _check_escalation(e: Any) -> tuple[list[str], dict]:
                 problems.append(f"target_{i}_files")
                 files = []
                 break
-            files.append({"path": f["path"], "status": f["status"], "previous_filename": f.get("previous_filename")})
+            files.append({"path": f["path"], "status": f["status"], "previous_filename": f.get("previous_filename"),
+                          "additions": f.get("additions"), "deletions": f.get("deletions"), "truncated": f.get("truncated")})
+        if action == "MERGE" and not all(_count(f["additions"]) and _count(f["deletions"]) for f in files):
+            problems.append(f"target_{i}_file_counts")              # without them a truncation is invisible (DATA_DELETION)
         if not files:
             continue
         clean_targets.append(dict(t, files=files))
@@ -117,20 +124,31 @@ def _fold(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c)).casefold()
 
 
-def owner_answer_outcome(action: Any, targets: list[int], words: Any) -> str | None:
-    """The owner's words as an outcome, or None when they are not exactly one of the action's two reply words (accents and
-    case aside), or name a PR set other than the item's. The words come from PL.REPLY_WORDS, never from the queue item."""
-    if not isinstance(words, str):
+REPLY_REF = re.compile(r"#\d+|q-[0-9a-f]{12}")     # a target reference as the banner offers it: #<pr> or the item id
+REPLY_QUOTES = "\"'“”„«»"
+MAX_REPLY = 200
+
+
+def owner_answer_outcome(action: Any, targets: list[int], words: Any, item_id: Any = None) -> str | None:
+    """The owner's words as an outcome, or None unless they are the controlled reply format: target references (#<pr>, or
+    the item's own id) and exactly one of the action's two reply words, nothing else (accents, case, commas, surrounding
+    quotes and a final . or ! aside). Any other word, such as "ikke" or "kun hvis", leaves the answer unresolved, and so
+    does a PR set other than the item's. The words come from PL.REPLY_WORDS, never from the queue item."""
+    if not isinstance(words, str) or len(words) > MAX_REPLY:
         return None
-    yes, no = PL.reply_words(action)
-    said = set(re.findall(r"\w+", _fold(words)))
-    said_yes, said_no = _fold(yes) in said, _fold(no) in said
-    named = {int(n) for n in re.findall(r"#(\d+)", words)}
-    if said_yes == said_no or (named and named != set(targets)):
+    yes, no = (_fold(w) for w in PL.reply_words(action))
+    text = _fold(words).strip().strip(REPLY_QUOTES).strip().rstrip(".!").strip()
+    tokens = [t for t in re.split(r"[\s,]+", text) if t]
+    said = [t for t in tokens if t in (yes, no)]
+    if len(said) != 1 or any(t not in (yes, no) and not REPLY_REF.fullmatch(t) for t in tokens):
         return None
-    if said_yes:
+    named = {int(t[1:]) for t in tokens if t.startswith("#")}
+    ids = {t for t in tokens if t.startswith("q-")}
+    if (named and named != set(targets)) or (ids and ids != {_fold(str(item_id))}):
+        return None
+    if said[0] == yes:
         return "AUTO_APPROVE"
-    return "PARK:OWNER_ANSWER" if _fold(no) == "parker" else "AUTO_DENY"
+    return "PARK:OWNER_ANSWER" if no == "parker" else "AUTO_DENY"
 
 
 def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict]) -> dict | None:
@@ -147,7 +165,7 @@ def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict]
         if not isinstance(item, dict) or entry.get("resolution") != "OWNER_DECIDED" or item.get("action") != action \
                 or item.get("subject") != subject or item.get("targets") != prs or item.get("target_heads") != heads:
             continue
-        outcome = owner_answer_outcome(action, prs, entry.get("owner_decision"))
+        outcome = owner_answer_outcome(action, prs, entry.get("owner_decision"), item.get("id"))
         if entry.get("consumed_utc") is not None or outcome is None or not isinstance(item.get("id"), str):
             return None
         return {"item": item["id"], "source": entry.get("source"), "outcome": outcome,
@@ -179,14 +197,18 @@ def effective_target(t: Mapping[str, Any], research_prefixes, governance) -> dic
 
 
 def removes_tracked_data(f: Mapping[str, Any]) -> bool:
-    """AGENTS.md section 0.2e item 7: deleting or moving away a tracked file outside scripts/ and tests/. A rename (or any
-    file that names a different previous_filename and is not a copy) moves its previous path away; an unreadable origin
-    fails closed."""
+    """AGENTS.md section 0.2e item 7: deleting, moving away or truncating a tracked file outside scripts/ and tests/. A
+    rename (or any file that names a different previous_filename and is not a copy) moves its previous path away; an
+    unreadable origin fails closed. A truncation is a change that only removes lines (additions 0, deletions above 0, as
+    GitHub counts them), or one S1 marks truncated: true."""
     if f["status"] == "removed":
         return not f["path"].startswith(CODE_PREFIXES)
     old = f.get("previous_filename")
     if f["status"] == "renamed" or (old is not None and old != f["path"] and f["status"] != "copied"):
         return not isinstance(old, str) or not old or not old.startswith(CODE_PREFIXES)
+    if f.get("truncated") is True or (f.get("additions") == 0 and _count(f.get("deletions")) and f["deletions"] > 0
+                                      and type(f.get("additions")) is int):
+        return not f["path"].startswith(CODE_PREFIXES)
     return False
 
 

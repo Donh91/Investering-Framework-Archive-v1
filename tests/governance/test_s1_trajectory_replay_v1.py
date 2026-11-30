@@ -107,7 +107,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "d46fca724200177d4b1a12f18e6fe0342a654dfa4de2a059bb2f9c8891c7a29d",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery (not replayed here)
+    "BOOTSTRAP steps 1-4": "da9541004bd6b5e976ea089010ac77f7c17ac4532a919a645c5bf8705dd885b0",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts (step 5 not replayed here; steps 1-4 unchanged, was d46fca72...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",

@@ -5,21 +5,26 @@ Contract S1_OWNER_DECISION_QUEUE_v1 (00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.j
   add        an OWNER_REQUIRED S1_DECISION_RECEIPT_v1 becomes one pending item (idempotent by action + targets); when the
              same item is raised again with other target heads, another S1 recommendation or another rule result, its
              decision fields, evidence, cost and receipt are refreshed and its age and showings are kept;
-  shown      count one more showing of every pending item (S1 calls it once per printed banner);
+  shown      count one more showing of every pending item (S1 calls it once per printed banner); the count stops at 3,
+             the L2 threshold, so an unanswered item does not change the queue, and so re-post it, every hour;
   resolve    the owner's decision text plus its source closes an item; with "remember this" it also mints a new
              precedent rule, which must pass the hard-line validator or nothing changes;
   override   the owner reversed an AUTO decision: recorded in the ledger, the rule becomes CONTESTED;
   reconfirm  the owner re-confirms a CONTESTED rule;
   expire     items whose PRs are all closed or merged leave the queue;
   consume    S1 acted on an auto OWNER_ANSWER receipt: that resolved answer is spent (single use);
+  settle     S1 acted on an auto receipt: a pending item for the same action, targets and subject is settled
+             (AUTO_DECIDED), so the banner stops asking the owner about something S1 has already decided;
   pages      the #1156 comment pages (per_page=10) S1 reads to find the live queue: ceil(N/10) and at most 3 earlier ones.
 The live queue Q is the newest queue comment in the last 40 comments of #1156 (recover): the read stays small, because S1
 runs as a ChatGPT task and a large connector payload can exhaust its context. Without one, Q starts from the seed, and S1
 posts it with recovered_from_seed=true on the first line, so a possibly lost queue is never replaced silently.
 Every queue change also compacts it (compact): the posted queue keeps every pending item, but only the 20 newest resolved
-entries and none older than 14 days, whichever bound is hit first. A dropped entry is folded into rule_stats first
-(owner answers given, executed and minted into rules; expiries), so no learning is lost: a minted rule lives in the
-ledger, and owner overrides of AUTO decisions are ledger entries that compaction never touches.
+entries and none older than 14 days, whichever bound is hit first. An owner answer that S1 can still execute and has not
+spent is kept outside that count (in a slim form, up to 20 more) until it is spent or 14 days old, so an answer is never
+lost before S1 acts on it. A dropped entry is folded into rule_stats first (owner answers given, executed and minted into
+rules; automatic settlements; expiries), so no learning is lost: a minted rule lives in the ledger, and owner overrides of
+AUTO decisions are ledger entries that compaction never touches.
 An item records the target heads it was raised at. The router executes a resolved owner answer only at those heads.
 Levels: L1 younger than 24 h (bold in S1 output); L2 24 h or older, or shown 3 or more times (also in every framework
 thread); L3 72 h or older (top of every framework thread, plus a line in the daily S1 heartbeat).
@@ -59,9 +64,13 @@ REFRESH_TRIGGERS = ("target_heads", "s1_recommendation", "rule_result")
 REFRESH_FIELDS = REFRESH_TRIGGERS + ("evidence", "cost_of_waiting", "receipt_sha256")
 RESOLVED_KEEP = 20                         # the posted queue keeps the 20 newest resolved entries ...
 RESOLVED_MAX_AGE = timedelta(days=14)      # ... and none older than 14 days, whichever bound is hit first
+ANSWER_KEEP = 20                           # unspent executable owner answers kept beyond those 20 (slim), newest first
+ANSWER_ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "target_heads")   # what the router and consume read
+SHOWN_SATURATE = 3                         # showings are counted up to the L2 threshold, then no longer
 QUEUE_FIELDS = {"contract", "version", "updated_utc", "items", "resolved"}
 # What a dropped resolved entry leaves behind, per deciding rule (OWNER_ANSWER is key 1, as in a receipt's matched_rule).
-RULE_STATS = {"OWNER_ANSWER": ("resolved", "auto", "minted"), "EXPIRED_FACTS_GONE": ("resolved",)}
+RULE_STATS = {"OWNER_ANSWER": ("resolved", "auto", "minted"), "AUTO_DECIDED": ("resolved",), "EXPIRED_FACTS_GONE": ("resolved",)}
+RESOLUTIONS = ("OWNER_DECIDED", "AUTO_DECIDED", "EXPIRED_FACTS_GONE")
 QUEUE_LINE = "S1_OWNER_DECISION_QUEUE_v1"   # the first line of a queue comment on #1156
 QUEUE_AUTHOR = "Donh91"
 FROM_SEED_MARK = "recovered_from_seed=true"
@@ -103,7 +112,7 @@ def level(item: dict, now: datetime) -> str:
     age_h = (now - first).total_seconds() / 3600 if first else 1e9     # an unreadable age is the oldest age
     if age_h >= 72:
         return "L3"
-    if age_h >= 24 or int(item.get("times_shown") or 0) >= 3:
+    if age_h >= 24 or int(item.get("times_shown") or 0) >= SHOWN_SATURATE:
         return "L2"
     return "L1"
 
@@ -164,7 +173,7 @@ def validate_queue(doc: Any) -> list[str]:
                 or any(h is not None and not (isinstance(h, str) and RE.SHA40.match(h)) for h in heads.values()):
             errors.append(f"{p}:BAD_TARGET_HEADS")
     for r in resolved:
-        if not isinstance(r, dict) or r.get("resolution") not in ("OWNER_DECIDED", "EXPIRED_FACTS_GONE") or "item" not in r:
+        if not isinstance(r, dict) or r.get("resolution") not in RESOLUTIONS or "item" not in r:
             errors.append("BAD_RESOLVED_ENTRY")
     if any(PRIVATE_LOOKING.search(s) for s in _strings(doc)):
         errors.append("PRIVATE_LOOKING_TEXT")
@@ -180,7 +189,7 @@ def _bump(doc: dict, now: str) -> dict:
 def _fold(stats: dict, entry: Any) -> dict:
     """Count one resolved entry into rule_stats (in place)."""
     resolution = entry.get("resolution") if isinstance(entry, dict) else None
-    key = "OWNER_ANSWER" if resolution == "OWNER_DECIDED" else "EXPIRED_FACTS_GONE" if resolution == "EXPIRED_FACTS_GONE" else None
+    key = "OWNER_ANSWER" if resolution == "OWNER_DECIDED" else resolution if resolution in ("AUTO_DECIDED", "EXPIRED_FACTS_GONE") else None
     if key is None:
         return stats
     counts = stats.setdefault(key, dict.fromkeys(RULE_STATS[key], 0))
@@ -201,28 +210,69 @@ def resolution_totals(queue: dict) -> dict:
     return stats
 
 
+def _answer_key(item: dict) -> str:
+    """What find_owner_answer matches an entry on: action, subject, targets and target heads."""
+    return PL.canonical_sha256([item.get("action"), item.get("subject"), item.get("targets"), item.get("target_heads")])
+
+
+def live_answers(resolved: list) -> set[int]:
+    """Indexes of the resolved entries the router can still execute: an unspent OWNER_DECIDED answer in the controlled reply
+    format, for a known action with target PRs and their heads, that is not an irreversible approval, and that is the
+    newest OWNER_DECIDED entry for its action, subject, targets and heads (find_owner_answer never reaches an older one)."""
+    newest: dict[str, int] = {}
+    for i, entry in enumerate(resolved):
+        item = entry.get("item") if isinstance(entry, dict) else None
+        if isinstance(item, dict) and entry.get("resolution") == "OWNER_DECIDED":
+            newest[_answer_key(item)] = i
+    live = set()
+    for i in newest.values():
+        entry, item = resolved[i], resolved[i]["item"]
+        action, targets, heads = item.get("action"), item.get("targets"), item.get("target_heads")
+        if entry.get("consumed_utc") is not None or action not in PL.ACTIONS or not isinstance(item.get("id"), str) \
+                or not isinstance(targets, list) or not targets or not all(type(n) is int for n in targets) \
+                or not isinstance(heads, dict) or set(heads) != {str(n) for n in targets} \
+                or not all(isinstance(h, str) and RE.SHA40.match(h) for h in heads.values()):
+            continue
+        outcome = RE.owner_answer_outcome(action, targets, entry.get("owner_decision"), item["id"])
+        if outcome is None or (outcome == "AUTO_APPROVE" and PL.ACTION_REVERSIBLE.get(action) is not True):
+            continue
+        live.add(i)
+    return live
+
+
+def _slim(entry: dict) -> dict:
+    return dict(entry, item={k: entry["item"][k] for k in ANSWER_ITEM_FIELDS if k in entry["item"]})
+
+
 def compact(queue: dict, now: str) -> dict:
     """Keep every pending item; keep a suffix of resolved: the 20 newest, then drop from its oldest end every entry older
     than 14 days (or with an unreadable time). A suffix, so a newer entry for the same heads, which hides every older one
-    from the router, is never dropped while an older one stays. Each dropped entry is counted into rule_stats first."""
+    from the router, is never dropped while an older one stays. Before that suffix, the 20 newest live owner answers (see
+    live_answers) no older than 14 days are kept too, slim: each is the newest entry for its heads, so it hides nothing.
+    Each dropped entry is counted into rule_stats first."""
     when = PL.parse_utc(now)
     if when is None:
         raise ValueError("now must be UTC Z time")
     resolved = queue.get("resolved") or []
+
+    def recent(entry: Any) -> bool:
+        at = PL.parse_utc(entry.get("resolved_utc")) if isinstance(entry, dict) else None
+        return at is not None and at >= when - RESOLVED_MAX_AGE
+
     cut = max(0, len(resolved) - RESOLVED_KEEP)
-    while cut < len(resolved):
-        at = PL.parse_utc(resolved[cut].get("resolved_utc")) if isinstance(resolved[cut], dict) else None
-        if at is not None and at >= when - RESOLVED_MAX_AGE:
-            break
+    while cut < len(resolved) and not recent(resolved[cut]):
         cut += 1
     if cut == 0:
         return queue
+    live = live_answers(resolved)
+    extra = [i for i in range(cut) if i in live and recent(resolved[i])][-ANSWER_KEEP:]
     out = copy.deepcopy(queue)
     stats = out.get("rule_stats") or {}
-    for entry in out["resolved"][:cut]:
-        _fold(stats, entry)
+    for i, entry in enumerate(out["resolved"][:cut]):
+        if i not in extra:
+            _fold(stats, entry)
     out["rule_stats"] = stats
-    out["resolved"] = out["resolved"][cut:]
+    out["resolved"] = [_slim(out["resolved"][i]) for i in extra] + out["resolved"][cut:]
     return out
 
 
@@ -341,13 +391,21 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
 
 
 def mark_shown(queue: dict, now: str) -> dict:
+    """One more showing of every pending item, counted up to SHOWN_SATURATE (the L2 threshold). An item already counted
+    that far, and an empty queue, change nothing, so a showing alone re-posts the queue at most SHOWN_SATURATE times."""
     out = copy.deepcopy(queue)
     when = PL.parse_utc(now)
+    if when is None:
+        raise ValueError("now must be UTC Z time")
+    changed = False
     for it in out.get("items") or []:
+        if int(it.get("times_shown") or 0) >= SHOWN_SATURATE:
+            continue
         it["times_shown"] = int(it.get("times_shown") or 0) + 1
         it["last_shown_utc"] = now
         it["level"] = level(it, when)
-    return _bump_queue(out, now)
+        changed = True
+    return _bump_queue(out, now) if changed else queue
 
 
 def _require_owner_text(text: Any, source: Any) -> None:
@@ -457,6 +515,30 @@ def consume(queue: dict, receipt: dict, now: str) -> dict:
     raise KeyError(answer["item"])
 
 
+def settle(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, bool]:
+    """(queue, settled). S1 acted on a verified auto receipt of exactly this escalation: a pending item for the same action,
+    targets and subject (the add key) leaves the queue as AUTO_DECIDED with the receipt's decision, rule and hash. Without
+    such an item nothing changes."""
+    if not RE.verify_receipt(receipt) or receipt.get("auto") is not True or receipt.get("action") not in PL.ACTIONS:
+        raise ValueError("only a verified auto receipt settles a pending item")
+    if not isinstance(escalation, dict) or receipt.get("escalation_sha256") != PL.canonical_sha256(escalation):
+        raise ValueError("the receipt is not bound to this escalation")
+    if PL.parse_utc(now) is None:
+        raise ValueError("now must be UTC Z time")
+    subject = escalation.get("subject") if isinstance(escalation.get("subject"), str) else None
+    key = item_key(receipt["action"], sorted({t["pr"] for t in receipt.get("targets") or []}), subject)
+    item = next((it for it in queue.get("items") or [] if it.get("key") == key), None)
+    if item is None:
+        return queue, False
+    out = copy.deepcopy(queue)
+    out["items"] = [it for it in out["items"] if it.get("key") != key]
+    out.setdefault("resolved", []).append({"item": copy.deepcopy(item), "resolution": "AUTO_DECIDED", "owner_decision": None,
+                                           "source": "receipt", "resolved_utc": now, "minted_rule": None,
+                                           "decision": receipt["decision"], "matched_rule": receipt["matched_rule"],
+                                           "receipt_sha256": receipt["receipt_sha256"]})
+    return _bump_queue(out, now), True
+
+
 # ------------------------------------------------------------------------------------------------ CLI
 def _write(path: str, doc: dict) -> None:
     Path(path).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -464,7 +546,7 @@ def _write(path: str, doc: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "consume", "validate", "pages"))
+    ap.add_argument("op", choices=("add", "shown", "resolve", "override", "reconfirm", "expire", "consume", "settle", "validate", "pages"))
     ap.add_argument("--queue", default=str(QUEUE_PATH))
     ap.add_argument("--ledger", default=str(PL.LEDGER_PATH))
     ap.add_argument("--now")
@@ -506,6 +588,9 @@ def main(argv: list[str] | None = None) -> int:
         queue = expire(queue, json.loads(a.pr_states or "{}"), a.now)
     elif a.op == "consume":
         queue = consume(queue, PL.load_json(a.receipt), a.now)
+    elif a.op == "settle":
+        queue, settled = settle(queue, PL.load_json(a.receipt), PL.load_json(a.escalation), a.now)
+        print("SETTLED" if settled else "NOTHING_PENDING")
     if validate_queue(queue):
         raise SystemExit("refused: the queue would be invalid: " + "; ".join(validate_queue(queue)))
     if queue != queue_in:
