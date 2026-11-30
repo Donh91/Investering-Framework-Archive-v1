@@ -45,7 +45,7 @@ def with_rules(*rules):
 
 def research_target(pr=7, files=("06_RESEARCH_LAB/x/NOTE.md",), status="modified", risk="LOW"):
     return {"pr": pr, "head": "a" * 40, "state": "open", "draft": False, "labels": [], "risk_class": risk,
-            "ahead": 1, "behind": 5, "files": [{"path": f, "status": status} for f in files]}
+            "ahead": 1, "behind": 5, "files": [{"path": f, "status": status, "additions": 1, "deletions": 1} for f in files]}
 
 
 class LedgerValidator(unittest.TestCase):
@@ -197,7 +197,7 @@ class TwoKeyGuards(unittest.TestCase):
         # merge in the weekly window with auto=true and no hard line.
         def moved(new, old):
             t = research_target(files=(new,), risk="MEDIUM")
-            t["files"] = [{"path": new, "status": "renamed", "previous_filename": old}]
+            t["files"] = [{"path": new, "status": "renamed", "previous_filename": old, "additions": 0, "deletions": 0}]
             return t
 
         def route(target, action="MERGE"):
@@ -442,6 +442,74 @@ class Receipt(unittest.TestCase):
         r = json.loads(out.stdout)
         self.assertEqual(r["decision"], "PARK:RESEARCH_FREEZE_HOLD")
         self.assertTrue(RE.verify_receipt(r))
+
+
+class CodexRound2(unittest.TestCase):
+    WINDOW = "2026-11-29T22:00:00Z"
+
+    def merge_in_window(self, target):
+        e = escalation(action="MERGE", targets=[target], now_utc=self.WINDOW, s1_recommendation="PARK:WEEKLY_FREEZE")
+        return RE.route(e, ledger())
+
+    def test_prompt_and_canonical_files_are_governance(self):
+        # Codex 4743729674: AGENTS.md section 0.2e item 1 names 07_PROMPTS_AND_AGENTS/** and **/*__canonical.* as governance,
+        # but they are not manifest prefixes, so a LOW risk from S1 kept them OTHER and R2 parked such a merge with auto=true.
+        governance = PL.load_governance_paths()
+        for path in ("07_PROMPTS_AND_AGENTS/S1/prompt.md", "07_PROMPTS_AND_AGENTS/x",
+                     "02_DATA_PING/protocols/2026-08-25__three-horizon-action-compass-output-contract-v1__canonical.md",
+                     "research/x/model__canonical.json", "a__canonical.txt"):
+            with self.subTest(path=path):
+                self.assertEqual(PL.classify_path(path, ["research/"], governance), "GOVERNANCE")
+        for path in ("research/canonical_notes.md", "research/x_canonical.md", "research/__canonical/notes.md",
+                     "research/07_PROMPTS_AND_AGENTS/x.md", "06_RESEARCH_LAB/x/canonical.json",
+                     "research/x__canonical.d/notes.md"):
+            with self.subTest(not_governance=path):
+                self.assertNotEqual(PL.classify_path(path, ["research/", "06_RESEARCH_LAB/"], governance), "GOVERNANCE")
+        for path in ("02_DATA_PING/protocols/2026-08-25__three-horizon-action-compass-output-contract-v1__canonical.md",
+                     "07_PROMPTS_AND_AGENTS/S1/prompt.md"):
+            with self.subTest(merge=path):
+                r = self.merge_in_window(research_target(files=(path,), risk="LOW"))
+                self.assertEqual((r["decision"], r["auto"]), ("OWNER_REQUIRED", False))
+                self.assertIn("HIGH_IMPACT_MERGE", r["hard_lines_hit"])
+                self.assertEqual(r["targets"][0]["path_classes"], ["GOVERNANCE"])
+                self.assertEqual(r["targets"][0]["risk_class"], "HIGH_IMPACT")
+
+    def test_a_merge_that_truncates_a_tracked_file_hits_data_deletion(self):
+        # Codex 4743752200: emptying or cutting a data file is status "modified", so only a removal or rename hit the hard
+        # line. AGENTS.md section 0.2e item 7 includes truncating a tracked file outside scripts/ and tests/.
+        def edited(path, adds, dels, **extra):
+            t = research_target(files=(path,), risk="MEDIUM")
+            t["files"][0].update(additions=adds, deletions=dels, **extra)
+            return t
+
+        for name, target in (("emptied", edited("research/receipts/R.json", 0, 40)),
+                             ("lines cut", edited("04_MARKET_LEARNING/x/LEDGER.jsonl", 0, 3)),
+                             ("flagged by S1", edited("research/receipts/R.json", 5, 1, truncated=True))):
+            with self.subTest(name):
+                r = self.merge_in_window(target)
+                self.assertEqual((r["decision"], r["auto"]), ("OWNER_REQUIRED", False))
+                self.assertIn("DATA_DELETION", r["hard_lines_hit"])
+        for name, target in (("an edit that adds", edited("research/receipts/R.json", 3, 1)),
+                             ("code cut", edited("scripts/x/tool.py", 0, 40)), ("test cut", edited("tests/x/test_a.py", 0, 9)),
+                             ("added lines only", edited("research/notes.md", 4, 0)),
+                             ("no line changed", edited("research/notes.md", 0, 0))):
+            with self.subTest(name):
+                r = self.merge_in_window(target)
+                self.assertNotIn("DATA_DELETION", r["hard_lines_hit"])
+                self.assertEqual(r["decision"], "PARK:WEEKLY_FREEZE")
+        # a merge must give the line counts: without them a truncation cannot be seen, so the escalation is incomplete
+        for counts in ({}, {"additions": 1}, {"additions": "0", "deletions": 3}, {"additions": 0, "deletions": -1},
+                       {"additions": True, "deletions": 0}):
+            with self.subTest(counts=counts):
+                t = research_target(files=("research/receipts/R.json",), risk="MEDIUM")
+                t["files"] = [dict({"path": "research/receipts/R.json", "status": "modified"}, **counts)]
+                r = self.merge_in_window(t)
+                self.assertEqual(r["decision"], "OWNER_REQUIRED")
+                self.assertIn("S1_ESCALATION_INCOMPLETE", r["flags"])
+                self.assertIn("ESCALATION_MISSING:target_0_file_counts", r["reasons"])
+        t = research_target(files=("research/receipts/R.json",))
+        t["files"] = ["research/receipts/R.json"]                       # a bare path is fine where nothing lands on main
+        self.assertEqual(RE.route(escalation(targets=[t], s1_recommendation="OWNER_REQUIRED"), ledger())["flags"], [])
 
 
 if __name__ == "__main__":

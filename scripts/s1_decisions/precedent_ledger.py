@@ -49,6 +49,10 @@ HARD_LINE_IDS = ("LIVE_TRADING_OR_FUND_MOVEMENT", "PRIVATE_DATA_PUBLICATION", "C
 PATH_CLASSES = ("CUSTODY", "PRIVATE", "GOVERNANCE", "ROUND3", "RESEARCH", "OTHER")
 CUSTODY_PREFIXES = ("secrets/", "vault/", "config/private/")
 PRIVATE_PREFIXES = ("private/", "data/private/", "08_SOURCE_MATERIAL/private/")
+# AGENTS.md section 0.2e item 1 names these governance patterns outside the manifest: 07_PROMPTS_AND_AGENTS/** and
+# **/*__canonical.* (a file name that holds "__canonical.").
+GOVERNANCE_PROMPT_PREFIX = "07_PROMPTS_AND_AGENTS/"
+CANONICAL_MARK = "__canonical."
 CLASS_RISK_FLOOR = {"CUSTODY": "HIGH_IMPACT", "PRIVATE": "HIGH_IMPACT", "GOVERNANCE": "HIGH_IMPACT", "ROUND3": "HIGH_IMPACT",
                     "RESEARCH": "LOW", "OTHER": "LOW"}
 FORBIDDEN_AUTO_CLASSES = frozenset({"CUSTODY", "PRIVATE", "GOVERNANCE", "ROUND3"})
@@ -127,7 +131,8 @@ def classify_path(path: str, research_prefixes: Iterable[str], governance: tuple
     if governance is None:
         return "GOVERNANCE"                                     # fail closed: no manifest, no lower class
     prefixes, exact = governance
-    if path in exact or path.startswith(prefixes) or "BOUNDARY" in path or "AUTHORITY" in path or path.endswith("conftest.py"):
+    if path in exact or path.startswith(prefixes) or "BOUNDARY" in path or "AUTHORITY" in path or path.endswith("conftest.py") \
+            or path.startswith(GOVERNANCE_PROMPT_PREFIX) or CANONICAL_MARK in path.rsplit("/", 1)[-1]:
         return "GOVERNANCE"
     if re.search(r"round[_\-]?3", low):
         return "ROUND3"

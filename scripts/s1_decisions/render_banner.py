@@ -57,6 +57,11 @@ def reply_text(item: dict) -> str:
     return f'Svar: "{prefix} {first}" / "{prefix} {second}"'
 
 
+def shown_text(item: dict) -> str:
+    n = int(item.get("times_shown") or 0)
+    return f"{Q.SHOWN_SATURATE}+×" if n >= Q.SHOWN_SATURATE else f"{n}×"     # owner_queue.py counts showings up to 3
+
+
 def rule_text(item: dict) -> str:
     rr = item.get("rule_result")
     if rr == "NO_MATCH" or not rr:
@@ -111,7 +116,7 @@ def _render(queue: dict, now, mode: str) -> str:
         return "\n".join(lines)
     lines = [f"**⚠️ AFVENTER DIN BESLUTNING ({len(rows)}) — ældste {age_text(oldest)}**"]
     for i, (lv, h, it) in enumerate(rows, 1):
-        lines.append(f"**{i}. [{lv}] {it['question_da']} S1 anbefaler: {rec_text(it)}. Venter {age_text(h)}, vist {it.get('times_shown', 0)}×. "
+        lines.append(f"**{i}. [{lv}] {it['question_da']} S1 anbefaler: {rec_text(it)}. Venter {age_text(h)}, vist {shown_text(it)}. "
                      f"{reply_text(it)}**")
         evidence = "; ".join(it.get("evidence") or []) or "ingen"
         lines.append(f"   Regel: {rule_text(it)} · Bevis: {evidence} · Pris ved at vente: {it.get('cost_of_waiting')}")

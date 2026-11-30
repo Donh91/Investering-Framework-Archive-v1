@@ -41,7 +41,7 @@ def esc(now=T0, freeze=False, rec="PARK:STALE_RESEARCH", **changes):
 
 def research_target(pr=7, head="a" * 40, files=("06_RESEARCH_LAB/x/NOTE.md",), risk="LOW"):
     return {"pr": pr, "head": head, "state": "open", "draft": False, "labels": [], "risk_class": risk,
-            "ahead": 1, "behind": 5, "files": [{"path": f, "status": "modified"} for f in files]}
+            "ahead": 1, "behind": 5, "files": [{"path": f, "status": "modified", "additions": 1, "deletions": 1} for f in files]}
 
 
 def rehash(receipt, **changes):
@@ -306,6 +306,48 @@ class QueueBindsHeads(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / "scripts" / "s1_decisions" / "owner_queue.py"), "consume", "--queue", str(qp),
                             "--ledger", str(LEDGER_PATH), "--receipt", str(rp), "--now", T2], capture_output=True, text=True, check=True)
             self.assertEqual(json.loads(qp.read_text(encoding="utf-8"))["resolved"][0]["consumed_utc"], T2)
+
+
+class StrictReplyFormat(unittest.TestCase):
+    """Codex 4743729643 (#2416) and 4743752190 (#2419): a reply word inside a longer sentence was read as the decision, so
+    "#7 LUK ikke" closed #7. Only the controlled format counts: target references and exactly one reply word."""
+
+    def test_negated_conditional_or_qualified_text_is_no_answer(self):
+        for action, words in (("CLOSE", "#7 LUK ikke"), ("CLOSE", "ikke LUK #7"), ("CLOSE", "#7 LUK, men først i morgen"),
+                              ("BRANCH_UPDATE", "#7 PARKÉR ikke"), ("PARK", "PARKÉR ikke #7"), ("REQUEST_REVIEW", "ANMOD kun hvis CI er grøn"),
+                              ("REQUEST_REVIEW", "#7 ANMOD hvis Codex er færdig"), ("CLOSE", "#7 LUK LUK"), ("CLOSE", "#7: LUK"),
+                              ("CLOSE", "#7 LUK " + "#7 " * 80)):
+            with self.subTest(action=action, words=words):
+                self.assertIsNone(RE.owner_answer_outcome(action, [7], words))
+
+    def test_a_negated_close_is_never_executed(self):
+        e = esc(action="CLOSE", targets=[research_target()], rec="OWNER_REQUIRED")
+        for words in ("#7 LUK ikke", "LUK ikke", "#7 LUK, hvis den er forældet"):
+            with self.subTest(words=words):
+                q, item_id = answered(words, escalation=e)
+                r = RE.route(dict(e, now_utc=T2), ledger(), queue=q)
+                self.assertEqual((r["decision"], r["auto"], r["owner_answer"]), ("OWNER_REQUIRED", False, None))
+                self.assertNotIn(f"OWNER_ANSWER_HELD:{item_id}", r["reasons"])
+
+    def test_the_controlled_format_is_still_an_answer(self):
+        for words, outcome in (("#7 LUK", "AUTO_APPROVE"), ("LUK", "AUTO_APPROVE"), ("#7 luk", "AUTO_APPROVE"), ("#7, LUK.", "AUTO_APPROVE"),
+                               ('"#7 LUK"', "AUTO_APPROVE"), ("  #7   BEHOLD!  ", "AUTO_DENY"), ("BEHOLD #7", "AUTO_DENY")):
+            with self.subTest(words=words):
+                self.assertEqual(RE.owner_answer_outcome("CLOSE", [7], words), outcome)
+        self.assertEqual(RE.owner_answer_outcome("BRANCH_UPDATE", [2161, 2331], "#2161, #2331 PARKÉR"), "PARK:OWNER_ANSWER")
+        # the banner offers "Q-<id> <word>" for an item without PRs: the id must be the item's own
+        self.assertEqual(RE.owner_answer_outcome("CLOSE", [7], "Q-0123456789ab LUK", item_id="Q-0123456789ab"), "AUTO_APPROVE")
+        self.assertIsNone(RE.owner_answer_outcome("CLOSE", [7], "Q-0123456789ab LUK", item_id="Q-ba9876543210"))
+
+    def test_an_answer_naming_the_item_id_is_executed(self):
+        e = esc(action="CLOSE", targets=[research_target()], rec="OWNER_REQUIRED")
+        receipt = RE.route(e, ledger())
+        q, _ = Q.add(json.loads(QUEUE_PATH.read_text(encoding="utf-8")), receipt, e, T0)
+        item_id = q["items"][0]["id"]
+        for words, rule in ((f"{item_id} LUK", f"OWNER_ANSWER:{item_id}"), ("Q-000000000000 LUK", None)):
+            with self.subTest(words=words):
+                q2, _l = Q.resolve(q, ledger(), item_id, words, SRC, T1)
+                self.assertEqual(RE.route(dict(e, now_utc=T2), ledger(), queue=q2)["matched_rule"], rule)
 
 
 if __name__ == "__main__":
