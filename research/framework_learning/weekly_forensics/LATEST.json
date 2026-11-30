@@ -46,16 +46,16 @@
     {
       "acceptance_gate": "EXISTING_TASK_SPECIFIC_POST_FIX_GATE",
       "cheapest_sufficient_executor": "DETERMINISTIC",
-      "dedup_key": "8826bb4c7d6ac7bb1a9a",
+      "dedup_key": "dc2eb52c1106137b3701",
       "evidence_refs": [
         "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
         "research/remediation/LATEST_REMEDIATION_QUEUE.json"
       ],
-      "fingerprint": "c4d9b1fbc029c9588c8d",
+      "fingerprint": "4f5cd8bc71877dc7467e",
       "module": "META_HEALTH",
       "next_action": "deduplicate against the existing remediation queue and route only unresolved reproducible signatures",
       "owner": "REMEDIATION_MATURATION",
-      "reason": "automation health contains active RED/blocker evidence (red=4, amber=26, blockers=8)",
+      "reason": "automation health contains active RED/blocker evidence (red=4, amber=11, blockers=7)",
       "root_cause_confidence": "HIGH",
       "route": "DETERMINISTIC_REPAIR",
       "severity": "HIGH",
@@ -96,7 +96,7 @@
       "stop_condition": "stop if source authority is not research-only"
     }
   ],
-  "generated_at_utc": "2026-11-29T22:41:12.098481Z",
+  "generated_at_utc": "2026-11-30T14:20:08.521729Z",
   "iso_week": 48,
   "iso_year": 2026,
   "master_monday_delta": {
@@ -110,7 +110,7 @@
       },
       {
         "module": "META_HEALTH",
-        "reason": "automation health contains active RED/blocker evidence (red=4, amber=26, blockers=8)",
+        "reason": "automation health contains active RED/blocker evidence (red=4, amber=11, blockers=7)",
         "route": "DETERMINISTIC_REPAIR",
         "severity": "HIGH"
       },
@@ -123,9 +123,9 @@
     ],
     "source_iso_week": 48,
     "source_iso_year": 2026,
-    "source_mode": "PRELIMINARY"
+    "source_mode": "FINAL"
   },
-  "mode": "PRELIMINARY",
+  "mode": "FINAL",
   "modules": [
     "PULLBACK_REENTRY",
     "FORECAST_DECISION",
