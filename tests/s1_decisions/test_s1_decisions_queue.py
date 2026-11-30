@@ -485,6 +485,138 @@ class QueueRecovery(unittest.TestCase):
         self.assertEqual(out.stdout, "S1_OWNER_QUEUE: 0\n")
 
 
+class QueueCompaction(unittest.TestCase):
+    """The posted queue stays bounded: every pending item, plus the 20 newest resolved entries and none older than 14 days
+    (whichever bound is hit first). A dropped entry is first folded into rule_stats, so no learning is lost."""
+
+    @staticmethod
+    def esc_for(i, now):
+        e = no_freeze(now_utc=now)
+        e["targets"][0]["pr"], e["targets"][1]["pr"] = 10000 + i, 20000 + i
+        return e
+
+    def raise_item(self, q, i, now):
+        e = self.esc_for(i, now)
+        q, added = Q.add(q, RE.route(e, ledger()), e, now)
+        self.assertTrue(added)
+        return q, e, next(it["id"] for it in q["items"] if it["targets"] == [10000 + i, 20000 + i])
+
+    def test_size_stays_bounded_across_500_resolutions_and_counters_are_preserved(self):
+        clock = PL.parse_utc(T0)
+        stamp = lambda h: PL.fmt_utc(clock + __import__("datetime").timedelta(hours=h))
+        q = empty_queue()
+        for i in range(25):                                          # pending items that are never answered
+            q, _e, _id = self.raise_item(q, 900 + i, stamp(0))
+        pending = sorted(it["id"] for it in q["items"])
+        want = {"decided": 0, "auto": 0, "expired": 0}
+        sizes = []
+        for i in range(500):                                         # one per hour: 500 h is more than 14 days
+            now = stamp(1 + i)
+            q, e, item_id = self.raise_item(q, i, now)
+            if i % 5 == 4:
+                q = Q.expire(q, {str(10000 + i): "closed", str(20000 + i): "merged"}, now)
+                want["expired"] += 1
+            else:
+                q, _l = Q.resolve(q, ledger(), item_id, "PARKÉR", f"{SRC}{i}", now)
+                want["decided"] += 1
+                if i % 2 == 0:                                       # S1 executes the answer and spends it
+                    r = RE.route(dict(e, now_utc=now), ledger(), queue=q)
+                    self.assertEqual(r["matched_rule"], f"OWNER_ANSWER:{item_id}")
+                    q = Q.consume(q, r, now)
+                    want["auto"] += 1
+            self.assertLessEqual(len(q["resolved"]), 20)                     # the bound itself, not the module constant
+            self.assertEqual(Q.validate_queue(q), [])
+            totals = Q.resolution_totals(q)
+            self.assertEqual((totals["OWNER_ANSWER"]["resolved"], totals["OWNER_ANSWER"]["auto"], totals["EXPIRED_FACTS_GONE"]["resolved"]),
+                             (want["decided"], want["auto"], want["expired"]), i)
+            self.assertEqual(totals["OWNER_ANSWER"]["minted"], 0)
+            sizes.append(len(json.dumps(q, ensure_ascii=False)))
+        self.assertEqual(sorted(it["id"] for it in q["items"]), pending)           # pending items are never dropped
+        self.assertEqual(len(q["resolved"]), 20)
+        self.assertLessEqual(max(sizes), int(1.05 * sizes[40]))                     # flat once the cap is reached
+        self.assertLess(max(sizes), 80_000)
+
+    def test_the_oldest_resolved_entry_is_dropped_first(self):
+        q = empty_queue()
+        sources = []
+        for i in range(20 + 1):
+            now = f"2026-11-30T{14 + i // 60:02d}:{i % 60:02d}:00Z"
+            q, _e, item_id = self.raise_item(q, i, now)
+            q, _l = Q.resolve(q, ledger(), item_id, "PARKÉR", f"{SRC}{i}", now)
+            sources.append(f"{SRC}{i}")
+        self.assertEqual([r["source"] for r in q["resolved"]], sources[1:])          # the first one went, nothing else
+        self.assertEqual(q["rule_stats"], {"OWNER_ANSWER": {"resolved": 1, "auto": 0, "minted": 0}})
+
+    def test_resolved_entries_older_than_14_days_are_dropped_before_the_count_cap(self):
+        q = empty_queue()
+        for i, now in enumerate(("2026-11-01T10:00:00Z", "2026-11-16T09:59:59Z", "2026-11-16T10:00:00Z", "2026-11-29T10:00:00Z")):
+            q, _e, item_id = self.raise_item(q, i, now)
+            q, _l = Q.resolve(q, ledger(), item_id, "PARKÉR", f"{SRC}{i}", now)
+        q, _e, _id = self.raise_item(q, 99, "2026-11-30T10:00:00Z")               # any later queue change compacts
+        self.assertEqual([r["source"] for r in q["resolved"]], [f"{SRC}2", f"{SRC}3"])  # 14 d before 11-30T10:00 is kept
+        self.assertEqual(q["rule_stats"]["OWNER_ANSWER"]["resolved"], 2)
+        self.assertEqual(len(q["items"]), 1)
+
+    def test_a_minted_rule_and_an_expiry_are_counted_when_dropped(self):
+        q = empty_queue()
+        remember = {"outcome": "PARK:STALE_RESEARCH", "predicates": {"path_classes_subset": ["RESEARCH"]}, "reversible": True}
+        q, _e, item_id = self.raise_item(q, 0, "2026-11-01T10:00:00Z")
+        q, l2 = Q.resolve(q, ledger(), item_id, "PARKÉR, husk det", SRC, "2026-11-01T10:00:00Z", remember=remember)
+        self.assertEqual(l2["rules"][-1]["id"], "R4")                                 # the rule itself lives in the ledger
+        q, _e, _id = self.raise_item(q, 1, "2026-11-01T11:00:00Z")
+        q = Q.expire(q, {"10001": "closed", "20001": "closed"}, "2026-11-01T11:00:00Z")
+        before = Q.resolution_totals(q)
+        q, _e, _id = self.raise_item(q, 2, "2026-11-30T10:00:00Z")
+        self.assertEqual(q["resolved"], [])
+        self.assertEqual(q["rule_stats"], {"OWNER_ANSWER": {"resolved": 1, "auto": 0, "minted": 1}, "EXPIRED_FACTS_GONE": {"resolved": 1}})
+        self.assertEqual(Q.resolution_totals(q), before)
+
+    def test_compaction_never_resurfaces_an_older_answer(self):
+        # find_owner_answer lets the newest entry for the same heads hide every older one. Compaction keeps a suffix of the
+        # resolved list, so it can drop a newer entry only together with every older one.
+        q = empty_queue()
+        e = self.esc_for(0, "2026-11-30T10:00:00Z")
+        q, _ = Q.add(q, RE.route(e, ledger()), e, "2026-11-30T10:00:00Z")
+        old = q["items"][0]
+        q, _l = Q.resolve(q, ledger(), old["id"], "PARKÉR", SRC, "2026-11-30T10:00:00Z")
+        newer = copy.deepcopy(q["resolved"][0])
+        newer.update(owner_decision="måske", source=SRC + "x", resolved_utc="2026-11-30T11:00:00Z")
+        q["resolved"].append(newer)                                                   # an unclear, newer answer for the same heads
+        for i in range(20 - 1):
+            q, _e, item_id = self.raise_item(q, 100 + i, "2026-11-30T12:00:00Z")
+            q, _l = Q.resolve(q, ledger(), item_id, "PARKÉR", f"{SRC}{i}", "2026-11-30T12:00:00Z")
+        self.assertNotIn(SRC, [r["source"] for r in q["resolved"]])
+        self.assertIn(SRC + "x", [r["source"] for r in q["resolved"]])
+        self.assertIsNone(RE.route(dict(e, now_utc="2026-11-30T13:00:00Z"), ledger(), queue=q)["owner_answer"])
+
+    def test_rule_stats_are_validated(self):
+        q, _ = raised()
+        self.assertEqual(Q.validate_queue(dict(q, rule_stats={})), [])
+        self.assertEqual(Q.validate_queue(dict(q, rule_stats={"OWNER_ANSWER": {"resolved": 3, "auto": 1, "minted": 0}})), [])
+        for bad in ([], {"R1": {"resolved": 1}}, {"OWNER_ANSWER": {"resolved": -1, "auto": 0, "minted": 0}},
+                    {"OWNER_ANSWER": {"resolved": True, "auto": 0, "minted": 0}}, {"OWNER_ANSWER": {"resolved": 1}},
+                    {"EXPIRED_FACTS_GONE": {"resolved": 1, "auto": 1}}):
+            with self.subTest(bad=bad):
+                self.assertIn("BAD_RULE_STATS", Q.validate_queue(dict(q, rule_stats=bad)))
+        self.assertIn("BAD_FIELDS", Q.validate_queue(dict(q, other=1)))
+
+    def test_health_reports_the_queue_counters_across_compaction(self):
+        q = empty_queue()
+        for i in range(20 + 5):
+            now = "2026-11-30T15:00:00Z"
+            q, e, item_id = self.raise_item(q, i, now)
+            q, _l = Q.resolve(q, ledger(), item_id, "PARKÉR", f"{SRC}{i}", now)
+            q = Q.consume(q, RE.route(dict(e, now_utc=now), ledger(), queue=q), now)
+        for i in (50, 51, 52):
+            q, _e, _id = self.raise_item(q, i, "2026-11-30T15:30:00Z")
+        q = Q.expire(q, {"10050": "closed", "20050": "merged", "10051": "closed", "20051": "closed"}, "2026-11-30T15:30:00Z")
+        self.assertEqual(len(q["resolved"]), 20)
+        h = H.health(ledger(), [], "2026-11-30T16:00:00Z", queue=q)
+        self.assertEqual(h["queue"], {"pending": 1, "owner_answers": {"resolved": 25, "auto": 25, "minted": 0}, "expired": 2})
+        self.assertTrue(H.verify(h))
+        self.assertNotIn("queue", H.health(ledger(), [], "2026-11-30T16:00:00Z"))
+
+
 class Health(unittest.TestCase):
     def test_counts_auto_decisions_overrides_and_escalation_rate(self):
         auto = RE.route(json.loads(FIXTURE.read_text(encoding="utf-8")), ledger())
