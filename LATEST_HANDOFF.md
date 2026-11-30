@@ -1,11 +1,11 @@
 # LATEST HANDOFF
 
-Generated: 2026-11-29T23:00:07.227610Z
-Hash: `76ccbf3ab6fe92824a88117b52d6ea8c642aa8e9a673e5cffee5f506d2a799f0`
+Generated: 2026-11-30T03:56:09.588226Z
+Hash: `656a194c7421025fb8dec647e39e3b47ab68ef49670590703950a0e05fa2633c`
 
 - **latest_capture**: `03_DAILY_CAPTURE_LOGS/captures/LATEST.json`
 - **latest_director_output**: `research/api_agent/outputs/daily/2026/11/28/180224/DAILY_DIRECTOR_OUTPUT.json`
-- **latest_weekly_output**: `research/api_agent/outputs/weekly/2026/W47/MASTER_MONDAY_DELIVERY_POINTER.json`
+- **latest_weekly_output**: `research/api_agent/outputs/weekly/2026/W48/MASTER_MONDAY_DELIVERY_POINTER.json`
 - **health**: `research/architecture_health/LATEST_ARCHITECTURE_HEALTH.json`
 - **latest_accepted_data_ping**: `UNAVAILABLE`
 - **experiment_registry**: `research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json`
