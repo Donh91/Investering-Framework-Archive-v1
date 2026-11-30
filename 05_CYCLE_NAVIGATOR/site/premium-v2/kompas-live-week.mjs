@@ -223,7 +223,8 @@ export function liveWeekChart(model,{width=360}={}){
  if(model.zone&&Number.isFinite(model.zone.ws)&&model.zone.ws<W1&&model.zone.we>W0){
   const zx0=x(Math.max(model.zone.ws,W0)),zx1=x(Math.min(model.zone.we,W1));
   for(const v of [model.zone.hi,model.zone.lo])kids.push(el('line',{class:'klw-zone',x1:fx(zx0),x2:fx(zx1),y1:fx(y(v)),y2:fx(y(v))}));
-  kids.push(el('text',{class:'klw-zone-label',x:fx(zx0+4),y:fx(y(model.zone.hi)-5)},model.labels.zone));
+  // right-aligned: on a Monday the "now" line stands at the left edge
+  kids.push(el('text',{class:'klw-zone-label',x:fx(zx1-4),y:fx(y(model.zone.hi)-5),'text-anchor':'end'},model.labels.zone));
  }
  // the trail: one line per remembered snapshot, oldest faintest (bucket 0), never a synthetic line
  const trail=[];
@@ -249,7 +250,7 @@ export function liveWeekChart(model,{width=360}={}){
   env.push(el('path',{class:'klw-env',d:monotonePath(up)+monotonePath(dn,false)+'Z'}));
  }
  // the envelope stops where the producer's last daily point is; its cut edge is feathered, not a wall
- const endX=centre[centre.length-1][0],feather=Math.min(14,Math.max(0,endX-nowX));
+ const endX=centre[centre.length-1][0],feather=Math.min(48,Math.max(0,(endX-nowX)*.5));
  kids.push({tag:'defs',attrs:{},children:[
   {tag:'linearGradient',attrs:{id:'klw-env-fade',gradientUnits:'userSpaceOnUse',x1:fx(endX-feather),x2:fx(endX),y1:0,y2:0},children:[
    el('stop',{offset:0,class:'klw-fade-in'}),el('stop',{offset:1,class:'klw-fade-out'})]},
