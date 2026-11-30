@@ -53,6 +53,17 @@ PRIVATE_PREFIXES = ("private/", "data/private/", "08_SOURCE_MATERIAL/private/")
 # **/*__canonical.* (a file name that holds "__canonical.").
 GOVERNANCE_PROMPT_PREFIX = "07_PROMPTS_AND_AGENTS/"
 CANONICAL_MARK = "__canonical."
+# AGENTS.md section 0.2e item 2: the lane's own CI and what the gate jobs read (OWNER_GATED, so a HIGH_IMPACT floor).
+CI_PREFIXES = ("scripts/health/", "scripts/data_governance/", "scripts/data_storage/", "tests/data_governance/", "tests/data_storage/",
+               "research/data_governance/")
+CI_FILES = ("pytest.ini", "pyproject.toml", "setup.cfg", "tox.ini", "sitecustomize.py", "usercustomize.py")
+REQUIREMENTS_RE = re.compile(r"^requirements[\w.-]*\.(txt|in)$")
+
+
+def ci_surface(path: str) -> bool:
+    base = path.rsplit("/", 1)[-1]
+    return (path.startswith(CI_PREFIXES) or base in CI_FILES or bool(REQUIREMENTS_RE.match(base)) or base.endswith(".pth")
+            or ("/" not in path and path.endswith(".py")) or (base == "__init__.py" and path.startswith(("tests/", "scripts/"))))
 CLASS_RISK_FLOOR = {"CUSTODY": "HIGH_IMPACT", "PRIVATE": "HIGH_IMPACT", "GOVERNANCE": "HIGH_IMPACT", "ROUND3": "HIGH_IMPACT",
                     "RESEARCH": "LOW", "OTHER": "LOW"}
 FORBIDDEN_AUTO_CLASSES = frozenset({"CUSTODY", "PRIVATE", "GOVERNANCE", "ROUND3"})
@@ -132,7 +143,7 @@ def classify_path(path: str, research_prefixes: Iterable[str], governance: tuple
         return "GOVERNANCE"                                     # fail closed: no manifest, no lower class
     prefixes, exact = governance
     if path in exact or path.startswith(prefixes) or "BOUNDARY" in path or "AUTHORITY" in path or path.endswith("conftest.py") \
-            or path.startswith(GOVERNANCE_PROMPT_PREFIX) or CANONICAL_MARK in path.rsplit("/", 1)[-1]:
+            or path.startswith(GOVERNANCE_PROMPT_PREFIX) or CANONICAL_MARK in path.rsplit("/", 1)[-1] or ci_surface(path):
         return "GOVERNANCE"
     if re.search(r"round[_\-]?3", low):
         return "ROUND3"
