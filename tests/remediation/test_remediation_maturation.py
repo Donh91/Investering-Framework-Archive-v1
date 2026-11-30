@@ -477,3 +477,57 @@ class FailureLogProviderProtocolErrorTests(unittest.TestCase):
     def test_other_http_protocol_error_is_unknown(self):
         import http.client
         self.assertIsNone(self._provider_raising(http.client.RemoteDisconnected("closed")))
+
+
+class FailureLogTransferCompletenessTests(unittest.TestCase):
+    """Codex P2 r4738970348: a body shorter than its Content-Length is unknown evidence."""
+
+    def _run(self, *, signed: bool, advertised: int | None, delivered: str):
+        from unittest import mock
+        from scripts.remediation import build_remediation_maturation as m
+
+        class _R:
+            def __init__(self, body, cl):
+                self._b = body.encode()
+                self.headers = {} if cl is None else {"Content-Length": str(cl)}
+            def read(self, n=-1):
+                return self._b if n is None or n < 0 else self._b[:n]
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        jobs = json.dumps({"jobs": [{"id": 7, "conclusion": "failure"}], "total_count": 1}).encode()
+
+        def urlopen(req, timeout=None):
+            url = req if isinstance(req, str) else req.full_url
+            if url.startswith("https://signed.example/"):
+                return _R(delivered, advertised)
+            r = _R("", None); r._b = jobs
+            return r
+
+        class _Opener:
+            def open(self, req, timeout=None):
+                if signed:
+                    raise urllib.error.HTTPError(req.full_url, 302, "Found", {"Location": "https://signed.example/log"}, None)
+                return _R(delivered, advertised)
+
+        import urllib.error
+        with mock.patch.object(m.urllib.request, "urlopen", urlopen), \
+             mock.patch.object(m.urllib.request, "build_opener", lambda *a: _Opener()):
+            return m.github_failure_log_provider("o/r", "t")("wf.yml", 1)
+
+    def test_short_direct_body_is_unknown(self):
+        full = BUDGET_BLOCK_JOB_LOG + GENERIC_CODE_FAILURE_JOB_LOG
+        self.assertIsNone(self._run(signed=False, advertised=len(full.encode()), delivered=BUDGET_BLOCK_JOB_LOG))
+
+    def test_short_signed_body_is_unknown(self):
+        full = BUDGET_BLOCK_JOB_LOG + GENERIC_CODE_FAILURE_JOB_LOG
+        self.assertIsNone(self._run(signed=True, advertised=len(full.encode()), delivered=BUDGET_BLOCK_JOB_LOG))
+
+    def test_complete_body_with_matching_length_is_returned(self):
+        out = self._run(signed=True, advertised=len(BUDGET_BLOCK_JOB_LOG.encode()), delivered=BUDGET_BLOCK_JOB_LOG)
+        self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG])
+
+    def test_malformed_content_length_is_unknown(self):
+        self.assertIsNone(self._run(signed=False, advertised="abc", delivered=BUDGET_BLOCK_JOB_LOG))

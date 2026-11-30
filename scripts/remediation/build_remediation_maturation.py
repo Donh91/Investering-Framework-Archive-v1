@@ -311,6 +311,27 @@ def route_findings(
     return routed
 
 
+def _read_complete(resp: Any, max_bytes: int) -> bytes | None:
+    """Read a bounded body and prove it is complete, or return None (unknown evidence).
+
+    A server that closes a Content-Length response early makes a bounded ``read(n)``
+    return the available prefix without raising, so the advertised length is checked.
+    """
+    body = resp.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        return None
+    headers = getattr(resp, "headers", None)
+    advertised = headers.get("Content-Length") if headers is not None else None
+    if advertised is not None:
+        try:
+            expected = int(str(advertised).strip())
+        except ValueError:
+            return None
+        if expected != len(body):
+            return None
+    return body
+
+
 def github_failure_log_provider(repository: str, token: str, timeout: float = 30.0,
                                 max_jobs: int = 5, max_bytes: int = 5_000_000) -> FailureLogProvider:
     """Read-only provider of failed-job logs for one run (latest attempt).
@@ -351,16 +372,16 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
                 log_url = f"{api}/repos/{repository}/actions/jobs/{int(job['id'])}/logs"
                 try:
                     resp = opener.open(urllib.request.Request(log_url, headers=headers), timeout=timeout)
-                    body = resp.read(max_bytes + 1)
+                    body = _read_complete(resp, max_bytes)
                 except urllib.error.HTTPError as exc:
                     location = exc.headers.get("Location") if exc.code in {301, 302, 303, 307, 308} else None
                     if not location or urllib.parse.urlparse(location).scheme != "https":
                         return None
                     # The signed log URL must not receive the API token.
                     with urllib.request.urlopen(location, timeout=timeout) as signed:
-                        body = signed.read(max_bytes + 1)
-                if len(body) > max_bytes:
-                    return None  # truncated log: a later failure may be hidden
+                        body = _read_complete(signed, max_bytes)
+                if body is None:
+                    return None  # oversized or incomplete log: a later failure may be hidden
                 logs.append(body.decode("utf-8", errors="replace"))
             return logs
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, json.JSONDecodeError):
