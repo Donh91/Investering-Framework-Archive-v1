@@ -30,6 +30,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -54,12 +55,14 @@ DECISION_SOURCE = "OWNER_DECISION_2026_11_30_BRIDGE_173_COMMENT_7285143735"
 REGISTRY = "06_RESEARCH_LAB/forward_tests/2026-07-10__active-test-registry__canonical.md"
 SCORE_DIR = K.MEMORY_DIR + "/calibration"
 FLOOR_PATH = SCORE_DIR + "/REGISTRATION_FLOOR.json"
+SETTLEMENT_PATH = SCORE_DIR + "/SETTLEMENT.jsonl"
+SETTLEMENT_CONTRACT = "KOMPAS_LIVE_CALIBRATION_SETTLEMENT_v1"
 SCORE_GENESIS = "0" * 64
 GRACE = A.SCORE_FIRST_MATURITY_GRACE
 MIN_BARS = A.PARAMS["min_scored_bars_per_day"]
 BASELINE_BRIER = B.PARAMS["baseline_brier"]
 INTERVAL_ALPHA = 0.5  # the live frame is Challenger A's range family at q = 0.5, a nominal 50 % band
-SCAN_BACK = (K.MAX_HORIZON_DAYS + 1) * K.DAY + GRACE
+SCAN_BACK = (K.MAX_HORIZON_DAYS + 1) * K.DAY + GRACE  # outcome-bar window only; never a work bound
 MIN_N = {"week_clusters": B.DECISION["confirmatory_week_clusters"], "distinct_target_asset_days": 100}
 REQUIRED_REGISTRY_TOKENS = (
     f"test_id: {TEST_ID}",
@@ -183,27 +186,45 @@ def b_brier(week: str, items: list[tuple[str, float, dt.datetime, dt.datetime, f
     return out
 
 
-def freeze_for(root: Path, end: dt.datetime, cache: dict) -> tuple[dict | None, str | None, int]:
-    """The frozen weekly forecast of the target day's ISO week, its sha256 and the day index (1..7)."""
+def freeze_for(root: Path, end: dt.datetime, cache: dict) -> tuple[dict | None, dict, int]:
+    """The frozen weekly forecast of the target day's ISO week, its provenance and the day index (1..7).
+
+    Provenance is Challenger A's own A.first_in_main: the path's single first-parent introduction on
+    local main (complete history), unchanged since, with the working bytes equal to those first-main
+    bytes. Anything else is FROZEN_PROVENANCE_UNVERIFIED and never compared. Codex 4745111881.
+    """
     start = end - K.DAY
     year, week, weekday = start.isocalendar()
     if (year, week) not in cache:
-        path = Path(root) / A.FREEZE_PATH.format(year=year, week=week)
-        doc = sha = None
+        rel = A.FREEZE_PATH.format(year=year, week=week)
+        path = Path(root) / rel
+        doc, info = None, {"status": "NO_FROZEN_WEEKLY_FORECAST"}
         if path.is_file():
-            data = path.read_bytes()
+            info = {"status": "FROZEN_PROVENANCE_UNVERIFIED"}
             try:
-                doc, sha = json.loads(data), K.sha256_bytes(data)
-            except ValueError:
-                doc, sha = None, None
-        cache[(year, week)] = (doc if isinstance(doc, dict) else None, sha)
-    doc, sha = cache[(year, week)]
-    return doc, sha, weekday
+                proof = A.first_in_main(Path(root), rel)
+                original = subprocess.run(["git", "-C", str(root), "show", proof["first_main_commit"] + ":" + rel],
+                                          check=True, capture_output=True).stdout
+                if proof["current_main_blob_sha"] == proof["first_main_blob_sha"] and path.read_bytes() == original:
+                    parsed = json.loads(original)
+                    if isinstance(parsed, dict):
+                        doc = parsed
+                        info = {"status": "VERIFIED", "sha256": K.sha256_bytes(original),
+                                "first_main_commit": proof["first_main_commit"],
+                                "first_main_utc": proof["first_main_utc"]}
+            except (ValueError, OSError, subprocess.CalledProcessError):
+                doc = None
+        cache[(year, week)] = (doc, info)
+    doc, info = cache[(year, week)]
+    return doc, info, weekday
 
 
-def frozen_point(freeze: dict | None, asset: str, day: int) -> tuple[str, float | None, tuple | None]:
+def frozen_point(freeze: dict | None, info: dict, start: dt.datetime, asset: str,
+                 day: int) -> tuple[str, float | None, tuple | None]:
     if freeze is None:
-        return "NO_FROZEN_WEEKLY_FORECAST", None, None
+        return info["status"], None, None
+    if utc(info["first_main_utc"]) >= start:  # must exist on main before the scored window opens
+        return "FROZEN_PUBLISHED_AFTER_WINDOW_START", None, None
     if (freeze.get("price_quote") or {}).get(asset) != K.QUOTE:
         return "NOT_COMPARABLE_QUOTE", None, None
     points = ((freeze.get("daily_price_path") or {}).get(asset) or {}).get("points") or []
@@ -240,7 +261,7 @@ def score_key(root: Path, snap: dict, end_s: str, now: dt.datetime, bars: dict, 
     end, issued = utc(end_s), utc(snap["issued_at_utc"])
     start = max(end - K.DAY, ceil_hour(issued))
     late = now > end + GRACE
-    freeze, freeze_sha, k = freeze_for(root, end, cache)
+    freeze, freeze_info, k = freeze_for(root, end, cache)
     assets: dict[str, dict] = {}
     to_brier, frozen_brier = [], []
     for asset in sorted(snap["assets"]):
@@ -260,7 +281,7 @@ def score_key(root: Path, snap: dict, end_s: str, now: dt.datetime, bars: dict, 
         p0 = a["p0"]
         entry = {"status": NO_PROBABILITY, "close": real["close"], "low": real["low"], "high": real["high"]}
         entry.update(live_interval(day, p0, real["close"], real["low"], real["high"]))
-        status, expected, band = frozen_point(freeze, asset, k)
+        status, expected, band = frozen_point(freeze, freeze_info, start, asset, k)
         fz: dict[str, Any] = {"status": status}
         if status == "COMPARED":
             fz["expected_close"] = expected
@@ -287,7 +308,10 @@ def score_key(root: Path, snap: dict, end_s: str, now: dt.datetime, bars: dict, 
             "snapshot": {"iso_week": snap["iso_week"], "issue_hour_utc": snap["issue_hour_utc"],
                          "issued_at_utc": snap["issued_at_utc"], "row_sha256": snap["row_sha256"]},
             "target_end_utc": end_s, "scored_from_utc": K.iso(start), "scored_at_utc": K.iso(now),
-            "frozen_weekly_day": k if freeze is not None else None, "frozen_weekly_sha256": freeze_sha,
+            "frozen_weekly_day": k if freeze is not None else None,
+            "frozen_weekly_sha256": freeze_info.get("sha256"),
+            "frozen_weekly_first_main_commit": freeze_info.get("first_main_commit"),
+            "frozen_weekly_first_main_utc": freeze_info.get("first_main_utc"),
             "assets": assets}
 
 
@@ -379,6 +403,15 @@ def verify_scores(rows: list[dict], iso_week: str, memory_rows: list[dict], elig
         expected_assets = {a for a in m["assets"] if snapshot_day(m, a, row["target_end_utc"]) is not None}
         if not expected_assets or set(row.get("assets") or {}) != expected_assets:
             raise CalibrationRejected("ASSET_SET")
+        compared = any((e.get("frozen_weekly") or {}).get("status") == "COMPARED"
+                       for e in (row.get("assets") or {}).values() if isinstance(e, dict))
+        if compared:
+            try:
+                first_main = K.utc(row.get("frozen_weekly_first_main_utc"))
+            except (ValueError, TypeError):
+                raise CalibrationRejected("FROZEN_NOT_PRE_OUTCOME") from None
+            if first_main >= start or not row.get("frozen_weekly_first_main_commit") or not row.get("frozen_weekly_sha256"):
+                raise CalibrationRejected("FROZEN_NOT_PRE_OUTCOME")
         for asset in sorted(expected_assets):
             _verify_asset(row["assets"][asset], snapshot_day(m, asset, row["target_end_utc"]),
                           m["assets"][asset]["p0"], end, start, at)
@@ -406,6 +439,60 @@ def read_memory(root: Path, monday: dt.datetime) -> tuple[str, list[dict]]:
         raise CalibrationRejected("MEMORY_INVALID:" + str(exc)) from None
 
 
+# ------------------------------------------------------------- settlement (resume from ledger state)
+
+def unresolved_keys(memory_rows: list[dict], rows: list[dict], eligible_from: dt.datetime) -> list[tuple[str, str]]:
+    """Eligible (snapshot, target day) keys with neither a score nor a mechanical abstention yet.
+
+    A key of a snapshot issued at or after its target close is refused, never scored, so it is not open."""
+    done = {(r["snapshot"]["row_sha256"], r["target_end_utc"]) for r in rows}
+    out = []
+    for snap in memory_rows:
+        issued = utc(snap["issued_at_utc"])
+        if issued < eligible_from:
+            continue
+        for end_s in target_ends(snap):
+            if (snap["row_sha256"], end_s) not in done and issued < utc(end_s):
+                out.append((snap["row_sha256"], end_s))
+    return out
+
+
+def read_settlement(root: Path) -> list[dict]:
+    """Append-only, hash-chained log of memory weeks whose every key is resolved. Codex 4745725658."""
+    path = Path(root) / SETTLEMENT_PATH
+    if not path.is_file():
+        return []
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (ValueError, UnicodeDecodeError):
+        raise CalibrationRejected("SETTLEMENT_CHAIN_BROKEN") from None
+    prev, weeks = SCORE_GENESIS, set()
+    for i, row in enumerate(rows):
+        if (not isinstance(row, dict) or row.get("contract") != SETTLEMENT_CONTRACT or row.get("test_id") != TEST_ID
+                or row.get("seq") != i or row.get("prev_row_sha256") != prev or row.get("row_sha256") != row_sha(row)
+                or not re.fullmatch(r"\d{4}-W\d{2}", str(row.get("iso_week"))) or row["iso_week"] in weeks):
+            raise CalibrationRejected("SETTLEMENT_CHAIN_BROKEN")
+        weeks.add(row["iso_week"])
+        prev = row["row_sha256"]
+    return rows
+
+
+def settlement_row(prev: list[dict], iso_week: str, rows: list[dict], now: dt.datetime) -> dict:
+    row = {"contract": SETTLEMENT_CONTRACT, "test_id": TEST_ID, "seq": len(prev),
+           "prev_row_sha256": prev[-1]["row_sha256"] if prev else SCORE_GENESIS, "iso_week": iso_week,
+           "settled_at_utc": K.iso(now), "score_rows": len(rows),
+           "score_head_sha256": rows[-1]["row_sha256"] if rows else None}
+    row["row_sha256"] = row_sha(row)
+    return row
+
+
+def verify_settlement_claim(claim: dict, memory_rows: list[dict], rows: list[dict], eligible_from: dt.datetime) -> None:
+    head = rows[-1]["row_sha256"] if rows else None
+    if (unresolved_keys(memory_rows, rows, eligible_from) or claim["score_rows"] != len(rows)
+            or claim["score_head_sha256"] != head):
+        raise CalibrationRejected("SETTLEMENT_FALSE:" + claim["iso_week"])
+
+
 # ------------------------------------------------------------- the writer (--remember run only)
 
 def score_pending(root: Path, now: dt.datetime) -> dict:
@@ -418,12 +505,21 @@ def score_pending(root: Path, now: dt.datetime) -> dict:
         floor = new_floor(now, binding)
     eligible_from = utc(floor["eligible_from_utc"])
     result = {"calibration": "OK", "test_id": TEST_ID, "floor_created": floor_created, "appended": 0,
-              "pending": 0, "refused_late_snapshot_days": 0}
+              "pending": 0, "refused_late_snapshot_days": 0, "settled_weeks": []}
     plans: list[tuple[Path, list[dict], list[dict]]] = []
+    settlement = read_settlement(root)
+    settled = {r["iso_week"] for r in settlement}
+    new_settlements: list[dict] = []
     bars: dict | None = None
     cache: dict = {}
-    monday = K.week_monday(max(eligible_from, now - SCAN_BACK))
+    # Resume from ledger state, not a clock window: every memory week since the floor stays open until
+    # all its keys are scored or mechanically abstained, and only then is it settled and skipped.
+    monday = K.week_monday(eligible_from)
     while monday <= now:
+        year, week, _ = monday.isocalendar()
+        if f"{year}-W{week:02d}" in settled:
+            monday += 7 * K.DAY
+            continue
         iso_week, memory_rows = read_memory(root, monday)
         path = score_path(root, monday)
         existing = read_scores(path, iso_week, memory_rows, eligible_from)
@@ -458,6 +554,8 @@ def score_pending(root: Path, now: dt.datetime) -> dict:
                 prev = row["row_sha256"]
             verify_scores(existing + new, iso_week, memory_rows, eligible_from)
             plans.append((path, existing, new))
+        if monday + 7 * K.DAY <= now and not unresolved_keys(memory_rows, existing + new, eligible_from):
+            new_settlements.append(settlement_row(settlement + new_settlements, iso_week, existing + new, now))
         monday += 7 * K.DAY
     if floor_created:
         target = root / FLOOR_PATH
@@ -470,6 +568,13 @@ def score_pending(root: Path, now: dt.datetime) -> dict:
             for row in new:
                 fh.write(json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n")
         result["appended"] += len(new)
+    if new_settlements:  # after the score rows they summarize, in the same run
+        target = root / SETTLEMENT_PATH
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8", newline="\n") as fh:
+            for row in new_settlements:
+                fh.write(json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n")
+        result["settled_weeks"] = [r["iso_week"] for r in new_settlements]
     return result
 
 
@@ -490,21 +595,40 @@ def _diff(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None else round(a - b, 6)
 
 
-def aggregate(entries: list[tuple[str, str, dict]]) -> dict:
-    """entries: (target_end_utc, asset, asset entry). Aggregates only; no per-row probability leaves."""
+def week_cluster(end_s: str) -> tuple[str, dt.datetime]:
+    """The ISO week of the target day (end - 1 day) and the instant that week closes."""
+    start = utc(end_s) - K.DAY
+    year, week, _ = start.isocalendar()
+    return f"{year}-W{week:02d}", K.week_monday(start) + 7 * K.DAY
+
+
+def min_n_reached(total: dict) -> bool:
+    """T14 minimum N, counted on MATURED (closed) ISO-week clusters only. Codex 4745112011."""
+    return (total["n_matured_week_clusters"] >= MIN_N["week_clusters"]
+            and total["n_target_asset_days_matured"] >= MIN_N["distinct_target_asset_days"])
+
+
+def aggregate(entries: list[tuple[str, str, dict]], now: dt.datetime) -> dict:
+    """entries: (target_end_utc, asset, asset entry). Aggregates only; no per-row probability leaves.
+
+    A week cluster is matured once its ISO week has closed at the projection clock `now`."""
     scored = [(end, asset, e) for end, asset, e in entries if e["status"] == SCORED]
     by_day = _by_day_mean([((end, asset), e["brier"]) for end, asset, e in scored])
     paired = [(end, asset, e) for end, asset, e in scored if "brier" in (e.get("frozen_weekly") or {})]
     intervals = [(end, asset, e) for end, asset, e in entries if e.get("interval_score") is not None]
     both = [(end, asset, e) for end, asset, e in intervals
             if (e.get("frozen_weekly") or {}).get("interval_score") is not None]
-    clusters = {"%d-W%02d" % (utc(end) - K.DAY).isocalendar()[:2] for end, _a, _e in scored}
+    clusters = {week_cluster(end) for end, _a, _e in scored}
+    matured = {label for label, closes in clusters if closes <= now}
+    matured_days = {(end, asset) for end, asset, _e in scored if week_cluster(end)[0] in matured}
     live_paired = _by_day_mean([((end, asset), e["brier"]) for end, asset, e in paired])
     frozen_paired = _by_day_mean([((end, asset), e["frozen_weekly"]["brier"]) for end, asset, e in paired])
     return {
         "n_scored_snapshot_days": len(scored),
         "n_target_asset_days": len({(end, asset) for end, asset, _e in scored}),
         "n_week_clusters": len(clusters),
+        "n_matured_week_clusters": len(matured),
+        "n_target_asset_days_matured": len(matured_days),
         "brier_live_by_target_day": by_day,
         "brier_live_by_snapshot": _mean([e["brier"] for _end, _a, e in scored]),
         "brier_baseline": BASELINE_BRIER,
@@ -551,18 +675,26 @@ def public_summary(root: Path, now: dt.datetime) -> dict:
             for row in read_scores(path, iso_week, memory_rows, eligible_from):
                 if utc(row["scored_at_utc"]) <= now:
                     entries += [(row["target_end_utc"], asset, e) for asset, e in row["assets"].items()]
+        # A settled week is never reopened by the writer, so every settlement claim is re-proven here.
+        for claim in read_settlement(root):
+            year, week = (int(x) for x in claim["iso_week"].split("-W"))
+            monday = dt.datetime.fromisocalendar(year, week, 1).replace(tzinfo=dt.timezone.utc)
+            iso_week, memory_rows = read_memory(root, monday)
+            verify_settlement_claim(claim, memory_rows,
+                                    read_scores(score_path(root, monday), iso_week, memory_rows, eligible_from),
+                                    eligible_from)
     except CalibrationRejected as exc:
         doc.update(status="INVALID", reason=str(exc))
         return doc
-    total = aggregate(entries)
-    reached = (total["n_week_clusters"] >= MIN_N["week_clusters"]
-               and total["n_target_asset_days"] >= MIN_N["distinct_target_asset_days"])
+    total = aggregate(entries, now)
+    reached = min_n_reached(total)
     doc.update(
         status="OK" if entries else "PENDING", reason=None if entries else "NO_TARGET_DAY_SCORED_YET",
         eligible_from_utc=floor["eligible_from_utc"],
         claim={"allowed": False, "min_n": MIN_N, "min_n_reached": reached,
                "note": "Descriptive calibration. Hourly snapshots overlap heavily; the claim unit is the target "
-                       "asset-day, clustered by ISO week. No claim before the minimum N, and never decision authority."},
+                       "asset-day, clustered by ISO week; only closed weeks count toward the minimum N. "
+                       "No claim before the minimum N, and never decision authority."},
         all=total,
-        by_asset={asset: aggregate([x for x in entries if x[1] == asset]) for asset in K.ASSETS})
+        by_asset={asset: aggregate([x for x in entries if x[1] == asset], now) for asset in K.ASSETS})
     return doc

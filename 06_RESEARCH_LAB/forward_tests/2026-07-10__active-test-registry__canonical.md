@@ -467,7 +467,7 @@ divergence_days: 0
 metric: asset-day Brier of the remembered Challenger B p_up against 1[close > P0], computed by the imported Challenger B scorer; descriptive interval score of the remembered live frame (Challenger A range family, q 0.5) at alpha 0.5 normalized by P0, and its range coverage against nominal 0.5, where the frame exists
 benchmark: NO_SKILL_DIRECTION_PROBABILITY_0_50_BRIER_0_25
 secondary_benchmark: FROZEN_WEEKLY_FORECAST_DAY_DIRECTION_SAME_ASSET_DAY
-secondary_benchmark_rule: where CYCLE_NAVIGATOR_FORECAST_FREEZE exists for the target day's ISO week, its daily_price_path expected_close against the same snapshot P0 as a hard 0/1 direction, Brier on the same asset-day outcome, and its daily_range_plan band at the same alpha for the interval score; no freeze means not compared, never imputed
+secondary_benchmark_rule: where CYCLE_NAVIGATOR_FORECAST_FREEZE exists for the target day's ISO week, its daily_price_path expected_close against the same snapshot P0 as a hard 0/1 direction, Brier on the same asset-day outcome, and its daily_range_plan band at the same alpha for the interval score; compared only when the freeze passes Challenger A's first_in_main proof (single unchanged first-parent introduction on main, working bytes equal) and that first-main clock precedes the scored window; otherwise not compared, never imputed
 point_in_time_rules:
   - only snapshots issued before their target day's close are scored
   - a target day is scored only after it has fully closed, from bars closed by the scoring clock
@@ -475,7 +475,8 @@ point_in_time_rules:
   - a score is written within 48 hours of the target close (Challenger A first-maturity grace) or never; after that the row is an abstention that carries no number
   - abstentions are mechanical (short first day, missing model probability, close tie, grace window missed); an abstention before the grace window ends is refused
   - late, duplicate, premature, out-of-order or tampered rows and any broken memory or score chain are refused and nothing is appended
-min_n_before_any_claim: 8 matured ISO week clusters and 100 distinct scored target asset-days; hourly re-issuances overlap heavily, so snapshot-level counts are descriptive only and the claim unit is the equal-weight mean per target asset-day, clustered by ISO week
+  - work resumes from ledger state, not a clock window: a memory week stays open until every key is scored or mechanically abstained, and only then is it recorded in an append-only settlement log; settlement claims are re-proven at every projection
+min_n_before_any_claim: 8 matured (closed at the projection clock) ISO week clusters and 100 distinct scored target asset-days inside them; hourly re-issuances overlap heavily, so snapshot-level counts are descriptive only and the claim unit is the equal-weight mean per target asset-day, clustered by ISO week
 round3_exclusion: NOT_APPLICABLE_INPUTS_ARE_PUBLIC_HOURLY_SPOT_AND_THE_VERIFIED_OFFICIAL_COMPASS_POINTER; any Round 3 input voids the affected rows
 blocked_by: [REGISTRATION_PR_NOT_MERGED, HOURLY_WRITER_PR_2421_NOT_MERGED]
 next_review: AFTER_8_MATURED_WEEK_CLUSTERS_OR_WEEKLY_STATUS
