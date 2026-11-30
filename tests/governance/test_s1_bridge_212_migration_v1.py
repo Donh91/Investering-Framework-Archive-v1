@@ -5,8 +5,8 @@ on the Bridge, and every request, receipt and queue read, moves to the successor
 read-only history: a #173 comment is used only by its exact id, never by listing #173. #202 stays research only.
 
 MIGRATION below is the whole text change, as (file, old, new) with each `new` present exactly once. The rollback test
-applies it in reverse to the current files and gets back, byte for byte, the pre-migration blobs that #2419 pinned at
-c9926512c2 (TICK, ACTION_LOOP, the rubrics, AGENTS.md, the lane switch, RUNTIME_CONTRACT.json and BOOTSTRAP.txt): a
+applies it in reverse to the current files and gets back, byte for byte, the pre-migration blobs (#2419 at c9926512c2;
+AGENTS.md, the lane switch, contract and BOOTSTRAP as umbrella #2425 re-pinned them at 21a6691091) (TICK, ACTION_LOOP, the rubrics, AGENTS.md, the lane switch, RUNTIME_CONTRACT.json and BOOTSTRAP.txt): a
 revert of the migration restores #173 routing exactly. A later edit of one of these files updates this module.
 """
 import hashlib
@@ -93,15 +93,16 @@ MIGRATION = (
 ROUTING = (T, A, "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/STEWARD_STATES.md",
            "00_FMOS/S1/OWNER_VISIBILITY.md", "00_FMOS/S1/EDGE_LEDGER.md", "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt", "00_FMOS/S1/BOOTSTRAP.txt")
 
-# The blobs #2419 pinned at c9926512c2, before the migration.
+# The pre-migration blobs of this tree: #2419 at c9926512c2 for TICK, ACTION_LOOP and the rubrics; AGENTS.md (#2424 section 4),
+# the lane switch (.github pin of the hourly append step), RUNTIME_CONTRACT.json and BOOTSTRAP.txt as #2425 pinned them at 21a6691091.
 PRE = {T: "71ffad63cd8756c1445c0ba5c604a4f057e8cb9b", A: "e20e57aea53081c04d97c805777089904044ed82",
        "00_FMOS/S1/EVIDENCE_BINDINGS.md": "41f19f5e652576de4125a6ef11812a73be83b477",
        "00_FMOS/S1/REVIEW_ADMISSION.md": "b6ec7cd1259ee66d3f1cddf785b073c4de3f1fc5",
        "00_FMOS/S1/STEWARD_STATES.md": "f9bba0fa8cdba5cf92c24e25ac2911f37abe87e9",
-       "AGENTS.md": "56998bc223c638fd40741926f3aed62d88340b44",
-       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "e895c1e42b24428947aa18e5bd6a13bf642404f2",
-       "00_FMOS/S1/RUNTIME_CONTRACT.json": "19e568c6ea526a29348f25c84988bea7e666d229",
-       "00_FMOS/S1/BOOTSTRAP.txt": "33f795082b30289e84af795e697de096b3eae020"}
+       "AGENTS.md": "787005c97952034e93603d868bede01836b70030",
+       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "6c63a727c89f6552c13750b75ede8945fa10d639",
+       "00_FMOS/S1/RUNTIME_CONTRACT.json": "d40df5ddd43bd8356aea0e88f3ec37be8799399c",
+       "00_FMOS/S1/BOOTSTRAP.txt": "8d20df08a2aec37b6c136d669fb4b8f656d719e2"}
 
 
 def git_blob(data: bytes) -> str:
