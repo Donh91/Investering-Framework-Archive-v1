@@ -531,3 +531,61 @@ class FailureLogTransferCompletenessTests(unittest.TestCase):
 
     def test_malformed_content_length_is_unknown(self):
         self.assertIsNone(self._run(signed=False, advertised="abc", delivered=BUDGET_BLOCK_JOB_LOG))
+
+
+class FailureLogProviderUnsuccessfulSiblingJobTests(unittest.TestCase):
+    """Codex P2 4739179258: a non-budget unsuccessful job (timed_out etc.) is unknown evidence.
+
+    Only ``conclusion == "failure"`` jobs have their logs read, so a sibling job that
+    timed out, was cancelled or never started cannot be attributed to the guard; it
+    must keep the run on generic routing, not vanish from the evidence.
+    """
+
+    def _provider(self, jobs, logs):
+        from unittest import mock
+        from scripts.remediation import build_remediation_maturation as m
+        payload = json.dumps({"jobs": jobs, "total_count": len(jobs)}).encode()
+
+        class _Opener:
+            def open(self, req, timeout=None):
+                return _Resp(logs[int(req.full_url.rstrip("/").split("/")[-2])].encode())
+
+        patches = (mock.patch.object(m.urllib.request, "urlopen", lambda req, timeout=None: _Resp(payload)),
+                   mock.patch.object(m.urllib.request, "build_opener", lambda *a: _Opener()))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        return m.github_failure_log_provider("o/r", "t")
+
+    def test_budget_job_plus_timed_out_job_is_unknown(self):
+        jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": "timed_out"}]
+        out = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG, 2: GENERIC_CODE_FAILURE_JOB_LOG})("wf.yml", 1)
+        self.assertIsNone(out)
+        self.assertFalse(monthly_guard_budget_block(out))
+
+    def test_every_non_benign_non_failure_sibling_conclusion_is_unknown(self):
+        for conclusion in ("timed_out", "cancelled", "startup_failure", "action_required", "stale", None, "mystery"):
+            with self.subTest(conclusion=conclusion):
+                jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": conclusion}]
+                self.assertIsNone(self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1))
+
+    def test_non_dict_job_entry_is_unknown(self):
+        jobs = [{"id": 1, "conclusion": "failure"}, "garbage"]
+        self.assertIsNone(self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1))
+
+    def test_benign_siblings_keep_budget_evidence(self):
+        for conclusion in ("success", "skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": conclusion}]
+                out = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG})("wf.yml", 1)
+                self.assertEqual(out, [BUDGET_BLOCK_JOB_LOG])
+                self.assertTrue(monthly_guard_budget_block(out))
+
+    def test_timed_out_sibling_keeps_generic_codex_routing_end_to_end(self):
+        jobs = [{"id": 1, "conclusion": "failure"}, {"id": 2, "conclusion": "timed_out"}]
+        provider = self._provider(jobs, {1: BUDGET_BLOCK_JOB_LOG, 2: GENERIC_CODE_FAILURE_JOB_LOG})
+        out = build(RemediationBudgetHoldRoutingTests.make_repo(RemediationBudgetHoldRoutingTests()),
+                    failure_log_provider=provider)
+        self.assertNotIn('API_BUDGET_HOLD', json.dumps(out))
+        self.assertEqual([(x['finding'], x['state'], x['route']) for x in out['codex_ready_tasks']],
+                         [('REPEATED_CONSECUTIVE_FAILURES', 'CODEX_READY', 'CODEX_PR')])

@@ -30,6 +30,10 @@ NON_ACTIONABLE_FINDINGS = {"EXPECTED_BLOCK", "PENDING_FIRST_EXPECTED_RUN", "RETI
 GENERIC_FAILURE_FINDINGS = ("REPEATED_CONSECUTIVE_FAILURES", "LATEST_RUN_FAILED")
 API_BUDGET_HOLD_FINDING = "API_BUDGET_HOLD"
 MONTHLY_GUARD_BLOCK_MARKER = "monthly_api_cost_guard_blocked"
+# Job conclusions the budget-hold evidence can account for: "failure" jobs (their logs
+# are read and must each prove the guard) and the health GOOD_CONCLUSIONS. Any other
+# conclusion is an unsuccessful job no log can attribute to the guard (Codex P2 4739179258).
+_ATTRIBUTABLE_JOB_CONCLUSIONS = frozenset({"failure", "success", "neutral", "skipped"})
 ROUTING_LOCKED_STATES = {"IN_REMEDIATION", "POST_FIX_OBSERVATION", "REOPENED", "RESOLVED"}
 _LOG_TS = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
 FailureLogProvider = Callable[[str, Any], "list[str] | None"]
@@ -337,8 +341,9 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
     """Read-only provider of failed-job logs for one run (latest attempt).
 
     Returns ``None`` (unknown, generic routing kept) whenever the evidence is not
-    complete: more failed jobs than ``max_jobs``, a job list beyond one page, or a
-    log longer than ``max_bytes``. The bounds stay; incomplete evidence never
+    complete: more failed jobs than ``max_jobs``, a job list beyond one page, a
+    log longer than ``max_bytes``, or any job concluded other than failure/success/
+    neutral/skipped (timed_out, cancelled, ...). The bounds stay; incomplete evidence never
     becomes a budget hold.
     """
     api = "https://api.github.com"
@@ -364,7 +369,11 @@ def github_failure_log_provider(repository: str, token: str, timeout: float = 30
             total = page.get("total_count")
             if not isinstance(jobs, list) or (total is not None and (not isinstance(total, int) or total > len(jobs))):
                 return None  # job list not complete in one page: evidence unknown
-            failed = [j for j in jobs if isinstance(j, dict) and j.get("conclusion") == "failure"]
+            if any(not isinstance(j, dict) or j.get("conclusion") not in _ATTRIBUTABLE_JOB_CONCLUSIONS
+                   for j in jobs):
+                # timed_out, cancelled, startup_failure, null, ...: no log can attribute it to the guard.
+                return None
+            failed = [j for j in jobs if j.get("conclusion") == "failure"]
             if len(failed) > max_jobs:
                 return None  # bounded fetch would skip failed jobs: evidence unknown
             logs: list[str] = []
