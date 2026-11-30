@@ -696,7 +696,7 @@ function paintLiveWeekScrub(stop){
   if(later!==line.later){line.later=later;line.node.setAttribute('data-later',String(later))}
  }
  const lang=s.model.lang,last=s.model.stops.length-1;
- const head=g?g.readout.head:s.model.labels.now+' · '+s.model.labels.line.toLowerCase();
+ const head=g?g.readout.head:s.model.labels.line;
  const body=g?g.readout.body:s.model.labels.hint;
  set('cn-live-week-readout-head',head);set('cn-live-week-readout-body',body);
  if(slider){

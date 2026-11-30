@@ -6,7 +6,7 @@ body.premium-next #cn-live-forecast .cn-live-week-plot{position:relative;min-wid
 body.premium-next #cn-live-forecast .cn-live-week-scrub{position:absolute;inset:0;border-radius:8px;cursor:crosshair;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
 body.premium-next #cn-live-forecast .cn-live-week-scrub[hidden]{display:none}
 body.premium-next #cn-live-forecast .cn-live-week-scrub:focus-visible{outline:2px solid var(--kl-accent);outline-offset:2px}
-body.premium-next #cn-live-forecast .cn-live-week-readout{margin:0;display:grid;gap:2px;min-height:4.3em;align-content:start;font-size:13px;line-height:1.45;color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-live-week-readout{margin:0;display:grid;gap:2px;min-height:4.4em;align-content:start;font-size:13px;line-height:1.45;color:var(--kl-muted)}
 body.premium-next #cn-live-forecast .cn-live-week-readout strong{font-size:14px;color:var(--kl-ink)}
 body.premium-next #cn-live-forecast .cn-live-week-readout span{overflow-wrap:anywhere}
 body.premium-next #cn-live-forecast .cn-live-week-note{margin:0;font-size:12.5px;line-height:1.5;color:var(--kl-muted)}
@@ -67,3 +67,4 @@ body.premium-next #cn-live-forecast .klw-hl{fill:none;stroke:var(--kl-ink);strok
 body.premium-next #cn-live-forecast .klw-hl-origin{fill:#fff;stroke:var(--kl-ink);stroke-width:1.8}
 body.premium-next #cn-live-forecast .klw-svg[data-scrub="true"] :is(.klw-line,.klw-line-dot,.klw-envelope){opacity:.3}
 body.premium-next #cn-live-forecast .klw-trail[data-later="true"]{visibility:hidden}
+@media (max-width:480px){body.premium-next #cn-live-forecast .cn-live-week-readout{min-height:7.4em}}
