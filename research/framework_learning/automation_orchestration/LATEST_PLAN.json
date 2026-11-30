@@ -1,24 +1,24 @@
 {
   "agent_calls": {
     "astra_required": false,
-    "luna_required": false,
+    "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": true
+    "sol_6_1_required": false
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "d4a9d0011f96bc3917fcf8d41b250b99d51de2a5603ef3e5c6338dd02a199a24",
+  "fingerprint": "88bdd81568bd7d633bfa57bcc8b42f844168aa7b1942e43633cb5648f2e89bde",
   "fleet": {
-    "amber_count": 11,
-    "green_count": 192,
-    "red_count": 4,
+    "amber_count": 38,
+    "green_count": 164,
+    "red_count": 5,
     "scheduled_workflow_count": 58,
     "workflow_count": 207,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-11-29T22:50:49Z",
+  "generated_at_utc": "2026-11-30T16:01:42Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -39,17 +39,17 @@
         "signature": "49bea51fd3a3137ce79f",
         "state": "CODEX_READY"
       },
-      "failure_streak": 5,
+      "failure_streak": 6,
       "findings": [
         "LATEST_RUN_FAILED",
         "REPEATED_CONSECUTIVE_FAILURES"
       ],
-      "latest_head_sha": "a7f824629235d4876c0797f802fb7ed96969b132",
-      "latest_run_id": 46219886847,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46219886847",
+      "latest_head_sha": "98316168a950f76c587c632149e3231eecfc331c",
+      "latest_run_id": 46349114659,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46349114659",
       "model_lane": "NONE",
       "openai_enabled": true,
-      "recent_failure_count": 5,
+      "recent_failure_count": 6,
       "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": true,
       "workflow": "adaptive-evidence-gap.yml",
@@ -64,14 +64,15 @@
         "signature": "0d688464738b7ea9bbb5",
         "state": "CODEX_READY"
       },
-      "failure_streak": 5,
+      "failure_streak": 6,
       "findings": [
         "LATEST_RUN_FAILED",
-        "REPEATED_CONSECUTIVE_FAILURES"
+        "REPEATED_CONSECUTIVE_FAILURES",
+        "SCHEDULE_STALE"
       ],
-      "latest_head_sha": "8482878a00a5b7d0c33d1f761e1fdcbe47e84fba",
-      "latest_run_id": 46314835493,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46314835493",
+      "latest_head_sha": "5a4f29541b9bcef8d80214230fdde10f55918f6d",
+      "latest_run_id": 46348381863,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46348381863",
       "model_lane": "NONE",
       "openai_enabled": true,
       "recent_failure_count": 18,
@@ -84,23 +85,24 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "LATEST_RUN_FAILED",
-        "route": "OBSERVE",
-        "signature": "a07acf4e07afa4138fb2",
-        "state": "OBSERVED"
+        "finding": "REPEATED_CONSECUTIVE_FAILURES",
+        "route": "CODEX_PR",
+        "signature": "0e7231042813ac834d36",
+        "state": "CODEX_READY"
       },
-      "failure_streak": 2,
+      "failure_streak": 3,
       "findings": [
         "LATEST_RUN_FAILED",
-        "REPEATED_CONSECUTIVE_FAILURES"
+        "REPEATED_CONSECUTIVE_FAILURES",
+        "SCHEDULE_STALE"
       ],
-      "latest_head_sha": "c151edabab803392d5c65a3a0d3524eaccd3a4b3",
-      "latest_run_id": 46286534502,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46286534502",
-      "model_lane": "GPT_6_1_SOL",
+      "latest_head_sha": "c64064b4e545862f22cdee8613fca76a6d3cdc36",
+      "latest_run_id": 46337572170,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46337572170",
+      "model_lane": "NONE",
       "openai_enabled": true,
-      "recent_failure_count": 9,
-      "route": "SOL_DIAGNOSIS",
+      "recent_failure_count": 10,
+      "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": true,
       "workflow": "research-execution-coordinator.yml",
       "write_target_class": "DIRECT_MAIN",
@@ -109,41 +111,61 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "SCHEDULE_STALE",
-        "route": "CODEX_PR",
-        "signature": "f5d79a5472c3be598fd6",
-        "state": "CODEX_READY"
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "01d220f80d3d3fde5d05",
+        "state": "OBSERVED"
       },
       "failure_streak": 1,
       "findings": [
-        "LATEST_RUN_FAILED"
+        "LATEST_RUN_FAILED",
+        "SCHEDULE_STALE"
       ],
-      "latest_head_sha": "12c3113210559b1300bd12d7ee7c56fe7d8dd7db",
-      "latest_run_id": 46283762531,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46283762531",
-      "model_lane": "NONE",
+      "latest_head_sha": "0bd45ea08047a10af5adbb0fc5be23ac83aa741e",
+      "latest_run_id": 46335144224,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46335144224",
+      "model_lane": "GPT_6_LUNA",
       "openai_enabled": true,
       "recent_failure_count": 9,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
+      "route": "LUNA_TRIAGE",
       "scheduled": true,
       "workflow": "shadow-compass-v2.yml",
       "write_target_class": "DIRECT_MAIN",
       "writer_group": "${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": null,
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "4116f0cd8f6854262e99acf4ea2cdc3e0b55cf24",
+      "latest_run_id": 46449013477,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46449013477",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": true,
+      "recent_failure_count": 1,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "weekly-sol-adversarial-review.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
     }
   ],
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 3,
-    "luna_triage_count": 0,
+    "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 1
+    "sol_6_1_diagnosis_count": 0
   },
   "source_authority": {
     "codex_ready": "VALID",
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-11-29T22:46:29.421272Z",
+  "source_health_generated_at_utc": "2026-11-30T15:54:23.361084Z",
   "source_health_status": "RED"
 }

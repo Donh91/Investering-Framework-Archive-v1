@@ -1,29 +1,60 @@
 /* Quiet Precision, source-bounded schematic. No ambient animation. */
-.cn-cycle-map{box-sizing:border-box;min-width:0;max-width:100%;margin:16px 0;padding:16px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 14%,transparent);border-radius:12px;color:inherit;font-family:inherit}
+.cn-cycle-map{--cn-map-accent:#2f6fda;--cn-map-ref:#8a5a00;box-sizing:border-box;min-width:0;max-width:100%;margin:16px 0;padding:16px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 14%,transparent);border-radius:12px;color:inherit;font-family:inherit}
 .cn-cycle-map header{display:grid;gap:3px;margin-bottom:12px}
 .cn-map-caption,.cn-cycle-map details{font-size:12px;opacity:.83;line-height:1.5}
 .cn-cycle-map h3{font-size:18px;margin:0;font-weight:650}
-.cn-cycle-map svg{display:block;width:100%;height:auto;max-width:620px;margin-inline:auto;overflow:hidden}
+.cn-cycle-map svg{display:block;width:100%;height:auto;overflow:hidden}
+.cn-map-figure{max-width:580px;margin-inline:auto;min-width:0}
 .cn-map-bull{fill:#16866c;fill-opacity:.06}.cn-map-bear{fill:#ba605b;fill-opacity:.06}
 .cn-map-engrave{stroke:currentColor;stroke-opacity:.23;stroke-width:.8;fill:none}
-.cn-map-path{fill:none;stroke:#2f6fda;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.cn-map-label{fill:currentColor;font-size:10px}.cn-map-dot{fill:#2f6fda;stroke:currentColor;stroke-width:1}
-.cn-map-dot[hidden]{display:none!important}
+.cn-map-path{fill:none;stroke:var(--cn-map-accent);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.cn-map-label{fill:currentColor;font-size:10px}
+.cn-map-band-label{font-size:9px;letter-spacing:.06em;fill-opacity:.7}
+.cn-map-phase-numbers{font-size:11px;font-weight:600;fill-opacity:.8}
+.cn-map-dot{fill:var(--cn-map-accent);stroke:currentColor;stroke-width:1}
+.cn-map-dot[hidden],.cn-map-reference[hidden]{display:none!important}
+/* Weekly model reference: dashed line plus HOLLOW ring in a separate hue.
+   Deliberately unlike the solid filled blue current-phase dot. */
+.cn-map-reference-line{stroke:var(--cn-map-ref);stroke-width:1.6;stroke-dasharray:4 3;fill:none}
+.cn-map-reference-ring{fill:none;stroke:var(--cn-map-ref);stroke-width:2.2}
+.cn-map-reference-tag{fill:var(--cn-map-ref);font-size:10px;font-weight:700}
+.cn-map-reference-note{display:flex;align-items:flex-start;gap:8px;margin:6px 0 10px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.cn-map-reference-swatch{flex:none;width:18px;height:0;margin-top:.7em;border-top:2px dashed var(--cn-map-ref)}
+.cn-map-reference-copy{display:grid;gap:1px;min-width:0}
+.cn-map-reference-copy small{font-size:12px;font-weight:400;opacity:.85}
+.cn-map-reference-note[data-state="SHOWN"] #cn-map-reference-text{font-weight:650}
+.cn-map-reference-note:not([data-state="SHOWN"]){opacity:.83}
+.cn-map-reference-note:not([data-state="SHOWN"]) .cn-map-reference-swatch{border-top-color:currentColor;opacity:.45}
+.cn-map-phases{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,140px),1fr));gap:4px 12px;margin:0;padding:0;list-style:none;font-size:12px;line-height:1.35}
+.cn-map-phases li{display:grid;grid-template-columns:1.5em minmax(0,1fr);align-items:baseline;column-gap:4px;min-width:0;padding:3px 4px;border-radius:5px}
+.cn-map-phase-no{font-weight:700;font-variant-numeric:tabular-nums;opacity:.75}
+.cn-map-phase-name{min-width:0;overflow-wrap:anywhere}
+.cn-map-phases li[data-reference="true"]{outline:1.5px dashed var(--cn-map-ref);outline-offset:-1px;font-weight:600}
+.cn-map-phase-tag{grid-column:2;font-size:11px;color:var(--cn-map-ref)}
+.cn-map-phase-tag[hidden]{display:none}
 .cn-map-state{font-size:13px;font-weight:600;margin:3px 0 14px;overflow-wrap:anywhere}
-.cn-map-caption{margin:0 0 12px}
+.cn-map-caption{margin:0 0 8px}
 .cn-map-ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;padding:0;list-style:none}
 .cn-map-ladder li{display:grid;align-content:start;gap:3px;padding:8px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:5px}
 .cn-map-ladder span{font-size:12px;line-height:1.4}
-.cn-map-next{border-top:1px solid color-mix(in srgb,currentColor 15%,transparent);padding-top:10px;display:grid;gap:3px;font-size:13px;overflow-wrap:anywhere}
-.cn-map-next strong{font-size:12px;font-weight:650}
 .cn-cycle-map header p{margin:0;font-size:13px;font-weight:600}
-.cn-cycle-map #cn-map-model-label{max-width:620px;margin:0 auto 4px}
-.cn-map-analysis{display:grid;gap:7px;margin-top:12px;padding:12px;border-radius:8px;background:color-mix(in srgb,currentColor 5%,transparent);font-size:13px;line-height:1.4}
+.cn-map-analysis{display:grid;gap:8px;margin-top:14px;padding:12px;border-radius:8px;background:color-mix(in srgb,currentColor 5%,transparent);font-size:13px;line-height:1.4}
 .cn-map-analysis h4,.cn-map-analysis p{margin:0}
 .cn-map-analysis h4{font-size:15px}
-.cn-map-leadership{display:grid;grid-template-columns:minmax(0,1fr) 100px;align-items:center;gap:8px;padding:7px 0;border-block:1px solid color-mix(in srgb,currentColor 15%,transparent)}
-.cn-map-leadership strong{font-size:12px}
+.cn-map-edge{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 16px;margin:0}
+.cn-map-edge-row{display:grid;align-content:start;gap:2px;min-width:0;padding:8px 0;border-top:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.cn-map-edge-row dt{font-size:12px;font-weight:650}
+.cn-map-edge-row dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.cn-map-edge-value{font-size:14px;font-weight:600}
+.cn-map-edge-meta{font-size:12px;opacity:.78}
+.cn-map-edge-row[data-state="UNAVAILABLE"] .cn-map-edge-value{font-weight:500;opacity:.8}
+.cn-map-edge-row[data-state="PREVIOUS"] .cn-map-edge-value{font-weight:500}
+.cn-map-leadership .cn-map-edge-value{display:grid;grid-template-columns:minmax(0,1fr) 92px;align-items:center;gap:8px}
 .cn-map-leadership .cn-map-engrave{stroke-opacity:.55}
 .cn-map-detail-panel summary{cursor:pointer;min-height:44px;line-height:44px;font-weight:650}
+.cn-map-detail-panel summary:focus-visible,.cn-cycle-map details a:focus-visible{outline:2px solid var(--cn-map-accent);outline-offset:2px;border-radius:4px}
 .cn-cycle-map details a{color:inherit;text-decoration:underline}
-@media(prefers-color-scheme:dark){.cn-map-path{stroke:#6f9ef0}.cn-map-dot{fill:#6f9ef0}}
+/* The site shell is light-only (color-scheme:light); keep the reference hue dark enough for it. */
+@media(prefers-color-scheme:dark){.cn-cycle-map{--cn-map-accent:#6f9ef0}}
+/* Phone widths: the viewBox scales down, so raise SVG text to stay legible. */
+@media(max-width:440px){.cn-map-phase-numbers{font-size:14px}.cn-map-band-label{font-size:11px}.cn-map-reference-tag{font-size:13px}.cn-map-reference-ring{stroke-width:2.6}}
