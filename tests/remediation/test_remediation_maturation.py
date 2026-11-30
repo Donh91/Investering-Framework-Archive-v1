@@ -223,6 +223,22 @@ GENERIC_CODE_FAILURE_JOB_LOG = """\
 """
 
 
+
+# Shape of daily-director-shadow.yml: the conflict-review budget step has
+# continue-on-error, so its monthly guard block is tolerated; a later step then
+# fails for a genuine code reason and decides the job conclusion (Codex P2 4731257152).
+CONTINUED_BUDGET_THEN_CODE_FAILURE_JOB_LOG = """\
+2026-11-29T05:10:00.0000000Z ##[group]Run python scripts/api_agent/check_monthly_cost_guard.py
+2026-11-29T05:10:00.1000000Z ##[endgroup]
+2026-11-29T05:10:01.0000000Z {"remaining_usd": 3.956258, "reserve_usd": 4.0, "status": "BLOCKED"}
+2026-11-29T05:10:01.1000000Z monthly_api_cost_guard_blocked
+2026-11-29T05:10:01.2000000Z ##[error]Process completed with exit code 1.
+2026-11-29T05:10:02.0000000Z ##[group]Run python scripts/director/materialize_outputs.py
+2026-11-29T05:10:02.1000000Z ##[endgroup]
+2026-11-29T05:10:03.0000000Z KeyError: 'director'
+2026-11-29T05:10:03.1000000Z ##[error]Process completed with exit code 1.
+"""
+
 class RemediationBudgetHoldRoutingTests(unittest.TestCase):
     WF = 'adaptive-evidence-gap.yml'
     save_prior = RemediationMaturationTests.save_prior
@@ -241,6 +257,22 @@ class RemediationBudgetHoldRoutingTests(unittest.TestCase):
             return [log]
         load.calls = calls
         return load
+
+    def test_tolerated_budget_error_does_not_hide_later_code_failure(self):
+        self.assertFalse(monthly_guard_budget_block([CONTINUED_BUDGET_THEN_CODE_FAILURE_JOB_LOG]))
+        out = build(self.make_repo(), failure_log_provider=self.provider(CONTINUED_BUDGET_THEN_CODE_FAILURE_JOB_LOG))
+        dumped = json.dumps(out)
+        self.assertNotIn('API_BUDGET_HOLD', dumped)
+
+    def test_budget_job_plus_failing_code_job_is_not_budget_hold(self):
+        self.assertFalse(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, GENERIC_CODE_FAILURE_JOB_LOG]))
+
+    def test_budget_hold_needs_every_error_step_to_be_the_guard(self):
+        self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, BUDGET_BLOCK_JOB_LOG]))
+        self.assertTrue(monthly_guard_budget_block([BUDGET_BLOCK_JOB_LOG, 'clean job, no error\n']))
+        self.assertFalse(monthly_guard_budget_block(['clean job, no error\n']))
+        self.assertFalse(monthly_guard_budget_block([]))
+        self.assertFalse(monthly_guard_budget_block(None))
 
     def test_failing_step_is_section_before_first_error(self):
         step = failing_step_lines(BUDGET_BLOCK_JOB_LOG)

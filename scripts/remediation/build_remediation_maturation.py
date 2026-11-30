@@ -229,13 +229,35 @@ def failing_step_lines(job_log: str) -> list[str]:
     return lines[start:error_at + 1]
 
 
+def error_steps(job_log: str) -> list[list[str]]:
+    """Return every step section of a job log that ends on an ``##[error]`` line.
+
+    A step with ``continue-on-error: true`` still prints ``##[error]``, so a log can
+    hold several failed steps; only looking at the first one would let a tolerated
+    failure hide the step that actually decides the job conclusion.
+    """
+    lines = [_LOG_TS.sub("", line, count=1) for line in str(job_log).splitlines()]
+    steps: list[list[str]] = []
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.startswith("##[group]Run "):
+            start = i
+        elif line.startswith("##[error]"):
+            steps.append(lines[start:i + 1] if start is not None else [line])
+            start = None
+    return steps
+
+
 def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
-    """True only when a failing step ends on the monthly cost guard's BLOCKED exit."""
-    for job_log in job_logs or []:
-        step = failing_step_lines(job_log)
-        if any(line.strip() == MONTHLY_GUARD_BLOCK_MARKER for line in step):
-            return True
-    return False
+    """True only when every failed step in every job is the monthly cost guard's BLOCKED exit.
+
+    Fail-safe: any other failed step (a genuine code failure after a tolerated budget
+    step, or a second failing job) keeps the run on the generic failure path.
+    """
+    failed = [step for job_log in job_logs or [] for step in error_steps(job_log)]
+    return bool(failed) and all(
+        any(line.strip() == MONTHLY_GUARD_BLOCK_MARKER for line in step) for step in failed
+    )
 
 
 def _routing_locked(sig: str, prior_by_sig: dict[Any, Any], transition_by_sig: dict[str, Any]) -> bool:
