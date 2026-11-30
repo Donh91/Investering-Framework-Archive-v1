@@ -5,17 +5,31 @@ RUNTIME_CONTRACT.json fails CI, so S1 behaviour can only change deliberately
 through a reviewed PR (00_FMOS/ is release-sensitive, never LOW).
 """
 import hashlib
+import importlib.util
+import io
 import json
+import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 S1 = ROOT / "00_FMOS" / "S1"
 KEYS = ["contract", "task_id", "owner_issue", "schedule", "bootstrap_path",
-        "bootstrap_version", "action_loop_path", "action_loop_blob", "tick_path", "tick_blob", "lane_switch_path", "lane_switch_blob", "rubric_blobs"]
+        "bootstrap_version", "action_loop_path", "action_loop_blob", "tick_path", "tick_blob", "lane_switch_path", "lane_switch_blob", "rubric_blobs",
+        "decisions_blobs"]
 RUBRICS = ["00_FMOS/S1/STEWARD_STATES.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/OWNER_VISIBILITY.md",
            "00_FMOS/S1/DAILY_SUMMARY_BOOTSTRAP.txt", "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/EDGE_LEDGER.md",
            "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"]   # section 0.2i: the read-only task text for when the executor is LIVE
+# Every file BOOTSTRAP step 5 (S1_DECISIONS, Archive #2416) reads at M. Step 3 verifies each against its parent directory
+# listing, so a change to any of them needs a contract update, a 3b re-chain and an owner paste, like a rubric.
+DECISIONS = ["00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json", "00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json",
+             "00_FMOS/S1_DECISIONS/README.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
+             "scripts/s1_decisions/owner_queue.py", "scripts/s1_decisions/precedent_ledger.py",
+             "scripts/s1_decisions/render_banner.py", "scripts/s1_decisions/route_escalation.py"]
+# Files in those directories that step 5 never reads (no S1 behaviour depends on them).
+DECISIONS_UNREAD = {"scripts/s1_decisions/precedent_health.py", "scripts/s1_decisions/.gitignore"}
 # Every file under 00_FMOS/S1/ is pinned (contract, bootstrap 3b or rubric_blobs) or is a legacy locator file.
 PINNED_BY_CHAIN = {"ACTION_LOOP.md", "TICK.md", "BOOTSTRAP.txt", "RUNTIME_CONTRACT.json", "REVIEWED_MERGE_LANE.json"}
 LEGACY = {"MISSION.md", "README.md", "OPERATING_MANIFEST.json"}
@@ -140,7 +154,9 @@ class S1RuntimeContractTest(unittest.TestCase):
         # v10 (2026-11-30, S1_DECISIONS, Archive #2416): step 5 DECISIONS routes every OWNER APPROVAL REQUIRED entry through
         # the two-key precedent router and keeps the owner queue on #1156; the banner block prints first; step 4's instruction
         # set and CONNECTOR RESULT name step 5. A new step and new writes, so a version bump and an owner paste. Cap 8000.
-        self.assertLessEqual(len(boot), 8000)
+        # Same v10 (decisions pins and owner answers): step 3 lists the parent directory of every decisions_blobs path, step 5
+        # checks each fetched blob and routes with --queue on Q, then consumes an executed owner answer. Cap 8600.
+        self.assertLessEqual(len(boot), 8600)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -242,6 +258,9 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "For each entry of this run's OWNER APPROVAL REQUIRED line build one S1_ESCALATION_v1",
                        "apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL with that entry",
                        "auto=true: do not queue it; in T6, at rule 6(a)'s place and inside the T6 budget, act on that decision",
+                       "read every decisions_blobs path (", "each fetched blob SHA must equal its decisions_blobs entry;",
+                       "decide it with route_escalation.py --queue on Q, so an owner answer in Q for the same action, targets and heads is key 1",
+                       "once you acted on a matched_rule OWNER_ANSWER:<id>, owner_queue.py consume that receipt on Q.",
                        "After the action, as T7 does,",
                        "That disposition and this comment are step 5's only writes, and H1 and every TICK.md write rule apply to both; write no file on GitHub.",
                        "when Q changed or its comment is missing or older than 20 h, post Q on #1156: first line S1_OWNER_DECISION_QUEUE_v1, then Q in one ```json block.",
@@ -259,6 +278,89 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(name, step5)
             self.assertTrue((ROOT / "scripts" / "s1_decisions" / name).is_file(), name)
         self.assertIn("### The two keys", (ROOT / "00_FMOS" / "S1_DECISIONS" / "README.md").read_text(encoding="utf-8"))
+
+    def test_decisions_blobs_pin_the_exact_bytes(self):
+        # Every file step 5 reads is pinned through 3b: a change to the precedent ledger, the router, the queue code, the
+        # banner, the two-key rule in the README or the policy manifest needs a contract update, a BOOTSTRAP re-chain and an
+        # owner paste. Step 3 verifies them from their parent directory listings (SOURCE_UNVERIFIED(3) on a mismatch).
+        self.assertEqual(list(self.c["decisions_blobs"]), DECISIONS)
+        for path, blob in self.c["decisions_blobs"].items():
+            with self.subTest(path=path):
+                self.assertRegex(blob, r"^[0-9a-f]{40}$")
+                self.assertEqual(_git_blob((ROOT / path).read_bytes()), blob, f"{path} changed without updating decisions_blobs")
+        boot = (ROOT / self.c["bootstrap_path"]).read_text(encoding="utf-8")
+        step3 = next(line for line in boot.split("\n") if line.startswith("3. "))
+        for needle in ("List at that same SHA, as in step 2 (its URL with the directory in place of 00_FMOS/S1), the parent directory of "
+                       "every decisions_blobs path: every decisions_blobs path must have its listed blob. If any check fails or cannot be verified:",
+                       "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3) main=<8 or -> contract=-."):
+            self.assertIn(needle, step3)
+
+    def test_decisions_blobs_cover_everything_step5_reads(self):
+        # Closed set: every decisions file step 5 names, every local module a pinned script imports, and every default path a
+        # pinned script opens is pinned; the only unpinned files in the two directories are ones step 5 never reads.
+        boot = (ROOT / self.c["bootstrap_path"]).read_text(encoding="utf-8")
+        step5 = next(line for line in boot.split("\n") if line.startswith("5. "))
+        named = set(re.findall(r"00_FMOS/S1_DECISIONS/[A-Z_]+\.(?:json|md)|00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1\.json", step5))
+        named |= {f"00_FMOS/S1_DECISIONS/{n}" for n in re.findall(r"\b(OWNER_DECISION_QUEUE\.json|README\.md)\b", step5)}
+        named |= {f"scripts/s1_decisions/{n}" for n in re.findall(r"\b([a-z_]+\.py)\b", step5)}
+        self.assertLessEqual(named, set(DECISIONS))
+        self.assertEqual(named, set(DECISIONS), "step 5 names every pinned decisions file")
+        pinned = set(self.c["decisions_blobs"])
+        for path in [p for p in DECISIONS if p.endswith(".py")]:
+            text = (ROOT / path).read_text(encoding="utf-8")
+            for module in re.findall(r"^import (\w+) as \w+  # noqa: E402$", text, flags=re.M):
+                with self.subTest(path=path, module=module):
+                    self.assertIn(f"scripts/s1_decisions/{module}.py", pinned)
+            for parts in re.findall(r'REPO_ROOT / ((?:"[^"]+" / )*"[^"]+")', text):
+                with self.subTest(path=path, opens=parts):
+                    self.assertIn("/".join(re.findall(r'"([^"]+)"', parts)), pinned)
+        on_disk = {p.relative_to(ROOT).as_posix() for d in ("00_FMOS/S1_DECISIONS", "scripts/s1_decisions") for p in (ROOT / d).iterdir() if p.is_file()}
+        self.assertEqual(on_disk - pinned, DECISIONS_UNREAD, "pin every new file step 5 reads in decisions_blobs")
+
+    def test_an_edit_to_a_decisions_file_without_a_rechain_fails_the_pin_suite(self):
+        # Proof on a copy of the tree: the pin tests of THIS file, loaded from the copy, fail for every one-byte edit of a
+        # pinned decisions file; updating decisions_blobs alone then fails 3b; only the full re-chain (decisions_blobs and
+        # the 3b value in BOOTSTRAP.txt, which the owner must paste) passes again.
+        pins = ("test_decisions_blobs_pin_the_exact_bytes", "test_bootstrap_pins_the_exact_contract_blob")
+
+        def run(root):
+            spec = importlib.util.spec_from_file_location(f"pin_copy_{abs(hash(str(root)))}", root / "tests" / "governance" / Path(__file__).name)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            suite = unittest.TestSuite(module.S1RuntimeContractTest(name) for name in pins)
+            result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+            return {getattr(test, "test_case", test)._testMethodName for test, _tb in result.failures + result.errors}   # a subTest names its test
+
+        def rechain(root, contract=True, bootstrap=True):
+            rc = root / "00_FMOS" / "S1" / "RUNTIME_CONTRACT.json"
+            if contract:
+                doc = json.loads(rc.read_text(encoding="utf-8"))
+                doc["decisions_blobs"] = {p: _git_blob((root / p).read_bytes()) for p in doc["decisions_blobs"]}
+                rc.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            if bootstrap:
+                bp = root / "00_FMOS" / "S1" / "BOOTSTRAP.txt"
+                text = bp.read_text(encoding="utf-8")
+                bp.write_text(re.sub(r"(as GitHub reports it\) must equal )[0-9a-f]{40}\.", lambda m: m.group(1) + _git_blob(rc.read_bytes()) + ".", text),
+                              encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in DECISIONS + ["00_FMOS/S1", f"tests/governance/{Path(__file__).name}"]:
+                src, dst = ROOT / path, Path(tmp, "base", path)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                (shutil.copytree if src.is_dir() else shutil.copyfile)(src, dst)
+            base = Path(tmp, "base")
+            self.assertEqual(run(base), set(), "the copied tree passes the pin tests")
+            for i, path in enumerate(DECISIONS):
+                with self.subTest(path=path):
+                    root = Path(tmp, f"edit{i}")
+                    shutil.copytree(base, root)
+                    with (root / path).open("ab") as f:
+                        f.write(b"\n")
+                    self.assertEqual(run(root), {"test_decisions_blobs_pin_the_exact_bytes"})
+                    rechain(root, bootstrap=False)
+                    self.assertEqual(run(root), {"test_bootstrap_pins_the_exact_contract_blob"})
+                    rechain(root)
+                    self.assertEqual(run(root), set())
 
     def test_action_loop_keeps_hard_stops_and_observability(self):
         loop = (ROOT / self.c["action_loop_path"]).read_text(encoding="utf-8")

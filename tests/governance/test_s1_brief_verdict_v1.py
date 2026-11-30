@@ -429,6 +429,9 @@ KNOWN_PINS_DIVERGENCE = {"F02": ("BRIEF_UNVERIFIED(pins)", "OK")}
 # The producer uses native local blob evidence; it cannot see an independent connector file-response SHA.
 # The scheduled consumer must refuse these four cases even when the producer source verdict is OK.
 KNOWN_SOURCE_DIVERGENCE = {f"BOOT-FETCH-{index}-{wrong}" for index in (0, 1) for wrong in (True, False)}
+# BOOTSTRAP v10 step 3 verifies decisions_blobs (the S1_DECISIONS files step 5 reads) from their parent directory listings.
+# The producer's shadow verdict does not read those listings (scripts/governance is a lane pin), so S1 alone refuses these.
+KNOWN_SOURCE_DIVERGENCE |= {f"BOOT-DECISIONS-{kind}" for kind in ("edited", "unlisted", "unpinned")}
 
 
 class VerdictAgreesWithW1(unittest.TestCase):

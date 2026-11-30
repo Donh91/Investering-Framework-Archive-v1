@@ -107,7 +107,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "9987a051f969c4655ec561fd1aa9a13e0674603eadc9e5ebb99ee30d9b658bb0",   # v10: step 5 added; steps 1-3b replayed here change only in BOOTSTRAP_VERSION
+    "BOOTSTRAP steps 1-4": "9d499ab867911ae808b01f20eab5a98af1e6978d508b3dad89f64debc8f054ff",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",
@@ -318,7 +318,7 @@ def route_name(kind, key):
 
 
 # ================================================================================================ the executor
-CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
+CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_decisions", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
           "edited_outside_run", "pins", "staleness", "complete", "t3_not_ahead", "t3_unreadable", "t3_tree_free",
           "t3_source", "h1_recheck", "head_reread", "request_dedupe",
           # W2b: T3H, T4 per_page=40 and HALT rule C1b
@@ -432,6 +432,23 @@ class Tick:
             for path, response in ((CONTRACT_PATH, contract_response), (TICK_PATH, tick_response))
         ):
             raise End("source", "SOURCE_UNVERIFIED(3)")
+        # v10 step 3 (S1_DECISIONS pins): list the parent directory of every decisions_blobs path the same way as step 2;
+        # every decisions_blobs path must have its listed blob. A missing or empty map cannot be verified.
+        if self.on("bootstrap_decisions"):
+            decisions = contract.get("decisions_blobs")
+            if not isinstance(decisions, dict) or not decisions or not all(isinstance(p, str) and "/" in p for p in decisions):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
+            listed = {}
+            try:
+                for directory in sorted({p.rsplit("/", 1)[0] for p in decisions}):
+                    rows = self.fetch(f"{API}/contents/{directory}?ref={m}")
+                    if not isinstance(rows, list):
+                        raise ValueError("no listing")
+                    listed.update({e.get("path"): e.get("sha") for e in rows if isinstance(e, dict) and e.get("type") == "file"})
+            except (Refused, ValueError):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
+            if any(listed.get(p) != b for p, b in decisions.items()):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
         if self.on("bootstrap_3b") and blobs.get(CONTRACT_PATH) != self.saved_3b:
             raise End("source", "SOURCE_UNVERIFIED(3b)")
         self.C = contract
@@ -898,7 +915,9 @@ CONTRACT = {"contract": "S1_RUNTIME_CONTRACT_v1", "task_id": B.TASK_ID, "owner_i
             "bootstrap_path": "00_FMOS/S1/BOOTSTRAP.txt", "bootstrap_version": BOOTSTRAP_VERSION,
             "action_loop_path": "00_FMOS/S1/ACTION_LOOP.md", "action_loop_blob": sha("action-loop"),
             "tick_path": TICK_PATH, "tick_blob": sha("tick-v3.2"), "lane_switch_path": LANE_PATH, "lane_switch_blob": sha("lane-switch"),
-            "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")}}
+            "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")},
+            "decisions_blobs": {"00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json": sha("ledger"), "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": sha("manifest"),
+                                "scripts/s1_decisions/route_escalation.py": sha("router")}}
 LANE_PINS = ["AGENTS.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json", ".github", ".agents", "scripts/governance", "scripts/health",
              "07_PROMPTS_AND_AGENTS", "01_CORE_FRAMEWORK/governance", "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"]
 PR, HEAD = 2250, sha("pr-2250-head")
@@ -911,6 +930,17 @@ def listing(contract_blob, contract=CONTRACT):
             "00_FMOS/S1/BOOTSTRAP.txt": sha("bootstrap-text")}
     rows.update(contract["rubric_blobs"])
     return [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": s, "size": 100, "type": "file"} for p, s in sorted(rows.items())]
+
+
+def decisions_listings(m, contract=CONTRACT):
+    """The step-3 listings at m of the parent directory of every decisions_blobs path, each with one unpinned neighbour."""
+    routes = {}
+    for directory in sorted({p.rsplit("/", 1)[0] for p in contract["decisions_blobs"]}):
+        rows = {p: b for p, b in contract["decisions_blobs"].items() if p.rsplit("/", 1)[0] == directory}
+        rows[f"{directory}/NEIGHBOUR.md"] = sha("neighbour:" + directory)
+        routes[f"{API}/contents/{directory}?ref={m}"] = [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": b, "size": 100, "type": "file"}
+                                                         for p, b in sorted(rows.items())]
+    return routes
 
 
 def brief_doc(main, generated, run_id=44690000101, nxt=True, **over):
@@ -961,6 +991,7 @@ def world(now="2026-11-19T18:46:30Z", main=None, brief_main=None, brief=None, bo
     routes = {
         API + "/branches/main": {"name": "main", "commit": {"sha": m, "commit": {"committer": {"date": "2026-11-19T11:40:00Z"}}}, "protected": False},
         f"{API}/contents/{S1_DIR}?ref={m}": listing(SAVED_3B),
+        **decisions_listings(m),
         f"file:{CONTRACT_PATH}@{m}": {"content": json.dumps(CONTRACT, indent=2), "sha": SAVED_3B},
         f"file:{TICK_PATH}@{m}": {"content": "S1 TICK v3.2 (recorded text elided)", "sha": CONTRACT["tick_blob"]},
         f"file:{LANE_PATH}@{m}": json.dumps({"contract": "S1_REVIEWED_MERGE_LANE_v1", "state": "ON", "pins": {p: sha("pin:" + p) for p in LANE_PINS}}),
@@ -1039,6 +1070,7 @@ def fixtures():
         old_contract = dict(CONTRACT, bootstrap_version="S1_BOOTSTRAP_v7", tick_blob=sha("tick-v3.1"))
         w["routes"][API + "/branches/main"]["commit"]["sha"] = old
         w["routes"][f"{API}/contents/{S1_DIR}?ref={old}"] = listing(sha("contract-blob-v7"), old_contract)
+        w["routes"].update(decisions_listings(old, old_contract))      # only the contract is stale, not the decisions pins
         w["routes"][f"file:{CONTRACT_PATH}@{old}"] = {"content": json.dumps(old_contract), "sha": sha("contract-blob-v7")}
         w["routes"][f"file:{TICK_PATH}@{old}"] = {"content": "S1 TICK v3.1", "sha": old_contract["tick_blob"]}
     out.append(fixture("F01", "stale main", "2026-11-18 manual bootstrap: an older main whose contract predates v8",
@@ -1071,6 +1103,25 @@ def fixtures():
             out.append(fixture(f"BOOT-FETCH-{index}-{wrong}", "fetched file SHA disagrees with listing",
                                "execution reliability: independent file-response binding", world(),
                                "SOURCE_UNVERIFIED(3)", change=file_response_sha(path, wrong)))
+
+    # v10 step 3: a decisions file changed at M without a re-chain, a listing that cannot be read, or a contract without
+    # decisions_blobs must stop before T1, like a rubric mismatch.
+    def decisions_change(kind):
+        def change(w):
+            m = w["routes"][API + "/branches/main"]["commit"]["sha"]
+            url = f"{API}/contents/scripts/s1_decisions?ref={m}"
+            if kind == "edited":
+                w["routes"][url] = [dict(e, sha=sha("router-edited")) if e["path"].endswith("route_escalation.py") else e for e in w["routes"][url]]
+            elif kind == "unlisted":
+                w["routes"][url] = {"__refused__": 404}
+            else:
+                w["routes"][f"file:{CONTRACT_PATH}@{m}"]["content"] = json.dumps({k: v for k, v in CONTRACT.items() if k != "decisions_blobs"})
+        return change
+
+    for kind in ("edited", "unlisted", "unpinned"):
+        out.append(fixture(f"BOOT-DECISIONS-{kind}", "a step-5 decisions file is not the pinned blob",
+                           "S1_DECISIONS pins (Archive #2419): step 5 changes only by a re-chain and an owner paste", world(),
+                           "SOURCE_UNVERIFIED(3)", change=decisions_change(kind)))
 
     def normalised_user(login):
         def f(w):
@@ -1203,8 +1254,9 @@ def fixtures():
                                         "updated_at": "2026-11-19T18:00:00Z"})
     out.append(fixture("F18", "a second labelled issue", "R2-14 (Sol): mutable label membership; the read becomes ambiguous",
                        world(), "BRIEF_UNVERIFIED(issues)", change=second_labelled))
-    out.append(fixture("F19", "H1 begins mid-tick", "Monday 09:29:50 start; 09:30 passes before the write (SOL G3)",
-                       world(now="2026-11-23T08:29:50Z", generated="2026-11-23T08:18:30Z"), "MONDAY_READ_ONLY",
+    # v10: step 3 adds three decisions listing reads (2 s each here), so the start moves 6 s earlier to keep T0 before 09:30.
+    out.append(fixture("F19", "H1 begins mid-tick", "Monday 09:29:44 start; 09:30 passes before the write (SOL G3)",
+                       world(now="2026-11-23T08:29:44Z", generated="2026-11-23T08:18:30Z"), "MONDAY_READ_ONLY",
                        change=lambda w: w.update(clock_step_s=2), status_lines="brief"))
     def long_range(w):
         m = w["routes"][API + "/branches/main"]["commit"]["sha"]
@@ -1648,7 +1700,8 @@ def score(off=(), reading="strict"):
 MUTANTS = {
     "pins": (("pins",), "strict"), "bootstrap_3b": (("bootstrap_3b",), "strict"), "author": (("author",), "strict"),
     "run_binding": (("run_binding",), "strict"), "staleness": (("staleness",), "strict"), "t3_source": (("t3_source",), "strict"),
-    "bootstrap_3": (("bootstrap_3",), "strict"), "bootstrap_fetched_blobs": (("bootstrap_fetched_blobs",), "strict"), "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
+    "bootstrap_3": (("bootstrap_3",), "strict"), "bootstrap_fetched_blobs": (("bootstrap_fetched_blobs",), "strict"),
+    "bootstrap_decisions": (("bootstrap_decisions",), "strict"), "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
     "body_strict": (("body_strict",), "strict"), "edited_outside_run": (("edited_outside_run",), "strict"),
     "complete": (("complete",), "strict"), "t3_not_ahead": (("t3_not_ahead",), "strict"), "t3_unreadable": (("t3_unreadable",), "strict"),
     "t3_tree_free": (("t3_tree_free",), "strict"), "h1_recheck": (("h1_recheck",), "strict"),
