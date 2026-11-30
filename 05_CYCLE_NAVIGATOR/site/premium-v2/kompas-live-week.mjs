@@ -109,8 +109,8 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
               'No live forecast has been remembered this week yet. The first is saved with the next hourly price.'):
    tr(lang,'Ugens hukommelse kan ikke vises lige nu. Grafen viser kun den aktuelle live prognose.',
            'The week memory cannot be shown right now. The chart shows only the current live forecast.'),
-  note:tr(lang,'Hver time gemmes live prognosen uændret. Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, ikke scoret.',
-          'Every hour the live forecast is saved unchanged. Faint lines are earlier forecasts, oldest faintest. Research display: remembered, not scored.'),
+  note:tr(lang,'Hver time gemmes live prognosen uændret. Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
+          'Every hour the live forecast is saved unchanged. Faint lines are earlier forecasts, oldest faintest. Research display: remembered, and scored afterwards for calibration only.'),
   hint:tr(lang,'Træk hen over grafen, eller brug piletasterne, for at se hvilken live prognose der gjaldt time for time.',
           'Drag across the chart, or use the arrow keys, to see which live forecast applied hour by hour.')
  };

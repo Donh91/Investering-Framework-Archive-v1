@@ -23,8 +23,11 @@ Frames = Challenger A range family, q = 0.5: centre_k * exp(-/+ z * sigma_hourly
 Week memory (KOMPAS_LIVE_WEEK_MEMORY_v1): with --remember the path issued at the real clock is appended
 once per hourly bar to an append-only, hash-chained ledger; first issuance wins and nothing is ever
 rewritten. The public KOMPAS_LIVE_WEEK_v1 projection (kompas-live-week.json, written beside the output)
-replays this week's remembered paths and the realized hourly closes. Research display only: remembered,
-not scored (AGENTS.md section 4, Kompas live exception).
+replays this week's remembered paths and the realized hourly closes. Research display only. The live
+display itself is never scored; after a target day closes, the remembered snapshots are scored
+retrospectively for calibration only by the registered test KOMPAS_LIVE_PATH_CALIBRATION_V1
+(kompas_live_calibration.py; owner decision Bridge #173 comment 7285143735, AGENTS.md section 4).
+The week file carries only its aggregates, labelled research calibration, not authority.
 
 Stdlib only. Deterministic for a fixed --now. Always writes the output file; data problems
 produce status UNAVAILABLE with a reason (fail closed) instead of a stale or invented forecast.
@@ -1039,12 +1042,32 @@ def remember(root: Path, doc: dict, issued_at: dt.datetime, source_commit: str |
             "seq": row["seq"], "path": path.relative_to(root).as_posix()}
 
 
+def _calibration():
+    """The registered retrospective calibration (T14), imported lazily: it imports this module."""
+    try:
+        from scripts.cycle_navigator import kompas_live_calibration as calibration
+    except ModuleNotFoundError:  # run as a script
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import kompas_live_calibration as calibration
+    return calibration
+
+
+def _calibration_summary(root: Path, now: dt.datetime) -> dict:
+    """Aggregate retrospective calibration (read only); any failure publishes no numbers."""
+    try:
+        return _calibration().public_summary(root, now)
+    except Exception as exc:  # the week file must still publish its trail
+        return {"status": "UNAVAILABLE", "reason": "CALIBRATION_ERROR:" + type(exc).__name__,
+                "label": "research calibration, not authority"}
+
+
 def week_document(root: Path, now: dt.datetime) -> dict:
     """Public replay of this ISO week: the remembered live paths and the realized hourly closes.
 
     Built only from the committed ledger and the public hourly bars. A snapshot is listed only if its
     ledger line verifies and it was issued at or before `now`; an invalid ledger publishes no trail.
-    Challenger B's p_up stays out of the public file. Nothing here is a score.
+    Challenger B's p_up stays out of the public file. The `score` block holds only the aggregate
+    retrospective calibration of the registered test (research calibration, not authority).
     """
     year, week, _ = now.isocalendar()
     monday = week_monday(now)
@@ -1052,12 +1075,13 @@ def week_document(root: Path, now: dt.datetime) -> dict:
     doc: dict[str, Any] = {
         "contract": WEEK_CONTRACT, "generated_at_utc": iso(now), "status": "UNAVAILABLE", "reason": None,
         "authority": {"research_only": True, "official_forecast": False, "compass_probability_claim": False,
-                      "scored": False, "trading": False, "promotion": False, "site_synthesis": False},
+                      "scored": "RETROSPECTIVE_CALIBRATION_ONLY", "decision_authority": False,
+                      "trading": False, "promotion": False, "site_synthesis": False},
         "week": {"iso_week": iso_week, "start_utc": iso(monday), "end_utc": iso(monday + 7 * DAY)},
         "memory": {"contract": MEMORY_CONTRACT, "snapshots": 0, "first_issue_hour_utc": None,
                    "last_issue_hour_utc": None, "head_row_sha256": None,
                    "rule": "one immutable snapshot per hourly bar, written when issued; first issuance wins"},
-        "score": {"status": "NOT_SCORED", "reason": "RESEARCH_DISPLAY_NEVER_SCORED"},
+        "score": _calibration_summary(root, now),
         "assets": {},
     }
     try:
@@ -1126,6 +1150,13 @@ def main(argv: list[str] | None = None) -> int:
         except MemoryRejected as exc:  # refuse loudly, write nothing; the caller decides whether to fail
             summary["week_memory"] = {"memory": "REJECTED", "reason": str(exc)}
             print(f"::warning::KOMPAS_LIVE_MEMORY_REJECTED {exc}", file=sys.stderr)
+        # Retrospective calibration (T14), same real clock, same append-only directory. Never --now.
+        calibration = _calibration()
+        try:
+            summary["calibration"] = calibration.score_pending(root, now)
+        except calibration.CalibrationRejected as exc:  # refuse loudly, append nothing
+            summary["calibration"] = {"calibration": "REJECTED", "reason": str(exc)}
+            print(f"::warning::KOMPAS_LIVE_CALIBRATION_REJECTED {exc}", file=sys.stderr)
     try:
         week = week_document(root, now)
     except Exception as exc:  # the trail is optional; the live path above is already written
