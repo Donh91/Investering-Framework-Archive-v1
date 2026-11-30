@@ -1,0 +1,69 @@
+/* CN SITE v2.9 · Kompas live week (design v8). Presentation only: every number comes from
+ * data/kompas-live.json and data/kompas-live-week.json. Tokens are the live card's --kl-* set.
+ * One line is the hero (the current live path); its swing is one continuous envelope that is
+ * densest along the line; earlier remembered paths are a quiet trail, oldest faintest. */
+body.premium-next #cn-live-forecast .cn-live-week-plot{position:relative;min-width:0}
+body.premium-next #cn-live-forecast .cn-live-week-scrub{position:absolute;inset:0;border-radius:8px;cursor:crosshair;touch-action:pan-y;-webkit-tap-highlight-color:transparent}
+body.premium-next #cn-live-forecast .cn-live-week-scrub[hidden]{display:none}
+body.premium-next #cn-live-forecast .cn-live-week-scrub:focus-visible{outline:2px solid var(--kl-accent);outline-offset:2px}
+body.premium-next #cn-live-forecast .cn-live-week-readout{margin:0;display:grid;gap:2px;min-height:4.3em;align-content:start;font-size:13px;line-height:1.45;color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-live-week-readout strong{font-size:14px;color:var(--kl-ink)}
+body.premium-next #cn-live-forecast .cn-live-week-readout span{overflow-wrap:anywhere}
+body.premium-next #cn-live-forecast .cn-live-week-note{margin:0;font-size:12.5px;line-height:1.5;color:var(--kl-muted)}
+body.premium-next #cn-live-forecast .cn-live-week-note a{color:var(--kl-accent-text);font-weight:700;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+body.premium-next #cn-live-forecast .cn-live-week-note a:focus-visible{outline:2px solid var(--kl-accent);outline-offset:2px;border-radius:3px}
+body.premium-next #cn-live-forecast:not([data-state="OK"]) :is(.cn-live-week-plot,.cn-live-week-readout,.cn-live-week-note){display:none}
+body.premium-next #cn-live-forecast{--kl-accent-text:#245fc2} /* link text, 5.9:1 on #fff */
+/* legend keys of the live week */
+body.premium-next #cn-live-forecast .cn-live-swatch[data-key="line"]{height:3px;background:var(--kl-accent)}
+body.premium-next #cn-live-forecast .cn-live-swatch[data-key="trail"]{height:9px;border:0;background:
+ linear-gradient(var(--kl-accent),var(--kl-accent)) 0 0/100% 1px no-repeat,
+ linear-gradient(color-mix(in srgb,var(--kl-accent) 55%,#fff),color-mix(in srgb,var(--kl-accent) 55%,#fff)) 0 4px/100% 1px no-repeat,
+ linear-gradient(color-mix(in srgb,var(--kl-accent) 28%,#fff),color-mix(in srgb,var(--kl-accent) 28%,#fff)) 0 8px/100% 1px no-repeat}
+body.premium-next #cn-live-forecast .cn-live-swatch[data-key="envelope"]{border:0;background:linear-gradient(180deg,color-mix(in srgb,var(--kl-accent) 5%,#fff),color-mix(in srgb,var(--kl-accent) 30%,#fff) 50%,color-mix(in srgb,var(--kl-accent) 5%,#fff))}
+body.premium-next #cn-live-forecast .cn-live-swatch[data-key="zone"]{height:8px;border:0;border-block:1px solid var(--kl-zone);border-radius:0;background:transparent}
+/* plot */
+body.premium-next #cn-live-forecast .klw-svg{display:block;width:100%;height:auto;overflow:visible}
+body.premium-next #cn-live-forecast .klw-svg text{font-family:inherit;font-size:11px;font-weight:600}
+body.premium-next #cn-live-forecast .klw-grid{stroke:var(--kl-grid)}
+body.premium-next #cn-live-forecast .klw-axis{fill:var(--kl-muted)}
+body.premium-next #cn-live-forecast .klw-base,
+body.premium-next #cn-live-forecast .klw-tick{stroke:var(--kl-line)}
+body.premium-next #cn-live-forecast .klw-day{fill:var(--kl-muted);font-size:12px}
+body.premium-next #cn-live-forecast .klw-day-now{fill:var(--kl-ink);font-weight:800}
+body.premium-next #cn-live-forecast .klw-zone{stroke:var(--kl-zone);stroke-width:1;stroke-opacity:.7}
+body.premium-next #cn-live-forecast .klw-zone-label{fill:var(--kl-zone-text);font-size:10.5px;font-weight:700}
+body.premium-next #cn-live-forecast .klw-env{fill:var(--kl-accent);fill-opacity:.017;stroke:none}
+body.premium-next #cn-live-forecast .klw-fade-in{stop-color:#fff}
+body.premium-next #cn-live-forecast .klw-fade-out{stop-color:#000}
+body.premium-next #cn-live-forecast .klw-env-mask-fill{fill:url(#klw-env-fade)}
+body.premium-next #cn-live-forecast .klw-mask-past{fill:#fff}
+body.premium-next #cn-live-forecast .klw-mask-ahead{fill:#fff;fill-opacity:.2}
+body.premium-next #cn-live-forecast .klw-trail{fill:none;stroke:var(--kl-accent);stroke-width:1;stroke-linecap:round;stroke-linejoin:round}
+body.premium-next #cn-live-forecast .klw-trail[data-age="0"]{stroke-opacity:.12}
+body.premium-next #cn-live-forecast .klw-trail[data-age="1"]{stroke-opacity:.18}
+body.premium-next #cn-live-forecast .klw-trail[data-age="2"]{stroke-opacity:.25}
+body.premium-next #cn-live-forecast .klw-trail[data-age="3"]{stroke-opacity:.33}
+body.premium-next #cn-live-forecast .klw-trail[data-age="4"]{stroke-opacity:.42}
+body.premium-next #cn-live-forecast .klw-trail[data-age="5"]{stroke-opacity:.52}
+body.premium-next #cn-live-forecast .klw-actual{fill:none;stroke:var(--kl-actual);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+body.premium-next #cn-live-forecast .klw-actual-dot{fill:var(--kl-actual)}
+body.premium-next #cn-live-forecast .klw-line{fill:none;stroke:var(--kl-accent);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+body.premium-next #cn-live-forecast .klw-line-dot{fill:var(--kl-accent);stroke:#fff;stroke-width:1.5}
+body.premium-next #cn-live-forecast .klw-now{stroke:var(--kl-muted);stroke-opacity:.4}
+body.premium-next #cn-live-forecast .klw-now-label{fill:var(--kl-muted);font-size:10.5px;font-weight:700}
+body.premium-next #cn-live-forecast .klw-now-dot{fill:var(--kl-actual);stroke:#fff;stroke-width:2.5}
+body.premium-next #cn-live-forecast .klw-pill{fill:var(--kl-actual-strong)}
+body.premium-next #cn-live-forecast .klw-pill-text{fill:#fff;font-weight:700}
+/* scrub layer: positioned by attributes and shown at once. Nothing animates because of a reading:
+ * it is used by pointer, touch and arrow keys many times a visit, so it has no transition. While a
+ * past hour is read, what was not yet issued at that hour steps back (later trail lines hidden,
+ * the current path dimmed), so the plot shows what was known then. */
+body.premium-next #cn-live-forecast .klw-scrub{visibility:hidden;pointer-events:none}
+body.premium-next #cn-live-forecast .klw-scrub[data-active="true"]{visibility:visible}
+body.premium-next #cn-live-forecast .klw-cross{stroke:var(--kl-ink);stroke-opacity:.55}
+body.premium-next #cn-live-forecast .klw-cross-dot{fill:var(--kl-ink);stroke:#fff;stroke-width:2}
+body.premium-next #cn-live-forecast .klw-hl{fill:none;stroke:var(--kl-ink);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.premium-next #cn-live-forecast .klw-hl-origin{fill:#fff;stroke:var(--kl-ink);stroke-width:1.8}
+body.premium-next #cn-live-forecast .klw-svg[data-scrub="true"] :is(.klw-line,.klw-line-dot,.klw-envelope){opacity:.3}
+body.premium-next #cn-live-forecast .klw-trail[data-later="true"]{visibility:hidden}
