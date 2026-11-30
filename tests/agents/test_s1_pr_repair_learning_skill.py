@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import json
 import unittest
+from tests.exact_pr_head_support import ensure_exact_pr_head
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILL = ROOT / ".agents/skills/s1-pr-repair-learning/SKILL.md"
@@ -108,12 +109,17 @@ class S1ReleaseControlHostAcceptance(unittest.TestCase):
             # The full suite shares this working tree: restore the merge-ref checkout after this
             # class, also when setUpClass fails after the checkout (see register_head_restore).
             register_head_restore(cls, ROOT)
-            for command in (["git", "fetch", "--no-tags", "--depth=1", "origin", head],
-                            ["git", "checkout", "--detach", head]):
-                completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True,
-                                           timeout=60, check=False)
-                if completed.returncode:
-                    raise AssertionError("S1_HEAD_CHECKOUT_FAILED " + completed.stderr[-3000:])
+            # Never `git fetch --depth=1` into the shared full-history checkout: it turns the
+            # whole repository shallow for every later test. The helper fetches only in an
+            # already-shallow standalone checkout, and only the merge ref's bound second parent.
+            try:
+                ensure_exact_pr_head(ROOT, head)
+            except (ValueError, subprocess.SubprocessError) as error:
+                raise AssertionError("S1_HEAD_CHECKOUT_FAILED " + repr(error)[-3000:]) from error
+            completed = subprocess.run(["git", "checkout", "--detach", head], cwd=ROOT, text=True,
+                                       capture_output=True, timeout=60, check=False)
+            if completed.returncode:
+                raise AssertionError("S1_HEAD_CHECKOUT_FAILED " + completed.stderr[-3000:])
             actual = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
                                     check=True, text=True, stdout=subprocess.PIPE,
                                     timeout=10).stdout.strip()
