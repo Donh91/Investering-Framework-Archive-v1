@@ -690,9 +690,10 @@ function paintLiveWeekScrub(stop){
   if(g.origin){origin.setAttribute('cx',g.origin.cx);origin.setAttribute('cy',g.origin.cy)}
  }
  // a forecast issued after the read hour was not known then: hide it while that hour is read
- s.trail??=[...s.svg.querySelectorAll('.klw-trail')].map(node=>({node,issue:Date.parse(node.getAttribute('data-issue')),later:false}));
+ s.trail??=[...s.svg.querySelectorAll('.klw-trail')].map(node=>({node,issue:node.getAttribute('data-issue'),later:false}));
+ const hidden=new Set(g?g.later:[]);
  for(const line of s.trail){
-  const later=!!g&&line.issue>stop;
+  const later=hidden.has(line.issue);
   if(later!==line.later){line.later=later;line.node.setAttribute('data-later',String(later))}
  }
  const lang=s.model.lang,last=s.model.stops.length-1;

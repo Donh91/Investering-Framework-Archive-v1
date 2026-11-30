@@ -108,11 +108,12 @@ test('point in time: a week file that breaks a clock rule draws no trail at all'
 });
 
 test('scrub reads the snapshot that was live at that hour and never computes a score',()=>{
- const doc=weekDoc({issues:[WS+10*H,WS+30*H,WS+31*H,AS_OF]}),model=liveWeekModel(live(),doc);
+ const doc=weekDoc({issues:[WS+10*H,WS+30*H,WS+31*H,AS_OF-H,AS_OF]}),model=liveWeekModel(live(),doc);
  assert.equal(snapshotAt(model,WS+9*H),null);
- assert.equal(snapshotAt(model,WS+10*H).issue,WS+10*H);
- assert.equal(snapshotAt(model,WS+30*H+1).issue,WS+30*H);
+ assert.equal(snapshotAt(model,WS+11*H).issue,WS+10*H);
+ assert.equal(snapshotAt(model,WS+31*H+1).issue,WS+30*H);
  assert.equal(snapshotAt(model,WS+60*H).issue,WS+31*H);
+ assert.equal(snapshotAt(model,AS_OF).issue,AS_OF-H); // the current hour's own snapshot is published after its bar
  const before=scrubReadout(model,WS+9*H);
  assert.match(before.body,/Ingen husket live prognose/);
  const r=scrubReadout(model,WS+12*H),s=doc.assets.BTC.snapshots[0];
@@ -197,4 +198,63 @@ test('presentation only: no inline style, no probability, labelled research disp
  const source=readFileSync(new URL('./kompas-live-week.mjs',import.meta.url),'utf8');
  assert.ok(!/fetch\(|document\.|window\.|Math\.random|erf\(/.test(source));
  assert.equal(readWeek(weekDoc(),'ETH',{now:NOW,asOf:AS_OF}).ok,false);
+});
+
+// Codex review on 67456dbc (4743735627): a snapshot exists from its publication clock, not from its bar.
+test('a snapshot is selectable only from its issuance time, never from its conditioning hour',()=>{
+ const doc=weekDoc({issues:[WS+10*H,WS+11*H,WS+12*H,AS_OF]});
+ // the 12:00 snapshot was written late but inside the freshness window (13:20)
+ doc.assets.BTC.snapshots[2].issued_at_utc=iso(WS+12*H+80*6e4);
+ const model=liveWeekModel(live(),doc);
+ assert.equal(model.memory.ok,true);
+ assert.equal(snapshotAt(model,WS+10*H),null,'issued 10:13: not known at 10:00');
+ assert.equal(snapshotAt(model,WS+11*H).issue,WS+10*H,'at 11:00 only the 10:00 snapshot existed');
+ assert.equal(snapshotAt(model,WS+12*H).issue,WS+11*H);
+ assert.equal(snapshotAt(model,WS+13*H).issue,WS+11*H,'the late 12:00 snapshot (13:20) is not exposed at 13:00');
+ assert.equal(snapshotAt(model,WS+14*H).issue,WS+12*H);
+ assert.match(scrubReadout(model,WS+10*H).body,/Ingen husket live prognose/);
+ // the trail carries the publication clock, and a line published after the read hour is listed as later
+ const chart=liveWeekChart(model,{width:600}),svg=liveWeekChartSvg(model,{width:600});
+ assert.ok(svg.includes('data-issue="'+iso(WS+12*H)+'" data-issued="'+iso(WS+12*H+80*6e4)+'"'));
+ assert.deepEqual(scrubGeometry(model,chart.layout,WS+13*H).later,[iso(WS+12*H)]);
+ assert.deepEqual(scrubGeometry(model,chart.layout,WS+10*H).later,[iso(WS+10*H),iso(WS+11*H),iso(WS+12*H)]);
+ assert.deepEqual(scrubGeometry(model,chart.layout,WS+14*H).later,[]);
+});
+
+// Same class as navigator-app 4743705451: the previous week's memory must not pass at Monday 00:00 UTC.
+test('at the Monday boundary the previous week file is withheld and the new week starts empty',()=>{
+ const monday=WS+7*D,sunday=monday-H;
+ const prev=weekDoc({asOf:sunday});
+ const model=liveWeekModel(live({asOf:monday,now:monday+14*6e4}),prev);
+ assert.equal(readWeek(prev,'BTC',{now:monday+14*6e4,asOf:monday}).reason,'OTHER_WEEK');
+ assert.equal(model.memory.ok,false);
+ assert.equal(model.ws,monday);
+ assert.equal(model.snapshots.length,0);
+ assert.deepEqual(model.actual.map(p=>p[0]),[monday]);
+ // the last hour of a week still reads its own week
+ assert.equal(liveWeekModel(live({asOf:sunday,now:sunday+14*6e4}),prev).memory.ok,true);
+});
+
+// Same class as navigator-app 4743705462: a thinned-out snapshot can still be read, so it must fit the plot.
+test('every selectable snapshot is inside the price axis, also one thinned out of the trail',()=>{
+ const issues=Array.from({length:32},(_,i)=>WS+i*H),doc=weekDoc({issues:[...issues,AS_OF]});
+ const far=doc.assets.BTC.snapshots[0];
+ far.days=far.days.map(d=>[d[0],d[1]*2,d[2]*2,d[3]*2]);
+ const model=liveWeekModel(live(),doc,{maxTrail:24});
+ assert.ok(!model.trail.some(s=>s.issue===WS),'the far snapshot is thinned out of the trail');
+ const chart=liveWeekChart(model,{width:760}),L=chart.layout,g=scrubGeometry(model,L,WS+H);
+ assert.equal(g.readout.snapshot.issue,WS);
+ const ys=[...g.highlight.matchAll(/[ML ]?(-?[\d.]+),(-?[\d.]+)/g)].map(m=>+m[2]);
+ assert.ok(ys.length>2&&ys.every(y=>y>=L.m.t-.1&&y<=L.m.t+L.ih+.1),'highlight stays inside the plot: '+Math.min(...ys)+'..'+Math.max(...ys));
+});
+
+// Codex review on 67456dbc (4743735608): with no remembered snapshot the page must not claim hourly saving.
+test('an empty week memory makes no claim that forecasts are being saved',()=>{
+ const empty=liveWeekModel(live(),weekDoc({issues:[]}));
+ assert.equal(empty.memory.reason,'EMPTY');
+ assert.ok(!/gemmes|saved|næste timekurs|next hourly/i.test(empty.labels.memory+' '+empty.labels.note));
+ const en=liveWeekModel(live({lang:'en'}),weekDoc({issues:[]}));
+ assert.ok(!/gemmes|saved|næste timekurs|next hourly/i.test(en.labels.memory+' '+en.labels.note));
+ // with real remembered rows the sentence stands on the evidence in the file
+ assert.match(liveWeekModel(live(),weekDoc()).labels.note,/gemmes live prognosen uændret/);
 });
