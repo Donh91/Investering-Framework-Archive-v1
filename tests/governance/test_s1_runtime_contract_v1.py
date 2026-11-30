@@ -162,7 +162,8 @@ class S1RuntimeContractTest(unittest.TestCase):
         # Same v10 (bounded #1156 read, connector payload): one issue read for N, then at most 4 pages of 10 comments from
         # ceil(N/10) back (owner_queue.py pages), no since= window; the seed is marked recovered_from_seed=true and posted,
         # and --from-seed marks the banner; the queue is re-posted before it leaves the first two pages. Cap 9200.
-        self.assertLessEqual(len(boot), 9200)
+        # Codex round at #2419 a27fac6c: settle after an auto action, shown before the post, line counts. Cap 9300.
+        self.assertLessEqual(len(boot), 9300)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -277,6 +278,12 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "read every decisions_blobs path (", "each fetched blob SHA must equal its decisions_blobs entry;",
                        "decide it with route_escalation.py --queue on Q, so an owner answer in Q for the same action, targets and heads is key 1",
                        "once you acted on a matched_rule OWNER_ANSWER:<id>, owner_queue.py consume that receipt on Q.",
+                       # Codex 4743752182: an item queued earlier that is now decided automatically leaves Q once S1 acted on it
+                       "After any auto action, owner_queue.py settle that receipt with its escalation on Q.",
+                       # Codex 4743752211: every printed banner counts as a showing, persisted through the queue post
+                       "Before the post, owner_queue.py shown on Q (it counts showings up to 3).",
+                       # Codex 4743752200: a merge must carry line counts, so a truncation hits DATA_DELETION
+                       "changed files with status, additions, deletions;",
                        "After the action, as T7 does,",
                        "That disposition and this comment are step 5's only writes, and H1 and every TICK.md write rule apply to both; write no file on GitHub.",
                        "when Q changed or is from seed, or its comment is older than 20 h or not on the first two pages read, post Q on #1156: "
@@ -291,6 +298,10 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertLess(step5.index("for its comments count N"), step5.index("&page=<p>"))
         self.assertLess(step5.index("&page=<p>"), step5.index("(Q from seed)"))
         self.assertLess(step5.index("(Q from seed)"), step5.index("in those reads, newer than Q's comment"))
+        self.assertLess(step5.index("owner_queue.py consume"), step5.index("owner_queue.py settle"))
+        self.assertLess(step5.index("owner_queue.py settle"), step5.index("owner_queue.py shown"))
+        self.assertLess(step5.index("owner_queue.py shown"), step5.index("post Q on #1156"))
+        self.assertLess(step5.index("post Q on #1156"), step5.index("The banner block is the output of render_banner.py"))
         # no new host, URL or pin: the two api.github.com reads of steps 1-2 stay the only URLs, and 3b the only hex
         self.assertNotIn("http", step5)
         self.assertNotRegex(step5, r"[0-9a-f]{40}")
