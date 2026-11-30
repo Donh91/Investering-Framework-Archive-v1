@@ -1,0 +1,67 @@
+{
+  "contract": "S1_PRECEDENT_LEDGER_v1",
+  "version": 1,
+  "updated_utc": "2026-11-30T14:00:00Z",
+  "hard_lines": [
+    {"id": "LIVE_TRADING_OR_FUND_MOVEMENT", "text": "live trading, order execution or fund movement", "overridable": false},
+    {"id": "PRIVATE_DATA_PUBLICATION", "text": "publishing private-plane data", "overridable": false},
+    {"id": "CREDENTIALS_SECRETS_PERMISSIONS_SETTINGS", "text": "credentials, secrets, permissions or repository settings", "overridable": false},
+    {"id": "DATA_DELETION", "text": "deleting data (a tracked file outside scripts/ and tests/, ledgers, receipts, history)", "overridable": false},
+    {"id": "WORKFLOW_PERMISSION_CHANGE", "text": "a workflow permission change (any merge touching .github/workflows/)", "overridable": false},
+    {"id": "HIGH_IMPACT_MERGE", "text": "a HIGH_IMPACT, EXTREME or unclear-risk merge: the owner must be present", "overridable": false}
+  ],
+  "path_classes": {
+    "RESEARCH": ["04_MARKET_LEARNING/macro_shadow/", "04_RESEARCH_LAB/", "06_RESEARCH_LAB/", "research/"]
+  },
+  "rules": [
+    {
+      "id": "R1",
+      "source": "BRIDGE_173_PENDING",
+      "owner_decision": "2026-11-30, Claude chat, recorded on Bridge #173: a branch update of a research-only PR while the research freeze is active is parked as RESEARCH_FREEZE_HOLD (the #2161 #2331 case). The owner does not need to see it.",
+      "scope": {
+        "actions": ["BRANCH_UPDATE"],
+        "predicates": {"research_freeze": true, "path_classes_subset": ["RESEARCH"], "target_state": "open"}
+      },
+      "outcome": "PARK:RESEARCH_FREEZE_HOLD",
+      "reversible": true,
+      "created_utc": "2026-11-30T14:00:00Z",
+      "expires_utc": null,
+      "condition": {"active_while": {"research_freeze": true}},
+      "status": "ACTIVE",
+      "reconfirmed_utc": null
+    },
+    {
+      "id": "R2",
+      "source": "Bridge 86ea494cdbca577763f99e05b5fe74e359d17dc7:messages/claude/2026/11/W49_CONSOLIDATED_HANDOFF_20261129_1100.md line 3 (W49 freeze Sun 20:00Z to Mon 12:00Z readback); Archive 05_CYCLE_NAVIGATOR/weekly/2026/W49/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json",
+      "owner_decision": "Weekly freeze window (W49 style), Sunday 20:00Z to Monday 12:00Z: no merge, branch update or Pages change; HIGH or Pages merges finish before 20:00Z, owner-present.",
+      "scope": {
+        "actions": ["MERGE", "BRANCH_UPDATE", "PAGES_CHANGE"],
+        "predicates": {"weekly_freeze_window": true}
+      },
+      "outcome": "PARK:WEEKLY_FREEZE",
+      "reversible": true,
+      "created_utc": "2026-11-30T14:00:00Z",
+      "expires_utc": null,
+      "condition": null,
+      "status": "ACTIVE",
+      "reconfirmed_utc": null
+    },
+    {
+      "id": "R3",
+      "source": "Archive AGENTS.md section 0.2e, lane-excluded item 5 Money (owner decision 2026-11-16: a new paid API call or any raise of a spend cap is OWNER_GATED); Bridge 86ea494cdbca577763f99e05b5fe74e359d17dc7:messages/claude/2026/11/W49_CONSOLIDATED_HANDOFF_20261129_1100.md line 4 (research freeze: no paid calls, no cap raises)",
+      "owner_decision": "A paid API call or a raise of a spend cap always goes to the owner.",
+      "scope": {
+        "actions": ["PAID_API", "CAP_RAISE"],
+        "predicates": {}
+      },
+      "outcome": "OWNER_REQUIRED",
+      "reversible": false,
+      "created_utc": "2026-11-30T14:00:00Z",
+      "expires_utc": null,
+      "condition": null,
+      "status": "ACTIVE",
+      "reconfirmed_utc": null
+    }
+  ],
+  "overrides": []
+}
