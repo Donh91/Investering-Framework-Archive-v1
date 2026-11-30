@@ -281,7 +281,9 @@ class S1RuntimeContractTest(unittest.TestCase):
                        # Codex 4743752182: an item queued earlier that is now decided automatically leaves Q once S1 acted on it
                        "After any auto action, owner_queue.py settle that receipt with its escalation on Q.",
                        # Codex 4743752211: every printed banner counts as a showing, persisted through the queue post
-                       "Before the post, owner_queue.py shown on Q (it counts showings up to 3).",
+                       "Before the post, owner_queue.py shown on Q (counts to 3).",
+                       # Codex 4745234888: a reply is bound to the question the owner saw (resolve refuses one not newer than the item's last change)
+                       "owner_queue.py resolve with that item, its words, its comment id as source and its created_at as --answered, never --remember",
                        # Codex 4743752200: a merge must carry line counts, so a truncation hits DATA_DELETION
                        "changed files with status, additions, deletions;",
                        "After the action, as T7 does,",

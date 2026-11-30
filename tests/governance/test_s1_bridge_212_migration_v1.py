@@ -99,9 +99,10 @@ PRE = {T: "71ffad63cd8756c1445c0ba5c604a4f057e8cb9b", A: "e20e57aea53081c04d97c8
        "00_FMOS/S1/REVIEW_ADMISSION.md": "b6ec7cd1259ee66d3f1cddf785b073c4de3f1fc5",
        "00_FMOS/S1/STEWARD_STATES.md": "f9bba0fa8cdba5cf92c24e25ac2911f37abe87e9",
        "AGENTS.md": "56998bc223c638fd40741926f3aed62d88340b44",
-       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "e895c1e42b24428947aa18e5bd6a13bf642404f2",
-       "00_FMOS/S1/RUNTIME_CONTRACT.json": "19e568c6ea526a29348f25c84988bea7e666d229",
-       "00_FMOS/S1/BOOTSTRAP.txt": "33f795082b30289e84af795e697de096b3eae020"}
+       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "e895c1e42b24428947aa18e5bd6a13bf642404f2"}
+# RUNTIME_CONTRACT.json and BOOTSTRAP.txt also carry later, unrelated pins (decisions_blobs, step 5), so their revert is
+# checked by structure: the contract without its bridge block and with the routing pins above, and BOOTSTRAP chained to it.
+CHAINED = ("00_FMOS/S1/RUNTIME_CONTRACT.json", "00_FMOS/S1/BOOTSTRAP.txt")
 
 
 def git_blob(data: bytes) -> str:
@@ -122,7 +123,7 @@ def bridge_block_text() -> str:
 
 def reverted() -> dict:
     """Every migrated file with MIGRATION undone and the pins it moved put back, as a revert of the migration would."""
-    out = {p: text(p) for p in PRE}
+    out = {p: text(p) for p in (*PRE, *CHAINED)}
     for path, old, new in MIGRATION:
         out[path] = out[path].replace(new, old)
     lane, c = out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"], out["00_FMOS/S1/RUNTIME_CONTRACT.json"]
@@ -132,7 +133,7 @@ def reverted() -> dict:
         c = c.replace(git_blob(text(path).encode()), PRE[path])
     out["00_FMOS/S1/RUNTIME_CONTRACT.json"] = c.replace(bridge_block_text(), "\n}\n")
     out["00_FMOS/S1/BOOTSTRAP.txt"] = out["00_FMOS/S1/BOOTSTRAP.txt"].replace(
-        git_blob(text("00_FMOS/S1/RUNTIME_CONTRACT.json").encode()), PRE["00_FMOS/S1/RUNTIME_CONTRACT.json"])
+        git_blob(text("00_FMOS/S1/RUNTIME_CONTRACT.json").encode()), git_blob(out["00_FMOS/S1/RUNTIME_CONTRACT.json"].encode()))
     return out
 
 
@@ -217,7 +218,16 @@ class Rollback(unittest.TestCase):
             self.assertNotIn("#212", back[path])
             self.assertNotIn("BRIDGE ISSUE", back[path])
         self.assertIn("Then post one S1_REVIEW_REQUEST_v1 on Bridge #173 (repo,", back[T])
-        self.assertNotIn('"bridge"', back["00_FMOS/S1/RUNTIME_CONTRACT.json"])
+        c, now = json.loads(back["00_FMOS/S1/RUNTIME_CONTRACT.json"]), contract()
+        self.assertNotIn("bridge", c)
+        self.assertEqual((c["tick_blob"], c["action_loop_blob"], c["lane_switch_blob"]), (PRE[T], PRE[A], PRE["00_FMOS/S1/REVIEWED_MERGE_LANE.json"]))
+        for path in ("00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/STEWARD_STATES.md"):
+            self.assertEqual(c["rubric_blobs"][path], PRE[path])
+        moved = {"tick_blob", "action_loop_blob", "lane_switch_blob", "rubric_blobs"}
+        self.assertEqual({k: v for k, v in c.items() if k not in moved}, {k: v for k, v in now.items() if k not in moved | {"bridge"}})
+        boot = back["00_FMOS/S1/BOOTSTRAP.txt"]
+        self.assertIn(f"must equal {git_blob(back['00_FMOS/S1/RUNTIME_CONTRACT.json'].encode())}.", boot)
+        self.assertEqual(re.sub(r"must equal [0-9a-f]{40}\.", "", boot), re.sub(r"must equal [0-9a-f]{40}\.", "", text("00_FMOS/S1/BOOTSTRAP.txt")))
 
 
 if __name__ == "__main__":
