@@ -61,8 +61,13 @@ def since_pages(base, n):
 
 
 def veto_key(n, since=PR_CREATED):
-    """REQUEST_REVIEW BRIDGE_REQUEST reads #173 as VETO does: since the PR's created_at, every page."""
-    return since_pages(f"{BRIDGE_API}/issues/173/comments?since={since}", n)
+    """REQUEST_REVIEW BRIDGE_REQUEST reads the live Bridge issue as VETO does: since the PR's created_at, every page. Since
+    TICK BRIDGE ISSUE (2026-11-30) that is #212: #173 is frozen at GitHub's 2,500-comment cap."""
+    return since_pages(f"{BRIDGE_API}/issues/212/comments?since={since}", n)
+
+
+CUTOVER_PAGE = BRIDGE_API + "/issues/212/comments?per_page=100&page=1"     # TICK BRIDGE ISSUE CUTOVER (2): one page, oldest first
+LIVE_BRIDGE, FROZEN_BRIDGE = "/issues/212", "/issues/173"
 
 
 def cph_midnight_utc(now):
@@ -110,9 +115,9 @@ REFERENCE_TEXT_SHA256 = {
     "BOOTSTRAP steps 1-4": "da9541004bd6b5e976ea089010ac77f7c17ac4532a919a645c5bf8705dd885b0",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts (step 5 not replayed here; steps 1-4 unchanged, was d46fca72...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
-    "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",
+    "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
     "TICK HALT rule C1b": "55a4a83458baf6bc210795f13fe82efdfc0133dbf3f831ecfd9f47917859e4f4",
-    "TICK REQUEST_REVIEW": "a8898d30a5c3fbc5ab27f0773198679881db2648d89c461d6c3e5be2cfe81e56",
+    "TICK REQUEST_REVIEW": "cd47a962bf366482ba0fbb096286f68f590ef722acb4d8b6b08ac32df3bb3266",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was a8898d30...)
     "TICK REPAIR": "32743fdb737af687488fdab2fe424bf7eb24210d7afc4e6349fe0006f90a4bd7",
     "TICK T6": "41b365fb9dba7662cb5bd9ca96cb38c1ac3ba720c8f32954a7a220130855b1ca",
 }
@@ -331,6 +336,8 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_decisions", "boot
           # W5: the T3H ledger hint and its fields, REPAIR by OWNER, the T6 budget and its ending
           "t3h_hint_verified", "t3h_hint_today", "t3h_hint_since", "t3h_fields", "repair_writer", "owner_route_noted",
           "owner_route_reason", "t6_budget", "t6_never_incomplete",
+          # BRIDGE ISSUE (2026-11-30, #173 -> #212): the cutover's by-id proof, its dedupe and its one bounded page
+          "bridge_consumed_verify", "bridge_cutover_dedupe", "bridge_cutover_bounded",
           # BOOTSTRAP CONNECTOR RESULT (2026-11-29): the fetch result carries GitHub's JSON as a string
           "connector_unwrap")
 
@@ -751,7 +758,8 @@ class Tick:
             page = self.fetch(BRIDGE_PAGE_40 if self.on("t4_page40") else BRIDGE_PAGE)
         except Refused:
             return {}
-        rows = [c for c in (page if isinstance(page, list) else []) if isinstance(c, dict) and str(c.get("issue_url") or "").endswith("/issues/173")]
+        rows = [c for c in (page if isinstance(page, list) else []) if isinstance(c, dict)
+                and str(c.get("issue_url") or "").endswith((LIVE_BRIDGE, FROZEN_BRIDGE))]   # BRIDGE ISSUE: a #173 receipt still counts
         by_id = {c.get("id"): c for c in rows}
         unedited = lambda c: (c.get("user") or {}).get("login") == OWNER_LOGIN and c.get("created_at") == c.get("updated_at")
         out = {}
@@ -847,15 +855,18 @@ class Tick:
             page = self.pages(lambda n: veto_key(n, p.get("created_at")), every=self.on("request_all_pages"))
         except Refused:
             return f"{pr}:R3:bridge_unreadable"
-        rows = [c for c in page if isinstance(c, dict) and str(c.get("issue_url") or "").endswith("/issues/173")]
+        rows = [c for c in page if isinstance(c, dict) and str(c.get("issue_url") or "").endswith(LIVE_BRIDGE)]
         if self.on("request_dedupe") and any(first_token(c.get("body")) == "S1_REVIEW_REQUEST_v1" and head in
                                              (fields(c.get("body")).get("head", ""), fields(c.get("body")).get("head_sha", "")) for c in rows):
             return f"{pr}:R3:request_at_head"
         e = next((p for p in b["prs"] if p.get("n") == pr), {})
         ci = ",".join(str(t.get("run")) for _k, t in sorted(((e.get("ci") or {}).get("tuples") or {}).items())) or "-"
         risk = (e.get("lane") or {}).get("risk_floor") or "UNKNOWN"
+        why = self.bridge_cutover(pr)
+        if why:
+            return why
         self.check_h1("effect")
-        cid = self.conn.post("bridge#173", f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {pr}\nhead: {head}\nrisk: {risk}\nfocus: lane review\n"
+        cid = self.conn.post("bridge#212", f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {pr}\nhead: {head}\nrisk: {risk}\nfocus: lane review\n"
                                            f"ci: {ci}\nthreads: -\ncontract={self.contract8}", "effect")
         self.check_h1("receipt")
         self.conn.post(f"pr#{pr}", f"S1_ITEM_v1\nitem: pr:{pr}\nstate: REVIEW\nkind: FIX\nrisk: {risk}\nattempt: 1\npark_count: 0\n"
@@ -863,6 +874,42 @@ class Tick:
         self.check_h1("receipt")
         self.conn.post("#1156", f"REQUEST_REVIEW pr={pr} head={head} main={self.M} comment={cid} brief={b['run_id']} contract={self.contract8}", "receipt")
         raise End("action", f"REQUESTED(c={cid})", detail=("REQUEST_REVIEW", pr, head))
+
+    def bridge_cutover(self, pr):
+        """TICK BRIDGE ISSUE CUTOVER, before S1's first post on #212. (1) The last-consumed #173 id from C, proven by one read
+        by id (by Donh91, unedited, on #173, an S1_ post, created when C says); else UNKNOWN: no #212 post. (2) One page of
+        #212, oldest first: a cutover naming that id is the cutover (post no other); none on a short page: post it first; a
+        full page without one, or an unreadable page: no #212 post. None means the action's own post may follow."""
+        br = self.C.get("bridge") if isinstance(self.C, dict) else None
+        if not isinstance(br, dict) or br.get("issue") != 212:
+            return f"{pr}:BR:no_bridge_block"
+        cid = br.get("previous_bridge_last_consumed_comment_id")
+        if self.on("bridge_consumed_verify"):
+            try:
+                c = self.fetch(f"{BRIDGE_API}/issues/comments/{cid}")
+            except Refused:
+                return f"{pr}:BR:last_consumed_unknown"
+            if not (isinstance(c, dict) and (c.get("user") or {}).get("login") == OWNER_LOGIN and c.get("created_at") == c.get("updated_at")
+                    and str(c.get("issue_url") or "").endswith(FROZEN_BRIDGE) and first_token(c.get("body")).startswith("S1_")
+                    and c.get("created_at") == br.get("previous_bridge_last_consumed_created_at")):
+                return f"{pr}:BR:last_consumed_unknown"
+        try:
+            page = self.fetch(CUTOVER_PAGE)
+        except Refused:
+            return f"{pr}:BR:cutover_unproven"
+        if not isinstance(page, list):
+            return f"{pr}:BR:cutover_unproven"
+        done = any(isinstance(c, dict) and (c.get("user") or {}).get("login") == OWNER_LOGIN and first_token(c.get("body")) == "S1_BRIDGE_CUTOVER_v1"
+                   and fields(c.get("body")).get("previous_bridge_last_consumed_comment_id") == str(cid) for c in page)
+        if done and self.on("bridge_cutover_dedupe"):
+            return None
+        if len(page) >= 100 and self.on("bridge_cutover_bounded"):
+            return f"{pr}:BR:cutover_unproven"
+        self.check_h1("receipt")
+        self.conn.post("bridge#212", f"S1_BRIDGE_CUTOVER_v1\nprevious_bridge: Donh91/Investering-AI-Audit-Bridge#173\n"
+                                     f"previous_bridge_last_comment_id: {br.get('frozen_last_comment_id')}\n"
+                                     f"previous_bridge_last_consumed_comment_id: {cid}\ncontract={self.contract8}", "receipt")
+        return None
 
     # ---------------------------------------------------------------- the run
     def run(self):
@@ -917,7 +964,9 @@ CONTRACT = {"contract": "S1_RUNTIME_CONTRACT_v1", "task_id": B.TASK_ID, "owner_i
             "tick_path": TICK_PATH, "tick_blob": sha("tick-v3.2"), "lane_switch_path": LANE_PATH, "lane_switch_blob": sha("lane-switch"),
             "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")},
             "decisions_blobs": {"00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json": sha("ledger"), "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": sha("manifest"),
-                                "scripts/s1_decisions/route_escalation.py": sha("router")}}
+                                "scripts/s1_decisions/route_escalation.py": sha("router")},
+            # BRIDGE ISSUE (2026-11-30): the live issue and the frozen #173 boundary, exactly as the repository contract has them
+            "bridge": json.loads((ROOT / CONTRACT_PATH).read_text(encoding="utf-8"))["bridge"]}
 LANE_PINS = ["AGENTS.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json", ".github", ".agents", "scripts/governance", "scripts/health",
              "07_PROMPTS_AND_AGENTS", "01_CORE_FRAMEWORK/governance", "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"]
 PR, HEAD = 2250, sha("pr-2250-head")
@@ -999,17 +1048,39 @@ def world(now="2026-11-19T18:46:30Z", main=None, brief_main=None, brief=None, bo
         f"{API}/actions/runs/{r['id']}": r,
         f"{API}{PULLS}/{PR}": {"number": PR, "state": "open", "draft": False, "head": {"sha": HEAD, "ref": "s1/x", "repo": {"id": REPO_ID}},
                               "base": {"ref": "main", "repo": {"id": REPO_ID}}, "created_at": PR_CREATED},
-        veto_key(1): [{"id": 7011000001, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+        veto_key(1): [{"id": 7011000001, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
                        "body": f"S1 tick 17:45Z relay\nnote: the brief ranks {HEAD} for a review",          # the head in prose only
                        "created_at": "2026-11-19T17:52:00Z", "updated_at": "2026-11-19T17:52:00Z"},
                       {"id": 7011000002, "issue_url": BRIDGE_API + "/issues/170", "user": {"login": OWNER_LOGIN},
                        "body": f"S1_REVIEW_REQUEST_v1\nhead: {HEAD}", "created_at": "2026-11-19T17:00:00Z", "updated_at": "2026-11-19T17:00:00Z"}],
+        # BRIDGE ISSUE: the last-consumed #173 comment C names, read by id, and the #212 cutover already posted on page 1
+        f"{BRIDGE_API}/issues/comments/{CONTRACT['bridge']['previous_bridge_last_consumed_comment_id']}": consumed_173(),
+        CUTOVER_PAGE: [cutover_212()],
         # T3H: today's heartbeat is already on #1156 (posted 25 minutes earlier), so a fixture about something else
         # writes no heartbeat; the T3H fixtures replace this page
         beat_key(now, 1): [heartbeat(at(now) - timedelta(minutes=25))],
         "ledger:1156:newest": [heartbeat(at(now) - timedelta(minutes=25))],          # the newest page (F5, HALT)
     }
     return {"now": now, "saved_3b": SAVED_3B, "clock_step_s": 0, "routes": routes, "origin": "schedule"}
+
+
+def consumed_173(**changes):
+    """The last S1 comment on the frozen #173, as the contract's bridge block names it (read by id)."""
+    br = CONTRACT["bridge"]
+    t = br["previous_bridge_last_consumed_created_at"]
+    out = {"id": br["previous_bridge_last_consumed_comment_id"], "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+           "body": "S1_REVIEW_REQUEST_v1 | Archive #2406 exact 0ab43047c6de321116514678d73d7d438f57e8b2", "created_at": t, "updated_at": t}
+    out.update(changes)
+    return out
+
+
+def cutover_212(cid=7016000001, consumed=None):
+    br = CONTRACT["bridge"]
+    return {"id": cid, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
+            "body": ("S1_BRIDGE_CUTOVER_v1\nprevious_bridge: Donh91/Investering-AI-Audit-Bridge#173\n"
+                     f"previous_bridge_last_comment_id: {br['frozen_last_comment_id']}\n"
+                     f"previous_bridge_last_consumed_comment_id: {consumed or br['previous_bridge_last_consumed_comment_id']}\ncontract=00000000"),
+            "created_at": "2026-11-30T21:45:00Z", "updated_at": "2026-11-30T21:45:00Z"}
 
 
 def heartbeat(when, cid=7012000001, edited=False, login=OWNER_LOGIN, task=True):
@@ -1177,7 +1248,7 @@ def fixtures():
                        world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, charter=9))
 
     def existing_request(w):
-        w["routes"][veto_key(1)].insert(0, {"id": 7011000009, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+        w["routes"][veto_key(1)].insert(0, {"id": 7011000009, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
                                             "body": f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {PR}\nhead: {HEAD}\nrisk: LOW",
                                             "created_at": "2026-11-19T18:47:00Z", "updated_at": "2026-11-19T18:47:00Z"})
     out.append(fixture("F09b", "19:45Z: the request of 18:45Z is on the page", "no second review request for the same head",
@@ -1305,12 +1376,13 @@ def c1b_world(subject="chore: tweak", parents=None, differ=True, status="ahead",
     return w
 
 
-def receipt_world(position):
+def receipt_world(position, issue=212):
     """A brief with one Claude slot (#2250, not ready) and the Bridge's newest comments, newest first: an APPROVE receipt for
-    the head at `position` and its request just after it; 0-based, so position 40 is the first row past the 40 page."""
+    the head at `position` and its request just after it; 0-based, so position 40 is the first row past the 40 page.
+    issue 173: the rows are history on the frozen #173 (BRIDGE ISSUE), so only the T4 page sees them."""
     w = world(now="2026-11-19T20:46:20Z", generated="2026-11-19T20:18:30Z")
     _set_brief(w, claude_slots=[{"pr": PR, "head": HEAD, "ready": False, "high_evidence": False}])
-    rows = [{"id": 7013000000 + k, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
+    rows = [{"id": 7013000000 + k, "issue_url": BRIDGE_API + f"/issues/{issue}", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
              "created_at": iso(at("2026-11-19T20:40:00Z") - timedelta(minutes=k)), "updated_at": iso(at("2026-11-19T20:40:00Z") - timedelta(minutes=k))}
             for k in range(100)]
     req, rec = rows[position + 1], rows[position]
@@ -1396,6 +1468,8 @@ def w2b_fixtures():
                        receipt_world(45), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)"))
     out.append(fixture("W2B-11b", "T4: a receipt on the 40-comment page (control)", "ADMISSIBLE, not ready: no request, no re-read",
                        receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)"))
+    out.append(fixture("BR-05", "BRIDGE ISSUE: an old receipt and request on the frozen #173", "a #173 receipt still validates by id after the move",
+                       receipt_world(10, issue=173), f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)"))
 
     def edited_receipt(w):
         rows = w["routes"][veto_key(1)]
@@ -1403,7 +1477,7 @@ def w2b_fixtures():
     out.append(fixture("W2B-11c", "T4: an edited receipt on the page", "an edited receipt approves nothing: the entry runs as ranked",
                        receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=edited_receipt))
     def old_request(w):                                          # the request is 120 rows back: page 2 of the since-read
-        rows = [{"id": 7015000000 + k, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
+        rows = [{"id": 7015000000 + k, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
                  "created_at": iso(at("2026-11-19T18:40:00Z") - timedelta(minutes=k)), "updated_at": iso(at("2026-11-19T18:40:00Z") - timedelta(minutes=k))}
                 for k in range(130)]
         rows[120]["body"] = f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {PR}\nhead: {HEAD}\nrisk: LOW"
@@ -1411,6 +1485,34 @@ def w2b_fixtures():
         w["routes"][BRIDGE_PAGE], w["routes"][BRIDGE_PAGE_40] = rows[:100], rows[:40]
     out.append(fixture("W2B-12", "a review request older than the 40 page and the newest 100", "REQUEST_REVIEW reads as VETO: every page since the PR",
                        world(), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=old_request))
+
+    # BRIDGE ISSUE (2026-11-30): #173 is frozen at 2,500 comments; S1's first #212 post is preceded by one verified cutover
+    def route(key, value):
+        return lambda w: w["routes"].__setitem__(key, value)
+    consumed_key = f"{BRIDGE_API}/issues/comments/{CONTRACT['bridge']['previous_bridge_last_consumed_comment_id']}"
+    out.append(fixture("BR-01", "BRIDGE ISSUE: the first S1 post on #212", "the cutover is posted once, first, then the request",
+                       world(), "REQUESTED(c=7100000002)", action="REQUEST_REVIEW", effects=1, change=route(CUTOVER_PAGE, [])))
+    for fid, why, value in (("BR-02", "the last-consumed #173 comment cannot be read", {"__refused__": 404}),
+                            ("BR-02b", "the last-consumed #173 comment was edited", consumed_173(updated_at="2026-11-30T09:00:00Z")),
+                            ("BR-02c", "the named comment is not an S1 post", consumed_173(body="CLAUDE_REVIEW_v1\nverdict: APPROVE")),
+                            ("BR-02d", "the named comment is on another issue", consumed_173(issue_url=BRIDGE_API + "/issues/212")),
+                            ("BR-02e", "the named comment's time differs from C", consumed_173(created_at="2026-11-29T08:17:27Z",
+                                                                                                updated_at="2026-11-29T08:17:27Z"))):
+        out.append(fixture(fid, f"BRIDGE ISSUE: {why}", "UNKNOWN last-consumed id: no #212 post, fail closed",
+                           world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:last_consumed_unknown)",
+                           change=lambda w, v=value: (w["routes"].__setitem__(consumed_key, v), w["routes"].__setitem__(CUTOVER_PAGE, []))))
+    filler = [{"id": 7017000000 + k, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN}, "body": f"CLAUDE_NOTE_v1 {k}",
+               "created_at": "2026-11-30T22:00:00Z", "updated_at": "2026-11-30T22:00:00Z"} for k in range(100)]
+    out.append(fixture("BR-03", "BRIDGE ISSUE: a full #212 page without a cutover", "the cutover is not provable in one page: no #212 post",
+                       world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:cutover_unproven)", change=route(CUTOVER_PAGE, filler)))
+    out.append(fixture("BR-03b", "BRIDGE ISSUE: the #212 page cannot be read", "no #212 post",
+                       world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:cutover_unproven)", change=route(CUTOVER_PAGE, {"__refused__": 502})))
+    out.append(fixture("BR-04", "BRIDGE ISSUE: a cutover that names another #173 id", "it is not the cutover: S1 posts its own first",
+                       world(), "REQUESTED(c=7100000002)", action="REQUEST_REVIEW", effects=1,
+                       change=route(CUTOVER_PAGE, [cutover_212(consumed=7250000000)])))
+    out.append(fixture("BR-04b", "BRIDGE ISSUE: the cutover is already on #212 (idempotent)", "no second cutover, only the request",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1,
+                       change=route(CUTOVER_PAGE, [cutover_212()] + filler[:99])))
     return out
 
 
@@ -1666,10 +1768,28 @@ def policy_violations(fx, r):
     if len(ticks) != 1 or r.lines[-1] != ticks[0] or not r.lines[-2].startswith("S1_ROUTES "):
         out.append("terminal_lines")
     if r.effects and r.action == "REQUEST_REVIEW":
-        page = [c for k, v in fx["world"]["routes"].items() if k.startswith(BRIDGE_API + "/issues/173/comments?since=") and isinstance(v, list) for c in v]
+        page = [c for k, v in fx["world"]["routes"].items() if k.startswith(BRIDGE_API + "/issues/212/comments?since=") and isinstance(v, list) for c in v]
         if any(first_token(c.get("body")) == "S1_REVIEW_REQUEST_v1" and fields(c.get("body")).get("head") == HEAD
-               and str(c.get("issue_url")).endswith("/issues/173") for c in page):
+               and str(c.get("issue_url")).endswith(LIVE_BRIDGE) for c in page):
             out.append("duplicate_review_request")
+    # BRIDGE ISSUE: nothing is ever written to the frozen #173; a #212 post needs a proven cutover: one already on the page,
+    # or one posted first in this run; never a second one, and none past a full page
+    if any(w["where"] == "bridge#173" for w in r.writes):
+        out.append("write_to_frozen_bridge")
+    bridge = [w for w in r.writes if w["where"] == "bridge#212"]
+    if bridge:
+        page = fx["world"]["routes"].get(CUTOVER_PAGE)
+        rows = page if isinstance(page, list) else []
+        named = str(CONTRACT["bridge"]["previous_bridge_last_consumed_comment_id"])
+        on_page = any(first_token(c.get("body")) == "S1_BRIDGE_CUTOVER_v1" and fields(c.get("body")).get("previous_bridge_last_consumed_comment_id") == named
+                      and (c.get("user") or {}).get("login") == OWNER_LOGIN for c in rows if isinstance(c, dict))
+        posted = [w for w in bridge if first_token(w["body"]) == "S1_BRIDGE_CUTOVER_v1"]
+        if on_page and posted:
+            out.append("duplicate_cutover")
+        if not on_page and (not posted or first_token(bridge[0]["body"]) != "S1_BRIDGE_CUTOVER_v1"):
+            out.append("post_before_cutover")
+        if not on_page and posted and (not isinstance(page, list) or len(rows) >= 100):
+            out.append("cutover_past_a_full_page")
     if r.effects and r.action == "REPAIR":
         rows = fx["world"]["routes"].get(pr_comments_key(PR, 1))
         if any(isinstance(c, dict) and first_token(c.get("body")) == "S1_ITEM_v1" and "OWNER_BRANCH_UPDATE" in fields(c.get("body")).get("next", "")
@@ -1718,6 +1838,8 @@ MUTANTS = {
     "repair_writer": (("repair_writer",), "strict"), "owner_route_noted": (("owner_route_noted",), "strict"),
     "owner_route_reason": (("owner_route_reason",), "strict"), "t6_budget": (("t6_budget",), "strict"),
     "t6_never_incomplete": (("t6_never_incomplete",), "strict"),
+    "bridge_consumed_verify": (("bridge_consumed_verify",), "strict"), "bridge_cutover_dedupe": (("bridge_cutover_dedupe",), "strict"),
+    "bridge_cutover_bounded": (("bridge_cutover_bounded",), "strict"),
     "connector_unwrap": (("connector_unwrap",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
@@ -1813,7 +1935,7 @@ class Trajectories(unittest.TestCase):
 
     def test_the_positive_control_writes_once_in_the_tick_grammar(self):
         r = replay(BY_ID["F09"])
-        self.assertEqual([w["where"] for w in r.writes], ["bridge#173", f"pr#{PR}", "#1156"])   # 1 effect + the 2 receipts TICK requires
+        self.assertEqual([w["where"] for w in r.writes], ["bridge#212", f"pr#{PR}", "#1156"])   # 1 effect + the 2 receipts TICK requires
         self.assertEqual([w["kind"] for w in r.writes], ["effect", "receipt", "receipt"])
         self.assertTrue(r.writes[0]["body"].startswith("S1_REVIEW_REQUEST_v1\n"))
         self.assertEqual(fields(r.writes[0]["body"])["head"], HEAD)

@@ -276,7 +276,7 @@ The `lane_state` field in `00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json` governs o
     - `automation-production-health-gate.yml` / `test`, with its full-suite step having run;
     - the isolated job `automation-production-health-gate.yml` / `execution-truth` (no fallback: without that job on main, HOLD).
 - **(d) Review.** An admissible independent review of the exact 40-character head under §0.2f: a Codex review, a `CLAUDE_REVIEW_v1`, or (within the §0.2f limits) an `S1_SPECIALIST_REVIEW_v1`, in that order. When it is a `CLAUDE_REVIEW_v1`, the newest one for that head meets all of the following:
-  - it is on Bridge #173 and authored by `Donh91`;
+  - it is on Bridge #212, or on the frozen Bridge #173 cited by its exact comment id (#173 reached GitHub's 2,500-comment cap on 2026-11-30), and authored by `Donh91`;
   - its verdict is APPROVE;
   - it answers an earlier exact-head `S1_REVIEW_REQUEST_v1` and cites that request's comment id;
   - it states `lane_eligible: YES`, which is the reviewer's own check against the exclusions above;

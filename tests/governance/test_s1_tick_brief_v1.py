@@ -1337,7 +1337,9 @@ class TickText(unittest.TestCase):
         # required job that never ran, and the T6 budget (TICK is 27,026 bytes). LEDGER-RUNTIME raised it to 28,000: T4, F4,
         # VETO and REQUEST_REVIEW read Claude's 7 KB ledger view and two comments by id instead of paging Bridge #173
         # (246 KB for the newest 40, about 800 KB since a PR's creation), for about 3,000 more bytes of rule text (two detached review rounds: L pinning and rewrite check, ledger_blob, refused_heads, LEDGER LAG tripwire, head-bound request dedup)
-        self.assertLess(len(TICK.encode("utf-8")), 31000)
+        # BRIDGE ISSUE (2026-11-30) raised it to 33,000: #173 is frozen at GitHub's 2,500-comment cap, so every Bridge post and
+        # read moves to #212, with a bounded, verified, idempotent CUTOVER and a two-issue LEDGER LAG (TICK is 32,445 bytes)
+        self.assertLess(len(TICK.encode("utf-8")), 33000)
 
 
 class TickModel(unittest.TestCase):
@@ -1958,7 +1960,7 @@ class ClaudeReceipts(unittest.TestCase):
         self.assertEqual(t4_approved([request, good, later], slots), {})
         ready = brief_of(self.two_prs)
         self.assertEqual([x["pr"] for x in tick_order(ready, t4_approved(page + [bad["proactive_marker"]], ready["claude_slots"]))[0]], [7, 9])   # not promoted either
-        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/173",
+        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",
                          "(b) fetch https://api.github.com/repos/Donh91/Investering-AI-Audit-Bridge/issues/comments/<E.request_id>",
                          "An APPROVE whose receipt F4 refuses (edited, unsolicited or PROACTIVE) approves nothing; F4's fallback then requests a review."):
             self.assertIn(sentence, TICK, sentence)
@@ -2005,7 +2007,7 @@ class ClaudeReceipts(unittest.TestCase):
     def test_the_tick_text_carries_the_rule(self):
         for sentence in ("only when B.claude_slots is not empty; the workflow cannot read the private Bridge",
                          "Investering-AI-Audit-Bridge/contents/reports/claude/APPROVALS_CURRENT.json?ref=L and decode its base64 content",   # W2b D2
-                         "issue_url ends /issues/173",
+                         "issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",   # Bridge #173 -> #212 (2026-11-30)
                          "An APPROVED slot is PROMOTED when it also has ready true, E.lane_eligible is YES, and E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW.",
                          "An APPROVED slot is ADMISSIBLE when BOTH hold: (1) E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW; (2) the reads (a) and (b) of F4 pass",
                          "otherwise null when the slot is ADMISSIBLE, else the otherwise of the PR's B.next entry, or null when it has none",
@@ -2633,7 +2635,7 @@ class RedTeamFixes(unittest.TestCase):
         self.assertFalse(B.receipt_state(HEAD, [req, no, codex_final, receipt(1000120, HEAD, minutes_ago=2)])["veto"])   # the Claude APPROVE lifts it, not Codex
         for sentence in ("VETO, every merge, on BOTH routes alike: the ledger is the Bridge veto.",
                          "the ledger is the Bridge veto",                                  # N2
-                         "to the ledger and the view BEFORE it posts the #173 receipt", "or an unreadable LEDGER LAG page: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
+                         "to the ledger and the view BEFORE it posts the Bridge receipt", "an unreadable LEDGER LAG page, or a C without its bridge block: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
                          "an E that is not the APPROVE admitted by F4 for this head (another verdict, another head or another seq), vetoes the merge",
                          "A Codex review never lifts a Claude refusal, however new it is, and neither does an APPROVE that F4 would not admit (else skipped=<PR>:C5:claude_veto)"):
             self.assertIn(sentence, veto, sentence)
@@ -2704,7 +2706,7 @@ class RedTeamFixes(unittest.TestCase):
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites the head or a head whose diff to it changes no path; otherwise skipped=<PR>:C5:strategist.", f4)
         loop = (ROOT / "00_FMOS/S1/ACTION_LOOP.md").read_text(encoding="utf-8")
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites H or a head whose diff to H changes no path; otherwise skipped=<PR>:C5:strategist", loop)   # the rule F4 restates
-        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #173 that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
+        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #212 (after BRIDGE ISSUE's CUTOVER) that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
         self.assertIn("- T1 to T3 are at most 4 tool calls; T3 never reads a tree", TICK)                                          # W2b D1
         self.assertIn("for an ADMISSIBLE slot you never post a review request of any kind, except the one F4 fallback", TICK)
         self.assertIn("List at M the parent directory of every pin path of the switch (API/contents/<dir>?ref=M; the list of pins comes from the switch you read, never from B): EVERY pin equals its blob or tree SHA there", f5)   # A23
