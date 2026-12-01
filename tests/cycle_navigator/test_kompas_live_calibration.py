@@ -11,7 +11,9 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -82,8 +84,18 @@ class Base(unittest.TestCase):
     def memory(self) -> list[dict]:
         return K.read_memory(K.memory_path(self.root, NOW))
 
-    def freeze(self, year=2026, week=46, btc_close=70500.0, eth_close=1990.0, quote="USDT"):
-        """A frozen weekly forecast (CYCLE_NAVIGATOR_FORECAST_FREEZE) with a flat expected close per day."""
+    def git(self, *args, when: dt.datetime | None = None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when.strftime("%Y-%m-%dT%H:%M:%S+00:00")
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True,
+                              text=True, env=env).stdout
+
+    def freeze(self, year=2026, week=46, btc_close=70500.0, eth_close=1990.0, quote="USDT",
+               published: dt.datetime | None = dt.datetime(2026, 11, 8, 18, tzinfo=UTC), commit=True):
+        """A frozen weekly forecast (CYCLE_NAVIGATOR_FORECAST_FREEZE) with a flat expected close per day,
+        first published on local main at `published` (its first-main committer clock)."""
         def plan(close):
             return {"points": [{"day": k, "expected_close": close, "low": close * 0.97, "high": close * 1.03}
                                for k in range(1, 8)]}
@@ -93,6 +105,11 @@ class Base(unittest.TestCase):
         p = self.root / A.FREEZE_PATH.format(year=year, week=week)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(doc), encoding="utf-8")
+        if commit:
+            if not (self.root / ".git").exists():
+                self.git("init", "-q", "-b", "main")
+            self.git("add", "--", p.relative_to(self.root).as_posix())
+            self.git("commit", "-q", "-m", "freeze", when=published)
         return doc
 
 
@@ -289,6 +306,141 @@ class ParityTests(Base):
         self.assertEqual(monday["frozen_weekly_day"], 7)  # Sunday is day 7 of ISO week 46
         self.assertEqual(monday["frozen_weekly_sha256"],
                          K.sha256_bytes((self.root / A.FREEZE_PATH.format(year=2026, week=46)).read_bytes()))
+
+
+class FrozenProvenanceTests(Base):
+    """Codex 4745111881: the frozen benchmark must provably predate the scored window (A.first_in_main)."""
+
+    def monday_row(self):
+        self.score(NOW)
+        self.remember(NOW + M13)
+        self.score(MON + 2 * H)
+        return [r for r in self.scores() if r["target_end_utc"] == K.iso(MON)][0]
+
+    def assert_not_compared(self, row, status):
+        for asset in K.ASSETS:
+            fz = row["assets"][asset]["frozen_weekly"]
+            self.assertEqual(fz["status"], status)
+            self.assertNotIn("brier", fz)
+            self.assertNotIn("interval_score", fz)
+
+    def test_a_freeze_first_published_after_the_target_close_is_not_compared(self):
+        self.freeze(btc_close=10.0 ** 6, published=MON + H)  # hindsight: after the target day closed
+        self.assert_not_compared(self.monday_row(), "FROZEN_PUBLISHED_AFTER_WINDOW_START")
+
+    def test_a_freeze_first_published_inside_the_scored_window_is_not_compared(self):
+        self.freeze(btc_close=10.0 ** 6, published=SUN + 3 * H)  # during the day being scored
+        self.assert_not_compared(self.monday_row(), "FROZEN_PUBLISHED_AFTER_WINDOW_START")
+
+    def test_a_freeze_edited_after_first_main_is_not_compared(self):
+        self.freeze(btc_close=10.0 ** 6)
+        self.freeze(btc_close=1.0, published=SUN + 3 * H)  # a later edit of the same path
+        self.assert_not_compared(self.monday_row(), "FROZEN_PROVENANCE_UNVERIFIED")
+
+    def test_working_bytes_that_differ_from_first_main_are_not_compared(self):
+        self.freeze(btc_close=10.0 ** 6)
+        self.freeze(btc_close=1.0, commit=False)  # uncommitted local edit
+        self.assert_not_compared(self.monday_row(), "FROZEN_PROVENANCE_UNVERIFIED")
+
+    def test_a_freeze_without_main_history_is_not_compared(self):
+        self.freeze(btc_close=10.0 ** 6, commit=False)
+        self.assert_not_compared(self.monday_row(), "FROZEN_PROVENANCE_UNVERIFIED")
+
+    def test_a_pre_outcome_freeze_records_its_first_main_proof(self):
+        self.freeze(btc_close=10.0 ** 6)
+        row = self.monday_row()
+        self.assertEqual(row["assets"]["BTC"]["frozen_weekly"]["status"], "COMPARED")
+        self.assertEqual(row["frozen_weekly_first_main_utc"], "2026-11-08T18:00:00Z")
+        self.assertEqual(row["frozen_weekly_first_main_commit"], self.git("rev-parse", "HEAD").strip())
+
+    def test_a_ledger_row_comparing_a_post_window_freeze_is_refused(self):
+        self.freeze(btc_close=10.0 ** 6)
+        self.monday_row()
+        rows = self.scores()
+        i = next(i for i, r in enumerate(rows) if r["assets"]["BTC"].get("frozen_weekly", {}).get("status") == "COMPARED")
+        rows[i]["frozen_weekly_first_main_utc"] = rows[i]["scored_from_utc"]
+        write_rows(self.score_file(), rechain(rows))
+        with self.assertRaisesRegex(C.CalibrationRejected, "FROZEN_NOT_PRE_OUTCOME"):
+            self.score(MON + 3 * H)
+
+
+class MaturedClusterTests(unittest.TestCase):
+    """Codex 4745112011: only matured (closed) ISO-week clusters count toward the minimum sample."""
+
+    def entries(self, weeks_complete: int, extra_days: int):
+        first = dt.datetime(2026, 12, 7, tzinfo=UTC)  # Monday, ISO 2026-W50
+        out = []
+        for k in range(weeks_complete * 7 + extra_days):
+            end = first + (k + 1) * D
+            for asset in K.ASSETS:
+                out.append((K.iso(end), asset, {"status": "SCORED", "brier": 0.2}))
+        return out, first
+
+    def test_seven_complete_weeks_plus_a_partial_eighth_do_not_reach_the_minimum(self):
+        entries, first = self.entries(7, 1)       # 100 target asset-days, 8 week labels
+        now = first + 7 * 7 * D + D + 2 * H       # Tuesday of the eighth week
+        total = C.aggregate(entries, now)
+        self.assertEqual((total["n_target_asset_days"], total["n_week_clusters"]), (100, 8))
+        self.assertEqual(total["n_matured_week_clusters"], 7)
+        self.assertFalse(C.min_n_reached(total))
+
+    def test_the_minimum_is_reached_only_after_the_eighth_week_has_closed(self):
+        entries, first = self.entries(8, 0)
+        self.assertFalse(C.min_n_reached(C.aggregate(entries, first + 8 * 7 * D - H)))
+        total = C.aggregate(entries, first + 8 * 7 * D)
+        self.assertEqual((total["n_matured_week_clusters"], total["n_target_asset_days_matured"]), (8, 112))
+        self.assertTrue(C.min_n_reached(total))
+
+
+class ResumeTests(Base):
+    """Codex 4745725658: settle from ledger state, never from a rolling clock window."""
+
+    def test_a_long_writer_outage_records_late_abstentions_instead_of_silently_skipping(self):
+        self.score(NOW)
+        self.remember(NOW + M13)
+        snap = self.memory()[0]
+        got = self.score(NOW + 21 * D)
+        keys = C.target_ends(snap)
+        self.assertEqual(got["appended"], len(keys))
+        rows = self.scores()
+        self.assertEqual(sorted(r["target_end_utc"] for r in rows), keys)
+        statuses = {e["status"] for r in rows for e in r["assets"].values()}
+        self.assertEqual(statuses, {"ABSTAIN_NOT_SCORED_WITHIN_GRACE"})
+        self.assertIn("2026-W46", got["settled_weeks"])
+
+    def test_a_week_settles_only_when_every_key_is_resolved_and_is_then_not_reopened(self):
+        self.score(NOW)
+        self.remember(NOW + M13)
+        got = self.score(SUN + 2 * H)
+        self.assertEqual(got["settled_weeks"], [])            # later target days still open
+        got = self.score(NOW + 12 * D)
+        self.assertEqual(got["settled_weeks"][0], "2026-W46")
+        log = [json.loads(x) for x in (self.root / C.SETTLEMENT_PATH).read_text().splitlines()]
+        self.assertEqual(log[0]["iso_week"], "2026-W46")
+        self.assertEqual(log[0]["score_rows"], len(self.scores()))
+        self.score_file().write_text("not json\n")            # a settled week is never read again
+        again = self.score(NOW + 13 * D)
+        self.assertEqual((again["calibration"], again["appended"], again["settled_weeks"]), ("OK", 0, []))
+
+    def test_a_tampered_settlement_log_is_refused(self):
+        self.score(NOW)
+        self.remember(NOW + M13)
+        self.score(NOW + 12 * D)
+        path = self.root / C.SETTLEMENT_PATH
+        rows = [json.loads(x) for x in path.read_text().splitlines()]
+        rows[0]["iso_week"] = "2026-W45"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        with self.assertRaisesRegex(C.CalibrationRejected, "SETTLEMENT_CHAIN_BROKEN"):
+            self.score(NOW + 13 * D)
+
+    def test_a_false_settlement_claim_publishes_no_numbers(self):
+        self.score(NOW)
+        self.remember(NOW + M13)
+        self.score(NOW + 12 * D)
+        rows = self.scores()
+        write_rows(self.score_file(), rechain(rows[:-1]))     # a key dropped after settlement
+        summary = C.public_summary(self.root, NOW + 13 * D)
+        self.assertEqual((summary["status"], summary["reason"]), ("INVALID", "SETTLEMENT_FALSE:2026-W46"))
 
 
 class TamperTests(Base):
