@@ -112,7 +112,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "da9541004bd6b5e976ea089010ac77f7c17ac4532a919a645c5bf8705dd885b0",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts (step 5 not replayed here; steps 1-4 unchanged, was d46fca72...)
+    "BOOTSTRAP steps 1-4": "88fe3fbbd4695b8ffb6b89eafffbda451759fca5f63245ebb071343b5cf28e27",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts and reply time (step 5 not replayed here; steps 1-4 unchanged, was da954100...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)

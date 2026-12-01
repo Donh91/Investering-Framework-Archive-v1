@@ -53,7 +53,7 @@ QUEUE_PATH = PL.REPO_ROOT / "00_FMOS" / "S1_DECISIONS" / "OWNER_DECISION_QUEUE.j
 LEVELS = ("L1", "L2", "L3")
 ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "question_da", "question_en", "s1_recommendation", "rule_result",
                "evidence", "cost_of_waiting", "first_raised_utc", "last_shown_utc", "times_shown", "level", "receipt_sha256", "reply_da",
-               "target_heads")
+               "target_heads", "revised_utc")
 PRIVATE_LOOKING = re.compile(r"0x[0-9a-fA-F]{40}|-----BEGIN|(?i:api[_-]?key|password|private[_-]?key)\s*[:=]")
 MAX_EVIDENCE = 8
 MAX_TEXT = 300
@@ -63,9 +63,13 @@ UNKNOWN_ACTION = "UNKNOWN"          # an incomplete escalation whose action is n
 REFRESH_TRIGGERS = ("target_heads", "s1_recommendation", "rule_result")
 REFRESH_FIELDS = REFRESH_TRIGGERS + ("evidence", "cost_of_waiting", "receipt_sha256")
 RESOLVED_KEEP = 20                         # the posted queue keeps the 20 newest resolved entries ...
-RESOLVED_MAX_AGE = timedelta(days=14)      # ... and none older than 14 days, whichever bound is hit first
+RESOLVED_MAX_AGE = RE.ANSWER_MAX_AGE       # ... and none older than 14 days, whichever bound is hit first (the router's answer life)
 ANSWER_KEEP = 20                           # unspent executable owner answers kept beyond those 20 (slim), newest first
 ANSWER_ITEM_FIELDS = ("id", "key", "action", "targets", "subject", "target_heads")   # what the router and consume read
+# GitHub refuses a comment over 65,536 characters; the queue JSON (as the CLI writes it) stays under this, leaving room for
+# the first line and the ```json fence. Past it compaction slims and drops resolved history, then trims pending evidence.
+QUEUE_CHARS_MAX = 60_000
+TIGHT_EVIDENCE, TIGHT_TEXT = 2, 120
 SHOWN_SATURATE = 3                         # showings are counted up to the L2 threshold, then no longer
 QUEUE_FIELDS = {"contract", "version", "updated_utc", "items", "resolved"}
 # What a dropped resolved entry leaves behind, per deciding rule (OWNER_ANSWER is key 1, as in a receipt's matched_rule).
@@ -161,7 +165,7 @@ def validate_queue(doc: Any) -> list[str]:
             errors.append(f"{p}:BAD_ACTION")
         if it["level"] not in LEVELS or type(it["times_shown"]) is not int or it["times_shown"] < 0:
             errors.append(f"{p}:BAD_LEVEL")
-        if PL.parse_utc(it["first_raised_utc"]) is None:
+        if PL.parse_utc(it["first_raised_utc"]) is None or PL.parse_utc(it["revised_utc"]) is None:
             errors.append(f"{p}:BAD_TIME")
         for key in ("question_da", "question_en", "cost_of_waiting"):
             if not isinstance(it[key], str) or not it[key].strip():
@@ -263,7 +267,7 @@ def compact(queue: dict, now: str) -> dict:
     while cut < len(resolved) and not recent(resolved[cut]):
         cut += 1
     if cut == 0:
-        return queue
+        return fit_budget(queue)
     live = live_answers(resolved)
     extra = [i for i in range(cut) if i in live and recent(resolved[i])][-ANSWER_KEEP:]
     out = copy.deepcopy(queue)
@@ -273,6 +277,42 @@ def compact(queue: dict, now: str) -> dict:
             _fold(stats, entry)
     out["rule_stats"] = stats
     out["resolved"] = [_slim(out["resolved"][i]) for i in extra] + out["resolved"][cut:]
+    return fit_budget(out)
+
+
+class QueueOverBudget(ValueError):
+    """Even a trimmed queue would not fit one #1156 comment: nothing changes, and the entry stays on S1's line."""
+
+
+def serialized_chars(queue: dict) -> int:
+    return len(json.dumps(queue, ensure_ascii=False, indent=2) + "\n")
+
+
+def fit_budget(queue: dict) -> dict:
+    """The queue within QUEUE_CHARS_MAX, by the least loss first: (1) every resolved entry slim (the router, consume and
+    the counters read nothing else); (2) the oldest resolved entries dropped and counted, history before live answers;
+    (3) pending evidence and cost trimmed to 2 lines and 120 characters (S1 rewrites them every run; no pending item is
+    ever dropped). Still too large: QueueOverBudget."""
+    if serialized_chars(queue) <= QUEUE_CHARS_MAX:
+        return queue
+    out = copy.deepcopy(queue)
+    out["resolved"] = [_slim(e) if isinstance(e, dict) and isinstance(e.get("item"), dict) else e for e in out.get("resolved") or []]
+    stats = out.get("rule_stats") or {}
+    while serialized_chars(out) > QUEUE_CHARS_MAX and out["resolved"]:
+        live = live_answers(out["resolved"])
+        # the oldest entry that is no live answer goes first: an entry that hides an older one for the same heads is never
+        # live, and the older one is dropped before it; only then the oldest live answer (it is void; the owner is asked again)
+        i = next((k for k in range(len(out["resolved"])) if k not in live), 0)
+        _fold(stats, out["resolved"].pop(i))
+    if stats:
+        out["rule_stats"] = stats
+    if serialized_chars(out) > QUEUE_CHARS_MAX:
+        for it in out.get("items") or []:
+            it["evidence"] = [x if len(x) <= TIGHT_TEXT else x[:TIGHT_TEXT - 1] + "…" for x in (it.get("evidence") or [])[:TIGHT_EVIDENCE]]
+            cost = str(it.get("cost_of_waiting") or "")
+            it["cost_of_waiting"] = cost if len(cost) <= TIGHT_TEXT else cost[:TIGHT_TEXT - 1] + "…"
+    if serialized_chars(out) > QUEUE_CHARS_MAX:
+        raise QueueOverBudget(f"the queue would be {serialized_chars(out)} characters, over {QUEUE_CHARS_MAX}")
     return out
 
 
@@ -377,6 +417,7 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
         "receipt_sha256": receipt["receipt_sha256"],
         "reply_da": {"yes": yes, "no": no},
         "target_heads": {str(t["pr"]): t.get("head") for t in receipt.get("targets") or []},
+        "revised_utc": now,                                       # the last change of a decision-bearing field (a reply must be newer)
     }
     item["level"] = level(item, PL.parse_utc(now))
     queued = next((it for it in out.get("items") or [] if it.get("key") == key), None)
@@ -384,6 +425,7 @@ def add(queue: dict, receipt: dict, escalation: dict, now: str) -> tuple[dict, b
         if all(queued.get(f) == item[f] for f in REFRESH_TRIGGERS):
             return queue, False                                   # the same decision again: nothing changes
         queued.update({f: item[f] for f in REFRESH_FIELDS})       # id, key, question, age and showings are kept
+        queued["revised_utc"] = now                               # a reply sent before this is about the old question
         queued["level"] = level(queued, PL.parse_utc(now))
         return _bump_queue(out, now), False
     out.setdefault("items", []).append(item)
@@ -432,9 +474,15 @@ def mint_rule(ledger: dict, item: dict, decision_text: str, source: str, now: st
     return out, rid
 
 
+class StaleReply(ValueError):
+    """The reply was sent before the item's last decision change (a new head, recommendation or rule result): it answers a
+    question the queue no longer asks, so it is not applied and the item stays pending."""
+
+
 def resolve(queue: dict, ledger: dict, item_id: str, decision_text: str, source: str, now: str,
-            remember: dict | None = None) -> tuple[dict, dict]:
-    """(queue, ledger). Atomic: on any refusal neither document changes."""
+            remember: dict | None = None, answered_utc: str | None = None) -> tuple[dict, dict]:
+    """(queue, ledger). Atomic: on any refusal neither document changes. answered_utc is the reply comment's created_at
+    (S1 always passes it): a reply not newer than the item's revised_utc is a StaleReply."""
     _require_owner_text(decision_text, source)
     if PL.parse_utc(now) is None:
         raise ValueError("now must be UTC Z time")
@@ -442,6 +490,13 @@ def resolve(queue: dict, ledger: dict, item_id: str, decision_text: str, source:
     item = next((it for it in items if it.get("id") == item_id), None)
     if item is None:
         raise KeyError(item_id)
+    if answered_utc is not None:
+        sent = PL.parse_utc(answered_utc)
+        revised = PL.parse_utc(item.get("revised_utc")) or PL.parse_utc(item.get("first_raised_utc"))
+        if sent is None:
+            raise ValueError("answered must be UTC Z time")
+        if revised is None or sent <= revised:
+            raise StaleReply(f"{item_id}: the reply of {answered_utc} is not newer than the item's last change {item.get('revised_utc')}")
     new_ledger, rid = (mint_rule(ledger, item, decision_text, source, now, remember) if remember is not None else (ledger, None))
     out = copy.deepcopy(queue)
     out["items"] = [it for it in out["items"] if it.get("id") != item_id]
@@ -556,6 +611,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--rule")
     ap.add_argument("--decision")
     ap.add_argument("--source")
+    ap.add_argument("--answered", help="resolve: the created_at of the owner's reply comment (required)")
     ap.add_argument("--remember", help="JSON: {outcome, predicates, reversible, expires_utc?, condition?}")
     ap.add_argument("--pr-states", help="JSON: {\"2161\": \"closed\", ...}")
     ap.add_argument("--comments", type=int, help="pages: the comments count of #1156")
@@ -579,7 +635,14 @@ def main(argv: list[str] | None = None) -> int:
     elif a.op == "shown":
         queue = mark_shown(queue, a.now)
     elif a.op == "resolve":
-        queue, ledger = resolve(queue, ledger, a.item, a.decision, a.source, a.now, json.loads(a.remember) if a.remember else None)
+        if not a.answered:
+            ap.error("--answered is required for resolve")
+        try:
+            queue, ledger = resolve(queue, ledger, a.item, a.decision, a.source, a.now, json.loads(a.remember) if a.remember else None,
+                                    answered_utc=a.answered)
+        except StaleReply:
+            print("STALE_REPLY")
+            return 0
     elif a.op == "override":
         ledger = override(ledger, PL.load_json(a.receipt), a.decision, a.source, a.now)
     elif a.op == "reconfirm":

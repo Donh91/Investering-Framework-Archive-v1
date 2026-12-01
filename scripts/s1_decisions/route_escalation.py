@@ -30,7 +30,7 @@ import json
 import re
 import sys
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -42,6 +42,7 @@ RECEIPT_CONTRACT = "S1_DECISION_RECEIPT_v1"
 ROUTER_VERSION = "1"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 CODE_PREFIXES = ("scripts/", "tests/")
+ANSWER_MAX_AGE = timedelta(days=14)     # an owner answer S1 has not executed within 14 days is void (README, compaction)
 FACT_FLAGS = ("moves_funds", "live_trading", "publishes_private_data", "touches_credentials", "deletes_data",
               "workflow_permissions_changed", "reversible")
 
@@ -115,6 +116,9 @@ def _check_escalation(e: Any) -> tuple[list[str], dict]:
     facts = e.get("facts") if isinstance(e.get("facts"), dict) else {}
     if "facts" in e and not isinstance(e.get("facts"), dict):
         problems.append("facts")
+    for flag in FACT_FLAGS:                                       # a safety fact is a JSON boolean or absent: "false" is not false
+        if flag in facts and type(facts[flag]) is not bool:
+            problems.append(f"facts.{flag}")
     return problems, {"now": now, "action": action, "targets": clean_targets, "gates": gates, "rec": rec,
                       "evidence": evidence, "facts": facts, "subject": e.get("subject") if isinstance(e.get("subject"), str) else None}
 
@@ -151,9 +155,10 @@ def owner_answer_outcome(action: Any, targets: list[int], words: Any, item_id: A
     return "PARK:OWNER_ANSWER" if no == "parker" else "AUTO_DENY"
 
 
-def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict]) -> dict | None:
+def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict], now: datetime | None = None) -> dict | None:
     """The newest resolved owner decision in Q for exactly this action, subject, target set and target heads, if it is
-    unspent and its words are a clear answer. A newer entry for the same heads, spent or unclear, hides every older one."""
+    unspent, its words are a clear answer and it was resolved at most 14 days before the escalation's clock (never after it).
+    A newer entry for the same heads, spent, unclear or expired, hides every older one."""
     resolved = queue.get("resolved") if isinstance(queue, dict) else None
     prs = sorted(t["pr"] for t in targets)
     heads = {str(t["pr"]): t.get("head") for t in targets}
@@ -167,6 +172,9 @@ def find_owner_answer(queue: Any, action: Any, subject: Any, targets: list[dict]
             continue
         outcome = owner_answer_outcome(action, prs, entry.get("owner_decision"), item.get("id"))
         if entry.get("consumed_utc") is not None or outcome is None or not isinstance(item.get("id"), str):
+            return None
+        at = PL.parse_utc(entry.get("resolved_utc"))                  # expiry is checked here, never left to a queue change
+        if now is None or at is None or at > now or now - at > ANSWER_MAX_AGE:
             return None
         return {"item": item["id"], "source": entry.get("source"), "outcome": outcome,
                 "words": " ".join(str(entry["owner_decision"]).split())[:300]}
@@ -278,7 +286,7 @@ def route(escalation: Any, ledger: Any, manifest_path: Path | str = PL.MANIFEST_
 
     hit = hard_lines_hit(action, targets, facts)
     reasons += [f"HARD_LINE:{h}" for h in hit]
-    answer = find_owner_answer(queue, action, x.get("subject"), targets) if queue is not None else None
+    answer = find_owner_answer(queue, action, x.get("subject"), targets, now) if queue is not None else None
 
     matched: list[tuple[dict, str]] = []
     if now is not None and action in PL.ACTIONS and ledger_ok:
