@@ -6,8 +6,7 @@
     "purpose": "EVENT_DRIVEN_REASSESSMENT_ADMISSION_ONLY"
   },
   "cause_codes": [
-    "OFFICIAL_SOURCE_REFRESH_DUE",
-    "MARKET_STATE_CHANGED"
+    "OFFICIAL_SOURCE_REFRESH_DUE"
   ],
   "contract": "COMPASS_EVENT_REFRESH_DECISION_v1",
   "cooldown_seconds": 10800,
@@ -45,16 +44,16 @@
   ],
   "current_market_state": {
     "action_permission": "HOLD_WAIT",
-    "btc_delta_pct": 1.400076703616615,
-    "directional_state": "BULLISH",
-    "eth_delta_pct": 1.8648145133575822,
-    "eth_relative_state": "STRENGTHENING",
-    "ethbtc_delta_pct": 0.5014326647564404,
-    "market_observation_open_utc": "2026-12-01T02:00:00Z",
-    "new_price_observation": true,
-    "predecessor_market_observation_open_utc": "2026-12-01T01:00:00Z",
-    "regime": "BULLISH",
-    "summary": "BTC and ETH are both advancing over the latest governed comparison interval; action authority remains separate."
+    "btc_delta_pct": 0.0,
+    "directional_state": "UNCHANGED_NO_NEW_OBSERVATION",
+    "eth_delta_pct": 0.0,
+    "eth_relative_state": "NO_NEW_OBSERVATION",
+    "ethbtc_delta_pct": 0.0,
+    "market_observation_open_utc": "2026-12-01T04:00:00Z",
+    "new_price_observation": false,
+    "predecessor_market_observation_open_utc": "2026-12-01T04:00:00Z",
+    "regime": "NO_NEW_OBSERVATION",
+    "summary": "The price owner repeated the same completed hourly observation; no fresh directional market claim is made."
   },
   "current_protection_tracker": {
     "authority": {
@@ -91,31 +90,31 @@
     "reentry_state": "INACTIVE"
   },
   "dispatch": true,
-  "evaluated_at_utc": "2026-12-01T03:23:27Z",
+  "evaluated_at_utc": "2026-12-01T05:19:04Z",
   "heat_detail": {
-    "btc_return_24h_pct": -1.28381,
+    "btc_return_24h_pct": 0.05073,
     "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
-    "eth_return_24h_pct": -0.06759,
+    "eth_return_24h_pct": 1.66498,
     "existing_entry_temperature": "NORMAL",
-    "median_return_24h_pct": 0.02928
+    "median_return_24h_pct": 1.912005
   },
   "heat_state": "NORMAL",
-  "last_request_age_seconds": 7442.0,
-  "last_requested_source_sha": "70a580a74723b9106f648faa7b0f9d6d74c8c92527e3b5f541a185aefa2e1a4a",
-  "latest_compass_source_packet_sha256": "70a580a74723b9106f648faa7b0f9d6d74c8c92527e3b5f541a185aefa2e1a4a",
+  "last_request_age_seconds": 6937.0,
+  "last_requested_source_sha": "40889046da44ae891babb13cf907c740ee968086a1a039e26a7eb0d853cabbc4",
+  "latest_compass_source_packet_sha256": "40889046da44ae891babb13cf907c740ee968086a1a039e26a7eb0d853cabbc4",
   "missing_freeze_observation_only": true,
   "missing_scheduled_freeze": null,
   "protective_bypass": false,
   "reason": "MATERIAL_REASSESSMENT_REQUIRED",
   "request_retry_seconds": 1200,
   "scheduled_slot_proximity_seconds": 1800,
-  "seconds_to_next_scheduled_compass": 14013.0,
-  "source_packet_sha256": "40889046da44ae891babb13cf907c740ee968086a1a039e26a7eb0d853cabbc4",
+  "seconds_to_next_scheduled_compass": 7076.0,
+  "source_packet_sha256": "147287237c279150a86f7ecafafcbc907c887ac31488d3c243b5d92492c933d4",
   "suppressed_cause_codes": [],
   "temporary_source_continuity": {
     "active": true,
     "expires_local_date": null,
-    "expiry_at_utc": "2026-12-01T04:00:00Z",
+    "expiry_at_utc": "2026-12-01T06:00:00Z",
     "policy": "STANDING_UNTIL_REBOUNDED",
     "refresh_admitted": true,
     "semantics": "SOURCE_FRESHNESS_MAINTENANCE_ONLY_NO_MARKET_OR_PORTFOLIO_ACTION"
