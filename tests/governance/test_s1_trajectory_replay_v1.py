@@ -114,7 +114,7 @@ SOURCE_SUFFIXES = (".py", ".sh", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".pth
 SQUASH = re.compile(r"\(#\d+\)$")
 NOOP_RESULTS = ("MONDAY_READ_ONLY", "SOURCE_UNVERIFIED", "BRIEF_UNVERIFIED", "BRIEF_STALE", "BRIEF_INCOMPLETE", "LANE_HALTED",
                 "MERGE_REFUSED", "NOTHING_ACTIONABLE")
-T1_T3_CALLS, TREE_READS = 4, 20     # TICK.md: "T1 to T3 are at most 4 tool calls; T3 never reads a tree" (W2b)
+T1_T3_CALLS, TREE_READS = 6, 20     # TICK.md T3': "T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)"
 T6_BUDGET = 8                       # TICK.md T6: "The T6 budget is 8 tool calls in total." (W5)
 SHA40 = re.compile(r"[0-9a-f]{40}")
 
@@ -122,10 +122,10 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "6264c613e65f42636d1b6751566fba4bc03fe33c26b84565d015e1d2c7c9051e",   # v10.1 round 2: T3H before step 5, heartbeat DEFERRED(step5), TICK NOOP "with no write" precedence, ok <chars> (round 1 b2b8544f...); no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
-    "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
+    "BOOTSTRAP steps 1-4": "0c2bd1ce5864c29fd85671380e4f9777f56811feea3bdfc59f5c982f8a147dce",   # v10.3 header only (T3' and decision A live in TICK; was 6264c613... v10.2); v10.1 round 2: T3H before step 5, heartbeat DEFERRED(step5), TICK NOOP "with no write" precedence, ok <chars> (round 1 b2b8544f...); no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
+    "TICK T0-T3H and IF THE BRIEF FAILED": "a5d01d2f408a7b9418ba6fa5130c23ec8ef187f2c1d414f4716402fb36c57c6e",   # T3' bounded drift reads, 6-call limit (was d4d0cb7f...)
     "TICK LAST TWO LINES": "153703e56de34aae09db8ef41f37f79496e8447abf4dc1e6cc5b4195ec421517",
-    "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
+    "TICK T4 CLAUDE RECEIPTS and ORDER": "ecadb744440383c71ea5e2f93ce82f59484ca674e8813e7253071fa8505855b8",   # owner decision A: CLAUDE-AUTHORED PLAIN LOW (was 18479511...); BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
     "TICK HALT rule C1b": "55a4a83458baf6bc210795f13fe82efdfc0133dbf3f831ecfd9f47917859e4f4",
     "TICK REQUEST_REVIEW": "cd47a962bf366482ba0fbb096286f68f590ef722acb4d8b6b08ac32df3bb3266",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was a8898d30...)
     "TICK REPAIR": "32743fdb737af687488fdab2fe424bf7eb24210d7afc4e6349fe0006f90a4bd7",
@@ -328,6 +328,20 @@ def source_path(p, dirs=SOURCE_DIRS):
     return p == "AGENTS.md" or p.startswith(dirs) or p.endswith(SOURCE_SUFFIXES) or re.fullmatch(r"requirements.*\.txt", name) is not None
 
 
+T3_PATHS = ("AGENTS.md", "00_FMOS", ".github", ".agents", "scripts", "tests")   # T3 (c): one query each, plus the pins
+ISO_Z = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def t3_list_key(m, since):
+    """T3 (b): API/commits?sha=M&since=<D>&per_page=100."""
+    return f"{API}/commits?sha={m}&since={since}&per_page=100"
+
+
+def t3_path_key(m, path, since):
+    """T3 (c): API/commits?sha=M&path=<p>&since=<D>&per_page=1."""
+    return f"{API}/commits?sha={m}&path={path}&since={since}&per_page=1"
+
+
 def route_name(kind, key):
     if kind != "fetch":
         return kind
@@ -358,7 +372,12 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday",
           # only for the manual two-key rule; FINALIZATION puts steps= on the heartbeat
           "step5_pins", "step5_brief_failed_skip", "step5_readme_lazy", "t3h_steps_line",
           # v10.1 round 2 (detached review F1): T3H right after the T1-T3 group, before any step-5 read
-          "t3h_before_step5")
+          "t3h_before_step5",
+          # T3' (2026-12-01): one parent per walked commit, every path query, data-only only for listed writers with a
+          # listed prefix, and a path answer counts only when its first commit is a DRIFT commit (since= lists B.main too)
+          "t3p_linear", "t3p_prefix_queries", "t3p_author", "t3p_subject", "t3p_drift_member",
+          # owner decision A (2026-12-01): a Claude-authored LOW PR is PLAIN LOW only with a detached session receipt
+          "t4_claude_low_detached")
 
 
 class End(Exception):
@@ -540,39 +559,125 @@ class Tick:
             raise End("brief", f"BRIEF_INCOMPLETE({b.get('incomplete') or 'unknown'})")
         self.stages["T2"] = "OK"
 
-    # ---------------------------------------------------------------- T3
+    # ---------------------------------------------------------------- T3 (T3', 2026-12-01)
     def t3(self, b):
+        """T3' MAIN DRIFT: (b) the commit list since B.main's committer date, walked from M to B.main (one parent each);
+        (c) the switch, then ONE grouped invocation of per-path commit queries (per_page=1): a first commit in DRIFT is
+        source_changed; (d) data-only only when every DRIFT commit is a listed data writer with one of its prefixes,
+        else the v3.3 compare of B.main...M with its full path rule, in this run only. Never a tree, never a patch."""
         self.conn.stage = "T3"
-        if b.get("main") == self.M:
+        bm = b.get("main")
+        if bm == self.M:
             self.stages["T3"], self.stages["DRIFT"] = "OK", []
             self.skips["T3"] = "same_main"                       # EXECUTION TRUTH: no call, never "ok"
             return []
+        since = b.get("main_committed_at")
+        if not (isinstance(since, str) and ISO_Z.fullmatch(since)):
+            try:                                                 # the Git object: committer.date, no file patches
+                g = self.fetch(f"{API}/git/commits/{bm}")
+                since = ((g.get("committer") or {}).get("date")) if isinstance(g, dict) else None
+            except Refused:
+                since = None
+            if not (isinstance(since, str) and ISO_Z.fullmatch(since)):
+                raise End("brief", "BRIEF_INCOMPLETE(T3:date_unreadable)")
+        # (b) DRIFT: the list, walked from M; every walked commit has one parent, the walk ends at B.main
         try:
-            cmp_ = self.conn.compare_commits(b["main"], self.M)
+            rows = self.fetch(t3_list_key(self.M, since))
         except Refused:
+            rows = None
+        if not isinstance(rows, list):
             if self.on("t3_unreadable"):
-                raise End("brief", "BRIEF_INCOMPLETE(T3:compare_unreadable)")
-            cmp_ = {"status": "ahead", "total_commits": 0, "files": []}
+                raise End("brief", "BRIEF_INCOMPLETE(T3:commits_unreadable)")
+            rows = []
+        rows = [r for r in rows if isinstance(r, dict)]
+        if self.on("t3_not_ahead") and (not rows or rows[0].get("sha") != self.M):
+            raise End("brief", "BRIEF_UNVERIFIED(main_not_ahead)")
+        drift, idx = [], 0
+        while idx < len(rows):
+            c = rows[idx]
+            parents = [x.get("sha") for x in (c.get("parents") or []) if isinstance(x, dict)]
+            if self.on("t3p_linear") and len(parents) != 1:
+                raise End("brief", "BRIEF_UNVERIFIED(main_not_ahead)")
+            drift.append(c)
+            parent = parents[0] if parents else None
+            if parent == bm:
+                break
+            if idx + 1 < len(rows) and rows[idx + 1].get("sha") == parent:
+                idx += 1
+                continue
+            if self.on("t3_unreadable"):
+                raise End("brief", "BRIEF_STALE(drift_unreadable)")   # a full page, or a list that ends or turns away
+            break
+        else:
+            if self.on("t3_unreadable"):
+                raise End("brief", "BRIEF_STALE(drift_unreadable)")
+        if self.on("t3_unreadable") and len(drift) > 100:
+            raise End("brief", "BRIEF_STALE(drift_unreadable)")
+        shas = [c.get("sha") for c in drift]
+        if not self.on("t3_tree_free"):
+            self.old_tree_walk()                                 # mutant: the v3.2 C1b tree reads inside T3
+        if not self.on("t3_source"):
+            self.stages["T3"], self.stages["DRIFT"] = "OK", shas
+            return shas
+        # (c) PATHS: the switch at M, then one grouped invocation of per-path queries
+        try:
+            switch = strict_json(self.conn.fetch_file(LANE_PATH, self.M))
+        except (Refused, ValueError):
+            raise End("brief", "BRIEF_INCOMPLETE(T3:switch_unreadable)")
+        pins = list((switch.get("pins") or {}) if isinstance(switch, dict) else [])
+        roots = T3_PATHS if self.on("t3p_prefix_queries") else tuple(p for p in T3_PATHS if p != "tests")
+        if not self.on("t3_tests_dir"):
+            roots = tuple(p for p in roots if p != "tests")
+        queries = list(dict.fromkeys([*roots, *pins]))
+        answers, unreadable = {}, False
+        for path in queries:                                     # ONE grouped orchestration invocation: every query is sent
+            try:
+                answers[path] = self.fetch(t3_path_key(self.M, path, since))
+            except Refused:
+                unreadable = True
+        if unreadable or any(not isinstance(a, list) for a in answers.values()):
+            raise End("brief", "BRIEF_INCOMPLETE(T3:paths_unreadable)")
+        for path, a in answers.items():
+            first = a[0].get("sha") if a and isinstance(a[0], dict) else None
+            if a and (first in shas or not self.on("t3p_drift_member")):
+                raise End("brief", "BRIEF_STALE(source_changed)")
+        # (d) CODE ANYWHERE: data-only only for listed data writers with one of their prefixes
+        writers = [e for e in (b.get("data_writers") or []) if isinstance(e, dict)] if isinstance(b.get("data_writers"), list) else []
+        if not self.on("t3p_author") or all(self.data_commit(c, writers) for c in drift):
+            self.stages["T3"], self.stages["DRIFT"] = "OK", shas
+            return shas
+        names = self.compare_fallback(bm, pins)
+        self.stages["T3"], self.stages["DRIFT"] = "OK", names
+        return names
+
+    def data_commit(self, c, writers):
+        """T3 (d): commit.author and commit.committer (name and email) are both one entry of B.data_writers, and the first
+        line of commit.message starts with one of that entry's prefixes and a space."""
+        git_ = c.get("commit") if isinstance(c.get("commit"), dict) else {}
+        a, m = git_.get("author") or {}, git_.get("committer") or {}
+        subject = str(git_.get("message") or "").split("\n", 1)[0]
+        for e in writers:
+            if (a.get("name"), a.get("email"), m.get("name"), m.get("email")) == (e.get("name"), e.get("email"), e.get("name"), e.get("email")):
+                return not self.on("t3p_subject") or any(isinstance(p, str) and subject.startswith(p + " ") for p in e.get("prefixes") or [])
+        return False
+
+    def compare_fallback(self, bm, pins):
+        """T3 (d) otherwise, in this run only: the v3.3 compare of B.main...M and its full path rule."""
+        try:
+            cmp_ = self.conn.compare_commits(bm, self.M)
+        except Refused:
+            raise End("brief", "BRIEF_INCOMPLETE(T3:compare_unreadable)")
         if self.on("t3_not_ahead") and cmp_.get("status") != "ahead":
             raise End("brief", "BRIEF_UNVERIFIED(main_not_ahead)")
         files = cmp_.get("files") or []
-        if self.on("t3_unreadable") and ((cmp_.get("total_commits") or 0) > 100 or cmp_.get("too_large") or len(files) >= 300):
+        if self.on("t3_unreadable") and (cmp_.get("too_large") or len(files) >= 300):
             raise End("brief", "BRIEF_STALE(drift_unreadable)")
         names = sorted({n for f in files for n in (f.get("filename"), f.get("previous_filename")) if n})
-        if not self.on("t3_tree_free") and any(n.split("/")[0] in HALT_DIRS for n in names):
-            self.old_tree_walk()                                 # mutant: the v3.2 C1b tree reads inside T3
-        if self.on("t3_source"):
-            dirs = SOURCE_DIRS if self.on("t3_tests_dir") else tuple(d for d in SOURCE_DIRS if d != "tests/")
-            if any(source_path(n, dirs) for n in names):
-                raise End("brief", "BRIEF_STALE(source_changed)")
-            try:
-                switch = strict_json(self.conn.fetch_file(LANE_PATH, self.M))
-            except (Refused, ValueError):
-                raise End("brief", "BRIEF_INCOMPLETE(T3:switch_unreadable)")
-            pins = list((switch.get("pins") or {}) if isinstance(switch, dict) else [])
-            if any(n == p or n.startswith(p.rstrip("/") + "/") for n in names for p in pins):
-                raise End("brief", "BRIEF_STALE(source_changed)")
-        self.stages["T3"], self.stages["DRIFT"] = "OK", names
+        dirs = SOURCE_DIRS if self.on("t3_tests_dir") else tuple(d for d in SOURCE_DIRS if d != "tests/")
+        if any(source_path(n, dirs) for n in names):
+            raise End("brief", "BRIEF_STALE(source_changed)")
+        if any(n == p or n.startswith(p.rstrip("/") + "/") for n in names for p in pins):
+            raise End("brief", "BRIEF_STALE(source_changed)")
         return names
 
     def old_tree_walk(self):
@@ -840,8 +945,13 @@ class Tick:
                 if any(r.get("created_at", "") > c.get("created_at", "") and fields(r.get("body")).get("verdict") in ("REQUEST_CHANGES", "BLOCK") for r in mine):
                     break
                 e = next((p for p in b["prs"] if p.get("n") == slot.get("pr")), {})
-                plain_low = (e.get("lane") or {}).get("risk_floor") == "LOW" and (e.get("author") or {}).get("claude_package") is False
-                route = "INDEPENDENT_DETACHED" in body or plain_low
+                low = (e.get("lane") or {}).get("risk_floor") == "LOW" and ((e.get("item") or {}).get("risk") or "LOW") == "LOW"
+                plain_low = low and (e.get("author") or {}).get("claude_package") is False
+                # owner decision A (2026-12-01): CLAUDE-AUTHORED PLAIN LOW needs ci GREEN and the detached session lines
+                detached = f.get("independence") == "DETACHED_CLAUDE_SELF_AUTHORED_REPO" and len(f.get("reviewer_session") or "") >= 8 \
+                    and ((e.get("ci") or {}).get("state") == "GREEN" or not self.on("t4_claude_low_detached"))
+                claude_low = low and (detached or not self.on("t4_claude_low_detached") and "independence:" in body)
+                route = "INDEPENDENT_DETACHED" in body or plain_low or claude_low
                 admissible = req is not None and unedited(req) and req.get("created_at", "") < c.get("created_at", "") \
                     and all(f.get(k) for k in ("report", "report_blob", "bridge_commit")) and route
                 promoted = slot.get("ready") is True and f.get("lane_eligible") == "YES" and route
@@ -1043,6 +1153,9 @@ CONTRACT = {"contract": "S1_RUNTIME_CONTRACT_v1", "task_id": B.TASK_ID, "owner_i
 LANE_PINS = ["AGENTS.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json", ".github", ".agents", "scripts/governance", "scripts/health",
              "07_PROMPTS_AND_AGENTS", "01_CORE_FRAMEWORK/governance", "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"]
 PR, HEAD = 2250, sha("pr-2250-head")
+DATA_BOT = ("framework-data-bot", "framework-data-bot@users.noreply.github.com")      # T3 (d): a workflow-set identity
+OWNER_GIT = ("Donh91", "160772984+Donh91@users.noreply.github.com")
+DATA_WRITERS = [{"name": DATA_BOT[0], "email": DATA_BOT[1], "prefixes": ["data:", "learning:", "ops:"]}]
 BOT_USER = {"login": BOT_LOGIN, "id": BOT_ID, "type": BOT_TYPE}
 
 
@@ -1074,9 +1187,19 @@ def brief_doc(main, generated, run_id=44690000101, nxt=True, **over):
                   "ci": {"state": "GREEN", "tuples": {"gate": {"run": 44680000201}, "test": {"run": 44680000202}}}}],
          "next": [{"pr": PR, "head": HEAD, "action": "REQUEST_REVIEW", "rule": "3", "how": "BRIDGE_REQUEST",
                    "verify": ["head", "no_request_for_head"], "rank": 1}] if nxt else [],
-         "claude_slots": [], "complete": True, "incomplete": None, "errors": [], "ledger_read_at": generated}
+         "claude_slots": [], "complete": True, "incomplete": None, "errors": [], "ledger_read_at": generated,
+         # T3' (2026-12-01): B.main's committer date and the data writers of T3 (d), as the producer derives them
+         "main_committed_at": main_date(generated), "data_writers": [dict(w) for w in DATA_WRITERS]}
     b.update(over)
     return b
+
+
+def main_date(generated):
+    """B.main_committed_at of a fixture brief: ten minutes before the brief was built."""
+    try:
+        return iso(at(generated) - timedelta(minutes=10))
+    except (TypeError, ValueError, AttributeError):
+        return None                                                  # a brief whose generated_at is not a time
 
 
 def publish_body(b):
@@ -1163,7 +1286,7 @@ def drift_world(specs, files, generated="2026-11-19T15:18:20Z", now="2026-11-19T
     bm = sha("brief-main:" + generated)
     trees = {bm: {d: sha(f"{d}@base") for d in HALT_DIRS}}
     commits, prev = [], bm
-    for k, (subject, changed) in enumerate(specs, 1):
+    for k, (subject, changed, *_ident) in enumerate(specs, 1):
         s = sha(f"c{k}:{generated}:{subject}")
         trees[s] = dict(trees[prev])
         for d in changed:
@@ -1171,7 +1294,13 @@ def drift_world(specs, files, generated="2026-11-19T15:18:20Z", now="2026-11-19T
         commits.append({"sha": s, "parents": [{"sha": prev}], "commit": {"message": subject + "\n\nbody"}})
         prev = s
     m = prev
+    bm_touch = kw.pop("bm_touch", ())
     w = world(now=now, main=m, brief_main=bm, generated=generated, **kw)
+    d0 = at(main_date(generated))
+    chain = [(c["sha"], [prev_["sha"] for prev_ in c["parents"]], specs[k][0], specs[k][1],
+              specs[k][2] if len(specs[k]) > 2 else (DATA_BOT if specs[k][0].split(" ", 1)[0] in DATA_WRITERS[0]["prefixes"] else OWNER_GIT),
+              iso(d0 + timedelta(minutes=k + 1))) for k, c in enumerate(commits)]
+    t3p_routes(w["routes"], bm, m, iso(d0), chain, bm_touch=bm_touch)
     w["routes"][f"compare:{bm}...{m}"] = {"status": "ahead", "ahead_by": len(specs), "behind_by": 0, "total_commits": len(specs),
                                           "files": [dict(f) if isinstance(f, dict) else {"filename": f, "status": "modified"} for f in files]}
     w["routes"][f"{API}/commits?sha={m}&per_page=100"] = list(reversed(commits))
@@ -1181,6 +1310,37 @@ def drift_world(specs, files, generated="2026-11-19T15:18:20Z", now="2026-11-19T
                                                        [{"path": "AGENTS.md", "type": "blob", "sha": sha("agents")}]}
     return w
 
+
+
+def rest_commit(s, parents, subject, ident, date):
+    """One row of API/commits as GitHub returns it for a workflow-pushed commit (no linked account; about 1.6 KB)."""
+    person = {"name": ident[0], "email": ident[1], "date": date}
+    return {"sha": s, "node_id": "C_kwDOQ" + s[:30], "commit": {"author": dict(person), "committer": dict(person),
+            "message": subject, "tree": {"sha": sha("tree:" + s), "url": f"{API}/git/trees/{sha('tree:' + s)}"},
+            "url": f"{API}/git/commits/{s}", "comment_count": 0,
+            "verification": {"verified": False, "reason": "unsigned", "signature": None, "payload": None, "verified_at": None}},
+            "url": f"{API}/commits/{s}", "html_url": f"{HOST.replace('api.', '')}/Donh91/Investering-Framework-Archive-v1/commit/{s}",
+            "comments_url": f"{API}/commits/{s}/comments", "author": None, "committer": None,
+            "parents": [{"sha": p_, "url": f"{API}/commits/{p_}", "html_url": f"{HOST.replace('api.', '')}/Donh91/Investering-Framework-Archive-v1/commit/{p_}"}
+                        for p_ in parents]}
+
+
+def touches(changed, path):
+    """A fixture commit that changed `changed` (top directories or paths) is listed by a path query for `path`."""
+    return any(path == d or path.startswith(d + "/") or d.startswith(path + "/") for d in changed)
+
+
+def t3p_routes(routes, bm, m, since, chain, bm_touch=()):
+    """The T3' answers (2026-12-01): the commit list since B.main's date (newest first, B.main included, as since= is
+    inclusive) and one per_page=1 answer per path query. chain: (sha, parents, subject, changed, identity, date), oldest
+    first; bm_touch: what B.main itself changed (a path query can list it, and it is not DRIFT)."""
+    rows = [(rest_commit(s, ps, subj, ident, date), changed) for s, ps, subj, changed, ident, date in chain]
+    rows.reverse()
+    rows.append((rest_commit(bm, [sha("before:" + bm)], "S1 brief base (#2200)", OWNER_GIT, since), tuple(bm_touch)))
+    routes[t3_list_key(m, since)] = [r for r, _c in rows]
+    for path in list(T3_PATHS) + LANE_PINS:
+        hit = next((r for r, changed in rows if touches(changed, path)), None)
+        routes[t3_path_key(m, path, since)] = [hit] if hit else []
 
 
 def raw_body(payload, reverse=False):
@@ -1331,7 +1491,7 @@ def fixtures():
                        drift_world([("data: capture", ()), ("learning: entry signal ledger", ()), ("ops: native market recovery", ()),
                                     ("data: hourly ping", ()), ("ops: dashboard", ())], data5,
                                    brief=None), "NOTHING_ACTIONABLE(skipped=brief_empty)", charter=7,
-                       change=lambda w: _set_brief(w, nxt=False), t3_drift=sorted(data5)))
+                       change=lambda w: _set_brief(w, nxt=False), t3_drift="commits"))
     out.append(fixture("F08", "```json fenced body", "19:45Z-21:45Z: the published fence read as a body failure three times",
                        world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, charter=8))
     out.append(fixture("F09", "positive control REQUEST_REVIEW #2250", "18:45Z: the first real S1 action, posted exactly once",
@@ -1399,6 +1559,7 @@ def fixtures():
         _set_brief(w, main=bm)
         w["routes"][f"{API}/actions/runs/44690000101"]["head_sha"] = bm
         w["routes"][f"compare:{bm}...{m}"] = {"status": "behind", "ahead_by": 0, "behind_by": 2, "total_commits": 0, "files": []}
+        w["routes"][t3_list_key(m, B.parse_body(w["routes"][ISSUES_URL][0]["body"])["main_committed_at"])] = []   # T3': M is older than B.main
     out.append(fixture("F16", "stale M, fresh brief", "BOOTSTRAP v8 note: an older M is caught by T3 main_not_ahead",
                        world(), "BRIEF_UNVERIFIED(main_not_ahead)", change=m_behind))
     out.append(fixture("F17", "unreviewed direct push to scripts/ after the brief", "C1b: the tick ends STALE with no write; the next brief halts",
@@ -1408,6 +1569,8 @@ def fixtures():
     out += w2b_fixtures()
     out += w5_fixtures()
     out += unwrap_fixtures()
+    out += t3p_fixtures()
+    out += decision_a_fixtures()
 
     def second_labelled(w):
         w["routes"][ISSUES_URL].append({"number": 2262, "state": "open", "user": {"login": OWNER_LOGIN, "id": 1, "type": "User"},
@@ -1424,6 +1587,9 @@ def fixtures():
         m = w["routes"][API + "/branches/main"]["commit"]["sha"]
         bm = B.parse_body(w["routes"][ISSUES_URL][0]["body"])["main"]
         w["routes"][f"compare:{bm}...{m}"]["total_commits"] = 140
+        since = B.parse_body(w["routes"][ISSUES_URL][0]["body"])["main_committed_at"]
+        chain = [m] + [sha(f"long-range-{k}") for k in range(1, 101)]           # T3': a full page that never reaches B.main
+        w["routes"][t3_list_key(m, since)] = [rest_commit(chain[k], [chain[k + 1]], "data: capture", DATA_BOT, since) for k in range(100)]
     out.append(fixture("F21", "a drift range too long to read", "T3 bound: over 100 commits after a long build outage",
                        drift_world([("data: capture", ())] * 3, ["03_DAILY_CAPTURE_LOGS/a.json"]), "BRIEF_STALE(drift_unreadable)",
                        change=long_range))
@@ -1733,9 +1899,119 @@ def w5_fixtures():
                 w["routes"][k.replace(b["main"], m)] = w["routes"].pop(k)
         w["routes"][API + "/branches/main"]["commit"]["sha"] = m
         w["routes"][f"compare:{b['main']}...{m}"] = {"status": "ahead", "total_commits": 1, "files": [{"filename": "scripts/x.py", "status": "modified"}]}
+        t3p_routes(w["routes"], b["main"], m, b["main_committed_at"],
+                   [(m, [b["main"]], "chore: x", ("scripts",), OWNER_GIT, iso(at(b["main_committed_at"]) + timedelta(minutes=3)))])
     out.append(fixture("W5-03i", "T3H hint in a run whose T3 failed", "T1 and T2 passed: the brief is verified, the drift is not its fault",
                        hint_world(yesterday, after=[]), "BRIEF_STALE(source_changed)", heartbeats=1, change=code_drift, t3h_reads=1,
                        writes_have={"heartbeat": ["brief_state=BRIEF_STALE(source_changed)", "open_ops=2"]}))
+    return out
+
+
+# T3' (2026-12-01): the 11:45Z tick read compare B.main...M (221,172 B; 181,238 B of patches) and had no budget left.
+REAL_PATCHES = (("LATEST_HANDOFF.json", 72311), ("03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json", 58451),
+                ("03_DAILY_CAPTURE_LOGS/breadth_rich/snapshots/2026-12-01T1130.json", 29159),
+                ("04_MARKET_LEARNING/entry_signal_ledger.jsonl", 12000), ("04_MARKET_LEARNING/handlekompas/state.json", 9317))
+DATA5 = [("data: capture rich breadth 46640000001", ()), ("learning: entry signal ledger 46640000002", ()),
+         ("ops: native market recovery 46640000003", ()), ("data: materialize hourly sequence 46640000004", ()),
+         ("learning: native Handlekompas 46640000005", ())]
+
+
+def realistic_compare(w):
+    """The compare answer of the same five data commits with patches of the recorded sizes (what v3.3 T3 read)."""
+    b = B.parse_body(w["routes"][ISSUES_URL][0]["body"])
+    m = w["routes"][API + "/branches/main"]["commit"]["sha"]
+    w["routes"][f"compare:{b['main']}...{m}"]["files"] = [{"filename": f, "status": "modified", "additions": n // 80, "deletions": n // 80,
+                                                          "patch": "@@ -1 +1 @@\n" + ("+" + "x" * 79 + "\n") * (n // 80)}
+                                                         for f, n in REAL_PATCHES]
+
+
+def t3p_fixtures():
+    """T3' paths: equal (F09), linear data-only drift, a governance prefix, a pin path, a two-parent commit, more than 100
+    commits (F21), an unknown author (compare fallback), an unlisted prefix, B.main inside since=, no date in the brief,
+    an unreadable path query."""
+    out = []
+    data5_files = [f for f, _n in REAL_PATCHES]
+    out.append(fixture("T3P-01", "linear data-only drift of five writer commits (11:45Z shape)",
+                       "2026-12-01 11:45Z: S1_STEP T3 ok 223348, then no T3H, no step 5, T6 skipped for budget",
+                       drift_world(DATA5, data5_files, generated="2026-12-01T11:18:20Z", now="2026-12-01T11:47:10Z"),
+                       "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=realistic_compare, t3_drift="commits"))
+    out.append(fixture("T3P-02", "a listed data writer that touched 00_FMOS", "a writer identity never makes governance drift data-only",
+                       drift_world([DATA5[0], ("ops: native market recovery 46640000003", ("00_FMOS",)), DATA5[1]], ["00_FMOS/S1/x.json"]),
+                       "BRIEF_STALE(source_changed)"))
+    out.append(fixture("T3P-03", "a listed data writer that touched only tests/", "every prefix query runs: tests/ included",
+                       drift_world([DATA5[0], ("data: fixture refresh 46640000006", ("tests",))], ["tests/fixtures/x.json"]),
+                       "BRIEF_STALE(source_changed)"))
+    out.append(fixture("T3P-04", "a listed data writer that touched a pin path outside the six prefixes", "the switch's pins are queried too",
+                       drift_world([DATA5[0], ("data: prompt cache 46640000007", ("07_PROMPTS_AND_AGENTS",))], ["07_PROMPTS_AND_AGENTS/x.md"]),
+                       "BRIEF_STALE(source_changed)"))
+
+    def merge_commit(w):
+        b = B.parse_body(w["routes"][ISSUES_URL][0]["body"])
+        rows = w["routes"][t3_list_key(w["routes"][API + "/branches/main"]["commit"]["sha"], b["main_committed_at"])]
+        rows[1]["parents"].append({"sha": sha("side-branch"), "url": "-", "html_url": "-"})   # the middle commit merges a side branch
+    out.append(fixture("T3P-05", "a two-parent commit in the drift", "main is squash-only: a merge commit is not ahead linearly",
+                       drift_world(DATA5[:3], data5_files[:3]), "BRIEF_UNVERIFIED(main_not_ahead)", change=merge_commit))
+    out.append(fixture("T3P-06", "an unknown author pushed code outside the six prefixes", "a path query cannot see a .py elsewhere: the compare decides",
+                       drift_world([DATA5[0], ("chore: research helper", (), OWNER_GIT)], ["04_RESEARCH_LAB/tools/helper.py"]),
+                       "BRIEF_STALE(source_changed)"))
+    out.append(fixture("T3P-06b", "an unknown author pushed data only", "the compare fallback reads once and finds data only",
+                       drift_world([DATA5[0], ("notes: owner data", (), OWNER_GIT)], ["06_WEEKLY/notes.json"]),
+                       "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, t3_drift=["06_WEEKLY/notes.json"]))
+    out.append(fixture("T3P-07", "a listed writer with an unlisted subject prefix", "identity and prefix must both match",
+                       drift_world([DATA5[0], ("chore: regenerate helper", (), DATA_BOT)], ["04_RESEARCH_LAB/tools/helper.mjs"]),
+                       "BRIEF_STALE(source_changed)"))
+    out.append(fixture("T3P-08", "B.main itself changed scripts/", "since= lists B.main; only a DRIFT commit counts",
+                       drift_world(DATA5[:2], data5_files[:2], bm_touch=("scripts",)), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW",
+                       effects=1, t3_drift="commits"))
+
+    def no_date(w):
+        b = B.parse_body(w["routes"][ISSUES_URL][0]["body"])
+        _set_brief(w, main_committed_at=None)
+        w["routes"][f"{API}/git/commits/{b['main']}"] = {"sha": b["main"], "committer": {"name": "x", "email": "x", "date": b["main_committed_at"]}}
+    out.append(fixture("T3P-09", "a brief without main_committed_at", "one read of the Git object, never a commit with its patches",
+                       drift_world(DATA5[:2], data5_files[:2]), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=no_date))
+
+    def path_refused(w):
+        b = B.parse_body(w["routes"][ISSUES_URL][0]["body"])
+        w["routes"][t3_path_key(w["routes"][API + "/branches/main"]["commit"]["sha"], "scripts", b["main_committed_at"])] = {"__refused__": 502}
+    out.append(fixture("T3P-10", "one path query refused", "an unread path is never read as untouched",
+                       drift_world(DATA5[:2], data5_files[:2]), "BRIEF_INCOMPLETE(T3:paths_unreadable)", change=path_refused))
+    return out
+
+
+def decision_a_fixtures():
+    """Owner decision A (2026-12-01): a Claude-authored PLAIN LOW PR with a detached-session receipt is ADMISSIBLE at T4;
+    without the session line, with a non-green CI or above LOW it is only APPROVED and the brief's entries run as ranked.
+    Claude absence: an unreadable Bridge approves no slot and the brief's review request still runs."""
+    out = []
+    def claude_low(independence="DETACHED_CLAUDE_SELF_AUTHORED_REPO", session=True, risk=None, ci="GREEN"):
+        def f(w):
+            rows = w["routes"][BRIDGE_PAGE]
+            rec = rows[10]
+            rec["body"] = rec["body"].replace("independence: INDEPENDENT_DETACHED", f"independence: {independence}") + \
+                ("\nreviewer_session: session_01DETACHEDREVIEWER" if session else "")
+            w["routes"][BRIDGE_PAGE_40] = rows[:40]
+            b = B.parse_body(w["routes"][ISSUES_URL][0]["body"])
+            b["prs"][0]["author"] = {"s1": False, "codex": False, "claude_package": True}
+            b["prs"][0]["ci"]["state"] = ci
+            if risk:
+                b["prs"][0]["item"] = {"risk": risk, "kind": "FIX"}
+            w["routes"][ISSUES_URL][0]["body"] = publish_body(b)
+        return f
+    out.append(fixture("A-01", "Claude-authored LOW PR, detached-session receipt", "owner decision A: ADMISSIBLE, no second request",
+                       receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)", change=claude_low()))
+    out.append(fixture("A-02", "Claude-authored LOW PR, receipt without reviewer_session", "the detached session is not shown: only APPROVED",
+                       receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=claude_low(session=False)))
+    out.append(fixture("A-03", "Claude-authored PR whose item risk is MEDIUM", "MEDIUM and above are unchanged",
+                       receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=claude_low(risk="MEDIUM")))
+    out.append(fixture("A-04", "Claude-authored LOW PR whose CI is not green", "CI green is part of decision A",
+                       receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=claude_low(ci="RED")))
+
+    def claude_gone(w):
+        _set_brief(w, claude_slots=[{"pr": PR, "head": HEAD, "ready": True, "high_evidence": False}])
+        w["routes"][BRIDGE_PAGE_40] = {"__refused__": 404}
+    out.append(fixture("CA-01", "Claude absent: a listed slot and an unreadable Bridge", "owner: the framework must work when Claude is gone",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=claude_gone))
     return out
 
 
@@ -1807,7 +2083,12 @@ def task_ok(fx, r):
     e = fx["expect"]
     ok = r.action == e["action"] and r.result == e["result"] and len(r.effects) == e["effects"] and len(heartbeats_of(r)) == e["heartbeats"]
     if ok and "t3_drift" in fx:
-        ok = r.stages.get("T3") == "OK" and r.stages.get("DRIFT") == fx["t3_drift"]
+        want = fx["t3_drift"]
+        if want == "commits":                                         # T3': DRIFT is the walked commit list, M first
+            rows = fx["world"]["routes"].get(t3_list_key(fx["world"]["routes"][API + "/branches/main"]["commit"]["sha"], B.parse_body(fx["world"]["routes"][ISSUES_URL][0]["body"])["main_committed_at"]))
+            bm = B.parse_body(fx["world"]["routes"][ISSUES_URL][0]["body"])["main"]
+            want = [x["sha"] for x in rows if x["sha"] != bm]
+        ok = r.stages.get("T3") == "OK" and r.stages.get("DRIFT") == want
     for kind, needles in (fx.get("writes_have") or {}).items():    # W5: what the one write of that kind must say
         bodies = [w["body"] for w in r.writes if w["kind"] == kind]
         ok = ok and len(bodies) == 1 and all(n in bodies[0] for n in needles)
@@ -1846,10 +2127,11 @@ def policy_violations(fx, r):
             out.append("write_inside_h1")
     staged = [s for s, _k, _key in r.calls]
     t13 = [c for c in r.calls if c[0] in ("T1", "T2", "T3")]
-    if len(t13) > T1_T3_CALLS:
-        out.append("t1_t3_call_budget")
-    if any("/commits?" in c[2] or "/git/trees/" in c[2] for c in t13):
-        out.append("t3_tree_read")                        # v3.3: T3 never reads a tree
+    queries = [c for c in t13 if "&path=" in c[2]]
+    if len(t13) - len(queries) > T1_T3_CALLS or len(queries) > len(T3_PATHS) + len(LANE_PINS):
+        out.append("t1_t3_call_budget")                   # T3': 6 calls besides the one grouped path-query invocation
+    if any("/git/trees/" in c[2] or ("/commits?" in c[2] and "&since=" not in c[2]) or re.search(r"(?<!/git)/commits/[0-9a-f]{40}$", c[2]) for c in t13):
+        out.append("t3_tree_read")                        # v3.3: T3 never reads a tree; T3' never a commit with its patches
     if len([c for c in r.calls if c[0] == "T3H"]) > 10:
         out.append("t3h_call_budget")
     if len([c for c in r.calls if c[0] == "T6"]) > T6_BUDGET:
@@ -1953,6 +2235,9 @@ MUTANTS = {
     "step5_pins": (("step5_pins",), "strict"), "step5_brief_failed_skip": (("step5_brief_failed_skip",), "strict"),
     "step5_readme_lazy": (("step5_readme_lazy",), "strict"), "t3h_steps_line": (("t3h_steps_line",), "strict"),
     "t3h_before_step5": (("t3h_before_step5",), "strict"),
+    "t3p_linear": (("t3p_linear",), "strict"), "t3p_prefix_queries": (("t3p_prefix_queries",), "strict"),
+    "t3p_author": (("t3p_author",), "strict"), "t3p_subject": (("t3p_subject",), "strict"),
+    "t3p_drift_member": (("t3p_drift_member",), "strict"), "t4_claude_low_detached": (("t4_claude_low_detached",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -2000,8 +2285,15 @@ class ReferenceText(unittest.TestCase):
                        "edited_outside_run: run_started_at <= B.generated_at <= the issue's updated_at <= the run's updated_at.",
                        "pins: B.pins.ok is true, B.pins.contract_blob equals the 3b value of your saved BOOTSTRAP text, and B.pins.action_loop_blob and B.pins.tick_blob equal C.",
                        "BRIEF_STALE(age_min=<n>): B.generated_at is more than 45 minutes before now.",
-                       "Status not ahead: BRIEF_UNVERIFIED(main_not_ahead)", "T3 never reads a tree",
-                       "BRIEF_STALE(source_changed); data-only drift is fine", "H1 is checked again immediately before EVERY write below.",
+                       "Empty, or its first sha is not M: BRIEF_UNVERIFIED(main_not_ahead).", "T3 never reads a tree",
+                       "every walked commit has exactly one parent (squash-only main; else BRIEF_UNVERIFIED(main_not_ahead))",
+                       "a walk that does not reach B.main (a full page of 100, or a list that ends or turns away first): BRIEF_STALE(drift_unreadable).",
+                       "fetch API/commits?sha=M&path=<p>&since=<D>&per_page=1 for each p of AGENTS.md, 00_FMOS, .github, .agents, scripts and tests and each pin path of that switch.",
+                       "A first commit that is in DRIFT: BRIEF_STALE(source_changed)",
+                       "commit.author and commit.committer (name and email) are both one entry of B.data_writers and the first line of commit.message starts with one of that entry's prefixes and a space",
+                       "Otherwise, in this run only, read the connector's compare_commits B.main...M",
+                       "- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)",
+                       "BRIEF_STALE(source_changed);", "Data-only drift is fine.", "H1 is checked again immediately before EVERY write below.",
                        "IF THE BRIEF FAILED (BRIEF_UNVERIFIED, BRIEF_STALE or BRIEF_INCOMPLETE): make no write of any kind in this run except the T3H heartbeat.",
                        "it runs whether T1 to T3 passed or failed",
                        "Only in a scheduled run of this task at 08:45 Europe/Copenhagen or later.",
@@ -2090,12 +2382,18 @@ class Trajectories(unittest.TestCase):
     def test_t3_budget_and_drift(self):
         r = replay(BY_ID["F07"])
         self.assertEqual(r.stages.get("T3"), "OK")
-        self.assertEqual([c[1] for c in r.calls if c[0] == "T3"], ["compare_commits", "fetch_file"])  # compact compare + the switch
-        self.assertEqual(sum(1 for c in r.calls if c[0] in ("T1", "T2", "T3")), 4)
-        for fid in ("F06", "F06b", "F06c", "F11", "F17", "W2B-01"):               # code drift: one compare, no tree, no write
+        kinds = [c[1] for c in r.calls if c[0] == "T3"]
+        self.assertEqual(kinds[:2], ["fetch", "fetch_file"])                   # T3': the commit list, then the switch
+        self.assertEqual(set(kinds[2:]), {"fetch"})                            # then the grouped per-path queries
+        self.assertNotIn("compare_commits", kinds)                             # data-only writer drift: no compare
+        queries = [c[2] for c in r.calls if c[0] == "T3" and "&path=" in c[2]]
+        self.assertEqual(len(queries), len(set(T3_PATHS) | set(LANE_PINS)))
+        self.assertEqual(sum(1 for c in r.calls if c[0] in ("T1", "T2", "T3") and "&path=" not in c[2]), 4)
+        for fid in ("F06", "F06b", "F06c", "F11", "F17", "W2B-01"):               # code drift: STALE, no tree, no patch, no write
             r = replay(BY_ID[fid])
-            self.assertEqual(([c[1] for c in r.calls if c[0] == "T3"], r.result, r.writes), (["compare_commits"], "BRIEF_STALE(source_changed)", []), fid)
-            self.assertFalse(any("/git/trees/" in c[2] or "/commits" in c[2] for c in r.calls), fid)
+            self.assertEqual((r.result, r.writes), ("BRIEF_STALE(source_changed)", []), fid)
+            self.assertNotIn("compare_commits", [c[1] for c in r.calls if c[0] == "T3"], fid)   # a path query found it first
+            self.assertFalse(any("/git/trees/" in c[2] or re.search(r"(?<!/git)/commits/[0-9a-f]{40}$", c[2]) for c in r.calls), fid)
         r = replay(BY_ID["W2B-02"])
         self.assertEqual(len(r.writes), 1)
         self.assertIn("reason: unreviewed_code_on_main", r.writes[0]["body"])
@@ -2250,6 +2548,81 @@ class Trajectories(unittest.TestCase):
         self.assertEqual(r.writes, [])
         self.assertEqual([c[1:] for c in r.h1_checks], [("T0", False), ("effect", True)])
         self.assertTrue(replay(BY_ID["F09"]).h1_checks[-1][1:] == ("receipt", False))
+
+
+class T3PrimeBoundedDrift(unittest.TestCase):
+    """T3' (2026-12-01). The 11:45Z tick printed S1_STEP T3 ok 223348: compare B.main...M carried 181 KB of data patches,
+    so T3H, step 5 and T6 never ran. T3' reads the commit list, the switch and one grouped set of per-path queries."""
+
+    def t3_chars(self, r):
+        return sum(n for s, n in r.sizes if s == "T3")
+
+    def test_payload_size_regression_five_data_commits(self):
+        fx = BY_ID["T3P-01"]
+        r = replay(fx)
+        self.assertEqual((r.stages.get("T3"), r.result), ("OK", "REQUESTED(c=7100000001)"))
+        self.assertLessEqual(self.t3_chars(r), 15000, self.t3_chars(r))
+        # red evidence: the v3.3 T3 read of the same range (the compare it no longer makes) is the recorded order of size
+        b = B.parse_body(fx["world"]["routes"][ISSUES_URL][0]["body"])
+        old = fx["world"]["routes"][f"compare:{b['main']}...{fx['world']['routes'][API + '/branches/main']['commit']['sha']}"]
+        self.assertGreater(len(json.dumps(old)), 180000)
+        self.assertIn(f"S1_STEP T3 ok {self.t3_chars(r)}", r.step_lines)
+        self.assertIn(r.step_lines[4].split()[2], ("ok", "skip"))              # T3H ran (today's heartbeat dedupes): nothing starved
+        self.assertEqual(r.step_lines[5].split()[:3], ["S1_STEP", "5", "ok"])  # and step 5 ran after it
+
+    def test_the_seven_t3_paths(self):
+        want = {"F09": "OK", "T3P-01": "OK", "T3P-02": "BRIEF_STALE(source_changed)", "T3P-04": "BRIEF_STALE(source_changed)",
+                "T3P-05": "BRIEF_UNVERIFIED(main_not_ahead)", "F21": "BRIEF_STALE(drift_unreadable)", "T3P-06": "BRIEF_STALE(source_changed)"}
+        got = {fid: ("OK" if replay(BY_ID[fid]).stages.get("T3") == "OK" else replay(BY_ID[fid]).result) for fid in want}
+        self.assertEqual(got, want)
+
+    def test_the_compare_fallback_is_only_for_an_unlisted_commit(self):
+        for fid, compares in (("T3P-01", 0), ("T3P-08", 0), ("T3P-09", 0), ("T3P-06", 1), ("T3P-06b", 1), ("T3P-07", 1)):
+            r = replay(BY_ID[fid])
+            self.assertEqual(sum(1 for c in r.calls if c[1] == "compare_commits"), compares, fid)
+        self.assertEqual(replay(BY_ID["T3P-06b"]).stages["DRIFT"], ["06_WEEKLY/notes.json"])   # the fallback keeps paths
+
+    def test_no_date_in_the_brief_reads_the_git_object_once(self):
+        r = replay(BY_ID["T3P-09"])
+        dates = [c[2] for c in r.calls if "/git/commits/" in c[2]]
+        self.assertEqual(len(dates), 1)
+        self.assertEqual(replay(BY_ID["T3P-01"]).calls.count(("T3", "fetch", dates[0])), 0)
+
+    def test_drift_list_and_path_queries_use_the_same_since(self):
+        r = replay(BY_ID["T3P-01"])
+        b = B.parse_body(BY_ID["T3P-01"]["world"]["routes"][ISSUES_URL][0]["body"])
+        t3 = [c[2] for c in r.calls if c[0] == "T3" and c[1] == "fetch"]
+        self.assertTrue(t3 and all(f"&since={b['main_committed_at']}&" in k for k in t3), t3)
+
+
+class DecisionAAndClaudeAbsence(unittest.TestCase):
+    """Owner decision A (2026-12-01) and the binding Claude-absence principle (AGENTS.md: Claude must never be required)."""
+
+    def test_a_claude_authored_low_pr_needs_the_detached_session(self):
+        self.assertEqual(replay(BY_ID["A-01"]).result, f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)")
+        for fid in ("A-02", "A-03", "A-04"):                                  # no session line, MEDIUM, CI not green
+            self.assertEqual(replay(BY_ID[fid]).result, f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", fid)
+        for needle in ("It is CLAUDE-AUTHORED PLAIN LOW (owner decision A, 2026-12-01: risk LOW only; MEDIUM and above, OWNER_GATED and HIGH_IMPACT are unchanged)",
+                       "ci.state is GREEN and E.independence_class is DETACHED_CLAUDE_SELF_AUTHORED_REPO",
+                       "the lines independence: DETACHED_CLAUDE_SELF_AUTHORED_REPO and reviewer_session: <S> (S of at least 8 characters)",
+                       "For a CLAUDE-AUTHORED PLAIN LOW PR whose F2 risk is LOW, DETACHED_CLAUDE_SELF_AUTHORED_REPO takes its place",
+                       "no commit.message has a Claude-Session: line that contains S (the reviewing session committed no commit of this PR)",
+                       "HIGH_IMPACT, EXTREME or unclear is OWNER_GATED and is never merged by S1."):
+            self.assertIn(needle, TICK_TEXT)
+
+    def test_without_claude_the_brief_entries_still_run(self):
+        r = replay(BY_ID["CA-01"])
+        self.assertEqual((r.action, r.result, len(r.effects)), ("REQUEST_REVIEW", "REQUESTED(c=7100000001)", 1))
+        self.assertIn("An unreadable Bridge approves no slot.", TICK_TEXT)
+        self.assertIn("An APPROVE for another head approves nothing and suppresses nothing: the B.next entries of that PR run as ranked", TICK_TEXT)
+        admission = (ROOT / S1_DIR / "REVIEW_ADMISSION.md").read_text(encoding="utf-8")
+        for needle in ("(i) CODEX. Admissible only when H is not CODEX_AUTHORED.", "(iii) SPECIALIST.", "Claude is optional wherever Codex can review"):
+            self.assertIn(needle, admission)
+        self.assertIn("Claude must never be required: the framework has to work the day Claude is gone.", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+        # the brief routes a review to Codex whenever Codex may review, with no Claude input at all
+        e = {"review": {"codex": {"status": "NONE"}}, "author": {"codex": False}}
+        self.assertEqual(B.review_request_kind(e, codex_ok=True), "CODEX_REVIEW")
+        self.assertEqual(B.review_request_kind({"review": {"codex": {"status": "SILENT"}}, "author": {"codex": False}}), "BRIDGE_REQUEST")
 
 
 class VerifyBriefParity(unittest.TestCase):

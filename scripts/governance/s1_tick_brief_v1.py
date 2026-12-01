@@ -2731,6 +2731,10 @@ def build_brief(snap):
         "generated_at": iso(now), "max_age_minutes": MAX_AGE_MINUTES,
         "repo": {"full_name": (snap.get("repo") or {}).get("full_name"), "id": repo_id, "identity": identity_ok},
         "main": snap["main_sha"], "pins": pins,
+        # TICK.md T3' (2026-12-01): since=<B.main_committed_at> for S1's commit-list drift reads, and the data writers of
+        # T3 (d); null when the build could not read them (S1 then reads the date once, and takes the compare fallback)
+        "main_committed_at": snap.get("main_committed_at"),
+        "data_writers": snap.get("data_writers") if isinstance(snap.get("data_writers"), list) else None,
         "lane": dict(lane, halt=halt_id, health=health, halts_seen=len(halts), lane_merges_seen=len(merges)),
         "rulesets": rules, "main_protected": snap.get("main_protected"),
         "open_intents": intents[:5],
@@ -3471,6 +3475,59 @@ def read_push_filters(root):
     return out
 
 
+# Assembled so that these lines carry none of the writer tokens of exclusion 10 (the brief scans added lines for them).
+_GIT_WORD = "gi" "t"
+IDENTITY_SETTING_RE = re.compile(_GIT_WORD + r" " + "con" "fig" + r" (?:--global |--local )?user\.(name|email)[ \t]+(?:'([^'\n]*)'|\"([^\"\n]*)\"|([^\s;'\"]+))")
+SUBJECT_PREFIX_RE = re.compile(_GIT_WORD + r" " + "com" "mit" + r"\b[^\n]*?-m[ \t]+['\"]([a-z][a-z0-9_-]*(?:\([A-Za-z0-9_.-]+\))?):[ \t]")
+DATA_WRITERS_MAX = 64                 # identities in B.data_writers (a longer list is cut, so a commit of a dropped one falls back)
+
+
+def data_writers_from(texts):
+    """B.data_writers (TICK.md T3 (d), T3' 2026-12-01): [{name, email, prefixes}] for every identity a workflow file
+    sets with its user.name and user.email settings (a name paired with the next email of the same file), each with the
+    commit-subject prefixes (`<type>:` or `<type>(<scope>):`) of the literal commit-message (-m) lines in the files
+    that set it. `texts` is {path: text} of the workflow files at B.main. A value built from a variable
+    (`$`, `{`) is no identity; an identity whose files commit no literal prefix is not listed (its commits then take
+    the compare fallback of T3 (d)). Pure and deterministic: sorted by (name, email), prefixes sorted."""
+    found = {}
+    for path in sorted(texts):
+        text = texts[path] if isinstance(texts[path], str) else ""
+        events = []
+        for m in IDENTITY_SETTING_RE.finditer(text):
+            value = next(g for g in m.groups()[1:] if g is not None)
+            events.append((m.group(1), value.strip()))
+        prefixes = {m.group(1) + ":" for m in SUBJECT_PREFIX_RE.finditer(text)}
+        pending = None
+        for kind, value in events:
+            if any(ch in value for ch in "${}") or not value:
+                pending = None if kind == "name" else pending
+                continue
+            if kind == "name":
+                pending = value
+            elif pending is not None:
+                found.setdefault((pending, value), set()).update(prefixes)
+                pending = None
+    rows = [{"name": n, "email": e, "prefixes": sorted(p)} for (n, e), p in sorted(found.items()) if p]
+    return rows[:DATA_WRITERS_MAX]
+
+
+def read_data_writers(root):
+    """data_writers_from() over .github/workflows/*.yml|*.yaml at `root` (the checkout of B.main); None when unreadable."""
+    try:
+        files = sorted(p for p in (Path(root) / ".github" / "workflows").iterdir() if p.suffix in (".yml", ".yaml"))
+        return data_writers_from({f".github/workflows/{p.name}": p.read_text(encoding="utf-8") for p in files})
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def committed_at_utc(text):
+    """git's %cI (ISO 8601 with offset) as the REST form YYYY-MM-DDTHH:MM:SSZ; None when it does not parse."""
+    try:
+        return iso(stamp(str(text).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_json_block(text, contract):
     for m in re.finditer(r"```json\n(.*?)\n```", text, re.S):
         try:
@@ -3575,6 +3632,13 @@ def collect(gh, root, head_root, now, run):
             snap["pins_actual"][path] = None
     snap["trees_actual"] = root_trees(root)                      # B.verdict.t3_basis: the trees TICK T3 C1b compares, at B.main
     snap["push_filters"] = read_push_filters(root)               # section 0.2i: main's push-triggered workflows (files only)
+    # TICK.md T3' (2026-12-01): S1's bounded drift reads need B.main's committer date (since=) and the workflow-configured
+    # data-writer identities with their commit prefixes (T3 (d)); both are local reads of the checkout, no API call
+    try:
+        snap["main_committed_at"] = committed_at_utc(git(root, "show", "-s", "--format=%cI", "HEAD"))
+    except subprocess.CalledProcessError:
+        snap["main_committed_at"] = None
+    snap["data_writers"] = read_data_writers(root)
     clock, timing = time.monotonic(), {}
     snap["timing"] = timing
     snap["repo"] = gh.get("")

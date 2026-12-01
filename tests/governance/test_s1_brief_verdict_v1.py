@@ -322,6 +322,8 @@ class RenderStability(unittest.TestCase):
                 brief.pop("generation")                                                             # fix round 7 (R6-SH1): added beside it
                 for key in ("c1b", "ledger"):                                                       # W2b: added beside it
                     brief.pop(key)
+                for key in ("main_committed_at", "data_writers"):                                  # T3' (2026-12-01): added beside it
+                    brief.pop(key)
                 for key in ("thin", "decision_log", "recall", "codex_evidence", "claude_receipts", "unread", "executor_watch"):   # section 0.2i: added beside them
                     brief.pop(key)
                 for e in brief["prs"]:                                                              # section 0.2i: judgment as data
