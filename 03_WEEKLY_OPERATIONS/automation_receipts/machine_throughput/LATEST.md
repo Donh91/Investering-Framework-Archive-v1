@@ -1,20 +1,20 @@
 # Daily Machine Throughput
 
-Date: **2026-11-29** (Europe/Copenhagen)
+Date: **2026-11-30** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **1000** (50 scheduled)
-- Scheduled workflow failures: **5**
-- Live-anchor captures: **5**
+- Workflow runs started: **1000** (28 scheduled)
+- Scheduled workflow failures: **2**
+- Live-anchor captures: **6**
 - Unique hourly observation rows: **23**
-- Core observation units: **28**
-- Owner collection attempts: **30**
+- Core observation units: **29**
+- Owner collection attempts: **36**
 - Instrumented physical source calls: **234**
-- Instrumented source response bytes: **1502340**
-- Durable evidence bytes at window close: **4630793**
-- Structural normalized values: **92282**
+- Instrumented source response bytes: **1507461**
+- Durable evidence bytes at window close: **6815477**
+- Structural normalized values: **122053**
 
 ## AI and learning
 
@@ -29,6 +29,6 @@ Status: **PASS**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 234 exact recorded calls; 30 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 234 exact recorded calls; 36 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `ee4a20441cf1af71e70c415f6ecb1ce2877e44d0215d4a5d8928924e6b78ffdb`
+Receipt SHA-256: `4f4551e426896d4163f2fff54e90dd2f24db1f1db413585f97cf2d2f7169dbd5`
