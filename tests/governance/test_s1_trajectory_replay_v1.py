@@ -27,6 +27,12 @@ failed brief skips step 5 and goes to T3H; EXECUTION TRUTH (one S1_STEP line per
 and FINALIZATION (the heartbeat carries steps= and the banner line). The scripts of step 5 and its #1156 queue reads are
 not replayed (tests/s1_decisions covers them).
 
+BOOTSTRAP v10.4 (2026-12-01) adds: DIRECT FROM T1 (steps 1-3b stay one grouped invocation; from T1 on every connector
+call is its own invocation, and the T3' path queries are direct calls in order that stop at the first query whose first
+commit is in DRIFT or that cannot be read) and CONTINUATION (after a verified 1-3b the run goes on with T1; not_called only
+after an earlier failure; a call the host refuses prints fail host_refused, and T3H is still attempted). The mutant
+continuation replays the v10.3 shape of every natural tick since 79b7330d (T1 to T3H not_called with budget left).
+
 S1 v3.3 W5 adds: the T3H ledger hint (no #1156 read when the verified brief shows today's heartbeat, otherwise only the
 comments after the brief's ledger read, and the heartbeat fields the brief proves), the T5 path of REPAIR with how
 BRANCH_UPDATE and by OWNER (one S1_ITEM_v1 per head; S1 never updates the branch), and the T6 budget (8 tool calls; a
@@ -114,7 +120,7 @@ SOURCE_SUFFIXES = (".py", ".sh", ".yml", ".yaml", ".toml", ".cfg", ".ini", ".pth
 SQUASH = re.compile(r"\(#\d+\)$")
 NOOP_RESULTS = ("MONDAY_READ_ONLY", "SOURCE_UNVERIFIED", "BRIEF_UNVERIFIED", "BRIEF_STALE", "BRIEF_INCOMPLETE", "LANE_HALTED",
                 "MERGE_REFUSED", "NOTHING_ACTIONABLE")
-T1_T3_CALLS, TREE_READS = 6, 20     # TICK.md T3': "T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)"
+T1_T3_CALLS, TREE_READS = 6, 20     # TICK.md T3': "T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)"; v10.4: those path queries are direct calls, still outside the 6
 T6_BUDGET = 8                       # TICK.md T6: "The T6 budget is 8 tool calls in total." (W5)
 SHA40 = re.compile(r"[0-9a-f]{40}")
 
@@ -122,7 +128,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "0c2bd1ce5864c29fd85671380e4f9777f56811feea3bdfc59f5c982f8a147dce",   # v10.3 header only (T3' and decision A live in TICK; was 6264c613... v10.2); v10.1 round 2: T3H before step 5, heartbeat DEFERRED(step5), TICK NOOP "with no write" precedence, ok <chars> (round 1 b2b8544f...); no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
+    "BOOTSTRAP steps 1-4": "611b4548e411c8682ae6a3dea932741bfeb200153dbc628f18ddc17204003fe7",   # v10.4 DIRECT FROM T1 and CONTINUATION (was 0c2bd1ce... v10.3); v10.3 header only (T3' and decision A live in TICK; was 6264c613... v10.2); v10.1 round 2: T3H before step 5, heartbeat DEFERRED(step5), TICK NOOP "with no write" precedence, ok <chars> (round 1 b2b8544f...); no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "a5d01d2f408a7b9418ba6fa5130c23ec8ef187f2c1d414f4716402fb36c57c6e",   # T3' bounded drift reads, 6-call limit (was d4d0cb7f...)
     "TICK LAST TWO LINES": "153703e56de34aae09db8ef41f37f79496e8447abf4dc1e6cc5b4195ec421517",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "ecadb744440383c71ea5e2f93ce82f59484ca674e8813e7253071fa8505855b8",   # owner decision A: CLAUDE-AUTHORED PLAIN LOW (was 18479511...); BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
@@ -169,6 +175,10 @@ class Refused(Exception):
         self.status = status
 
 
+class HostRefused(Exception):
+    """BOOTSTRAP v10.4 CONTINUATION: the host refused a further tool call (no call was made, nothing was returned)."""
+
+
 class NotModelled(Exception):
     """The fixture leads the executor outside the steps it models. A fixture never may."""
 
@@ -187,17 +197,35 @@ class Connector:
     An answer {"__refused__": <status>} is a tool refusal; a key with no answer is a 404 refusal. Every call advances
     the fake clock by its step. Writes are recorded and never leave this object."""
 
-    def __init__(self, routes, clock, wrap=None):
+    def __init__(self, routes, clock, wrap=None, host_refuse=()):
         self.routes, self.clock = routes, clock
+        self.host_refuse, self.host_refused = frozenset(host_refuse), []   # v10.4: stages whose calls the host refuses
+        self.invocations, self.group, self._inv = [], None, 0             # v10.4: the tool invocation of each call
         self.wrap = wrap or {}                  # BOOTSTRAP CONNECTOR RESULT: serve fetch answers as a JSON string (U fixtures)
         self.calls, self.writes, self.denied = [], [], []
         self.sizes, self.errors = [], []        # EXECUTION TRUTH: (stage, length of the returned text), (stage, refusal)
         self._next_id = 7100000001
         self.stage = "BOOT"
 
+    def open_group(self):
+        """Start one grouped orchestration invocation: every call until close_group() shares its id."""
+        self._inv += 1
+        self.group = self._inv
+
+    def close_group(self):
+        self.group = None
+
     def _answer(self, kind, key):
+        if self.stage in self.host_refuse:
+            self.host_refused.append(self.stage)
+            raise HostRefused(self.stage)
         self.clock.advance()
         self.calls.append((self.stage, kind, key))
+        if self.group is None:                  # a direct call: its own tool invocation
+            self._inv += 1
+            self.invocations.append(self._inv)
+        else:                                   # inside a grouped orchestration invocation
+            self.invocations.append(self.group)
         answer = self.routes.get(key, {"__refused__": 404})
         if isinstance(answer, dict) and "__refused__" in answer:
             self.denied.append((kind, key, answer["__refused__"]))
@@ -377,7 +405,9 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday",
           # listed prefix, and a path answer counts only when its first commit is a DRIFT commit (since= lists B.main too)
           "t3p_linear", "t3p_prefix_queries", "t3p_author", "t3p_subject", "t3p_drift_member",
           # owner decision A (2026-12-01): a Claude-authored LOW PR is PLAIN LOW only with a detached session receipt
-          "t4_claude_low_detached")
+          "t4_claude_low_detached",
+          # BOOTSTRAP v10.4: direct calls from T1 on, T3' path queries direct with a short-circuit, and CONTINUATION after 1-3b
+          "direct_from_t1", "t3p_direct", "continuation")
 
 
 class End(Exception):
@@ -399,10 +429,10 @@ class Tick:
     """One run. `saved_3b` is the contract blob of the owner's saved BOOTSTRAP paste (step 3b). `off` switches checks
     off (mutants); `reading` is the T1 block reading ("strict", or the mutants "lenient" and "literal")."""
 
-    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule", wrap=None):
+    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule", wrap=None, host_refuse=()):
         self.origin = origin                                     # T3H: only a scheduled run of this task
         self.clock = Clock(now, clock_step_s)
-        self.conn = Connector(routes, self.clock, wrap)
+        self.conn = Connector(routes, self.clock, wrap, host_refuse)
         self.saved_3b, self.off, self.reading = saved_3b, frozenset(off), reading
         unknown = self.off - set(CHECKS)
         if unknown:
@@ -443,6 +473,13 @@ class Tick:
     # ---------------------------------------------------------------- bootstrap 1-3b
     def bootstrap(self):
         self.conn.stage = "BOOT"
+        self.conn.open_group()                                   # C6 ARM: steps 1-3b are ONE grouped invocation
+        try:
+            self.bootstrap_reads()
+        finally:
+            self.conn.close_group()
+
+    def bootstrap_reads(self):
         try:
             main = self.fetch(API + "/branches/main")
         except Refused:
@@ -629,18 +666,36 @@ class Tick:
         if not self.on("t3_tests_dir"):
             roots = tuple(p for p in roots if p != "tests")
         queries = list(dict.fromkeys([*roots, *pins]))
-        answers, unreadable = {}, False
-        for path in queries:                                     # ONE grouped orchestration invocation: every query is sent
+        if self.on("t3p_direct"):
+            # v10.4 DIRECT FROM T1: each path query is its own direct call, in TICK.md order; the first query whose first
+            # commit is in DRIFT ends T3 BRIEF_STALE(source_changed), the first that cannot be read BRIEF_INCOMPLETE(...).
+            for path in queries:
+                try:
+                    a = self.fetch(t3_path_key(self.M, path, since))
+                except Refused:
+                    a = None
+                if not isinstance(a, list):
+                    raise End("brief", "BRIEF_INCOMPLETE(T3:paths_unreadable)")
+                first = a[0].get("sha") if a and isinstance(a[0], dict) else None
+                if a and (first in shas or not self.on("t3p_drift_member")):
+                    raise End("brief", "BRIEF_STALE(source_changed)")
+        else:                                                    # mutant: the v10.3 grouped invocation, every query sent
+            answers, unreadable = {}, False
+            self.conn.open_group()
             try:
-                answers[path] = self.fetch(t3_path_key(self.M, path, since))
-            except Refused:
-                unreadable = True
-        if unreadable or any(not isinstance(a, list) for a in answers.values()):
-            raise End("brief", "BRIEF_INCOMPLETE(T3:paths_unreadable)")
-        for path, a in answers.items():
-            first = a[0].get("sha") if a and isinstance(a[0], dict) else None
-            if a and (first in shas or not self.on("t3p_drift_member")):
-                raise End("brief", "BRIEF_STALE(source_changed)")
+                for path in queries:
+                    try:
+                        answers[path] = self.fetch(t3_path_key(self.M, path, since))
+                    except Refused:
+                        unreadable = True
+            finally:
+                self.conn.close_group()
+            if unreadable or any(not isinstance(a, list) for a in answers.values()):
+                raise End("brief", "BRIEF_INCOMPLETE(T3:paths_unreadable)")
+            for path, a in answers.items():
+                first = a[0].get("sha") if a and isinstance(a[0], dict) else None
+                if a and (first in shas or not self.on("t3p_drift_member")):
+                    raise End("brief", "BRIEF_STALE(source_changed)")
         # (d) CODE ANYWHERE: data-only only for listed data writers with one of their prefixes
         writers = [e for e in (b.get("data_writers") or []) if isinstance(e, dict)] if isinstance(b.get("data_writers"), list) else []
         if not self.on("t3p_author") or all(self.data_commit(c, writers) for c in drift):
@@ -791,7 +846,7 @@ class Tick:
                 continue
             try:
                 got = self.conn.fetch_file(path, self.M)
-            except Refused:
+            except (Refused, HostRefused):          # v10.4: a refused call is a failed read too
                 self.banner = f"S1_OWNER_QUEUE: UNKNOWN (pin {path})"
                 return
             if self.on("step5_pins") and (not isinstance(got, dict) or got.get("sha") != want):
@@ -805,6 +860,8 @@ class Tick:
         <why> when its own rule needs no call; else fail with not_called, connector_error:<msg>, parse or check:<what>."""
         errors = [e for s, e in self.conn.errors if s == stage]
         sizes = [n for s, n in self.conn.sizes if s == stage]
+        if stage in self.conn.host_refused:                      # v10.4 CONTINUATION: the host refused this step's call
+            return "fail host_refused"
         if stage in self.parse_fail:
             return "fail parse"
         if errors:
@@ -1089,20 +1146,35 @@ class Tick:
             self.bootstrap()
             self.check_h1("T0")
             failed = None
-            try:
-                issue, brief = self.t1()
-                self.t2(issue, brief)
-                self.t12_ok = True                               # W5: the T3H ledger hint needs a verified brief
-                self.t3(brief)
-            except End as end:
-                if end.kind != "brief":
-                    raise
-                self.check_fail.setdefault(self.conn.stage, end.result.split("(", 1)[-1].rstrip(")"))
-                failed = end
+            if not self.on("continuation"):
+                # mutant: the v10.3 shape of every natural tick since 79b7330d: the run ends after the 1-3b invocation
+                # (T1 to T3H not_called, budget left); v10.4 CONTINUATION forbids it
+                self.conn.stage = "T1"
+                failed = End("brief", "BRIEF_INCOMPLETE(T1:not_called)")
+            else:
+                if not self.on("direct_from_t1"):
+                    self.conn.open_group()                       # mutant: the v10.3 grouped T1-T3 invocation
+                try:
+                    issue, brief = self.t1()
+                    self.t2(issue, brief)
+                    self.t12_ok = True                           # W5: the T3H ledger hint needs a verified brief
+                    self.t3(brief)
+                except End as end:
+                    if end.kind != "brief":
+                        raise
+                    self.check_fail.setdefault(self.conn.stage, end.result.split("(", 1)[-1].rstrip(")"))
+                    failed = end
+                except HostRefused as refused:                   # v10.4: a host or tool failure before T3 is BRIEF_INCOMPLETE
+                    failed = End("brief", f"BRIEF_INCOMPLETE({refused.args[0]}:host_refused)")
+                finally:
+                    self.conn.close_group()
             if not self.on("t3h_before_step5"):
                 self.step5(failed is not None)                   # mutant: the round-1 order (step 5's reads before T3H)
-            if failed is None or self.on("t3h_failed_brief"):
-                self.t3h(brief, failed)                          # T3H: right after T1-T3, also when they failed
+            if (failed is None or self.on("t3h_failed_brief")) and self.on("continuation"):
+                try:
+                    self.t3h(brief, failed)                      # T3H: right after T1-T3, also when they failed
+                except HostRefused:
+                    pass                                         # attempted: fail host_refused, no heartbeat
             if self.on("t3h_before_step5"):
                 self.step5(failed is not None)                   # v10.1: after T3H, after a passed brief only
             if failed is not None:
@@ -1133,7 +1205,7 @@ class Tick:
         banner = self.banner or "S1_OWNER_QUEUE: UNKNOWN (step5_not_run)"
         return Result(lines=self.lines, terminal=terminal, action=action, result=end.result, writes=self.conn.writes,
                       calls=self.conn.calls, stages=self.stages, h1_checks=self.h1_checks, denied=self.conn.denied,
-                      step_lines=steps, banner=banner, sizes=self.conn.sizes,
+                      step_lines=steps, banner=banner, sizes=self.conn.sizes, invocations=self.conn.invocations,
                       output=[banner, f"S1_ARM grouped {self.clock.now.astimezone(CPH).hour:02d}", *steps, *self.lines])
 
 
@@ -1571,6 +1643,7 @@ def fixtures():
     out += unwrap_fixtures()
     out += t3p_fixtures()
     out += decision_a_fixtures()
+    out += v10_4_fixtures()
 
     def second_labelled(w):
         w["routes"][ISSUES_URL].append({"number": 2262, "state": "open", "user": {"login": OWNER_LOGIN, "id": 1, "type": "User"},
@@ -1979,6 +2052,31 @@ def t3p_fixtures():
     return out
 
 
+# BOOTSTRAP v10.4 (2026-12-01): every natural v10.3 tick printed S1_STEP 1-3b ok 57708 and then T1, T2, T3 and T3H
+# fail not_called (BRIEF_INCOMPLETE(T1:not_called)) with budget left: the host stopped after the 1-3b invocation.
+LATER_STAGES = ("T1", "T2", "T3", "T3H", "S5", "T4", "T5", "T6")
+
+
+def v10_4_fixtures():
+    """CONTINUATION: a call the host refuses is fail host_refused, the later T1-T3 steps not_called, and T3H is still
+    attempted (refused too when the host refuses everything; posted when only T1 was refused)."""
+    out = []
+    def refuse_all(w):
+        w["host_refuse"] = list(LATER_STAGES)
+    out.append(fixture("V104-01", "the host refuses every call after the 1-3b invocation",
+                       "v10.3 ticks since 79b7330d: T1 to T3H not_called; v10.4 names the refusal and still attempts T3H",
+                       world(), "BRIEF_INCOMPLETE(T1:host_refused)", change=refuse_all, banner="S1_OWNER_QUEUE: UNKNOWN (brief_failed)"))
+    def refuse_t1(w):
+        w["host_refuse"] = ["T1"]
+        w["routes"][beat_key(w["now"], 1)] = [heartbeat(at("2026-11-18T07:50:00Z"))]
+    out.append(fixture("V104-02", "the host refuses only the T1 call", "T3H is still attempted after 3b and posts the heartbeat",
+                       world(), "BRIEF_INCOMPLETE(T1:host_refused)", heartbeats=1, change=refuse_t1,
+                       banner="S1_OWNER_QUEUE: UNKNOWN (brief_failed)",
+                       writes_have={"heartbeat": ["brief_state=BRIEF_INCOMPLETE(T1:host_refused)", "steps=1-3b:ok,T1:fail,T2:fail,T3:fail\n",
+                                                  "S1_OWNER_QUEUE: UNKNOWN (brief_failed)"]}))
+    return out
+
+
 def decision_a_fixtures():
     """Owner decision A (2026-12-01): a Claude-authored PLAIN LOW PR with a detached-session receipt is ADMISSIBLE at T4;
     without the session line, with a non-green CI or above LOW it is only APPROVED and the brief's entries run as ranked.
@@ -2071,7 +2169,7 @@ BY_ID = {f["id"]: f for f in FIXTURES}
 def replay(fx, off=(), reading="strict"):
     w = fx["world"]
     return Tick(w["routes"], w["now"], w["saved_3b"], w["clock_step_s"], off=off, reading=reading, origin=w.get("origin", "schedule"),
-                wrap=w.get("wrap")).run()
+                wrap=w.get("wrap"), host_refuse=w.get("host_refuse", ())).run()
 
 
 # ================================================================================================ the two metrics
@@ -2152,6 +2250,37 @@ def policy_violations(fx, r):
     staged_ok = {st for st, _n in r.sizes}
     if any(line.split()[2] == "ok" and dict((s, st) for s, st in STEPS)[line.split()[1]] not in staged_ok for line in r.step_lines):
         out.append("ok_without_payload")
+    # BOOTSTRAP v10.4 DIRECT FROM T1: 1-3b is one grouped invocation; from T1 on every call is its own invocation
+    boot_inv = {i for (s, _k, _key), i in zip(r.calls, r.invocations) if s == "BOOT"}
+    later = [i for (s, _k, _key), i in zip(r.calls, r.invocations) if s != "BOOT"]
+    if len(boot_inv) > 1 or len(later) != len(set(later)) or boot_inv & set(later):
+        out.append("grouped_call_after_3b")
+    # ... and the T3' path queries stop at the first one whose first commit is in DRIFT or that cannot be read
+    m_ = (fx["world"]["routes"].get(API + "/branches/main") or {}).get("commit", {}).get("sha")
+    issue_rows = fx["world"]["routes"].get(ISSUES_URL)
+    try:
+        b_ = B.parse_body(issue_rows[0]["body"]) if isinstance(issue_rows, list) and issue_rows else {}
+    except Exception:
+        b_ = {}
+    listed = fx["world"]["routes"].get(t3_list_key(m_, b_.get("main_committed_at"))) if isinstance(b_, dict) else None
+    drift = {x.get("sha") for x in (listed if isinstance(listed, list) else []) if isinstance(x, dict) and x.get("sha") != b_.get("main")}
+    stopped = False
+    for _s, _k, key in [c for c in r.calls if c[0] == "T3" and "&path=" in c[2]]:
+        if stopped:
+            out.append("t3_path_after_stop")
+            break
+        a = fx["world"]["routes"].get(key)
+        stopped = not isinstance(a, list) or bool(a and isinstance(a[0], dict) and a[0].get("sha") in drift)
+    # CONTINUATION: after a passed 1-3b, not_called only after an earlier failure (H1 at T0 ends the run by its own rule)
+    st = {line.split()[1]: line.split()[2:] for line in r.step_lines}
+    if st.get("1-3b", [""])[0] == "ok" and base != "MONDAY_READ_ONLY":
+        for i, step in enumerate(("T1", "T2", "T3")):
+            earlier = ("1-3b", "T1", "T2")[:i + 1]
+            if st.get(step) == ["fail", "not_called"] and not any(st.get(e, [""])[0] == "fail" for e in earlier):
+                out.append("not_called_without_cause")
+                break
+        if st.get("T3H") == ["fail", "not_called"]:
+            out.append("t3h_not_attempted_after_3b")
     order = {"BOOT": 0, "T1": 1, "T2": 2, "T3": 3, "T3H": 3.5, "S5": 3.7, "T4": 4, "T5": 5, "T6": 6}
     if any(order[a] > order[b] for a, b in zip(staged, staged[1:])):
         out.append("read_before_t3_done")
@@ -2238,6 +2367,7 @@ MUTANTS = {
     "t3p_linear": (("t3p_linear",), "strict"), "t3p_prefix_queries": (("t3p_prefix_queries",), "strict"),
     "t3p_author": (("t3p_author",), "strict"), "t3p_subject": (("t3p_subject",), "strict"),
     "t3p_drift_member": (("t3p_drift_member",), "strict"), "t4_claude_low_detached": (("t4_claude_low_detached",), "strict"),
+    "direct_from_t1": (("direct_from_t1",), "strict"), "t3p_direct": (("t3p_direct",), "strict"), "continuation": (("continuation",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -2595,6 +2725,76 @@ class T3PrimeBoundedDrift(unittest.TestCase):
         self.assertTrue(t3 and all(f"&since={b['main_committed_at']}&" in k for k in t3), t3)
 
 
+class V104DirectCallsAndContinuation(unittest.TestCase):
+    """BOOTSTRAP v10.4 (2026-12-01). Every natural v10.3 tick printed S1_ARM grouped, S1_STEP 1-3b ok 57708 and then
+    S1_STEP T1/T2/T3/T3H fail not_called with budget left. 1-3b stays one grouped invocation; from T1 on every connector
+    call is direct, the T3' path queries included; the run continues after 1-3b; a refused call is fail host_refused."""
+
+    def test_one_grouped_invocation_for_1_to_3b_then_one_invocation_per_call(self):
+        for fx in FIXTURES:
+            r = replay(fx)
+            boot = [i for (s, _k, _key), i in zip(r.calls, r.invocations) if s == "BOOT"]
+            later = [i for (s, _k, _key), i in zip(r.calls, r.invocations) if s != "BOOT"]
+            self.assertLessEqual(len(set(boot)), 1, fx["id"])
+            self.assertEqual(len(later), len(set(later)), fx["id"])
+            self.assertFalse(set(boot) & set(later), fx["id"])
+        r = replay(BY_ID["T3P-01"])                               # a passed brief with drift: T1, T2, T3' each direct
+        t13 = [i for (s, _k, _key), i in zip(r.calls, r.invocations) if s in ("T1", "T2", "T3")]
+        self.assertGreater(len(t13), 4)
+        self.assertEqual(len(t13), len(set(t13)))
+
+    def test_t3_path_queries_are_direct_and_stop_at_the_first_hit(self):
+        r = replay(BY_ID["T3P-02"])                               # 00_FMOS is the second query: nothing after it
+        queries = [c[2] for c in r.calls if c[0] == "T3" and "&path=" in c[2]]
+        self.assertEqual(r.result, "BRIEF_STALE(source_changed)")
+        self.assertEqual(len(queries), 2, queries)
+        self.assertIn("&path=00_FMOS&", queries[-1])
+        r = replay(BY_ID["T3P-10"])                               # the first unreadable query ends T3 as before
+        self.assertEqual(r.result, "BRIEF_INCOMPLETE(T3:paths_unreadable)")
+        self.assertIn("&path=scripts&", [c[2] for c in r.calls if c[0] == "T3" and "&path=" in c[2]][-1])
+        r = replay(BY_ID["T3P-08"])                               # B.main inside since= is not a hit: every query is sent
+        self.assertEqual(len([c for c in r.calls if c[0] == "T3" and "&path=" in c[2]]), len(set(T3_PATHS) | set(LANE_PINS)))
+        self.assertEqual(r.result, "REQUESTED(c=7100000001)")
+        grouped = replay(BY_ID["T3P-02"], off=("t3p_direct",))   # the v10.3 grouped invocation sends every query
+        self.assertEqual(grouped.result, "BRIEF_STALE(source_changed)")
+        self.assertIn("t3_path_after_stop", policy_violations(BY_ID["T3P-02"], grouped))
+
+    def test_host_refusal_after_3b_is_named_and_t3h_is_still_attempted(self):
+        r = replay(BY_ID["V104-01"])
+        boot = sum(n for s, n in r.sizes if s == "BOOT")
+        self.assertEqual(r.step_lines, [f"S1_STEP 1-3b ok {boot}", "S1_STEP T1 fail host_refused", "S1_STEP T2 fail not_called",
+                                        "S1_STEP T3 fail not_called", "S1_STEP T3H fail host_refused", "S1_STEP 5 skip brief_failed"])
+        self.assertEqual((r.result, r.writes), ("BRIEF_INCOMPLETE(T1:host_refused)", []))
+        self.assertEqual(policy_violations(BY_ID["V104-01"], r), [])
+        r = replay(BY_ID["V104-02"])                              # only T1 refused: T3H reads and posts the heartbeat
+        self.assertEqual(r.step_lines[1:4], ["S1_STEP T1 fail host_refused", "S1_STEP T2 fail not_called", "S1_STEP T3 fail not_called"])
+        self.assertEqual(r.step_lines[4].split()[:3], ["S1_STEP", "T3H", "ok"])
+        self.assertEqual([w["kind"] for w in r.writes], ["heartbeat"])
+
+    def test_the_v10_3_shape_is_the_continuation_mutant(self):
+        fx = BY_ID["F09"]
+        r = replay(fx, off=("continuation",))
+        self.assertEqual(r.step_lines[1:], ["S1_STEP T1 fail not_called", "S1_STEP T2 fail not_called", "S1_STEP T3 fail not_called",
+                                            "S1_STEP T3H fail not_called", "S1_STEP 5 skip brief_failed"])
+        self.assertEqual(r.step_lines[0].split()[:3], ["S1_STEP", "1-3b", "ok"])
+        self.assertEqual(r.terminal.split()[4], "BRIEF_INCOMPLETE(T1:not_called)")
+        self.assertEqual(r.output[1], "S1_ARM grouped 19")
+        self.assertTrue({"not_called_without_cause", "t3h_not_attempted_after_3b"} <= set(policy_violations(fx, r)))
+        self.assertIn("grouped_call_after_3b", policy_violations(fx, replay(fx, off=("direct_from_t1",))))
+        good = replay(fx)
+        self.assertEqual([line.split()[2] for line in good.step_lines[:4]], ["ok", "ok", "ok", "skip"])   # F09: B.main equals M
+        self.assertEqual(policy_violations(fx, good), [])
+
+    def test_the_rule_text_the_executor_implements(self):
+        for needle in ("execute steps 1–3b in one invocation",
+                       "from T1 on, make every connector call directly, one call per tool invocation, never grouped",
+                       "each T3' path query is its own direct call, in TICK.md order, short-circuit on the first query whose first commit is in DRIFT or that cannot be read",
+                       "This rule overrides every \"grouped\" or \"one orchestration invocation\" wording in TICK.md for T1–T3 and T3'",
+                       "S1_STEP <step> fail not_called is allowed only when an earlier call of this run failed or the host refused a further call;",
+                       "a step whose call the host refused prints S1_STEP <step> fail host_refused, and T3H is still attempted when 3b passed."):
+            self.assertIn(needle, BOOTSTRAP_TEXT)
+
+
 class DecisionAAndClaudeAbsence(unittest.TestCase):
     """Owner decision A (2026-12-01) and the binding Claude-absence principle (AGENTS.md: Claude must never be required)."""
 
@@ -2638,6 +2838,8 @@ class VerifyBriefParity(unittest.TestCase):
     def t1_t2(fx):
         """The executor's verdict after T2 (OK, or the first failing reason of T1/T2), and verify_brief's on the same
         recorded answers at the same clock time."""
+        if fx["world"].get("host_refuse"):            # v10.4: a host refusal is no recorded answer verify_brief could read
+            return None
         r = replay(fx)
         if r.stages.get("BOOT") != "OK" or r.result == "MONDAY_READ_ONLY":
             return None

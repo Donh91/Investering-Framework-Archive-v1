@@ -172,7 +172,12 @@ class S1RuntimeContractTest(unittest.TestCase):
         # No contract change (bootstrap_version stays S1_BOOTSTRAP_v10, 3b unchanged). Cap 12200.
         # Round 2 (detached reviews of 8007dae7): T3H right after the T1-T3 group and before step 5 (its queue line
         # DEFERRED(step5)), TICK NOOP RESULTS "with no write" never suppresses T3H after 3b, ok <chars> is an estimate. Cap 12700.
-        self.assertLessEqual(len(boot), 12700)
+        # v10.4 (2026-12-01): every v10.3 tick printed S1_STEP 1-3b ok and then T1/T2/T3/T3H fail not_called: the host ended the
+        # run after the 1-3b invocation instead of building the grouped T1-T3 invocation. DIRECT FROM T1 (one connector call per
+        # tool invocation from T1 on, T3' path queries included, with precedence over TICK.md's grouped wording) and
+        # CONTINUATION (not_called only after an earlier failure; host_refused for a refused call) add about 880 characters
+        # and remove the grouped T1-T3 clause; no contract change. Cap 13600.
+        self.assertLessEqual(len(boot), 13600)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -229,7 +234,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
         for needle in ("fetch main first, then parallelize the three reads in step 2 at M",
                        "ARM=grouped (the v8 behaviour) in every run: where connector-call orchestration is available, execute steps 1–3b in one invocation",
-                       "and group the dependent T1–T3 connector calls in one orchestration invocation. Otherwise use the same direct reads.",
+                       "return verified M, C and exact TICK text only after every check passes. Otherwise use the same direct reads.",   # v10.4: T1-T3 are direct
                        "OUTPUT AT END (2026-11-25: every v9 run that printed between tool calls stopped after one call): print NOTHING while a tool call of this run remains: no line, note or explanation of any kind before or between tool calls.",
                        "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first the banner block of step 5, then S1_ARM grouped <hour>,",
                        "TICK.md, ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set, every print in them follows OUTPUT AT END, and every run ends as FINALIZATION says;",
@@ -246,7 +251,8 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, boot)
         self.assertLess(boot.index("C6 ARM (decided 2026-11-25: grouped only"), boot.index("1. Read current main"))
         self.assertLess(boot.index("OUTPUT AT END"), boot.index("1. Read current main"))
-        for gone in ("S1_STEP <step> start", "Print the line S1_ARM grouped <hour> first", "In both arms print", "ARM=direct"):
+        for gone in ("S1_STEP <step> start", "Print the line S1_ARM grouped <hour> first", "In both arms print", "ARM=direct",
+                     "group the dependent T1–T3 connector calls"):                  # v10.4: removed, T1-T3 are direct calls
             self.assertNotIn(gone, boot)
         self.assertLess(boot.index("3b."), boot.index("4. Otherwise execute"))
         self.assertIn("short-circuit on failure", boot)
@@ -367,7 +373,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         # A SOURCE_UNVERIFIED run still writes nothing (ACTION_LOOP.md line 13 is unchanged and stricter).
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
         lines = boot.split("\n")
-        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.3. Do not edit this text."))   # v10.3: header and 3b only (T3' and decision A are TICK.md)
+        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.4. Do not edit this text."))   # v10.4: DIRECT FROM T1 and CONTINUATION (v10.3: header and 3b only)
         self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")          # a text-only release: no contract change
         self.assertIn("bootstrap_version must be S1_BOOTSTRAP_v10.", boot)
         for needle in ("EXECUTION TRUTH (v10.1): S1_STEP <step> ok <chars> is allowed only when every call of that step actually returned "
@@ -407,6 +413,47 @@ class S1RuntimeContractTest(unittest.TestCase):
         loop = (S1 / "ACTION_LOOP.md").read_text(encoding="utf-8")
         self.assertIn("All of them are suppressed in H1 and in any SOURCE_UNVERIFIED run", loop)
         self.assertIn("it runs whether T1 to T3 passed or failed", (S1 / "TICK.md").read_text(encoding="utf-8"))
+
+    def test_bootstrap_v10_4_direct_calls_from_t1_and_continuation(self):
+        # 2026-12-01: every v10.3 tick (contract 536d4878, TICK T3' "in ONE grouped orchestration invocation") printed
+        # S1_ARM grouped, S1_STEP 1-3b ok and then S1_STEP T1/T2/T3/T3H fail not_called with budget left: the host ended the
+        # run after the proven 1-3b invocation. Hypothesis (not proven): the grouped T1-T3 invocation is not built. v10.4
+        # keeps 1-3b grouped and makes every later connector call directly; it changes no contract, TICK or ACTION_LOOP byte.
+        boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
+        arm = next(line for line in boot.split("\n") if line.startswith("C6 ARM ("))
+        for needle in ("where connector-call orchestration is available, execute steps 1–3b in one invocation: fetch main first, "
+                       "then parallelize the three reads in step 2 at M; return verified M, C and exact TICK text only after every check passes. "
+                       "Otherwise use the same direct reads.",
+                       "DIRECT FROM T1 (v10.4, 2026-12-01: every v10.3 run stopped after the 1–3b invocation and printed T1 not_called): "
+                       "from T1 on, make every connector call directly, one call per tool invocation, never grouped: T1, T2, T3 "
+                       "(each T3' path query is its own direct call, in TICK.md order, short-circuit on the first query whose first commit "
+                       "is in DRIFT or that cannot be read), then T3H, then step 5 and T4 onward.",
+                       # precedence over TICK.md, limits unchanged
+                       "This rule overrides every \"grouped\" or \"one orchestration invocation\" wording in TICK.md for T1–T3 and T3'; "
+                       "every call limit is counted per call as before, and the T3' path queries stay outside TICK.md's 6 T1–T3 calls.",
+                       # continuation: the run never ends after 1-3b by itself
+                       "CONTINUATION: once the 1–3b invocation has returned verified M, C and the TICK text, the run continues with T1; "
+                       "S1_STEP <step> fail not_called is allowed only when an earlier call of this run failed or the host refused a further call; "
+                       "a step whose call the host refused prints S1_STEP <step> fail host_refused, and T3H is still attempted when 3b passed."):
+            self.assertIn(needle, arm)
+        self.assertNotIn("group the dependent T1–T3", boot)
+        self.assertLess(arm.index("execute steps 1–3b in one invocation"), arm.index("DIRECT FROM T1"))
+        self.assertLess(arm.index("DIRECT FROM T1"), arm.index("CONTINUATION:"))
+        self.assertLess(arm.index("CONTINUATION:"), arm.index("OUTPUT AT END"))
+        self.assertNotRegex(arm, r"[0-9a-f]{40}")
+        self.assertNotIn("http", arm)
+        # the TICK.md wording it takes precedence over is still there, unchanged (no TICK change in v10.4)
+        tick = (S1 / "TICK.md").read_text(encoding="utf-8")
+        self.assertIn("- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)", tick)
+        self.assertIn("Then, in ONE grouped orchestration invocation, fetch API/commits?sha=M&path=<p>&since=<D>&per_page=1", tick)
+        # zero-outage: the pasted v10.3 keeps passing, because the contract and its 3b value are unchanged
+        self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")
+        self.assertIn("must equal 536d48788f5406de7b88edca0c52bb163c58d5e5.", boot)
+        # every other EXECUTION TRUTH, FINALIZATION and step-4 sentence is kept
+        for kept in ("not_called when its call was not made in this run;", "Make the T1–T3 connector calls as the C6 ARM says, in order, short-circuit on failure",
+                     "a run that must stop early for any reason after 3b still makes the T3H reads and post first and prints its lines.",
+                     "then S1_ARM grouped <hour>, then one S1_STEP line for each of the steps 1-3b, T1, T2, T3, T3H and 5, in that order,"):
+            self.assertIn(kept, boot)
 
     def test_decisions_blobs_cover_everything_step5_reads(self):
         # Closed set: every decisions file step 5 names, every local module a pinned script imports, and every default path a
