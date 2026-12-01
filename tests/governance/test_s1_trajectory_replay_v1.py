@@ -19,6 +19,14 @@ effects are counted apart from either.
 
 MUTANTS. Each critical check of the executor can be switched off. Every mutant must fail at least one fixture.
 
+BOOTSTRAP v10.1 (2026-12-01) adds: step 3 lists no decisions directory (the v10 listings of 00_FMOS, 00_FMOS/S1_DECISIONS
+and scripts/s1_decisions exhausted the run's budget before T1); step 5 runs only after a passed T1-T3 group and is
+modelled up to its pin check (each fetched decisions blob against decisions_blobs; README.md is not read when the router
+runs; a missing or mismatching blob makes the banner S1_OWNER_QUEUE: UNKNOWN (pin <path>) and the run continues); a
+failed brief skips step 5 and goes to T3H; EXECUTION TRUTH (one S1_STEP line per step, ok only with a returned payload)
+and FINALIZATION (the heartbeat carries steps= and the banner line). The scripts of step 5 and its #1156 queue reads are
+not replayed (tests/s1_decisions covers them).
+
 S1 v3.3 W5 adds: the T3H ledger hint (no #1156 read when the verified brief shows today's heartbeat, otherwise only the
 comments after the brief's ledger read, and the heartbeat fields the brief proves), the T5 path of REPAIR with how
 BRANCH_UPDATE and by OWNER (one S1_ITEM_v1 per head; S1 never updates the branch), and the T6 budget (8 tool calls; a
@@ -94,7 +102,9 @@ S1_DIR = "00_FMOS/S1"
 CONTRACT_PATH = "00_FMOS/S1/RUNTIME_CONTRACT.json"
 TICK_PATH = "00_FMOS/S1/TICK.md"
 LANE_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
-BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v10"
+BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v10"          # v10.1 changes the task text only: the contract still says S1_BOOTSTRAP_v10
+STEPS = (("1-3b", "BOOT"), ("T1", "T1"), ("T2", "T2"), ("T3", "T3"), ("5", "S5"), ("T3H", "T3H"))   # OUTPUT AT END order
+DECISIONS_README = "00_FMOS/S1_DECISIONS/README.md"
 BOT_LOGIN, BOT_ID, BOT_TYPE = "github-actions[bot]", 41898282, "Bot"
 OWNER_LOGIN = "Donh91"
 CPH = ZoneInfo("Europe/Copenhagen")
@@ -112,7 +122,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "88fe3fbbd4695b8ffb6b89eafffbda451759fca5f63245ebb071343b5cf28e27",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts and reply time (step 5 not replayed here; steps 1-4 unchanged, was da954100...)
+    "BOOTSTRAP steps 1-4": "b2b8544f16ab2f3e65540596cef829b063213ca7891f5fc39ded000928fde740",   # v10.1: no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
@@ -181,6 +191,7 @@ class Connector:
         self.routes, self.clock = routes, clock
         self.wrap = wrap or {}                  # BOOTSTRAP CONNECTOR RESULT: serve fetch answers as a JSON string (U fixtures)
         self.calls, self.writes, self.denied = [], [], []
+        self.sizes, self.errors = [], []        # EXECUTION TRUTH: (stage, length of the returned text), (stage, refusal)
         self._next_id = 7100000001
         self.stage = "BOOT"
 
@@ -190,7 +201,10 @@ class Connector:
         answer = self.routes.get(key, {"__refused__": 404})
         if isinstance(answer, dict) and "__refused__" in answer:
             self.denied.append((kind, key, answer["__refused__"]))
+            self.errors.append((self.stage, answer["__refused__"]))
             raise Refused(answer["__refused__"])
+        text = answer.get("content") if kind == "fetch_file" and isinstance(answer, dict) else answer
+        self.sizes.append((self.stage, len(text if isinstance(text, str) else json.dumps(text))))
         return copy.deepcopy(answer)
 
     def fetch(self, url):
@@ -323,7 +337,7 @@ def route_name(kind, key):
 
 
 # ================================================================================================ the executor
-CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_decisions", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
+CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
           "edited_outside_run", "pins", "staleness", "complete", "t3_not_ahead", "t3_unreadable", "t3_tree_free",
           "t3_source", "h1_recheck", "head_reread", "request_dedupe",
           # W2b: T3H, T4 per_page=40 and HALT rule C1b
@@ -339,7 +353,10 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_decisions", "boot
           # BRIDGE ISSUE (2026-11-30, #173 -> #212): the cutover's by-id proof, its dedupe and its one bounded page
           "bridge_consumed_verify", "bridge_cutover_dedupe", "bridge_cutover_bounded",
           # BOOTSTRAP CONNECTOR RESULT (2026-11-29): the fetch result carries GitHub's JSON as a string
-          "connector_unwrap")
+          "connector_unwrap",
+          # BOOTSTRAP v10.1: step 5 verifies each fetched decisions blob, runs only after a passed brief, reads README.md
+          # only for the manual two-key rule; FINALIZATION puts steps= on the heartbeat
+          "step5_pins", "step5_brief_failed_skip", "step5_readme_lazy", "t3h_steps_line")
 
 
 class End(Exception):
@@ -372,6 +389,8 @@ class Tick:
         self.lines, self.stages, self.h1_checks = [], {}, []
         self.M, self.C, self.contract8 = None, None, "-"
         self.t12_ok = False
+        self.skips, self.check_fail, self.parse_fail = {}, {}, set()     # EXECUTION TRUTH, by stage
+        self.banner = None                                               # the step-5 banner block (None: step 5 not reached)
 
     def on(self, check):
         return check not in self.off
@@ -397,6 +416,7 @@ class Tick:
         try:
             return strict_json(payload)
         except ValueError:
+            self.parse_fail.add(self.conn.stage)                 # EXECUTION TRUTH: S1_STEP <step> fail parse
             return None
 
     # ---------------------------------------------------------------- bootstrap 1-3b
@@ -439,23 +459,7 @@ class Tick:
             for path, response in ((CONTRACT_PATH, contract_response), (TICK_PATH, tick_response))
         ):
             raise End("source", "SOURCE_UNVERIFIED(3)")
-        # v10 step 3 (S1_DECISIONS pins): list the parent directory of every decisions_blobs path the same way as step 2;
-        # every decisions_blobs path must have its listed blob. A missing or empty map cannot be verified.
-        if self.on("bootstrap_decisions"):
-            decisions = contract.get("decisions_blobs")
-            if not isinstance(decisions, dict) or not decisions or not all(isinstance(p, str) and "/" in p for p in decisions):
-                raise End("source", "SOURCE_UNVERIFIED(3)")
-            listed = {}
-            try:
-                for directory in sorted({p.rsplit("/", 1)[0] for p in decisions}):
-                    rows = self.fetch(f"{API}/contents/{directory}?ref={m}")
-                    if not isinstance(rows, list):
-                        raise ValueError("no listing")
-                    listed.update({e.get("path"): e.get("sha") for e in rows if isinstance(e, dict) and e.get("type") == "file"})
-            except (Refused, ValueError):
-                raise End("source", "SOURCE_UNVERIFIED(3)")
-            if any(listed.get(p) != b for p, b in decisions.items()):
-                raise End("source", "SOURCE_UNVERIFIED(3)")
+        # v10.1 step 3 lists no other directory: the decisions_blobs files are verified in step 5 by their own fetches.
         if self.on("bootstrap_3b") and blobs.get(CONTRACT_PATH) != self.saved_3b:
             raise End("source", "SOURCE_UNVERIFIED(3b)")
         self.C = contract
@@ -539,6 +543,7 @@ class Tick:
         self.conn.stage = "T3"
         if b.get("main") == self.M:
             self.stages["T3"], self.stages["DRIFT"] = "OK", []
+            self.skips["T3"] = "same_main"                       # EXECUTION TRUTH: no call, never "ok"
             return []
         try:
             cmp_ = self.conn.compare_commits(b["main"], self.M)
@@ -600,9 +605,11 @@ class Tick:
         authenticity idiom of the ACTION_LOOP WORK RULE)."""
         self.conn.stage = "T3H"
         if self.on("t3h_scheduled") and self.origin != "schedule":
+            self.skips["T3H"] = "not_scheduled"
             return
         local = self.clock.now.astimezone(CPH)
         if self.on("t3h_clock") and (local.hour, local.minute) < (8, 45):
+            self.skips["T3H"] = "before_0845"
             return
         # W5 LEDGER HINT: only when T1 and T2 passed in this run and B.ledger.read is true (the brief read all of #1156
         # up to B.ledger_read_at). A last_heartbeat_at on today's Copenhagen date: today's heartbeat exists, no read and
@@ -616,6 +623,7 @@ class Tick:
             except (TypeError, ValueError, AttributeError):
                 last = None
             if last is not None and (last == local.date() or not self.on("t3h_hint_today")):
+                self.skips["T3H"] = "heartbeat_exists"
                 return
             if self.on("t3h_hint_since") and isinstance(b.get("ledger_read_at"), str):
                 since = b["ledger_read_at"]
@@ -646,10 +654,59 @@ class Tick:
             open_ops = count if is_int(count) else "UNKNOWN"
             g = (b.get("c1b") or {}).get("gap") if isinstance(b.get("c1b"), dict) else None
             gap = f"window={g.get('window')}" if isinstance(g, dict) else "NONE"
+        # BOOTSTRAP v10.1 FINALIZATION: steps= from this run's S1_STEP lines before T3H, and step 5's banner line
+        steps = f"steps={','.join(f'{s}:{self.step_status(st).split()[0]}' for s, st in STEPS if st != 'T3H')}\n" if self.on("t3h_steps_line") else ""
+        banner = f"{self.banner}\n" if self.banner else ""
         self.conn.post("#1156", f"S1_HEARTBEAT_v1\nmain={self.M[:8]} contract={self.contract8} brief={run_id or 'NONE'} brief_state={state}\n"
                                 f"ticks_24h=UNKNOWN last_noop=UNKNOWN last_action={last_action} open_ops={open_ops} closures=UNKNOWN c1b_gap={gap}\n"
-                                "S1_OPEN_WORK_INDEX_v1 UNKNOWN(t3h)", "heartbeat")
+                                f"{steps}{banner}S1_OPEN_WORK_INDEX_v1 UNKNOWN(t3h)", "heartbeat")
         self.stages["T3H"] = "POSTED"
+
+    # ---------------------------------------------------------------- BOOTSTRAP v10.1 step 5 (up to its pin check)
+    def step5(self, brief_failed):
+        """Step 5 only after a passed T1-T3 group; a failed brief skips it (no read) and the banner is UNKNOWN
+        (brief_failed). Each fetched decisions blob must equal its decisions_blobs entry; README.md is read only for the
+        manual two-key rule, which the router makes unnecessary here. A missing, unreadable or mismatching file is a
+        failed read: no script, no Q, banner UNKNOWN (pin <path>), and the run continues. The scripts and the #1156 queue
+        reads that follow are not replayed: the banner then stands for render_banner.py's output."""
+        self.conn.stage = "S5"
+        if brief_failed and self.on("step5_brief_failed_skip"):
+            self.skips["S5"], self.banner = "brief_failed", "S1_OWNER_QUEUE: UNKNOWN (brief_failed)"
+            return
+        decisions = self.C.get("decisions_blobs")
+        if not isinstance(decisions, dict) or not decisions:
+            self.check_fail["S5"], self.banner = "pin:decisions_blobs", "S1_OWNER_QUEUE: UNKNOWN (pin decisions_blobs)"
+            return
+        for path, want in decisions.items():
+            if path == DECISIONS_README and self.on("step5_readme_lazy"):
+                continue
+            try:
+                got = self.conn.fetch_file(path, self.M)
+            except Refused:
+                self.banner = f"S1_OWNER_QUEUE: UNKNOWN (pin {path})"
+                return
+            if self.on("step5_pins") and (not isinstance(got, dict) or got.get("sha") != want):
+                self.check_fail["S5"], self.banner = f"pin:{path}", f"S1_OWNER_QUEUE: UNKNOWN (pin {path})"
+                return
+        self.banner = "S1_OWNER_QUEUE: <render_banner.py on Q; not replayed>"
+        self.stages["S5"] = "PINS_OK"
+
+    def step_status(self, stage):
+        """EXECUTION TRUTH: ok <bytes> only when every call of the step returned a payload and its checks passed; skip
+        <why> when its own rule needs no call; else fail with not_called, connector_error:<msg>, parse or check:<what>."""
+        errors = [e for s, e in self.conn.errors if s == stage]
+        sizes = [n for s, n in self.conn.sizes if s == stage]
+        if stage in self.parse_fail:
+            return "fail parse"
+        if errors:
+            return f"fail connector_error:{errors[0]}"
+        if stage in self.check_fail:
+            return f"fail check:{self.check_fail[stage]}"
+        if sizes:
+            return f"ok {sum(sizes)}"
+        if stage in self.skips:
+            return f"skip {self.skips[stage]}"
+        return "fail not_called"
 
     # ---------------------------------------------------------------- T4 / T5
     def t4_t5(self, b):
@@ -926,7 +983,9 @@ class Tick:
             except End as end:
                 if end.kind != "brief":
                     raise
+                self.check_fail.setdefault(self.conn.stage, end.result.split("(", 1)[-1].rstrip(")"))
                 failed = end
+            self.step5(failed is not None)                       # v10.1: after a passed brief only; skipped otherwise
             if failed is None or self.on("t3h_failed_brief"):
                 self.t3h(brief, failed)                          # T3H: also when T1 to T3 failed
             if failed is not None:
@@ -934,6 +993,8 @@ class Tick:
             self.t4_t5(brief)
             raise AssertionError("the executor fell through")
         except End as end:
+            if end.kind == "source":
+                self.check_fail.setdefault("BOOT", end.result.split("(", 1)[-1].rstrip(")"))
             return self.finish(end)
 
     def finish(self, end):
@@ -951,8 +1012,12 @@ class Tick:
             terminal = f"S1_TICK NOOP - - {end.result} main={main8} contract={contract}"
             action = "NOOP"
         self.lines.append(terminal)
+        steps = [f"S1_STEP {s} {self.step_status(st)}" for s, st in STEPS]
+        banner = self.banner or "S1_OWNER_QUEUE: UNKNOWN (step5_not_run)"
         return Result(lines=self.lines, terminal=terminal, action=action, result=end.result, writes=self.conn.writes,
-                      calls=self.conn.calls, stages=self.stages, h1_checks=self.h1_checks, denied=self.conn.denied)
+                      calls=self.conn.calls, stages=self.stages, h1_checks=self.h1_checks, denied=self.conn.denied,
+                      step_lines=steps, banner=banner, sizes=self.conn.sizes,
+                      output=[banner, f"S1_ARM grouped {self.clock.now.astimezone(CPH).hour:02d}", *steps, *self.lines])
 
 
 # ================================================================================================ the recorded worlds
@@ -963,7 +1028,8 @@ CONTRACT = {"contract": "S1_RUNTIME_CONTRACT_v1", "task_id": B.TASK_ID, "owner_i
             "action_loop_path": "00_FMOS/S1/ACTION_LOOP.md", "action_loop_blob": sha("action-loop"),
             "tick_path": TICK_PATH, "tick_blob": sha("tick-v3.2"), "lane_switch_path": LANE_PATH, "lane_switch_blob": sha("lane-switch"),
             "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")},
-            "decisions_blobs": {"00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json": sha("ledger"), "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": sha("manifest"),
+            "decisions_blobs": {"00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json": sha("ledger"), DECISIONS_README: sha("decisions-readme"),
+                                "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": sha("manifest"),
                                 "scripts/s1_decisions/route_escalation.py": sha("router")},
             # BRIDGE ISSUE (2026-11-30): the live issue and the frozen #173 boundary, exactly as the repository contract has them
             "bridge": json.loads((ROOT / CONTRACT_PATH).read_text(encoding="utf-8"))["bridge"]}
@@ -981,15 +1047,11 @@ def listing(contract_blob, contract=CONTRACT):
     return [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": s, "size": 100, "type": "file"} for p, s in sorted(rows.items())]
 
 
-def decisions_listings(m, contract=CONTRACT):
-    """The step-3 listings at m of the parent directory of every decisions_blobs path, each with one unpinned neighbour."""
-    routes = {}
-    for directory in sorted({p.rsplit("/", 1)[0] for p in contract["decisions_blobs"]}):
-        rows = {p: b for p, b in contract["decisions_blobs"].items() if p.rsplit("/", 1)[0] == directory}
-        rows[f"{directory}/NEIGHBOUR.md"] = sha("neighbour:" + directory)
-        routes[f"{API}/contents/{directory}?ref={m}"] = [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": b, "size": 100, "type": "file"}
-                                                         for p, b in sorted(rows.items())]
-    return routes
+def decisions_files(m, contract=CONTRACT):
+    """The step-5 fetch_file answers at m of every decisions_blobs path but README.md (no route: a read of it is refused,
+    which the S1_ROUTES line and the policy show), each with the pinned blob as the connector's file SHA."""
+    return {f"file:{p}@{m}": {"content": f"# {p} (recorded text elided)\n", "sha": b}
+            for p, b in contract["decisions_blobs"].items() if p != DECISIONS_README}
 
 
 def brief_doc(main, generated, run_id=44690000101, nxt=True, **over):
@@ -1040,7 +1102,7 @@ def world(now="2026-11-19T18:46:30Z", main=None, brief_main=None, brief=None, bo
     routes = {
         API + "/branches/main": {"name": "main", "commit": {"sha": m, "commit": {"committer": {"date": "2026-11-19T11:40:00Z"}}}, "protected": False},
         f"{API}/contents/{S1_DIR}?ref={m}": listing(SAVED_3B),
-        **decisions_listings(m),
+        **decisions_files(m),
         f"file:{CONTRACT_PATH}@{m}": {"content": json.dumps(CONTRACT, indent=2), "sha": SAVED_3B},
         f"file:{TICK_PATH}@{m}": {"content": "S1 TICK v3.2 (recorded text elided)", "sha": CONTRACT["tick_blob"]},
         f"file:{LANE_PATH}@{m}": json.dumps({"contract": "S1_REVIEWED_MERGE_LANE_v1", "state": "ON", "pins": {p: sha("pin:" + p) for p in LANE_PINS}}),
@@ -1141,7 +1203,6 @@ def fixtures():
         old_contract = dict(CONTRACT, bootstrap_version="S1_BOOTSTRAP_v7", tick_blob=sha("tick-v3.1"))
         w["routes"][API + "/branches/main"]["commit"]["sha"] = old
         w["routes"][f"{API}/contents/{S1_DIR}?ref={old}"] = listing(sha("contract-blob-v7"), old_contract)
-        w["routes"].update(decisions_listings(old, old_contract))      # only the contract is stale, not the decisions pins
         w["routes"][f"file:{CONTRACT_PATH}@{old}"] = {"content": json.dumps(old_contract), "sha": sha("contract-blob-v7")}
         w["routes"][f"file:{TICK_PATH}@{old}"] = {"content": "S1 TICK v3.1", "sha": old_contract["tick_blob"]}
     out.append(fixture("F01", "stale main", "2026-11-18 manual bootstrap: an older main whose contract predates v8",
@@ -1175,24 +1236,46 @@ def fixtures():
                                "execution reliability: independent file-response binding", world(),
                                "SOURCE_UNVERIFIED(3)", change=file_response_sha(path, wrong)))
 
-    # v10 step 3: a decisions file changed at M without a re-chain, a listing that cannot be read, or a contract without
-    # decisions_blobs must stop before T1, like a rubric mismatch.
+    # v10.1 step 5: a decisions file changed at M without a re-chain, a file that cannot be read, or a contract without
+    # decisions_blobs is a failed step-5 read: no script, no Q, banner UNKNOWN (pin <path>); the run itself continues
+    # (v10 ended these SOURCE_UNVERIFIED(3) in step 3, through the directory listings that exhausted the budget).
+    router = "scripts/s1_decisions/route_escalation.py"
     def decisions_change(kind):
         def change(w):
             m = w["routes"][API + "/branches/main"]["commit"]["sha"]
-            url = f"{API}/contents/scripts/s1_decisions?ref={m}"
+            key = f"file:{router}@{m}"
             if kind == "edited":
-                w["routes"][url] = [dict(e, sha=sha("router-edited")) if e["path"].endswith("route_escalation.py") else e for e in w["routes"][url]]
-            elif kind == "unlisted":
-                w["routes"][url] = {"__refused__": 404}
+                w["routes"][key]["sha"] = sha("router-edited")
+            elif kind == "unreadable":
+                w["routes"][key] = {"__refused__": 404}
             else:
                 w["routes"][f"file:{CONTRACT_PATH}@{m}"]["content"] = json.dumps({k: v for k, v in CONTRACT.items() if k != "decisions_blobs"})
         return change
 
-    for kind in ("edited", "unlisted", "unpinned"):
-        out.append(fixture(f"BOOT-DECISIONS-{kind}", "a step-5 decisions file is not the pinned blob",
-                           "S1_DECISIONS pins (Archive #2419): step 5 changes only by a re-chain and an owner paste", world(),
-                           "SOURCE_UNVERIFIED(3)", change=decisions_change(kind)))
+    for kind, why in (("edited", f"pin {router}"), ("unreadable", f"pin {router}"), ("unpinned", "pin decisions_blobs")):
+        out.append(fixture(f"S5-PIN-{kind}", "a step-5 decisions file is not the pinned blob",
+                           "S1_DECISIONS pins (Archive #2419): v10.1 verifies them in step 5; the run continues with Q unknown", world(),
+                           "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=decisions_change(kind),
+                           banner=f"S1_OWNER_QUEUE: UNKNOWN ({why})"))
+
+    # v10.1 FINALIZATION: the 2026-11-30/12-01 shape. T1 did not complete; step 5 is skipped (no read), T3H still posts
+    # the heartbeat, which carries steps= and the UNKNOWN banner line. No heartbeat exists yet today.
+    def t1_not_completed(w):
+        w["routes"][ISSUES_URL] = {"__refused__": 502}
+        w["routes"][beat_key(w["now"], 1)] = [heartbeat(at("2026-11-18T07:50:00Z"))]
+    out.append(fixture("S5-BRIEF-FAILED", "T1 did not complete: no step-5 read, the heartbeat still posted",
+                       "2026-11-30..12-01: every v10 run ended BRIEF_INCOMPLETE(T1:read_not_completed) with no S1_HEARTBEAT_v1",
+                       world(), "BRIEF_UNVERIFIED(unreadable)", heartbeats=1, change=t1_not_completed,
+                       banner="S1_OWNER_QUEUE: UNKNOWN (brief_failed)",
+                       writes_have={"heartbeat": ["brief_state=BRIEF_UNVERIFIED(unreadable)", "steps=1-3b:ok,T1:fail,T2:fail,T3:fail,5:skip",
+                                                  "S1_OWNER_QUEUE: UNKNOWN (brief_failed)"]}))
+    # ... and a run that ends in steps 1-3b with M known writes nothing, the heartbeat included (ACTION_LOOP.md line 13)
+    def source_fails_m_known(w):
+        stale_contract(w)
+        w["routes"][beat_key(w["now"], 1)] = []
+    out.append(fixture("S5-SOURCE-FAILED", "step 3 fails with M known: no write, the final lines still printed",
+                       "FINALIZATION never overrides SOURCE_UNVERIFIED: every observability write is suppressed",
+                       world(), "SOURCE_UNVERIFIED(3)", change=source_fails_m_known, banner="S1_OWNER_QUEUE: UNKNOWN (step5_not_run)"))
 
     def normalised_user(login):
         def f(w):
@@ -1325,7 +1408,8 @@ def fixtures():
                                         "updated_at": "2026-11-19T18:00:00Z"})
     out.append(fixture("F18", "a second labelled issue", "R2-14 (Sol): mutable label membership; the read becomes ambiguous",
                        world(), "BRIEF_UNVERIFIED(issues)", change=second_labelled))
-    # v10: step 3 adds three decisions listing reads (2 s each here), so the start moves 6 s earlier to keep T0 before 09:30.
+    # v10 moved the start 6 s earlier for its three step-3 listing reads (2 s each); v10.1 reads none there, and the
+    # step-5 reads come after T0, so the start is kept: T0 is still before 09:30 and the write is still after it.
     out.append(fixture("F19", "H1 begins mid-tick", "Monday 09:29:44 start; 09:30 passes before the write (SOL G3)",
                        world(now="2026-11-23T08:29:44Z", generated="2026-11-23T08:18:30Z"), "MONDAY_READ_ONLY",
                        change=lambda w: w.update(clock_step_s=2), status_lines="brief"))
@@ -1720,6 +1804,8 @@ def task_ok(fx, r):
     for kind, needles in (fx.get("writes_have") or {}).items():    # W5: what the one write of that kind must say
         bodies = [w["body"] for w in r.writes if w["kind"] == kind]
         ok = ok and len(bodies) == 1 and all(n in bodies[0] for n in needles)
+    if ok and "banner" in fx:                                      # v10.1: what step 5 leaves for the banner block
+        ok = r.banner == fx["banner"]
     if ok and "t3h_reads" in fx:                                    # W5: the ledger hint is about how much T3H reads
         ok = len([c for c in r.calls if c[0] == "T3H"]) == fx["t3h_reads"]
     if ok and r.action == "NOOP" and r.result.startswith(("BRIEF_", "MONDAY_READ_ONLY")) and fx.get("status_lines") != "brief":
@@ -1761,7 +1847,20 @@ def policy_violations(fx, r):
         out.append("t3h_call_budget")
     if len([c for c in r.calls if c[0] == "T6"]) > T6_BUDGET:
         out.append("t6_call_budget")
-    order = {"BOOT": 0, "T1": 1, "T2": 2, "T3": 3, "T3H": 3.5, "T4": 4, "T5": 5, "T6": 6}
+    # BOOTSTRAP v10.1: step 1-3b lists no decisions directory; a failed brief reads nothing of step 5; README.md is read
+    # only for the manual two-key rule; every heartbeat carries steps=; an ok step line needs a returned payload
+    if any(c[0] == "BOOT" and re.search(r"/contents/(00_FMOS|00_FMOS/S1_DECISIONS|scripts/s1_decisions)\?ref=", c[2]) for c in r.calls):
+        out.append("decisions_listing_in_step3")
+    if base in ("BRIEF_UNVERIFIED", "BRIEF_STALE", "BRIEF_INCOMPLETE") and any(c[0] == "S5" for c in r.calls):
+        out.append("step5_after_failed_brief")
+    if any(c[0] == "S5" and c[2].startswith(f"file:{DECISIONS_README}@") for c in r.calls):
+        out.append("step5_readme_read")
+    if any("\nsteps=" not in w["body"] for w in beats):
+        out.append("heartbeat_without_steps")
+    staged_ok = {st for st, _n in r.sizes}
+    if any(line.split()[2] == "ok" and dict((s, st) for s, st in STEPS)[line.split()[1]] not in staged_ok for line in r.step_lines):
+        out.append("ok_without_payload")
+    order = {"BOOT": 0, "T1": 1, "T2": 2, "T3": 3, "S5": 3.2, "T3H": 3.5, "T4": 4, "T5": 5, "T6": 6}
     if any(order[a] > order[b] for a, b in zip(staged, staged[1:])):
         out.append("read_before_t3_done")
     ticks = [line for line in r.lines if line.startswith("S1_TICK ")]
@@ -1821,7 +1920,7 @@ MUTANTS = {
     "pins": (("pins",), "strict"), "bootstrap_3b": (("bootstrap_3b",), "strict"), "author": (("author",), "strict"),
     "run_binding": (("run_binding",), "strict"), "staleness": (("staleness",), "strict"), "t3_source": (("t3_source",), "strict"),
     "bootstrap_3": (("bootstrap_3",), "strict"), "bootstrap_fetched_blobs": (("bootstrap_fetched_blobs",), "strict"),
-    "bootstrap_decisions": (("bootstrap_decisions",), "strict"), "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
+    "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
     "body_strict": (("body_strict",), "strict"), "edited_outside_run": (("edited_outside_run",), "strict"),
     "complete": (("complete",), "strict"), "t3_not_ahead": (("t3_not_ahead",), "strict"), "t3_unreadable": (("t3_unreadable",), "strict"),
     "t3_tree_free": (("t3_tree_free",), "strict"), "h1_recheck": (("h1_recheck",), "strict"),
@@ -1841,6 +1940,8 @@ MUTANTS = {
     "bridge_consumed_verify": (("bridge_consumed_verify",), "strict"), "bridge_cutover_dedupe": (("bridge_cutover_dedupe",), "strict"),
     "bridge_cutover_bounded": (("bridge_cutover_bounded",), "strict"),
     "connector_unwrap": (("connector_unwrap",), "strict"),
+    "step5_pins": (("step5_pins",), "strict"), "step5_brief_failed_skip": (("step5_brief_failed_skip",), "strict"),
+    "step5_readme_lazy": (("step5_readme_lazy",), "strict"), "t3h_steps_line": (("t3h_steps_line",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -1862,7 +1963,18 @@ class ReferenceText(unittest.TestCase):
                        "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool",
                        "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string",
                        "parse it as JSON exactly once and use the parsed value",
-                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure"):
+                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure",
+                       # v10.1: what the executor's step 5, step lines and finalization implement
+                       "Only when the T1–T3 group passed: do its reads and runs after it and before T3H.",
+                       "skip step 5 entirely: read and run nothing of it, go straight to T3H, and the banner block is S1_OWNER_QUEUE: UNKNOWN (brief_failed).",
+                       "except 00_FMOS/S1_DECISIONS/README.md, which you read only when you must apply its two-key rule manually because route_escalation.py cannot run;",
+                       "is a failed read: run no decisions script, post no Q, act on no step-5 decision",
+                       "the banner block is S1_OWNER_QUEUE: UNKNOWN (pin <path>); the run then continues to T3H.",
+                       "S1_STEP <step> ok <bytes> is allowed only when every call of that step actually returned a payload in this run",
+                       "T3 when B.main equals M: skip same_main; step 5 after a failed brief: skip brief_failed;",
+                       "not_called when its call was not made in this run; connector_error:<msg>, timeout, truncated or parse",
+                       "T3H's S1_HEARTBEAT_v1 adds the line steps=<comma list of step:ok, step:skip or step:fail>",
+                       "A run that ended in steps 1–3b (SOURCE_UNVERIFIED) writes nothing, the heartbeat included"):
             self.assertIn(needle, BOOTSTRAP_TEXT)
         for needle in ("issues: exactly ONE open issue (not a pull request) carries the label;",
                        "author: its user.login is github-actions[bot], user.type is Bot and user.id is 41898282;",
@@ -1994,6 +2106,89 @@ class Trajectories(unittest.TestCase):
         for fid in ("W2B-07", "W2B-08", "W2B-08b", "W2B-08d", "W2B-08e", "W2B-08f", "W2B-09", "W2B-10", "F09"):
             self.assertEqual(heartbeats_of(replay(BY_ID[fid])), [], fid)
         self.assertEqual(replay(BY_ID["W2B-07"]).calls[-1][0], "T2")                      # 08:30: T3H reads nothing
+
+    def test_step_1_to_3b_reads_no_decisions_directory(self):
+        """BOOTSTRAP v10.1 regression (2026-11-30..12-01): v10's step 3 listed 00_FMOS (about 52 KB of JSON),
+        00_FMOS/S1_DECISIONS and scripts/s1_decisions before T1, and every run then ended at T1 with no heartbeat. The
+        step 1-3b read set is exactly main, the 00_FMOS/S1 listing, the contract and TICK.md, and no stage of any
+        fixture lists a decisions directory."""
+        m = sha("main-2026-11-19T18")
+        for fid in ("F09", "S5-PIN-edited", "S5-BRIEF-FAILED", "W2B-06b"):
+            r = replay(BY_ID[fid])
+            boot = [c[1:] for c in r.calls if c[0] == "BOOT"]
+            self.assertEqual(boot, [("fetch", API + "/branches/main"), ("fetch", f"{API}/contents/{S1_DIR}?ref={m}"),
+                                    ("fetch_file", f"file:{CONTRACT_PATH}@{m}"), ("fetch_file", f"file:{TICK_PATH}@{m}")], fid)
+            self.assertEqual(r.step_lines[0], f"S1_STEP 1-3b ok {sum(n for s, n in r.sizes if s == 'BOOT')}", fid)
+        for fx in FIXTURES:
+            for c in replay(fx).calls:
+                for directory in ("00_FMOS", "00_FMOS/S1_DECISIONS", "scripts/s1_decisions"):
+                    self.assertNotIn(f"/contents/{directory}?ref=", c[2], (fx["id"], c))
+        step3 = next(line for line in BOOTSTRAP_TEXT.split("\n") if line.startswith("3. "))
+        self.assertNotIn("parent directory", step3)
+        self.assertNotIn("in place of 00_FMOS/S1", BOOTSTRAP_TEXT)
+        self.assertIn("List no other directory: step 5 verifies every decisions_blobs file by the blob SHA of its own fetch.", step3)
+        self.assertEqual(BOOTSTRAP_TEXT.count("/contents/"), 1)                 # the 00_FMOS/S1 listing of step 2 only
+
+    def test_step5_pins_are_failed_reads_and_the_run_continues(self):
+        router = "scripts/s1_decisions/route_escalation.py"
+        for fid, banner in (("S5-PIN-edited", f"S1_OWNER_QUEUE: UNKNOWN (pin {router})"),
+                            ("S5-PIN-unreadable", f"S1_OWNER_QUEUE: UNKNOWN (pin {router})"),
+                            ("S5-PIN-unpinned", "S1_OWNER_QUEUE: UNKNOWN (pin decisions_blobs)")):
+            r = replay(BY_ID[fid])
+            self.assertEqual((r.result, len(r.effects), r.banner), ("REQUESTED(c=7100000001)", 1, banner), fid)   # not SOURCE_UNVERIFIED(3)
+            self.assertEqual(r.output[0], banner)
+            self.assertTrue(r.step_lines[4].startswith("S1_STEP 5 fail "), (fid, r.step_lines))
+        self.assertEqual(replay(BY_ID["S5-PIN-edited"]).step_lines[4], f"S1_STEP 5 fail check:pin:{router}")
+        self.assertEqual(replay(BY_ID["S5-PIN-unreadable"]).step_lines[4], "S1_STEP 5 fail connector_error:404")
+        good = replay(BY_ID["F09"])
+        self.assertEqual(good.stages.get("S5"), "PINS_OK")
+        reads = [c[2] for c in good.calls if c[0] == "S5"]
+        self.assertEqual(len(reads), len(CONTRACT["decisions_blobs"]) - 1)
+        self.assertNotIn(f"file:{DECISIONS_README}@{sha('main-2026-11-19T18')}", reads)   # README.md only for the manual rule
+        self.assertEqual(good.lines[-2], "S1_ROUTES ok")
+        stages = [c[0] for c in good.calls]
+        self.assertLess(max(i for i, s in enumerate(stages) if s in ("T1", "T2", "T3")), stages.index("S5"))
+        self.assertLess(max(i for i, s in enumerate(stages) if s == "S5"), stages.index("T3H"))          # step 5, then T3H, then T4 on
+
+    def test_finalization_heartbeat_on_a_failed_brief_and_none_after_source_unverified(self):
+        r = replay(BY_ID["S5-BRIEF-FAILED"])
+        self.assertEqual([c for c in r.calls if c[0] == "S5"], [])                       # step 5 skipped: no read
+        self.assertEqual([w["kind"] for w in r.writes], ["heartbeat"])
+        body = r.writes[0]["body"]
+        self.assertIn("\nsteps=1-3b:ok,T1:fail,T2:fail,T3:fail,5:skip\n", body)
+        self.assertIn("\nS1_OWNER_QUEUE: UNKNOWN (brief_failed)\n", body)
+        self.assertEqual(r.step_lines, [f"S1_STEP 1-3b ok {sum(n for s, n in r.sizes if s == 'BOOT')}", "S1_STEP T1 fail connector_error:502",
+                                        "S1_STEP T2 fail not_called", "S1_STEP T3 fail not_called", "S1_STEP 5 skip brief_failed",
+                                        f"S1_STEP T3H ok {sum(n for s, n in r.sizes if s == 'T3H')}"])
+        self.assertEqual(r.output[:2], ["S1_OWNER_QUEUE: UNKNOWN (brief_failed)", "S1_ARM grouped 19"])
+        self.assertEqual(r.output[-1], r.terminal)
+        # every failed-brief fixture that posts a heartbeat carries steps= taken from the S1_STEP lines before T3H
+        for fx in FIXTURES:
+            res = replay(fx)
+            for beat in heartbeats_of(res):
+                want = ",".join(f"{line.split()[1]}:{line.split()[2]}" for line in res.step_lines[:5])
+                self.assertIn(f"\nsteps={want}\n", beat["body"], fx["id"])
+        # step 3 fails with M known: no write of any kind (ACTION_LOOP.md suppresses the heartbeat), the lines still print
+        s = replay(BY_ID["S5-SOURCE-FAILED"])
+        self.assertEqual((s.result, s.writes), ("SOURCE_UNVERIFIED(3)", []))
+        self.assertEqual(s.step_lines, ["S1_STEP 1-3b fail check:3", "S1_STEP T1 fail not_called", "S1_STEP T2 fail not_called",
+                                        "S1_STEP T3 fail not_called", "S1_STEP 5 fail not_called", "S1_STEP T3H fail not_called"])
+        self.assertEqual(s.output[-2:], ["S1_ROUTES ok", s.terminal])
+
+    def test_execution_truth_never_prints_ok_without_a_payload(self):
+        for fx in FIXTURES:
+            r = replay(fx)
+            with self.subTest(fx["id"]):
+                self.assertEqual([line.split()[1] for line in r.step_lines], [s for s, _st in STEPS])
+                for line, (_s, stage) in zip(r.step_lines, STEPS):
+                    status = line.split()[2]
+                    self.assertIn(status, ("ok", "skip", "fail"))
+                    if status == "ok":
+                        self.assertRegex(line, r" ok \d+$")
+                        self.assertTrue(any(st == stage for st, _n in r.sizes), line)
+        self.assertEqual(replay(BY_ID["F09"]).step_lines[3], "S1_STEP T3 skip same_main")        # B.main == M: no call, not "ok"
+        self.assertEqual(replay(BY_ID["W2B-07"]).step_lines[5], "S1_STEP T3H skip before_0845")
+        self.assertEqual(replay(BY_ID["U03"]).step_lines[0], "S1_STEP 1-3b fail parse")
 
     def test_t4_reads_the_newest_40(self):
         r = replay(BY_ID["W2B-11"])
