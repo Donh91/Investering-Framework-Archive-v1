@@ -367,7 +367,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         # A SOURCE_UNVERIFIED run still writes nothing (ACTION_LOOP.md line 13 is unchanged and stricter).
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
         lines = boot.split("\n")
-        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.1. Do not edit this text."))
+        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.2. Do not edit this text."))
         self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")          # a text-only release: no contract change
         self.assertIn("bootstrap_version must be S1_BOOTSTRAP_v10.", boot)
         for needle in ("EXECUTION TRUTH (v10.1): S1_STEP <step> ok <chars> is allowed only when every call of that step actually returned "
@@ -397,7 +397,7 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, final)
         self.assertNotIn("step 5, then T3H", boot)
         self.assertNotIn("before T3H.", boot)
-        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write.", (S1 / "TICK.md").read_text(encoding="utf-8"))  # TICK.md unchanged
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write other than the T3H heartbeat when its own conditions permit it after 3b.", (S1 / "TICK.md").read_text(encoding="utf-8"))  # native T3H exception, same behavior
         self.assertLess(boot.index("CONNECTOR RESULT ("), boot.index("FINALIZATION ("))
         self.assertLess(boot.index("FINALIZATION ("), boot.index("1. Read current main"))
         self.assertNotIn("ok <bytes or ->", boot)

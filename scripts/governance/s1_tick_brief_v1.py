@@ -837,6 +837,94 @@ def ruleset_census(read1, read2, complete):
     return {"stable": bool(complete) and a == b, "census": a, "active": sum(1 for r in a if r[2] == "active")}
 
 
+def observe_protected_main(gh, branch):
+    """A01 shadow capability probe, never merge authority. No writes or permission changes."""
+    out = {"contract": "S1_A01_PROTECTED_MAIN_OBSERVATION_V1", "merge_authority": False,
+           "state": "UNKNOWN", "classic": "NOT_READ", "rule_suites": "NOT_READ"}
+    if not isinstance(branch, dict) or type(branch.get("protected")) is not bool:
+        return dict(out, reason="BRANCH_UNREADABLE")
+    if (branch.get("name") != "main" or not isinstance(branch.get("commit"), dict)
+            or not isinstance(branch["commit"].get("sha"), str)
+            or len(branch["commit"]["sha"]) != 40
+            or any(c not in "0123456789abcdef" for c in branch["commit"]["sha"])):
+        return dict(out, reason="BRANCH_UNREADABLE")
+    if branch["protected"] is False:
+        return dict(out, state="NOT_APPLICABLE", reason="UNPROTECTED_MAIN")
+    if gh.remaining() < 24:
+        return dict(out, reason="API_BUDGET_RESERVE")
+
+    def census():
+        rows = []
+        for page in (1, 2):
+            batch = gh.get("rulesets", {"includes_parents": "true", "per_page": 100, "page": page})
+            if not isinstance(batch, list) or not all(isinstance(x, dict) for x in batch):
+                raise ValueError("CENSUS_SHAPE")
+            if not batch:
+                break
+            rows.extend(batch)
+        else:
+            raise ValueError("CENSUS_NO_EMPTY_PAGE")
+        if any(type(x.get("id")) is not int or x.get("target") != "branch"
+               or x.get("enforcement") not in ("active", "disabled", "evaluate")
+               or not isinstance(x.get("updated_at"), str) or not x["updated_at"] for x in rows):
+            raise ValueError("CENSUS_FIELDS")
+        if len({x["id"] for x in rows}) != len(rows):
+            raise ValueError("CENSUS_DUPLICATE")
+        return sorted(rows, key=lambda x: x["id"])
+
+    def detail(row):
+        d = gh.get(f"rulesets/{row['id']}")
+        if not isinstance(d, dict) or any(d.get(k) != row.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source")):
+            raise ValueError("DETAIL_IDENTITY")
+        return {k: d.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source",
+                                       "conditions", "rules", "bypass_actors", "current_user_can_bypass")}
+
+    try:
+        first = census()
+        active = [x for x in first if x["enforcement"] == "active"]
+        if len(active) != 1:
+            return dict(out, reason="ACTIVE_SCOPE_UNSUPPORTED")
+        d1 = detail(active[0])
+        second = census()
+        if first != second or d1 != detail(active[0]):
+            return dict(out, reason="RULESET_DRIFT")
+        out["ruleset_id"] = d1["id"]
+        out["ruleset_sha256"] = hashlib.sha256(json.dumps(d1, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        if (d1["source_type"] != "Repository" or d1["source"] != REPO
+                or d1["conditions"] != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
+                or d1["rules"] not in ([{"type": "deletion"}, {"type": "non_fast_forward"}],
+                                       [{"type": "non_fast_forward"}, {"type": "deletion"}])
+                or d1["bypass_actors"] != [] or d1["current_user_can_bypass"] != "never"):
+            return dict(out, reason="RULESET_SCOPE_OR_BYPASS_UNPROVEN")
+        if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
+            return dict(out, reason="CLASSIC_PROTECTION_UNPROVEN")
+        try:
+            gh.get("branches/main/protection")
+            out["classic"] = "PRESENT_OR_UNEXPECTED"
+        except urllib.error.HTTPError as exc:
+            out["classic"] = f"HTTP_{exc.code}"
+            if exc.code == 404:
+                try:
+                    if json.loads(exc.read()).get("message") == "Branch not protected":
+                        out["classic"] = "EXPLICIT_ABSENCE"
+                except (ValueError, AttributeError, OSError):
+                    pass
+        try:
+            suites = gh.get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 1})
+            out["rule_suites"] = "READABLE" if isinstance(suites, list) else "UNEXPECTED_SHAPE"
+        except urllib.error.HTTPError as exc:
+            out["rule_suites"] = f"HTTP_{exc.code}"
+        last = gh.get("branches/main")
+        if last != branch:
+            return dict(out, reason="BRANCH_DRIFT")
+        if out["classic"] != "EXPLICIT_ABSENCE" or out["rule_suites"] != "READABLE":
+            return dict(out, reason="NATIVE_EVIDENCE_UNAVAILABLE")
+        return dict(out, state="PREFLIGHT_COMPATIBLE_SHADOW", reason="POSTMERGE_PROOF_NOT_ADMITTED")
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError) as exc:
+        # Never publish exception bodies, tokens, or raw native rule-suite data.
+        return dict(out, reason="NATIVE_READ_UNVERIFIED", error_type=type(exc).__name__)
+
+
 # ----------------------------------------------------------------------------------------------- CI identity (B4)
 def ci_tuples(head, repo_id, runs, runs_complete, jobs_by_run, tuples):
     """EVIDENCE_BINDINGS B4: workflow path + job + latest attempt + head SHA + executed must-run steps."""
@@ -2678,6 +2766,8 @@ def build_brief(snap):
         # The executor job is the ONE actor. The legacy ChatGPT procedure (TICK.md v3.3) acts only on B.next and
         # B.claude_slots, so both are empty for it; the same ranked list is published as B.ranked.
         brief["ranked"], brief["next"], brief["claude_slots"] = brief["next"], [], []
+    if isinstance(snap.get("a01_protected_main"), dict):
+        brief["a01_protected_main"] = snap["a01_protected_main"]  # observability only; not consumed by merge gates
     return log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
 
 
@@ -3617,6 +3707,23 @@ def collect(gh, root, head_root, now, run):
                 errors.insert(0, stopped)
         snap["pr"][pr["number"]] = {"error": stopped}            # this PR and every later one: NOT_READ, never ranked
     timing["prs_s"] = round(time.monotonic() - clock)
+    # A01: optional shadow observation only after all existing required reads.
+    if stopped is None and branch.get("protected") is True:
+        try:
+            probe_branch = gh.get("branches/main") if gh.remaining() >= 26 else branch
+            observation = observe_protected_main(gh, probe_branch)
+            observation["observed_main"] = (probe_branch.get("commit") or {}).get("sha")
+            if observation.get("error_type") in ("ApiBudget", "RateLimited"):
+                # Optional observation runs after every required brief read. A stop here is not
+                # missing required evidence; preserve the global errors already collected.
+                observation["reason"] = "NATIVE_READ_STOPPED"
+        except StopReading as exc:
+            observation = {"contract": "S1_A01_PROTECTED_MAIN_OBSERVATION_V1", "merge_authority": False,
+                           "state": "UNKNOWN", "reason": "NATIVE_READ_STOPPED", "error_type": type(exc).__name__}
+        except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError) as exc:
+            observation = {"contract": "S1_A01_PROTECTED_MAIN_OBSERVATION_V1", "merge_authority": False,
+                           "state": "UNKNOWN", "reason": "NATIVE_READ_UNVERIFIED", "error_type": type(exc).__name__}
+        snap["a01_protected_main"] = observation
     return snap
 
 
