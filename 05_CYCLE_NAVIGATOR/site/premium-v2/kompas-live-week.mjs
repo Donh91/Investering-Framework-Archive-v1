@@ -86,7 +86,12 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
  const monday=Math.floor((c.asOf-4*DAY)/(7*DAY))*7*DAY+4*DAY; // 1970-01-05 was a Monday
  const ws=week.ok?week.ws:monday,we=ws+7*DAY;
  const end=Math.max(we,c.days[c.days.length-1].e);
- const actual=(week.ok&&week.actual.length>1?week.actual:c.points).filter(([t])=>t>=ws&&t<=c.asOf);
+ // The two files are fetched independently, so the week file may be an hour or more behind. Its closes
+ // are kept as they are (a missing hour stays missing); hours after its last close come from
+ // kompas-live.json, so the line reaches the current observation and that hour is a scrub stop.
+ const remembered=week.ok&&week.actual.length>1?week.actual:null;
+ const lastRemembered=remembered?remembered[remembered.length-1][0]:-Infinity;
+ const actual=(remembered?[...remembered,...c.points.filter(([t])=>t>lastRemembered)]:c.points).filter(([t])=>t>=ws&&t<=c.asOf);
  // the remembered path of the current hour is the hero line itself; the trail is everything before it
  const past=week.snapshots.filter(s=>s.issue<c.asOf);
  const step=Math.max(1,Math.ceil(past.length/Math.max(1,maxTrail)));
@@ -151,14 +156,19 @@ export function scrubReadout(model,t){
  const price=model.actual[idx][1],snap=snapshotAt(model,t);
  const when=clock(t,lang,{weekday:'short',hour:'2-digit',minute:'2-digit'});
  const head=when+' · '+model.labels.actual.toLowerCase()+' '+formatInt(price,lang);
- if(!snap)return {t,price,snapshot:null,head,body:tr(lang,'Ingen husket live prognose på dette tidspunkt.','No remembered live forecast at this time.'),value:head};
+ if(!snap)return {t,price,snapshot:null,close:null,head,body:tr(lang,'Ingen husket live prognose på dette tidspunkt.','No remembered live forecast at this time.'),value:head};
  const d=snap.days[0];
  const realized=model.actual.find(p=>p[0]===d.e);
+ // CLOSED: the bar at the day's end is in the source. OPEN: that instant is after the latest observation.
+ // MISSING: the instant has passed and the source has no bar there (a missing hour is not an open day).
+ const close=realized?'CLOSED':d.e>model.asOf?'OPEN':'MISSING';
  const body=tr(lang,'Live prognose husket ','Live forecast remembered ')+clock(snap.issued,lang,{weekday:'short',hour:'2-digit',minute:'2-digit'})+
   tr(lang,': luk ',': close ')+dayName(d.e-1,lang)+' ≈ '+formatInt(d.centre,lang)+
   tr(lang,', typisk ',', typical ')+formatInt(d.lo,lang)+'–'+formatInt(d.hi,lang)+
-  (realized?tr(lang,'. Faktisk luk ','. Actual close ')+formatInt(realized[1],lang):tr(lang,'. Dagen er ikke lukket endnu','. The day has not closed yet'))+'.';
- return {t,price,snapshot:snap,head,body,value:head+'. '+body};
+  (close==='CLOSED'?tr(lang,'. Faktisk luk ','. Actual close ')+formatInt(realized[1],lang):
+   close==='OPEN'?tr(lang,'. Dagen er ikke lukket endnu','. The day has not closed yet'):
+   tr(lang,'. Lukkekursen mangler i kilden','. The close is missing in the source'))+'.';
+ return {t,price,snapshot:snap,close,head,body,value:head+'. '+body};
 }
 
 /* ----- geometry ----- */
