@@ -93,13 +93,14 @@ MIGRATION = (
 ROUTING = (T, A, "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/STEWARD_STATES.md",
            "00_FMOS/S1/OWNER_VISIBILITY.md", "00_FMOS/S1/EDGE_LEDGER.md", "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt", "00_FMOS/S1/BOOTSTRAP.txt")
 
-# The blobs #2419 pinned at c9926512c2, before the migration.
+# The pre-migration blobs: #2419 at c9926512c2, except AGENTS.md (#2424 section 4) and the lane switch (.github pin of the
+# hourly append step), which umbrella #2425 pinned at 21a6691091. Contract and BOOTSTRAP are checked by structure below.
 PRE = {T: "71ffad63cd8756c1445c0ba5c604a4f057e8cb9b", A: "e20e57aea53081c04d97c805777089904044ed82",
        "00_FMOS/S1/EVIDENCE_BINDINGS.md": "41f19f5e652576de4125a6ef11812a73be83b477",
        "00_FMOS/S1/REVIEW_ADMISSION.md": "b6ec7cd1259ee66d3f1cddf785b073c4de3f1fc5",
        "00_FMOS/S1/STEWARD_STATES.md": "f9bba0fa8cdba5cf92c24e25ac2911f37abe87e9",
-       "AGENTS.md": "56998bc223c638fd40741926f3aed62d88340b44",
-       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "e895c1e42b24428947aa18e5bd6a13bf642404f2"}
+       "AGENTS.md": "787005c97952034e93603d868bede01836b70030",
+       "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "6c63a727c89f6552c13750b75ede8945fa10d639"}
 # RUNTIME_CONTRACT.json and BOOTSTRAP.txt also carry later, unrelated pins (decisions_blobs, step 5), so their revert is
 # checked by structure: the contract without its bridge block and with the routing pins above, and BOOTSTRAP chained to it.
 CHAINED = ("00_FMOS/S1/RUNTIME_CONTRACT.json", "00_FMOS/S1/BOOTSTRAP.txt")
