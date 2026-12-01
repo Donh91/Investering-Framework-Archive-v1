@@ -7,6 +7,7 @@ import {SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount} f
 import {readOfficialCompassPath} from './compass/official-compass-path.mjs';
 import {readOfficialGraphB,replayObservedUntil} from './graph-b/official-source-adapter.mjs';
 import {sourceOnlyPriceRangeProof} from './proof/price-range-proof.mjs';
+import {renderCompletedForecast} from './proof/completed-forecast.mjs';
 
 function snapshot({last=168}={}){
  const start=Date.parse('2026-10-19T00:00:00Z'),hour=3600000;
@@ -78,7 +79,7 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
  const context={document:doc,window:{addEventListener(){},matchMedia:()=>({matches:false})},
   fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,CustomEvent:class{constructor(type){this.type=type}},
   setTimeout:timer,clearTimeout:id=>timers.delete(id),setInterval:timer,clearInterval:id=>timers.delete(id),
-  readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,
+  readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,renderCompletedForecast,
   SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,
   sourceReadbackProofRows:()=>[],console,navigator:{}};
  let source=(await readFile(new URL(path,import.meta.url),'utf8'))
@@ -181,6 +182,33 @@ test('P2-C Proof renders timestamp and SLA separately from provisional score; op
  assert.match(h.get('proof-freshness').textContent,/STALE.*Freshness limit/);
  h.buttons.proofStep[2].click();assert.match(h.get('proof-focus').textContent,/75/);
  assert.equal(h.get('proof-freshness').dataset.freshness,'stale');
+});
+test('Proof shows the last completed week from the completed receipt, never a stale pointer',async()=>{
+ const latest=snapshot();
+ // Stale pointers that must never be shown as the completed week.
+ latest.public_series.latest_published={public_issue_number:20,forecast_week:'2026-W33'};
+ latest.range_score={forecast_week:'2026-W31',issue_scored:18,price_range_score:99.9};
+ const finalWeek={public_issue_number:29,forecast_week:'2026-W42',price_range_score:61.25,status:'FINAL_DUAL_TRACK'};
+ latest.public_series.latest_completed_score={...finalWeek,market_structure_status:'ANALYSIS_ONLY_NOT_SCORED'};
+ latest.latest_completed_forecast={contract:'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1',...finalWeek,held_up:[],missed:[]};
+ latest.public_scorecard={contract:'CN_PUBLIC_WEEKLY_SCORECARD_v1',public_issue_number:29,forecast_week:'2026-W42',
+  status:'FINAL_DUAL_TRACK',price_range_precision:{score:61.25,btc_score:60,eth_score:62.5,actuals_hourly_coverage:168}};
+ const h=await harness('./proof/proof-explorer.mjs',{latest});
+ const host=h.get('proof-completed');
+ assert.equal(host.dataset.state,'FINAL');
+ const text=()=>host.children.flatMap(c=>c.children.map(n=>n.textContent)).join(' | ');
+ assert.match(text(),/SENEST AFSLUTTEDE UGE · CN #29 · 2026-W42 · ENDELIG/);
+ assert.match(text(),/61,25 %/);
+ assert.match(text(),/Låst efter 168 observerede timer/);
+ assert.doesNotMatch(text(),/W33|W31|99,9/);
+ h.language('en');
+ assert.match(text(),/LAST COMPLETED WEEK · CN #29 · 2026-W42 · FINAL/);
+ assert.match(text(),/Not independently proof-sealed/);
+ // A disagreeing scorecard hides the score instead of choosing one.
+ const bad=structuredClone(latest);bad.public_scorecard.price_range_precision.score=70;
+ const h2=await harness('./proof/proof-explorer.mjs',{latest:bad});
+ assert.equal(h2.get('proof-completed').dataset.state,'UNAVAILABLE');
+ assert.doesNotMatch(h2.get('proof-completed').children.flatMap(c=>c.children.map(n=>n.textContent)).join(' '),/61|70/);
 });
 test('P2-C failed Proof source exposes unavailable freshness, no leftover score',async()=>{
  const h=await harness('./proof/proof-explorer.mjs',{fetcher:async()=>{throw Error('TEST_OFFLINE')}});
