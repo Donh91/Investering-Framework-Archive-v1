@@ -367,7 +367,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         # A SOURCE_UNVERIFIED run still writes nothing (ACTION_LOOP.md line 13 is unchanged and stricter).
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
         lines = boot.split("\n")
-        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.2. Do not edit this text."))
+        self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.3. Do not edit this text."))   # v10.3: header and 3b only (T3' and decision A are TICK.md)
         self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")          # a text-only release: no contract change
         self.assertIn("bootstrap_version must be S1_BOOTSTRAP_v10.", boot)
         for needle in ("EXECUTION TRUTH (v10.1): S1_STEP <step> ok <chars> is allowed only when every call of that step actually returned "
