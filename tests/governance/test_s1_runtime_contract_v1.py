@@ -170,7 +170,9 @@ class S1RuntimeContractTest(unittest.TestCase):
         # README.md only for the manual two-key rule; EXECUTION TRUTH and FINALIZATION (owner/ChatGPT hardening 01, 02, 04)
         # make the step lines and the heartbeat honest. The pasted text grows; the connector payload before T1 shrinks.
         # No contract change (bootstrap_version stays S1_BOOTSTRAP_v10, 3b unchanged). Cap 12200.
-        self.assertLessEqual(len(boot), 12200)
+        # Round 2 (detached reviews of 8007dae7): T3H right after the T1-T3 group and before step 5 (its queue line
+        # DEFERRED(step5)), TICK NOOP RESULTS "with no write" never suppresses T3H after 3b, ok <chars> is an estimate. Cap 12700.
+        self.assertLessEqual(len(boot), 12700)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -231,8 +233,8 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "OUTPUT AT END (2026-11-25: every v9 run that printed between tool calls stopped after one call): print NOTHING while a tool call of this run remains: no line, note or explanation of any kind before or between tool calls.",
                        "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first the banner block of step 5, then S1_ARM grouped <hour>,",
                        "TICK.md, ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set, every print in them follows OUTPUT AT END, and every run ends as FINALIZATION says;",
-                       "then one S1_STEP line for each of the steps 1-3b, T1, T2, T3, 5 and T3H, in that order,",
-                       "S1_STEP <step> ok <bytes>", "S1_STEP <step> fail <reason>", "S1_STEP <step> skip <why>", "ending with the S1_TICK line.",
+                       "then one S1_STEP line for each of the steps 1-3b, T1, T2, T3, T3H and 5, in that order,",
+                       "S1_STEP <step> ok <chars>", "S1_STEP <step> fail <reason>", "S1_STEP <step> skip <why>", "ending with the S1_TICK line.",
                        "These lines are chat output only, never a GitHub write, and they change no check, call limit or ending. Never skip a read that this text or TICK.md requires.",
                        "Make the T1–T3 connector calls as the C6 ARM says, in order, short-circuit on failure, retaining every TICK check and call limit.",
                        "The fetched contract and TICK blob SHAs must also equal their directory entries.",
@@ -268,15 +270,18 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertIn("and every run ends as FINALIZATION says;", lines[-3])
         self.assertIn("read in steps 1–5, TICK.md and ACTION_LOOP.md", boot)
         for needle in (# v10.1: only after a passed brief; a failed brief skips step 5 entirely and goes to T3H
-                       "Only when the T1–T3 group passed: do its reads and runs after it and before T3H.",
+                       "Only when the T1–T3 group passed: do its reads and runs after T3H and before T4.",
                        "When it did not pass (BRIEF_UNVERIFIED, BRIEF_STALE or BRIEF_INCOMPLETE; TICK.md then allows no write except the heartbeat), "
-                       "skip step 5 entirely: read and run nothing of it, go straight to T3H, and the banner block is S1_OWNER_QUEUE: UNKNOWN (brief_failed).",
+                       "skip step 5 entirely: read and run nothing of it; after T3H the run ends with its final message, and the banner block is "
+                       "S1_OWNER_QUEUE: UNKNOWN (brief_failed).",
                        # v10.1: README.md only for the manual two-key rule, still pinned when read
                        "except 00_FMOS/S1_DECISIONS/README.md, which you read only when you must apply its two-key rule manually because "
                        "route_escalation.py cannot run; each fetched blob SHA must equal its decisions_blobs entry (README.md's too, when you read it); "
                        "run them only on these copies, at the same paths (no network needed). A decisions_blobs path that is missing",
-                       "T3H's S1_HEARTBEAT_v1 adds the line of render_banner.py --heartbeat with the same flags or, when the banner block is "
-                       "S1_OWNER_QUEUE: UNKNOWN (<why>), that line. If step 5 cannot complete for any reason, the banner block is UNKNOWN and the run continues to T3H.",
+                       # round 2: the heartbeat is posted before step 5 and never carries render_banner.py output
+                       "The heartbeat, posted before step 5, carries S1_OWNER_QUEUE: DEFERRED(step5) instead of a render_banner.py --heartbeat line, "
+                       "and the final message prints the full banner block. If step 5 cannot complete for any reason, the banner block is UNKNOWN and "
+                       "the run continues with T4.",
                        "With the connector's fetch_file at M read", "run them only on these copies, at the same paths (no network needed).",
                        # Codex 4738652250 (queue reset after an outage), bounded because S1 runs as a ChatGPT task: at most 40 comments
                        "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 in the last 40 comments of #1156: fetch API/issues/1156 "
@@ -354,7 +359,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertIn("A decisions_blobs path that is missing from the contract, cannot be read, or whose fetched blob SHA differs from its "
                       "entry is a failed read: run no decisions script, post no Q, act on no step-5 decision, keep each OWNER_REQUIRED entry "
                       "on the OWNER APPROVAL REQUIRED line, and the banner block is S1_OWNER_QUEUE: UNKNOWN (pin <path>); the run then "
-                      "continues to T3H.", step5)
+                      "continues with T4.", step5)
 
     def test_bootstrap_v10_1_execution_truth_and_finalization(self):
         # Owner/ChatGPT S1 production hardening items 02 and 04 (and 01 in part): an S1_STEP ok line only for a call that
@@ -365,8 +370,9 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("S1 BOOTSTRAP v10.1. Do not edit this text."))
         self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")          # a text-only release: no contract change
         self.assertIn("bootstrap_version must be S1_BOOTSTRAP_v10.", boot)
-        for needle in ("EXECUTION TRUTH (v10.1): S1_STEP <step> ok <bytes> is allowed only when every call of that step actually returned "
-                       "a payload in this run and every check of that step passed; <bytes> is the length of the text those calls returned, never -.",
+        for needle in ("EXECUTION TRUTH (v10.1): S1_STEP <step> ok <chars> is allowed only when every call of that step actually returned "
+                       "a payload in this run and every check of that step passed; <chars> is the approximate size in characters of the text those "
+                       "calls returned (an estimate is allowed), never - and never 0 for a returned payload.",
                        "A step that by its own rule needs no call prints S1_STEP <step> skip <why>",
                        "Every other step prints S1_STEP <step> fail <reason>: not_called when its call was not made in this run; "
                        "connector_error:<msg>, timeout, truncated or parse when its call failed that way; check:<the first failed check> "
@@ -375,15 +381,23 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, boot)
         final = next(line for line in lines if line.startswith("FINALIZATION ("))
         for needle in ("the T3H heartbeat and the final message are the finalization phase of every run.",
-                       "In every run that passed 3b, whatever happened after it (a failed T1–T3 group, a tool failure, a connector error, "
-                       "a timeout, a budget concern, a short-circuit, or a step 5 that could not complete), attempt T3H before any optional read,",
+                       # round 2 F1: right after the T1-T3 group and BEFORE step 5 (ACTION_LOOP.md line 13: "right after T3")
+                       "In every run that passed 3b, T3H runs right after the T1–T3 group, passed or failed, and before step 5 and every later read,",
+                       "whatever happened after 3b (a failed T1–T3 group, a tool failure, a connector error, a timeout, a budget concern or a short-circuit);",
                        "(its reads and its post; H1 still applies before the write)",
                        "a run that must stop early for any reason after 3b still makes the T3H reads and post first and prints its lines.",
-                       "Order: when the T1–T3 group passed, step 5, then T3H, then T4 onward; when it did not pass, T3H, then the final message (step 5 skipped).",
+                       "Order: when the T1–T3 group passed, T3H, then step 5, then T4 onward; when it did not pass, T3H, then the final message (step 5 skipped).",
+                       # round 2 P1: TICK.md line 80 "with no write" read with "stricter wins" must not cancel the heartbeat
+                       'In TICK.md NOOP RESULTS, "with no write" means no write other than the T3H heartbeat that IF THE BRIEF FAILED allows; '
+                       "it never suppresses T3H in a run that passed 3b.",
                        "A run that ended in steps 1–3b (SOURCE_UNVERIFIED) writes nothing, the heartbeat included",
                        "T3H's S1_HEARTBEAT_v1 adds the line steps=<comma list of step:ok, step:skip or step:fail>, taken from this run's "
-                       "S1_STEP lines of the steps before T3H."):
+                       "S1_STEP lines of the steps before T3H, and the queue line S1_OWNER_QUEUE: DEFERRED(step5) when the T1–T3 group passed "
+                       "or S1_OWNER_QUEUE: UNKNOWN (brief_failed) when it did not; the heartbeat never waits for step 5."):
             self.assertIn(needle, final)
+        self.assertNotIn("step 5, then T3H", boot)
+        self.assertNotIn("before T3H.", boot)
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write.", (S1 / "TICK.md").read_text(encoding="utf-8"))  # TICK.md unchanged
         self.assertLess(boot.index("CONNECTOR RESULT ("), boot.index("FINALIZATION ("))
         self.assertLess(boot.index("FINALIZATION ("), boot.index("1. Read current main"))
         self.assertNotIn("ok <bytes or ->", boot)

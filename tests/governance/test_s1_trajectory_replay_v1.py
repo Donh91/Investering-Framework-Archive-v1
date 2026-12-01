@@ -103,7 +103,7 @@ CONTRACT_PATH = "00_FMOS/S1/RUNTIME_CONTRACT.json"
 TICK_PATH = "00_FMOS/S1/TICK.md"
 LANE_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
 BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v10"          # v10.1 changes the task text only: the contract still says S1_BOOTSTRAP_v10
-STEPS = (("1-3b", "BOOT"), ("T1", "T1"), ("T2", "T2"), ("T3", "T3"), ("5", "S5"), ("T3H", "T3H"))   # OUTPUT AT END order
+STEPS = (("1-3b", "BOOT"), ("T1", "T1"), ("T2", "T2"), ("T3", "T3"), ("T3H", "T3H"), ("5", "S5"))   # OUTPUT AT END order (= run order)
 DECISIONS_README = "00_FMOS/S1_DECISIONS/README.md"
 BOT_LOGIN, BOT_ID, BOT_TYPE = "github-actions[bot]", 41898282, "Bot"
 OWNER_LOGIN = "Donh91"
@@ -122,7 +122,7 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "b2b8544f16ab2f3e65540596cef829b063213ca7891f5fc39ded000928fde740",   # v10.1: no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
+    "BOOTSTRAP steps 1-4": "caef699c0701b626e3f75b2803fad5ba33bf29ca0e077006a3a59b3e4df2cf5e",   # v10.1 round 2: T3H before step 5, heartbeat DEFERRED(step5), TICK NOOP "with no write" precedence, ok <chars> (round 1 b2b8544f...); no decisions listings in step 3; step 5 pins as failed reads, skipped on a failed brief, README.md only for the manual two-key rule; EXECUTION TRUTH; FINALIZATION (was 88fe3fbb... v10, da954100...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
     "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
@@ -227,7 +227,7 @@ class Connector:
     def post(self, where, body, kind):
         cid = self._next_id
         self._next_id += 1
-        self.writes.append({"where": where, "body": body, "kind": kind, "id": cid, "at": iso(self.clock.now)})
+        self.writes.append({"where": where, "body": body, "kind": kind, "id": cid, "at": iso(self.clock.now), "after_calls": len(self.calls)})
         return cid
 
 
@@ -356,7 +356,9 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday",
           "connector_unwrap",
           # BOOTSTRAP v10.1: step 5 verifies each fetched decisions blob, runs only after a passed brief, reads README.md
           # only for the manual two-key rule; FINALIZATION puts steps= on the heartbeat
-          "step5_pins", "step5_brief_failed_skip", "step5_readme_lazy", "t3h_steps_line")
+          "step5_pins", "step5_brief_failed_skip", "step5_readme_lazy", "t3h_steps_line",
+          # v10.1 round 2 (detached review F1): T3H right after the T1-T3 group, before any step-5 read
+          "t3h_before_step5")
 
 
 class End(Exception):
@@ -655,8 +657,10 @@ class Tick:
             g = (b.get("c1b") or {}).get("gap") if isinstance(b.get("c1b"), dict) else None
             gap = f"window={g.get('window')}" if isinstance(g, dict) else "NONE"
         # BOOTSTRAP v10.1 FINALIZATION: steps= from this run's S1_STEP lines before T3H, and step 5's banner line
-        steps = f"steps={','.join(f'{s}:{self.step_status(st).split()[0]}' for s, st in STEPS if st != 'T3H')}\n" if self.on("t3h_steps_line") else ""
-        banner = f"{self.banner}\n" if self.banner else ""
+        before = STEPS[:[st for _s, st in STEPS].index("T3H")]
+        steps = f"steps={','.join(f'{s}:{self.step_status(st).split()[0]}' for s, st in before)}\n" if self.on("t3h_steps_line") else ""
+        # round 2: the heartbeat never waits for step 5; its queue line is DEFERRED(step5), or UNKNOWN (brief_failed)
+        banner = "S1_OWNER_QUEUE: UNKNOWN (brief_failed)\n" if failed is not None else "S1_OWNER_QUEUE: DEFERRED(step5)\n"
         self.conn.post("#1156", f"S1_HEARTBEAT_v1\nmain={self.M[:8]} contract={self.contract8} brief={run_id or 'NONE'} brief_state={state}\n"
                                 f"ticks_24h=UNKNOWN last_noop=UNKNOWN last_action={last_action} open_ops={open_ops} closures=UNKNOWN c1b_gap={gap}\n"
                                 f"{steps}{banner}S1_OPEN_WORK_INDEX_v1 UNKNOWN(t3h)", "heartbeat")
@@ -692,7 +696,7 @@ class Tick:
         self.stages["S5"] = "PINS_OK"
 
     def step_status(self, stage):
-        """EXECUTION TRUTH: ok <bytes> only when every call of the step returned a payload and its checks passed; skip
+        """EXECUTION TRUTH: ok <chars> only when every call of the step returned a payload and its checks passed; skip
         <why> when its own rule needs no call; else fail with not_called, connector_error:<msg>, parse or check:<what>."""
         errors = [e for s, e in self.conn.errors if s == stage]
         sizes = [n for s, n in self.conn.sizes if s == stage]
@@ -985,9 +989,12 @@ class Tick:
                     raise
                 self.check_fail.setdefault(self.conn.stage, end.result.split("(", 1)[-1].rstrip(")"))
                 failed = end
-            self.step5(failed is not None)                       # v10.1: after a passed brief only; skipped otherwise
+            if not self.on("t3h_before_step5"):
+                self.step5(failed is not None)                   # mutant: the round-1 order (step 5's reads before T3H)
             if failed is None or self.on("t3h_failed_brief"):
-                self.t3h(brief, failed)                          # T3H: also when T1 to T3 failed
+                self.t3h(brief, failed)                          # T3H: right after T1-T3, also when they failed
+            if self.on("t3h_before_step5"):
+                self.step5(failed is not None)                   # v10.1: after T3H, after a passed brief only
             if failed is not None:
                 raise failed
             self.t4_t5(brief)
@@ -1267,7 +1274,7 @@ def fixtures():
                        "2026-11-30..12-01: every v10 run ended BRIEF_INCOMPLETE(T1:read_not_completed) with no S1_HEARTBEAT_v1",
                        world(), "BRIEF_UNVERIFIED(unreadable)", heartbeats=1, change=t1_not_completed,
                        banner="S1_OWNER_QUEUE: UNKNOWN (brief_failed)",
-                       writes_have={"heartbeat": ["brief_state=BRIEF_UNVERIFIED(unreadable)", "steps=1-3b:ok,T1:fail,T2:fail,T3:fail,5:skip",
+                       writes_have={"heartbeat": ["brief_state=BRIEF_UNVERIFIED(unreadable)", "steps=1-3b:ok,T1:fail,T2:fail,T3:fail\n",
                                                   "S1_OWNER_QUEUE: UNKNOWN (brief_failed)"]}))
     # ... and a run that ends in steps 1-3b with M known writes nothing, the heartbeat included (ACTION_LOOP.md line 13)
     def source_fails_m_known(w):
@@ -1857,10 +1864,13 @@ def policy_violations(fx, r):
         out.append("step5_readme_read")
     if any("\nsteps=" not in w["body"] for w in beats):
         out.append("heartbeat_without_steps")
+    s5 = [i for i, c in enumerate(r.calls) if c[0] == "S5"]
+    if any(s5 and s5[0] < w["after_calls"] for w in beats):
+        out.append("step5_read_before_heartbeat")          # round 2 F1: ACTION_LOOP.md line 13, the heartbeat right after T3
     staged_ok = {st for st, _n in r.sizes}
     if any(line.split()[2] == "ok" and dict((s, st) for s, st in STEPS)[line.split()[1]] not in staged_ok for line in r.step_lines):
         out.append("ok_without_payload")
-    order = {"BOOT": 0, "T1": 1, "T2": 2, "T3": 3, "S5": 3.2, "T3H": 3.5, "T4": 4, "T5": 5, "T6": 6}
+    order = {"BOOT": 0, "T1": 1, "T2": 2, "T3": 3, "T3H": 3.5, "S5": 3.7, "T4": 4, "T5": 5, "T6": 6}
     if any(order[a] > order[b] for a, b in zip(staged, staged[1:])):
         out.append("read_before_t3_done")
     ticks = [line for line in r.lines if line.startswith("S1_TICK ")]
@@ -1942,6 +1952,7 @@ MUTANTS = {
     "connector_unwrap": (("connector_unwrap",), "strict"),
     "step5_pins": (("step5_pins",), "strict"), "step5_brief_failed_skip": (("step5_brief_failed_skip",), "strict"),
     "step5_readme_lazy": (("step5_readme_lazy",), "strict"), "t3h_steps_line": (("t3h_steps_line",), "strict"),
+    "t3h_before_step5": (("t3h_before_step5",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -1965,12 +1976,19 @@ class ReferenceText(unittest.TestCase):
                        "parse it as JSON exactly once and use the parsed value",
                        "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure",
                        # v10.1: what the executor's step 5, step lines and finalization implement
-                       "Only when the T1–T3 group passed: do its reads and runs after it and before T3H.",
-                       "skip step 5 entirely: read and run nothing of it, go straight to T3H, and the banner block is S1_OWNER_QUEUE: UNKNOWN (brief_failed).",
+                       "Only when the T1–T3 group passed: do its reads and runs after T3H and before T4.",
+                       "skip step 5 entirely: read and run nothing of it; after T3H the run ends with its final message, and the banner block is "
+                       "S1_OWNER_QUEUE: UNKNOWN (brief_failed).",
                        "except 00_FMOS/S1_DECISIONS/README.md, which you read only when you must apply its two-key rule manually because route_escalation.py cannot run;",
                        "is a failed read: run no decisions script, post no Q, act on no step-5 decision",
-                       "the banner block is S1_OWNER_QUEUE: UNKNOWN (pin <path>); the run then continues to T3H.",
-                       "S1_STEP <step> ok <bytes> is allowed only when every call of that step actually returned a payload in this run",
+                       "the banner block is S1_OWNER_QUEUE: UNKNOWN (pin <path>); the run then continues with T4.",
+                       "S1_STEP <step> ok <chars> is allowed only when every call of that step actually returned a payload in this run",
+                       "(an estimate is allowed), never - and never 0 for a returned payload.",
+                       "T3H runs right after the T1–T3 group, passed or failed, and before step 5 and every later read,",
+                       "Order: when the T1–T3 group passed, T3H, then step 5, then T4 onward;",
+                       'In TICK.md NOOP RESULTS, "with no write" means no write other than the T3H heartbeat that IF THE BRIEF FAILED allows; '
+                       "it never suppresses T3H in a run that passed 3b.",
+                       "and the queue line S1_OWNER_QUEUE: DEFERRED(step5) when the T1–T3 group passed",
                        "T3 when B.main equals M: skip same_main; step 5 after a failed brief: skip brief_failed;",
                        "not_called when its call was not made in this run; connector_error:<msg>, timeout, truncated or parse",
                        "T3H's S1_HEARTBEAT_v1 adds the line steps=<comma list of step:ok, step:skip or step:fail>",
@@ -2137,9 +2155,9 @@ class Trajectories(unittest.TestCase):
             r = replay(BY_ID[fid])
             self.assertEqual((r.result, len(r.effects), r.banner), ("REQUESTED(c=7100000001)", 1, banner), fid)   # not SOURCE_UNVERIFIED(3)
             self.assertEqual(r.output[0], banner)
-            self.assertTrue(r.step_lines[4].startswith("S1_STEP 5 fail "), (fid, r.step_lines))
-        self.assertEqual(replay(BY_ID["S5-PIN-edited"]).step_lines[4], f"S1_STEP 5 fail check:pin:{router}")
-        self.assertEqual(replay(BY_ID["S5-PIN-unreadable"]).step_lines[4], "S1_STEP 5 fail connector_error:404")
+            self.assertTrue(r.step_lines[5].startswith("S1_STEP 5 fail "), (fid, r.step_lines))
+        self.assertEqual(replay(BY_ID["S5-PIN-edited"]).step_lines[5], f"S1_STEP 5 fail check:pin:{router}")
+        self.assertEqual(replay(BY_ID["S5-PIN-unreadable"]).step_lines[5], "S1_STEP 5 fail connector_error:404")
         good = replay(BY_ID["F09"])
         self.assertEqual(good.stages.get("S5"), "PINS_OK")
         reads = [c[2] for c in good.calls if c[0] == "S5"]
@@ -2147,33 +2165,60 @@ class Trajectories(unittest.TestCase):
         self.assertNotIn(f"file:{DECISIONS_README}@{sha('main-2026-11-19T18')}", reads)   # README.md only for the manual rule
         self.assertEqual(good.lines[-2], "S1_ROUTES ok")
         stages = [c[0] for c in good.calls]
-        self.assertLess(max(i for i, s in enumerate(stages) if s in ("T1", "T2", "T3")), stages.index("S5"))
-        self.assertLess(max(i for i, s in enumerate(stages) if s == "S5"), stages.index("T3H"))          # step 5, then T3H, then T4 on
+        self.assertLess(max(i for i, s in enumerate(stages) if s in ("T1", "T2", "T3")), stages.index("T3H"))
+        self.assertLess(max(i for i, s in enumerate(stages) if s == "T3H"), stages.index("S5"))          # T3H, then step 5, then T4 on
+        self.assertLess(max(i for i, s in enumerate(stages) if s == "S5"), stages.index("T5"))
 
     def test_finalization_heartbeat_on_a_failed_brief_and_none_after_source_unverified(self):
         r = replay(BY_ID["S5-BRIEF-FAILED"])
         self.assertEqual([c for c in r.calls if c[0] == "S5"], [])                       # step 5 skipped: no read
         self.assertEqual([w["kind"] for w in r.writes], ["heartbeat"])
         body = r.writes[0]["body"]
-        self.assertIn("\nsteps=1-3b:ok,T1:fail,T2:fail,T3:fail,5:skip\n", body)
+        self.assertIn("\nsteps=1-3b:ok,T1:fail,T2:fail,T3:fail\n", body)
         self.assertIn("\nS1_OWNER_QUEUE: UNKNOWN (brief_failed)\n", body)
         self.assertEqual(r.step_lines, [f"S1_STEP 1-3b ok {sum(n for s, n in r.sizes if s == 'BOOT')}", "S1_STEP T1 fail connector_error:502",
-                                        "S1_STEP T2 fail not_called", "S1_STEP T3 fail not_called", "S1_STEP 5 skip brief_failed",
-                                        f"S1_STEP T3H ok {sum(n for s, n in r.sizes if s == 'T3H')}"])
+                                        "S1_STEP T2 fail not_called", "S1_STEP T3 fail not_called",
+                                        f"S1_STEP T3H ok {sum(n for s, n in r.sizes if s == 'T3H')}", "S1_STEP 5 skip brief_failed"])
         self.assertEqual(r.output[:2], ["S1_OWNER_QUEUE: UNKNOWN (brief_failed)", "S1_ARM grouped 19"])
         self.assertEqual(r.output[-1], r.terminal)
         # every failed-brief fixture that posts a heartbeat carries steps= taken from the S1_STEP lines before T3H
         for fx in FIXTURES:
             res = replay(fx)
             for beat in heartbeats_of(res):
-                want = ",".join(f"{line.split()[1]}:{line.split()[2]}" for line in res.step_lines[:5])
+                want = ",".join(f"{line.split()[1]}:{line.split()[2]}" for line in res.step_lines[:4])
                 self.assertIn(f"\nsteps={want}\n", beat["body"], fx["id"])
         # step 3 fails with M known: no write of any kind (ACTION_LOOP.md suppresses the heartbeat), the lines still print
         s = replay(BY_ID["S5-SOURCE-FAILED"])
         self.assertEqual((s.result, s.writes), ("SOURCE_UNVERIFIED(3)", []))
         self.assertEqual(s.step_lines, ["S1_STEP 1-3b fail check:3", "S1_STEP T1 fail not_called", "S1_STEP T2 fail not_called",
-                                        "S1_STEP T3 fail not_called", "S1_STEP 5 fail not_called", "S1_STEP T3H fail not_called"])
+                                        "S1_STEP T3 fail not_called", "S1_STEP T3H fail not_called", "S1_STEP 5 fail not_called"])
         self.assertEqual(s.output[-2:], ["S1_ROUTES ok", s.terminal])
+
+    def test_passed_brief_posts_the_heartbeat_before_any_step5_read(self):
+        """Round 2 (detached review F1, ACTION_LOOP.md line 13 "right after T3"): v10.1 round 1 ran step 5 (about
+        250-290 KB of reads in production) before T3H on a passed brief, so a budget failure inside step 5 could again
+        cost the heartbeat. T3H now runs right after the T1-T3 group and its queue line is DEFERRED(step5)."""
+        seen = 0
+        for fx in FIXTURES:
+            r = replay(fx)
+            for beat in heartbeats_of(r):
+                s5 = [i for i, c in enumerate(r.calls) if c[0] == "S5"]
+                self.assertTrue(not s5 or beat["after_calls"] <= s5[0], fx["id"])
+                if not r.result.startswith(("BRIEF_UNVERIFIED", "BRIEF_STALE", "BRIEF_INCOMPLETE")):
+                    self.assertIn("\nS1_OWNER_QUEUE: DEFERRED(step5)\n", beat["body"], fx["id"])
+                    self.assertNotIn("render_banner", beat["body"], fx["id"])
+                    seen += s5 != []
+        self.assertGreaterEqual(seen, 3)                         # W2B-06b, W5-03b, W5-03d, ...: a heartbeat and then step 5
+        r = replay(BY_ID["W2B-06b"])
+        self.assertEqual([w["kind"] for w in r.writes], ["heartbeat", "effect", "receipt", "receipt"])
+        self.assertEqual(r.stages.get("S5"), "PINS_OK")
+        self.assertEqual(r.banner, "S1_OWNER_QUEUE: <render_banner.py on Q; not replayed>")   # the final message keeps the full banner
+        stages = [c[0] for c in r.calls]
+        self.assertLess(stages.index("T3H"), stages.index("S5"))
+        # TICK.md NOOP RESULTS "with no write" never suppresses T3H after 3b: the precedence sentence is in the task text
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write.", TICK_TEXT)
+        self.assertIn('In TICK.md NOOP RESULTS, "with no write" means no write other than the T3H heartbeat that IF THE BRIEF FAILED '
+                      "allows; it never suppresses T3H in a run that passed 3b.", BOOTSTRAP_TEXT)
 
     def test_execution_truth_never_prints_ok_without_a_payload(self):
         for fx in FIXTURES:
@@ -2187,7 +2232,7 @@ class Trajectories(unittest.TestCase):
                         self.assertRegex(line, r" ok \d+$")
                         self.assertTrue(any(st == stage for st, _n in r.sizes), line)
         self.assertEqual(replay(BY_ID["F09"]).step_lines[3], "S1_STEP T3 skip same_main")        # B.main == M: no call, not "ok"
-        self.assertEqual(replay(BY_ID["W2B-07"]).step_lines[5], "S1_STEP T3H skip before_0845")
+        self.assertEqual(replay(BY_ID["W2B-07"]).step_lines[4], "S1_STEP T3H skip before_0845")
         self.assertEqual(replay(BY_ID["U03"]).step_lines[0], "S1_STEP 1-3b fail parse")
 
     def test_t4_reads_the_newest_40(self):
