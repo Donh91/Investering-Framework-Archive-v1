@@ -127,6 +127,8 @@ def reverted() -> dict:
     out = {p: text(p) for p in (*PRE, *CHAINED)}
     for path, old, new in MIGRATION:
         out[path] = out[path].replace(new, old)
+    # Restore the later A01 TICK clarification only for this historical migration rollback.
+    out[T] = out[T].replace("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write other than the T3H heartbeat when its own conditions permit it after 3b.", "ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write.")
     lane, c = out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"], out["00_FMOS/S1/RUNTIME_CONTRACT.json"]
     # A01 changed only the later governance-tree pin; restore its historical value for this migration-only rollback.
     out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"] = lane.replace(git_blob(text("AGENTS.md").encode()), PRE["AGENTS.md"]).replace(

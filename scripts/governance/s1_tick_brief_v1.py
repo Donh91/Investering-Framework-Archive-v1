@@ -3714,11 +3714,12 @@ def collect(gh, root, head_root, now, run):
             observation = observe_protected_main(gh, probe_branch)
             observation["observed_main"] = (probe_branch.get("commit") or {}).get("sha")
             if observation.get("error_type") in ("ApiBudget", "RateLimited"):
-                errors.append("a01_native_read_stopped")
+                # Optional observation runs after every required brief read. A stop here is not
+                # missing required evidence; preserve the global errors already collected.
+                observation["reason"] = "NATIVE_READ_STOPPED"
         except StopReading as exc:
-            errors.append(exc.reason)
             observation = {"contract": "S1_A01_PROTECTED_MAIN_OBSERVATION_V1", "merge_authority": False,
-                           "state": "UNKNOWN", "reason": "NATIVE_READ_STOPPED"}
+                           "state": "UNKNOWN", "reason": "NATIVE_READ_STOPPED", "error_type": type(exc).__name__}
         except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError) as exc:
             observation = {"contract": "S1_A01_PROTECTED_MAIN_OBSERVATION_V1", "merge_authority": False,
                            "state": "UNKNOWN", "reason": "NATIVE_READ_UNVERIFIED", "error_type": type(exc).__name__}

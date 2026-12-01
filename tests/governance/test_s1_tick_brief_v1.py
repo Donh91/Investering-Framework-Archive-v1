@@ -1722,7 +1722,7 @@ class Endings(unittest.TestCase):
         listed = {re.match(r"[A-Z_]+", part.strip()).group(0) for part in line.split(":", 1)[1].split(".")[0].split("|")}
         self.assertEqual(listed, self.ALLOWED)
         self.assertIn("No other NOOP result exists and you never invent one.", line)
-        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write", line)
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write other than the T3H heartbeat when its own conditions permit it after 3b.", line)
         self.assertIn("IF THE BRIEF FAILED (BRIEF_UNVERIFIED, BRIEF_STALE or BRIEF_INCOMPLETE): make no write of any kind in this run except the T3H heartbeat.", TICK)
         self.assertIn("- BRIEF_INCOMPLETE(<B.incomplete>): B.complete is not true", TICK)
         self.assertIn("is NOT incomplete: T3 decides that", TICK)
