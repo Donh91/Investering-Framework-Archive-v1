@@ -1,7 +1,7 @@
 import {cycleParticipationMarkup,readCycleParticipation} from '../cycle-participation.mjs';
 import {PATH_PHASES} from '../vnext-live/official-path.mjs';
 import {readOfficialCompassPath} from './compass/official-compass-path.mjs';
-import {participationEdgeRows,renderEdgeRow} from './cycle-edge-summary.mjs';
+import {participationEdgeRows,renderEdgeRow,utcLabel} from './cycle-edge-summary.mjs';
 
 const rotationLadder=[
  ['BTC','BTC'],['ETH','ETH'],['Store','Large caps','LARGE_ALT_PROXY'],
@@ -180,7 +180,7 @@ export function renderCycleMap(doc,{view,latest,compass,nowUtc,lang='da'}={}){
  const observed=el('cn-map-live-observation');
  if(observed){
   const relative={STRENGTHENING:t('ETH/BTC styrkes','ETH/BTC strengthening'),WEAKENING:t('ETH/BTC svækkes','ETH/BTC weakening'),MIXED:t('ETH/BTC blandet','ETH/BTC mixed'),NEUTRAL:t('ETH/BTC neutral','ETH/BTC neutral'),STABLE:t('ETH/BTC stabil','ETH/BTC stable')};
-  observed.textContent=o?[t('Observeret momentum','Observed momentum')+': '+labels[o.direction],relative[o.eth_relative_state],t('Observationstime','Observation hour')+': '+o.observation_open_utc,t('Ikke en cyklusfase eller prognose','Not a cycle phase or forecast')].filter(Boolean).join(' · '):'';
+  observed.textContent=o?[t('Observeret momentum','Observed momentum')+': '+labels[o.direction],relative[o.eth_relative_state],t('Observationstime','Observation hour')+': '+(utcLabel(o.observation_open_utc,lang)||o.observation_open_utc),t('Ikke en cyklusfase eller prognose','Not a cycle phase or forecast')].filter(Boolean).join(' · '):'';
   observed.hidden=!o;
  }
  set('cn-map-rotation-text',t('Kapitalrotation er endnu ikke bekræftet.','Capital rotation unconfirmed.'));

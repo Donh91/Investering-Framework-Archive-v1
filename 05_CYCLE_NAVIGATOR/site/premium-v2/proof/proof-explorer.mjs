@@ -4,6 +4,7 @@
  */
 import {sourceOnlyPriceRangeProof} from './price-range-proof.mjs';
 import {sourceReadbackProofRows} from './public-source-links.mjs';
+import {renderCompletedForecast} from './completed-forecast.mjs';
 import {SYSTEM_CUTOVER_UTC,cohortLabel,currentNewScoreCount} from '../system-cutover.mjs';
 const $=id=>document.getElementById(id);
 const HOME='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/';
@@ -151,6 +152,8 @@ function display(){
   button.setAttribute('aria-pressed',String(button.dataset.proofStep===step));
  });
  renderWindows();focus();renderSources();
+ // Last completed week (final score) beside the provisional current week.
+ renderCompletedForecast(document,sourceSnapshot,document.documentElement.lang);
 }
 async function refreshLatest(){
  const request=++requestGeneration;
