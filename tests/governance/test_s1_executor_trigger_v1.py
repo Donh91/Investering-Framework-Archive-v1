@@ -404,10 +404,10 @@ class ShadowNeverWrites(unittest.TestCase):
                 out, gh, _n, _r = published(mode="SHADOW", **kw)
                 self.assertEqual((out["mode"], gh.writes, out["writes"]), ("SHADOW", [], []))
                 self.assertFalse([c for c in gh.calls if c[0] in ("POST", "PUT", "PATCH", "DELETE")])
-        # LIVE v1 enable: the switch on main reads LIVE with the narrow merge scope, the fallback route OFF; the write scopes
+        # LIVE v1 enable, v1.1 scope: the switch on main reads LIVE with the narrow merge scope (routes (a) and (b)), the fallback route OFF; the write scopes
         # are the execute job's only (a SHADOW world above still writes nothing)
         switch = json.loads((ROOT / B.SWITCH).read_text(encoding="utf-8"))
-        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_ONLY", "OFF"))
+        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_REVIEWED", "OFF"))
         self.assertEqual(EXEC_WORKFLOW["jobs"]["execute"]["permissions"], {"contents": "write", "actions": "read", "pull-requests": "write", "issues": "write"})
         self.assertEqual(EXEC_WORKFLOW["permissions"], {})
 

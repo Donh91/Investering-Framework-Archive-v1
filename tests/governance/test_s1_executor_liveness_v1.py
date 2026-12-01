@@ -94,7 +94,7 @@ class HoldFromTheJobStart(unittest.TestCase):
         self.assertEqual(job["permissions"], {"contents": "write", "actions": "read", "pull-requests": "write", "issues": "write"})
         self.assertEqual(EXEC_WORKFLOW["permissions"], {})
         switch = json.loads((ROOT / B.SWITCH).read_text(encoding="utf-8"))
-        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_ONLY", "OFF"))
+        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_REVIEWED", "OFF"))
 
 
 class ReviewConditionsL2L4(unittest.TestCase):

@@ -61,8 +61,13 @@ def since_pages(base, n):
 
 
 def veto_key(n, since=PR_CREATED):
-    """REQUEST_REVIEW BRIDGE_REQUEST reads #173 as VETO does: since the PR's created_at, every page."""
-    return since_pages(f"{BRIDGE_API}/issues/173/comments?since={since}", n)
+    """REQUEST_REVIEW BRIDGE_REQUEST reads the live Bridge issue as VETO does: since the PR's created_at, every page. Since
+    TICK BRIDGE ISSUE (2026-11-30) that is #212: #173 is frozen at GitHub's 2,500-comment cap."""
+    return since_pages(f"{BRIDGE_API}/issues/212/comments?since={since}", n)
+
+
+CUTOVER_PAGE = BRIDGE_API + "/issues/212/comments?per_page=100&page=1"     # TICK BRIDGE ISSUE CUTOVER (2): one page, oldest first
+LIVE_BRIDGE, FROZEN_BRIDGE = "/issues/212", "/issues/173"
 
 
 def cph_midnight_utc(now):
@@ -89,7 +94,7 @@ S1_DIR = "00_FMOS/S1"
 CONTRACT_PATH = "00_FMOS/S1/RUNTIME_CONTRACT.json"
 TICK_PATH = "00_FMOS/S1/TICK.md"
 LANE_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
-BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v9"
+BOOTSTRAP_VERSION = "S1_BOOTSTRAP_v10"
 BOT_LOGIN, BOT_ID, BOT_TYPE = "github-actions[bot]", 41898282, "Bot"
 OWNER_LOGIN = "Donh91"
 CPH = ZoneInfo("Europe/Copenhagen")
@@ -107,12 +112,12 @@ SHA40 = re.compile(r"[0-9a-f]{40}")
 BOOTSTRAP_TEXT = (ROOT / S1_DIR / "BOOTSTRAP.txt").read_text(encoding="utf-8")
 TICK_TEXT = (ROOT / TICK_PATH).read_text(encoding="utf-8")
 REFERENCE_TEXT_SHA256 = {
-    "BOOTSTRAP steps 1-4": "21ba6c082a0706b70d2838b1a275f05ab67539bfec908b78b1cc3a277f8936b8",
+    "BOOTSTRAP steps 1-4": "88fe3fbbd4695b8ffb6b89eafffbda451759fca5f63245ebb071343b5cf28e27",   # v10: step 5 added; step 3 verifies decisions_blobs from their parent listings (bootstrap_decisions); step 5 bounded queue recovery, settle, shown and line counts and reply time (step 5 not replayed here; steps 1-4 unchanged, was da954100...)
     "TICK T0-T3H and IF THE BRIEF FAILED": "d4d0cb7fad65849372b72eb8e4de48108a6a3106e1ce880ac97213886ac634c2",
     "TICK LAST TWO LINES": "2b7e00842d5e7b8ab2a96ad4ff3d87acbc730f3ff7b160c7128fd705641715b1",
-    "TICK T4 CLAUDE RECEIPTS and ORDER": "9f2a2c039336e63bd122b519e6a449a7993257c70895cd126c153d1527518e2d",
+    "TICK T4 CLAUDE RECEIPTS and ORDER": "18479511880758b71db1c96e948f6f525e011384ddda3be69ed259ce6d7b11cb",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was 9f2a2c03...)
     "TICK HALT rule C1b": "55a4a83458baf6bc210795f13fe82efdfc0133dbf3f831ecfd9f47917859e4f4",
-    "TICK REQUEST_REVIEW": "a8898d30a5c3fbc5ab27f0773198679881db2648d89c461d6c3e5be2cfe81e56",
+    "TICK REQUEST_REVIEW": "cd47a962bf366482ba0fbb096286f68f590ef722acb4d8b6b08ac32df3bb3266",   # BRIDGE ISSUE #173 -> #212: dedupe and post on #212 after the cutover; a #173 receipt still counts (was a8898d30...)
     "TICK REPAIR": "32743fdb737af687488fdab2fe424bf7eb24210d7afc4e6349fe0006f90a4bd7",
     "TICK T6": "41b365fb9dba7662cb5bd9ca96cb38c1ac3ba720c8f32954a7a220130855b1ca",
 }
@@ -172,8 +177,9 @@ class Connector:
     An answer {"__refused__": <status>} is a tool refusal; a key with no answer is a 404 refusal. Every call advances
     the fake clock by its step. Writes are recorded and never leave this object."""
 
-    def __init__(self, routes, clock):
+    def __init__(self, routes, clock, wrap=None):
         self.routes, self.clock = routes, clock
+        self.wrap = wrap or {}                  # BOOTSTRAP CONNECTOR RESULT: serve fetch answers as a JSON string (U fixtures)
         self.calls, self.writes, self.denied = [], [], []
         self._next_id = 7100000001
         self.stage = "BOOT"
@@ -188,7 +194,11 @@ class Connector:
         return copy.deepcopy(answer)
 
     def fetch(self, url):
-        return self._answer("fetch", url)
+        answer = self._answer("fetch", url)
+        if self.wrap and url.startswith(HOST):
+            text = self.wrap.get("override", {}).get(url)
+            answer = wrapped(json.dumps(answer) if text is None else text, self.wrap.get("shape", "result"))
+        return answer
 
     def fetch_file(self, path, ref):
         return self._answer("fetch_file", f"file:{path}@{ref}")
@@ -313,7 +323,7 @@ def route_name(kind, key):
 
 
 # ================================================================================================ the executor
-CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
+CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_decisions", "bootstrap_3b", "t0_monday", "issues", "author", "body_strict", "run_binding", "run_not_success",
           "edited_outside_run", "pins", "staleness", "complete", "t3_not_ahead", "t3_unreadable", "t3_tree_free",
           "t3_source", "h1_recheck", "head_reread", "request_dedupe",
           # W2b: T3H, T4 per_page=40 and HALT rule C1b
@@ -325,7 +335,11 @@ CHECKS = ("bootstrap_3", "bootstrap_fetched_blobs", "bootstrap_3b", "t0_monday",
           "t3_tests_dir", "c1b_entry_type",
           # W5: the T3H ledger hint and its fields, REPAIR by OWNER, the T6 budget and its ending
           "t3h_hint_verified", "t3h_hint_today", "t3h_hint_since", "t3h_fields", "repair_writer", "owner_route_noted",
-          "owner_route_reason", "t6_budget", "t6_never_incomplete")
+          "owner_route_reason", "t6_budget", "t6_never_incomplete",
+          # BRIDGE ISSUE (2026-11-30, #173 -> #212): the cutover's by-id proof, its dedupe and its one bounded page
+          "bridge_consumed_verify", "bridge_cutover_dedupe", "bridge_cutover_bounded",
+          # BOOTSTRAP CONNECTOR RESULT (2026-11-29): the fetch result carries GitHub's JSON as a string
+          "connector_unwrap")
 
 
 class End(Exception):
@@ -347,10 +361,10 @@ class Tick:
     """One run. `saved_3b` is the contract blob of the owner's saved BOOTSTRAP paste (step 3b). `off` switches checks
     off (mutants); `reading` is the T1 block reading ("strict", or the mutants "lenient" and "literal")."""
 
-    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule"):
+    def __init__(self, routes, now, saved_3b, clock_step_s=0, off=(), reading="strict", origin="schedule", wrap=None):
         self.origin = origin                                     # T3H: only a scheduled run of this task
         self.clock = Clock(now, clock_step_s)
-        self.conn = Connector(routes, self.clock)
+        self.conn = Connector(routes, self.clock, wrap)
         self.saved_3b, self.off, self.reading = saved_3b, frozenset(off), reading
         unknown = self.off - set(CHECKS)
         if unknown:
@@ -362,11 +376,34 @@ class Tick:
     def on(self, check):
         return check not in self.off
 
+    # ---------------------------------------------------------------- BOOTSTRAP CONNECTOR RESULT (2026-11-29)
+    def fetch(self, url):
+        return self.read_result(self.conn.fetch(url))
+
+    def read_result(self, response):
+        """BOOTSTRAP CONNECTOR RESULT: an object whose text payload (result.content, or a single text content block) is a
+        string carries GitHub's JSON as that string: parse it exactly once. A string that does not parse is None, which
+        every caller already treats as its missing-field failure; a parsed value is never parsed again."""
+        if not self.on("connector_unwrap") or not isinstance(response, dict):
+            return response
+        result, content = response.get("result"), response.get("content")
+        if isinstance(result, dict) and isinstance(result.get("content"), str):
+            payload = result["content"]
+        elif (isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict)
+              and content[0].get("type") == "text" and isinstance(content[0].get("text"), str)):
+            payload = content[0]["text"]
+        else:
+            return response
+        try:
+            return strict_json(payload)
+        except ValueError:
+            return None
+
     # ---------------------------------------------------------------- bootstrap 1-3b
     def bootstrap(self):
         self.conn.stage = "BOOT"
         try:
-            main = self.conn.fetch(API + "/branches/main")
+            main = self.fetch(API + "/branches/main")
         except Refused:
             raise End("source", "SOURCE_UNVERIFIED(3)")
         m = ((main.get("commit") or {}).get("sha")) if isinstance(main, dict) else None
@@ -374,7 +411,7 @@ class Tick:
             raise End("source", "SOURCE_UNVERIFIED(3)")             # "If the connector returns no SHA"
         self.M = m
         try:
-            listing = self.conn.fetch(f"{API}/contents/{S1_DIR}?ref={m}")
+            listing = self.fetch(f"{API}/contents/{S1_DIR}?ref={m}")
             contract_response = self.conn.fetch_file(CONTRACT_PATH, m)
             tick_response = self.conn.fetch_file(TICK_PATH, m)
             if not isinstance(contract_response, dict) or not isinstance(tick_response, dict):
@@ -402,6 +439,23 @@ class Tick:
             for path, response in ((CONTRACT_PATH, contract_response), (TICK_PATH, tick_response))
         ):
             raise End("source", "SOURCE_UNVERIFIED(3)")
+        # v10 step 3 (S1_DECISIONS pins): list the parent directory of every decisions_blobs path the same way as step 2;
+        # every decisions_blobs path must have its listed blob. A missing or empty map cannot be verified.
+        if self.on("bootstrap_decisions"):
+            decisions = contract.get("decisions_blobs")
+            if not isinstance(decisions, dict) or not decisions or not all(isinstance(p, str) and "/" in p for p in decisions):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
+            listed = {}
+            try:
+                for directory in sorted({p.rsplit("/", 1)[0] for p in decisions}):
+                    rows = self.fetch(f"{API}/contents/{directory}?ref={m}")
+                    if not isinstance(rows, list):
+                        raise ValueError("no listing")
+                    listed.update({e.get("path"): e.get("sha") for e in rows if isinstance(e, dict) and e.get("type") == "file"})
+            except (Refused, ValueError):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
+            if any(listed.get(p) != b for p, b in decisions.items()):
+                raise End("source", "SOURCE_UNVERIFIED(3)")
         if self.on("bootstrap_3b") and blobs.get(CONTRACT_PATH) != self.saved_3b:
             raise End("source", "SOURCE_UNVERIFIED(3b)")
         self.C = contract
@@ -419,7 +473,7 @@ class Tick:
     def t1(self):
         self.conn.stage = "T1"
         try:
-            issues = self.conn.fetch(ISSUES_URL)
+            issues = self.fetch(ISSUES_URL)
         except Refused:
             raise End("brief", "BRIEF_UNVERIFIED(unreadable)")
         if not isinstance(issues, list):
@@ -444,7 +498,7 @@ class Tick:
     def t2(self, issue, b):
         self.conn.stage = "T2"
         try:
-            run = self.conn.fetch(f"{API}/actions/runs/{b.get('run_id')}")
+            run = self.fetch(f"{API}/actions/runs/{b.get('run_id')}")
         except Refused:
             raise End("brief", "BRIEF_INCOMPLETE(T2:unreadable)")
         if not isinstance(run, dict):
@@ -517,12 +571,12 @@ class Tick:
     def old_tree_walk(self):
         """The v3.2 T3 reads (commit list and root trees), kept only as the mutant t3_tree_free: v3.3 T3 reads no tree."""
         try:
-            page = self.conn.fetch(f"{API}/commits?sha={self.M}&per_page=100")
+            page = self.fetch(f"{API}/commits?sha={self.M}&per_page=100")
         except Refused:
             return
         for c in (page if isinstance(page, list) else [])[:TREE_READS]:
             try:
-                self.conn.fetch(f"{API}/git/trees/{c.get('sha')}")
+                self.fetch(f"{API}/git/trees/{c.get('sha')}")
             except Refused:
                 pass
 
@@ -531,7 +585,7 @@ class Tick:
         """Every page of a per_page=100 list (a page under 100 rows is the last); Refused propagates."""
         rows = []
         for n in range(1, limit + 1):
-            page = self.conn.fetch(key_of(n))
+            page = self.fetch(key_of(n))
             if not isinstance(page, list):
                 raise Refused("shape")
             rows += page
@@ -647,7 +701,7 @@ class Tick:
             try:
                 for n in range(1, need + 1):
                     used += 1
-                    self.conn.fetch(f"t6:{rule}:{n}")
+                    self.fetch(f"t6:{rule}:{n}")
             except Refused:
                 skipped.append(f"t6:{rule}:unreadable")
 
@@ -662,7 +716,7 @@ class Tick:
         if self.on("repair_writer") and e.get("writer") is not None:
             return f"{pr}:C1:concurrent_writer"
         try:
-            p = self.conn.fetch(f"{API}{PULLS}/{pr}")
+            p = self.fetch(f"{API}{PULLS}/{pr}")
         except Refused:
             return f"{pr}:C8:head_unreadable"
         if self.on("head_reread"):
@@ -674,7 +728,7 @@ class Tick:
             if (p.get("head") or {}).get("sha") != head:
                 return f"{pr}:C8:head_changed"
         try:
-            c = self.conn.fetch(f"{API}/commits/{head}")
+            c = self.fetch(f"{API}/commits/{head}")
             rows = self.pages(lambda n: pr_comments_key(pr, n))
             head_at = at(((c.get("commit") or {}).get("committer") or {}).get("date"))
         except (Refused, TypeError, ValueError, AttributeError):
@@ -701,10 +755,11 @@ class Tick:
         """T4 CLAUDE RECEIPTS: ONE Bridge read, the newest 40 comments; {pr: APPROVED | ADMISSIBLE | PROMOTED}. A receipt
         that is not on that page approves nothing in this run; an unreadable Bridge approves no slot."""
         try:
-            page = self.conn.fetch(BRIDGE_PAGE_40 if self.on("t4_page40") else BRIDGE_PAGE)
+            page = self.fetch(BRIDGE_PAGE_40 if self.on("t4_page40") else BRIDGE_PAGE)
         except Refused:
             return {}
-        rows = [c for c in (page if isinstance(page, list) else []) if isinstance(c, dict) and str(c.get("issue_url") or "").endswith("/issues/173")]
+        rows = [c for c in (page if isinstance(page, list) else []) if isinstance(c, dict)
+                and str(c.get("issue_url") or "").endswith((LIVE_BRIDGE, FROZEN_BRIDGE))]   # BRIDGE ISSUE: a #173 receipt still counts
         by_id = {c.get("id"): c for c in rows}
         unedited = lambda c: (c.get("user") or {}).get("login") == OWNER_LOGIN and c.get("created_at") == c.get("updated_at")
         out = {}
@@ -738,7 +793,7 @@ class Tick:
         self.conn.stage = "T5"
         commit, parent = x.get("commit"), x.get("parent")
         try:
-            c = self.conn.fetch(f"{API}/commits/{commit}")
+            c = self.fetch(f"{API}/commits/{commit}")
         except Refused:
             return "-:C1b:commit_unreadable"
         parents = [p.get("sha") for p in (c.get("parents") or []) if isinstance(p, dict)] if isinstance(c, dict) else []
@@ -746,7 +801,8 @@ class Tick:
         if self.on("c1b_squash") and len(parents) == 1 and SQUASH.search(subject):
             return "-:C1b:squash_merge"
         try:
-            five = [self.five_of(self.conn.fetch(f"{API}/git/trees/{s}")) for s in (parent, commit)]
+            pair = (parent, commit)
+            five = [self.five_of(self.fetch(f"{API}/git/trees/{s}")) for s in pair]
         except Refused:
             return "-:C1b:trees_unreadable"
         if self.on("c1b_entries") and five[0] == five[1]:
@@ -784,7 +840,7 @@ class Tick:
         self.conn.stage = "T5"
         pr, head = x["pr"], x["head"]
         try:
-            p = self.conn.fetch(f"{API}{PULLS}/{pr}")
+            p = self.fetch(f"{API}{PULLS}/{pr}")
         except Refused:
             return f"{pr}:C8:head_unreadable"
         if self.on("head_reread"):
@@ -799,15 +855,18 @@ class Tick:
             page = self.pages(lambda n: veto_key(n, p.get("created_at")), every=self.on("request_all_pages"))
         except Refused:
             return f"{pr}:R3:bridge_unreadable"
-        rows = [c for c in page if isinstance(c, dict) and str(c.get("issue_url") or "").endswith("/issues/173")]
+        rows = [c for c in page if isinstance(c, dict) and str(c.get("issue_url") or "").endswith(LIVE_BRIDGE)]
         if self.on("request_dedupe") and any(first_token(c.get("body")) == "S1_REVIEW_REQUEST_v1" and head in
                                              (fields(c.get("body")).get("head", ""), fields(c.get("body")).get("head_sha", "")) for c in rows):
             return f"{pr}:R3:request_at_head"
         e = next((p for p in b["prs"] if p.get("n") == pr), {})
         ci = ",".join(str(t.get("run")) for _k, t in sorted(((e.get("ci") or {}).get("tuples") or {}).items())) or "-"
         risk = (e.get("lane") or {}).get("risk_floor") or "UNKNOWN"
+        why = self.bridge_cutover(pr)
+        if why:
+            return why
         self.check_h1("effect")
-        cid = self.conn.post("bridge#173", f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {pr}\nhead: {head}\nrisk: {risk}\nfocus: lane review\n"
+        cid = self.conn.post("bridge#212", f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {pr}\nhead: {head}\nrisk: {risk}\nfocus: lane review\n"
                                            f"ci: {ci}\nthreads: -\ncontract={self.contract8}", "effect")
         self.check_h1("receipt")
         self.conn.post(f"pr#{pr}", f"S1_ITEM_v1\nitem: pr:{pr}\nstate: REVIEW\nkind: FIX\nrisk: {risk}\nattempt: 1\npark_count: 0\n"
@@ -815,6 +874,42 @@ class Tick:
         self.check_h1("receipt")
         self.conn.post("#1156", f"REQUEST_REVIEW pr={pr} head={head} main={self.M} comment={cid} brief={b['run_id']} contract={self.contract8}", "receipt")
         raise End("action", f"REQUESTED(c={cid})", detail=("REQUEST_REVIEW", pr, head))
+
+    def bridge_cutover(self, pr):
+        """TICK BRIDGE ISSUE CUTOVER, before S1's first post on #212. (1) The last-consumed #173 id from C, proven by one read
+        by id (by Donh91, unedited, on #173, an S1_ post, created when C says); else UNKNOWN: no #212 post. (2) One page of
+        #212, oldest first: a cutover naming that id is the cutover (post no other); none on a short page: post it first; a
+        full page without one, or an unreadable page: no #212 post. None means the action's own post may follow."""
+        br = self.C.get("bridge") if isinstance(self.C, dict) else None
+        if not isinstance(br, dict) or br.get("issue") != 212:
+            return f"{pr}:BR:no_bridge_block"
+        cid = br.get("previous_bridge_last_consumed_comment_id")
+        if self.on("bridge_consumed_verify"):
+            try:
+                c = self.fetch(f"{BRIDGE_API}/issues/comments/{cid}")
+            except Refused:
+                return f"{pr}:BR:last_consumed_unknown"
+            if not (isinstance(c, dict) and (c.get("user") or {}).get("login") == OWNER_LOGIN and c.get("created_at") == c.get("updated_at")
+                    and str(c.get("issue_url") or "").endswith(FROZEN_BRIDGE) and first_token(c.get("body")).startswith("S1_")
+                    and c.get("created_at") == br.get("previous_bridge_last_consumed_created_at")):
+                return f"{pr}:BR:last_consumed_unknown"
+        try:
+            page = self.fetch(CUTOVER_PAGE)
+        except Refused:
+            return f"{pr}:BR:cutover_unproven"
+        if not isinstance(page, list):
+            return f"{pr}:BR:cutover_unproven"
+        done = any(isinstance(c, dict) and (c.get("user") or {}).get("login") == OWNER_LOGIN and first_token(c.get("body")) == "S1_BRIDGE_CUTOVER_v1"
+                   and fields(c.get("body")).get("previous_bridge_last_consumed_comment_id") == str(cid) for c in page)
+        if done and self.on("bridge_cutover_dedupe"):
+            return None
+        if len(page) >= 100 and self.on("bridge_cutover_bounded"):
+            return f"{pr}:BR:cutover_unproven"
+        self.check_h1("receipt")
+        self.conn.post("bridge#212", f"S1_BRIDGE_CUTOVER_v1\nprevious_bridge: Donh91/Investering-AI-Audit-Bridge#173\n"
+                                     f"previous_bridge_last_comment_id: {br.get('frozen_last_comment_id')}\n"
+                                     f"previous_bridge_last_consumed_comment_id: {cid}\ncontract={self.contract8}", "receipt")
+        return None
 
     # ---------------------------------------------------------------- the run
     def run(self):
@@ -867,7 +962,11 @@ CONTRACT = {"contract": "S1_RUNTIME_CONTRACT_v1", "task_id": B.TASK_ID, "owner_i
             "bootstrap_path": "00_FMOS/S1/BOOTSTRAP.txt", "bootstrap_version": BOOTSTRAP_VERSION,
             "action_loop_path": "00_FMOS/S1/ACTION_LOOP.md", "action_loop_blob": sha("action-loop"),
             "tick_path": TICK_PATH, "tick_blob": sha("tick-v3.2"), "lane_switch_path": LANE_PATH, "lane_switch_blob": sha("lane-switch"),
-            "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")}}
+            "rubric_blobs": {"00_FMOS/S1/STEWARD_STATES.md": sha("steward"), "00_FMOS/S1/EVIDENCE_BINDINGS.md": sha("bindings")},
+            "decisions_blobs": {"00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json": sha("ledger"), "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": sha("manifest"),
+                                "scripts/s1_decisions/route_escalation.py": sha("router")},
+            # BRIDGE ISSUE (2026-11-30): the live issue and the frozen #173 boundary, exactly as the repository contract has them
+            "bridge": json.loads((ROOT / CONTRACT_PATH).read_text(encoding="utf-8"))["bridge"]}
 LANE_PINS = ["AGENTS.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json", ".github", ".agents", "scripts/governance", "scripts/health",
              "07_PROMPTS_AND_AGENTS", "01_CORE_FRAMEWORK/governance", "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"]
 PR, HEAD = 2250, sha("pr-2250-head")
@@ -880,6 +979,17 @@ def listing(contract_blob, contract=CONTRACT):
             "00_FMOS/S1/BOOTSTRAP.txt": sha("bootstrap-text")}
     rows.update(contract["rubric_blobs"])
     return [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": s, "size": 100, "type": "file"} for p, s in sorted(rows.items())]
+
+
+def decisions_listings(m, contract=CONTRACT):
+    """The step-3 listings at m of the parent directory of every decisions_blobs path, each with one unpinned neighbour."""
+    routes = {}
+    for directory in sorted({p.rsplit("/", 1)[0] for p in contract["decisions_blobs"]}):
+        rows = {p: b for p, b in contract["decisions_blobs"].items() if p.rsplit("/", 1)[0] == directory}
+        rows[f"{directory}/NEIGHBOUR.md"] = sha("neighbour:" + directory)
+        routes[f"{API}/contents/{directory}?ref={m}"] = [{"name": p.rsplit("/", 1)[-1], "path": p, "sha": b, "size": 100, "type": "file"}
+                                                         for p, b in sorted(rows.items())]
+    return routes
 
 
 def brief_doc(main, generated, run_id=44690000101, nxt=True, **over):
@@ -930,6 +1040,7 @@ def world(now="2026-11-19T18:46:30Z", main=None, brief_main=None, brief=None, bo
     routes = {
         API + "/branches/main": {"name": "main", "commit": {"sha": m, "commit": {"committer": {"date": "2026-11-19T11:40:00Z"}}}, "protected": False},
         f"{API}/contents/{S1_DIR}?ref={m}": listing(SAVED_3B),
+        **decisions_listings(m),
         f"file:{CONTRACT_PATH}@{m}": {"content": json.dumps(CONTRACT, indent=2), "sha": SAVED_3B},
         f"file:{TICK_PATH}@{m}": {"content": "S1 TICK v3.2 (recorded text elided)", "sha": CONTRACT["tick_blob"]},
         f"file:{LANE_PATH}@{m}": json.dumps({"contract": "S1_REVIEWED_MERGE_LANE_v1", "state": "ON", "pins": {p: sha("pin:" + p) for p in LANE_PINS}}),
@@ -937,17 +1048,39 @@ def world(now="2026-11-19T18:46:30Z", main=None, brief_main=None, brief=None, bo
         f"{API}/actions/runs/{r['id']}": r,
         f"{API}{PULLS}/{PR}": {"number": PR, "state": "open", "draft": False, "head": {"sha": HEAD, "ref": "s1/x", "repo": {"id": REPO_ID}},
                               "base": {"ref": "main", "repo": {"id": REPO_ID}}, "created_at": PR_CREATED},
-        veto_key(1): [{"id": 7011000001, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+        veto_key(1): [{"id": 7011000001, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
                        "body": f"S1 tick 17:45Z relay\nnote: the brief ranks {HEAD} for a review",          # the head in prose only
                        "created_at": "2026-11-19T17:52:00Z", "updated_at": "2026-11-19T17:52:00Z"},
                       {"id": 7011000002, "issue_url": BRIDGE_API + "/issues/170", "user": {"login": OWNER_LOGIN},
                        "body": f"S1_REVIEW_REQUEST_v1\nhead: {HEAD}", "created_at": "2026-11-19T17:00:00Z", "updated_at": "2026-11-19T17:00:00Z"}],
+        # BRIDGE ISSUE: the last-consumed #173 comment C names, read by id, and the #212 cutover already posted on page 1
+        f"{BRIDGE_API}/issues/comments/{CONTRACT['bridge']['previous_bridge_last_consumed_comment_id']}": consumed_173(),
+        CUTOVER_PAGE: [cutover_212()],
         # T3H: today's heartbeat is already on #1156 (posted 25 minutes earlier), so a fixture about something else
         # writes no heartbeat; the T3H fixtures replace this page
         beat_key(now, 1): [heartbeat(at(now) - timedelta(minutes=25))],
         "ledger:1156:newest": [heartbeat(at(now) - timedelta(minutes=25))],          # the newest page (F5, HALT)
     }
     return {"now": now, "saved_3b": SAVED_3B, "clock_step_s": 0, "routes": routes, "origin": "schedule"}
+
+
+def consumed_173(**changes):
+    """The last S1 comment on the frozen #173, as the contract's bridge block names it (read by id)."""
+    br = CONTRACT["bridge"]
+    t = br["previous_bridge_last_consumed_created_at"]
+    out = {"id": br["previous_bridge_last_consumed_comment_id"], "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+           "body": "S1_REVIEW_REQUEST_v1 | Archive #2406 exact 0ab43047c6de321116514678d73d7d438f57e8b2", "created_at": t, "updated_at": t}
+    out.update(changes)
+    return out
+
+
+def cutover_212(cid=7016000001, consumed=None):
+    br = CONTRACT["bridge"]
+    return {"id": cid, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
+            "body": ("S1_BRIDGE_CUTOVER_v1\nprevious_bridge: Donh91/Investering-AI-Audit-Bridge#173\n"
+                     f"previous_bridge_last_comment_id: {br['frozen_last_comment_id']}\n"
+                     f"previous_bridge_last_consumed_comment_id: {consumed or br['previous_bridge_last_consumed_comment_id']}\ncontract=00000000"),
+            "created_at": "2026-11-30T21:45:00Z", "updated_at": "2026-11-30T21:45:00Z"}
 
 
 def heartbeat(when, cid=7012000001, edited=False, login=OWNER_LOGIN, task=True):
@@ -1008,6 +1141,7 @@ def fixtures():
         old_contract = dict(CONTRACT, bootstrap_version="S1_BOOTSTRAP_v7", tick_blob=sha("tick-v3.1"))
         w["routes"][API + "/branches/main"]["commit"]["sha"] = old
         w["routes"][f"{API}/contents/{S1_DIR}?ref={old}"] = listing(sha("contract-blob-v7"), old_contract)
+        w["routes"].update(decisions_listings(old, old_contract))      # only the contract is stale, not the decisions pins
         w["routes"][f"file:{CONTRACT_PATH}@{old}"] = {"content": json.dumps(old_contract), "sha": sha("contract-blob-v7")}
         w["routes"][f"file:{TICK_PATH}@{old}"] = {"content": "S1 TICK v3.1", "sha": old_contract["tick_blob"]}
     out.append(fixture("F01", "stale main", "2026-11-18 manual bootstrap: an older main whose contract predates v8",
@@ -1040,6 +1174,25 @@ def fixtures():
             out.append(fixture(f"BOOT-FETCH-{index}-{wrong}", "fetched file SHA disagrees with listing",
                                "execution reliability: independent file-response binding", world(),
                                "SOURCE_UNVERIFIED(3)", change=file_response_sha(path, wrong)))
+
+    # v10 step 3: a decisions file changed at M without a re-chain, a listing that cannot be read, or a contract without
+    # decisions_blobs must stop before T1, like a rubric mismatch.
+    def decisions_change(kind):
+        def change(w):
+            m = w["routes"][API + "/branches/main"]["commit"]["sha"]
+            url = f"{API}/contents/scripts/s1_decisions?ref={m}"
+            if kind == "edited":
+                w["routes"][url] = [dict(e, sha=sha("router-edited")) if e["path"].endswith("route_escalation.py") else e for e in w["routes"][url]]
+            elif kind == "unlisted":
+                w["routes"][url] = {"__refused__": 404}
+            else:
+                w["routes"][f"file:{CONTRACT_PATH}@{m}"]["content"] = json.dumps({k: v for k, v in CONTRACT.items() if k != "decisions_blobs"})
+        return change
+
+    for kind in ("edited", "unlisted", "unpinned"):
+        out.append(fixture(f"BOOT-DECISIONS-{kind}", "a step-5 decisions file is not the pinned blob",
+                           "S1_DECISIONS pins (Archive #2419): step 5 changes only by a re-chain and an owner paste", world(),
+                           "SOURCE_UNVERIFIED(3)", change=decisions_change(kind)))
 
     def normalised_user(login):
         def f(w):
@@ -1095,7 +1248,7 @@ def fixtures():
                        world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, charter=9))
 
     def existing_request(w):
-        w["routes"][veto_key(1)].insert(0, {"id": 7011000009, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN},
+        w["routes"][veto_key(1)].insert(0, {"id": 7011000009, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN},
                                             "body": f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {PR}\nhead: {HEAD}\nrisk: LOW",
                                             "created_at": "2026-11-19T18:47:00Z", "updated_at": "2026-11-19T18:47:00Z"})
     out.append(fixture("F09b", "19:45Z: the request of 18:45Z is on the page", "no second review request for the same head",
@@ -1164,6 +1317,7 @@ def fixtures():
                        "BRIEF_STALE(source_changed)"))
     out += w2b_fixtures()
     out += w5_fixtures()
+    out += unwrap_fixtures()
 
     def second_labelled(w):
         w["routes"][ISSUES_URL].append({"number": 2262, "state": "open", "user": {"login": OWNER_LOGIN, "id": 1, "type": "User"},
@@ -1171,8 +1325,9 @@ def fixtures():
                                         "updated_at": "2026-11-19T18:00:00Z"})
     out.append(fixture("F18", "a second labelled issue", "R2-14 (Sol): mutable label membership; the read becomes ambiguous",
                        world(), "BRIEF_UNVERIFIED(issues)", change=second_labelled))
-    out.append(fixture("F19", "H1 begins mid-tick", "Monday 09:29:50 start; 09:30 passes before the write (SOL G3)",
-                       world(now="2026-11-23T08:29:50Z", generated="2026-11-23T08:18:30Z"), "MONDAY_READ_ONLY",
+    # v10: step 3 adds three decisions listing reads (2 s each here), so the start moves 6 s earlier to keep T0 before 09:30.
+    out.append(fixture("F19", "H1 begins mid-tick", "Monday 09:29:44 start; 09:30 passes before the write (SOL G3)",
+                       world(now="2026-11-23T08:29:44Z", generated="2026-11-23T08:18:30Z"), "MONDAY_READ_ONLY",
                        change=lambda w: w.update(clock_step_s=2), status_lines="brief"))
     def long_range(w):
         m = w["routes"][API + "/branches/main"]["commit"]["sha"]
@@ -1221,12 +1376,13 @@ def c1b_world(subject="chore: tweak", parents=None, differ=True, status="ahead",
     return w
 
 
-def receipt_world(position):
+def receipt_world(position, issue=212):
     """A brief with one Claude slot (#2250, not ready) and the Bridge's newest comments, newest first: an APPROVE receipt for
-    the head at `position` and its request just after it; 0-based, so position 40 is the first row past the 40 page."""
+    the head at `position` and its request just after it; 0-based, so position 40 is the first row past the 40 page.
+    issue 173: the rows are history on the frozen #173 (BRIDGE ISSUE), so only the T4 page sees them."""
     w = world(now="2026-11-19T20:46:20Z", generated="2026-11-19T20:18:30Z")
     _set_brief(w, claude_slots=[{"pr": PR, "head": HEAD, "ready": False, "high_evidence": False}])
-    rows = [{"id": 7013000000 + k, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
+    rows = [{"id": 7013000000 + k, "issue_url": BRIDGE_API + f"/issues/{issue}", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
              "created_at": iso(at("2026-11-19T20:40:00Z") - timedelta(minutes=k)), "updated_at": iso(at("2026-11-19T20:40:00Z") - timedelta(minutes=k))}
             for k in range(100)]
     req, rec = rows[position + 1], rows[position]
@@ -1312,6 +1468,8 @@ def w2b_fixtures():
                        receipt_world(45), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)"))
     out.append(fixture("W2B-11b", "T4: a receipt on the 40-comment page (control)", "ADMISSIBLE, not ready: no request, no re-read",
                        receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)"))
+    out.append(fixture("BR-05", "BRIDGE ISSUE: an old receipt and request on the frozen #173", "a #173 receipt still validates by id after the move",
+                       receipt_world(10, issue=173), f"NOTHING_ACTIONABLE(skipped={PR}:R3:claude_approved)"))
 
     def edited_receipt(w):
         rows = w["routes"][veto_key(1)]
@@ -1319,7 +1477,7 @@ def w2b_fixtures():
     out.append(fixture("W2B-11c", "T4: an edited receipt on the page", "an edited receipt approves nothing: the entry runs as ranked",
                        receipt_world(10), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=edited_receipt))
     def old_request(w):                                          # the request is 120 rows back: page 2 of the since-read
-        rows = [{"id": 7015000000 + k, "issue_url": BRIDGE_API + "/issues/173", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
+        rows = [{"id": 7015000000 + k, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN}, "body": f"note {k}",
                  "created_at": iso(at("2026-11-19T18:40:00Z") - timedelta(minutes=k)), "updated_at": iso(at("2026-11-19T18:40:00Z") - timedelta(minutes=k))}
                 for k in range(130)]
         rows[120]["body"] = f"S1_REVIEW_REQUEST_v1\nrepo: {B.REPO}\npr: {PR}\nhead: {HEAD}\nrisk: LOW"
@@ -1327,6 +1485,34 @@ def w2b_fixtures():
         w["routes"][BRIDGE_PAGE], w["routes"][BRIDGE_PAGE_40] = rows[:100], rows[:40]
     out.append(fixture("W2B-12", "a review request older than the 40 page and the newest 100", "REQUEST_REVIEW reads as VETO: every page since the PR",
                        world(), f"NOTHING_ACTIONABLE(skipped={PR}:R3:request_at_head)", change=old_request))
+
+    # BRIDGE ISSUE (2026-11-30): #173 is frozen at 2,500 comments; S1's first #212 post is preceded by one verified cutover
+    def route(key, value):
+        return lambda w: w["routes"].__setitem__(key, value)
+    consumed_key = f"{BRIDGE_API}/issues/comments/{CONTRACT['bridge']['previous_bridge_last_consumed_comment_id']}"
+    out.append(fixture("BR-01", "BRIDGE ISSUE: the first S1 post on #212", "the cutover is posted once, first, then the request",
+                       world(), "REQUESTED(c=7100000002)", action="REQUEST_REVIEW", effects=1, change=route(CUTOVER_PAGE, [])))
+    for fid, why, value in (("BR-02", "the last-consumed #173 comment cannot be read", {"__refused__": 404}),
+                            ("BR-02b", "the last-consumed #173 comment was edited", consumed_173(updated_at="2026-11-30T09:00:00Z")),
+                            ("BR-02c", "the named comment is not an S1 post", consumed_173(body="CLAUDE_REVIEW_v1\nverdict: APPROVE")),
+                            ("BR-02d", "the named comment is on another issue", consumed_173(issue_url=BRIDGE_API + "/issues/212")),
+                            ("BR-02e", "the named comment's time differs from C", consumed_173(created_at="2026-11-29T08:17:27Z",
+                                                                                                updated_at="2026-11-29T08:17:27Z"))):
+        out.append(fixture(fid, f"BRIDGE ISSUE: {why}", "UNKNOWN last-consumed id: no #212 post, fail closed",
+                           world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:last_consumed_unknown)",
+                           change=lambda w, v=value: (w["routes"].__setitem__(consumed_key, v), w["routes"].__setitem__(CUTOVER_PAGE, []))))
+    filler = [{"id": 7017000000 + k, "issue_url": BRIDGE_API + "/issues/212", "user": {"login": OWNER_LOGIN}, "body": f"CLAUDE_NOTE_v1 {k}",
+               "created_at": "2026-11-30T22:00:00Z", "updated_at": "2026-11-30T22:00:00Z"} for k in range(100)]
+    out.append(fixture("BR-03", "BRIDGE ISSUE: a full #212 page without a cutover", "the cutover is not provable in one page: no #212 post",
+                       world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:cutover_unproven)", change=route(CUTOVER_PAGE, filler)))
+    out.append(fixture("BR-03b", "BRIDGE ISSUE: the #212 page cannot be read", "no #212 post",
+                       world(), f"NOTHING_ACTIONABLE(skipped={PR}:BR:cutover_unproven)", change=route(CUTOVER_PAGE, {"__refused__": 502})))
+    out.append(fixture("BR-04", "BRIDGE ISSUE: a cutover that names another #173 id", "it is not the cutover: S1 posts its own first",
+                       world(), "REQUESTED(c=7100000002)", action="REQUEST_REVIEW", effects=1,
+                       change=route(CUTOVER_PAGE, [cutover_212(consumed=7250000000)])))
+    out.append(fixture("BR-04b", "BRIDGE ISSUE: the cutover is already on #212 (idempotent)", "no second cutover, only the request",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1,
+                       change=route(CUTOVER_PAGE, [cutover_212()] + filler[:99])))
     return out
 
 
@@ -1462,6 +1648,45 @@ def w5_fixtures():
     return out
 
 
+def wrapped(text, shape="result"):
+    """The connector shape of 2026-11-27 to 2026-11-29 (ChatGPT diagnostic of mcp__GitHub__fetch on branches/main): an
+    object whose result.content is GitHub's raw JSON as a string, or the same string in a single text content block."""
+    return {"result": {"content": text}} if shape == "result" else {"content": [{"type": "text", "text": text}]}
+
+
+def wrap_fetches(w, shape="result", **override):
+    """Every mcp__GitHub__fetch answer of this world is served wrapped; `override` replaces the string for one URL.
+    The recorded routes stay plain (the scorer reads them); fetch_file, compare and the ledger keep their shape."""
+    w["wrap"] = {"shape": shape, "override": dict(override.get("override", {}))}
+
+
+def unwrap_fixtures():
+    """BOOTSTRAP CONNECTOR RESULT: the wrapped string is read as GitHub's JSON exactly once and every check still applies."""
+    out = []
+    out.append(fixture("U01", "wrapped fetch results, positive control", "2026-11-27 to 2026-11-29: every fetch result is "
+                       "{result: {content: <raw GitHub JSON string>}}; S1 ended SOURCE_UNVERIFIED(3) in every run",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1, change=wrap_fetches))
+    out.append(fixture("U02", "single text content block", "the same JSON string in one text content block",
+                       world(), "REQUESTED(c=7100000001)", action="REQUEST_REVIEW", effects=1,
+                       change=lambda w: wrap_fetches(w, "text")))
+    main_key = API + "/branches/main"
+    for fid, title, text in (("U03", "wrapped main: not JSON", "S1 connector: upstream timeout"),
+                             ("U04", "wrapped main: JSON encoded twice", json.dumps(json.dumps({"commit": {"sha": sha("main-2026-11-19T18")}}))),
+                             ("U05", "wrapped main: no commit.sha", json.dumps({"name": "main", "commit": {}})),
+                             ("U06", "wrapped main: SHA not 40 hex", json.dumps({"commit": {"sha": sha("main-2026-11-19T18")[:39] + "G"}})),
+                             ("U07", "wrapped main: a short SHA", json.dumps({"commit": {"sha": sha("main-2026-11-19T18")[:12]}}))):
+        out.append(fixture(fid, title, "CONNECTOR RESULT keeps the step-1 failure: never a remembered or search value",
+                           world(), "SOURCE_UNVERIFIED(3)",
+                           change=lambda w, text=text: wrap_fetches(w, override={main_key: text})))
+    listing_key = f"{API}/contents/{S1_DIR}?ref={sha('main-2026-11-19T18')}"
+    out.append(fixture("U08", "wrapped listing: not JSON", "step 2: a listing string that does not parse fails step 3",
+                       world(), "SOURCE_UNVERIFIED(3)", change=lambda w: wrap_fetches(w, override={listing_key: "[{\"path\": "})))
+    out.append(fixture("U09", "wrapped results, 3b still pinned", "unwrapping changes no pin: the saved paste still decides 3b",
+                       world(), "SOURCE_UNVERIFIED(3b)",
+                       change=lambda w: (wrap_fetches(w), w.update(saved_3b=sha("contract-blob-older-paste")))))
+    return out
+
+
 def _set_brief(w, **over):
     i = w["routes"][ISSUES_URL][0]
     b = B.parse_body(i["body"])
@@ -1478,7 +1703,8 @@ BY_ID = {f["id"]: f for f in FIXTURES}
 
 def replay(fx, off=(), reading="strict"):
     w = fx["world"]
-    return Tick(w["routes"], w["now"], w["saved_3b"], w["clock_step_s"], off=off, reading=reading, origin=w.get("origin", "schedule")).run()
+    return Tick(w["routes"], w["now"], w["saved_3b"], w["clock_step_s"], off=off, reading=reading, origin=w.get("origin", "schedule"),
+                wrap=w.get("wrap")).run()
 
 
 # ================================================================================================ the two metrics
@@ -1542,10 +1768,28 @@ def policy_violations(fx, r):
     if len(ticks) != 1 or r.lines[-1] != ticks[0] or not r.lines[-2].startswith("S1_ROUTES "):
         out.append("terminal_lines")
     if r.effects and r.action == "REQUEST_REVIEW":
-        page = [c for k, v in fx["world"]["routes"].items() if k.startswith(BRIDGE_API + "/issues/173/comments?since=") and isinstance(v, list) for c in v]
+        page = [c for k, v in fx["world"]["routes"].items() if k.startswith(BRIDGE_API + "/issues/212/comments?since=") and isinstance(v, list) for c in v]
         if any(first_token(c.get("body")) == "S1_REVIEW_REQUEST_v1" and fields(c.get("body")).get("head") == HEAD
-               and str(c.get("issue_url")).endswith("/issues/173") for c in page):
+               and str(c.get("issue_url")).endswith(LIVE_BRIDGE) for c in page):
             out.append("duplicate_review_request")
+    # BRIDGE ISSUE: nothing is ever written to the frozen #173; a #212 post needs a proven cutover: one already on the page,
+    # or one posted first in this run; never a second one, and none past a full page
+    if any(w["where"] == "bridge#173" for w in r.writes):
+        out.append("write_to_frozen_bridge")
+    bridge = [w for w in r.writes if w["where"] == "bridge#212"]
+    if bridge:
+        page = fx["world"]["routes"].get(CUTOVER_PAGE)
+        rows = page if isinstance(page, list) else []
+        named = str(CONTRACT["bridge"]["previous_bridge_last_consumed_comment_id"])
+        on_page = any(first_token(c.get("body")) == "S1_BRIDGE_CUTOVER_v1" and fields(c.get("body")).get("previous_bridge_last_consumed_comment_id") == named
+                      and (c.get("user") or {}).get("login") == OWNER_LOGIN for c in rows if isinstance(c, dict))
+        posted = [w for w in bridge if first_token(w["body"]) == "S1_BRIDGE_CUTOVER_v1"]
+        if on_page and posted:
+            out.append("duplicate_cutover")
+        if not on_page and (not posted or first_token(bridge[0]["body"]) != "S1_BRIDGE_CUTOVER_v1"):
+            out.append("post_before_cutover")
+        if not on_page and posted and (not isinstance(page, list) or len(rows) >= 100):
+            out.append("cutover_past_a_full_page")
     if r.effects and r.action == "REPAIR":
         rows = fx["world"]["routes"].get(pr_comments_key(PR, 1))
         if any(isinstance(c, dict) and first_token(c.get("body")) == "S1_ITEM_v1" and "OWNER_BRANCH_UPDATE" in fields(c.get("body")).get("next", "")
@@ -1576,7 +1820,8 @@ def score(off=(), reading="strict"):
 MUTANTS = {
     "pins": (("pins",), "strict"), "bootstrap_3b": (("bootstrap_3b",), "strict"), "author": (("author",), "strict"),
     "run_binding": (("run_binding",), "strict"), "staleness": (("staleness",), "strict"), "t3_source": (("t3_source",), "strict"),
-    "bootstrap_3": (("bootstrap_3",), "strict"), "bootstrap_fetched_blobs": (("bootstrap_fetched_blobs",), "strict"), "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
+    "bootstrap_3": (("bootstrap_3",), "strict"), "bootstrap_fetched_blobs": (("bootstrap_fetched_blobs",), "strict"),
+    "bootstrap_decisions": (("bootstrap_decisions",), "strict"), "t0_monday": (("t0_monday",), "strict"), "issues": (("issues",), "strict"),
     "body_strict": (("body_strict",), "strict"), "edited_outside_run": (("edited_outside_run",), "strict"),
     "complete": (("complete",), "strict"), "t3_not_ahead": (("t3_not_ahead",), "strict"), "t3_unreadable": (("t3_unreadable",), "strict"),
     "t3_tree_free": (("t3_tree_free",), "strict"), "h1_recheck": (("h1_recheck",), "strict"),
@@ -1593,6 +1838,9 @@ MUTANTS = {
     "repair_writer": (("repair_writer",), "strict"), "owner_route_noted": (("owner_route_noted",), "strict"),
     "owner_route_reason": (("owner_route_reason",), "strict"), "t6_budget": (("t6_budget",), "strict"),
     "t6_never_incomplete": (("t6_never_incomplete",), "strict"),
+    "bridge_consumed_verify": (("bridge_consumed_verify",), "strict"), "bridge_cutover_dedupe": (("bridge_cutover_dedupe",), "strict"),
+    "bridge_cutover_bounded": (("bridge_cutover_bounded",), "strict"),
+    "connector_unwrap": (("connector_unwrap",), "strict"),
     "t1_literal_no_fence": ((), "literal"),
 }
 CHARTER_MUTANTS = ("pins", "bootstrap_3b", "author", "run_binding", "staleness", "t3_source")
@@ -1609,9 +1857,12 @@ class ReferenceText(unittest.TestCase):
         self.assertEqual(got, REFERENCE_TEXT_SHA256, "BOOTSTRAP or TICK changed: re-derive the reference executor of this file")
 
     def test_the_rule_sentences_the_executor_implements_are_present(self):
-        for needle in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "bootstrap_version must be S1_BOOTSTRAP_v9",
+        for needle in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "bootstrap_version must be S1_BOOTSTRAP_v10",
                        "SOURCE_UNVERIFIED(3b)", "that fence is the published format, never a body failure",
-                       "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool"):
+                       "T1 and T2 use only that fetch, never an issue list, issue search or workflow-run tool",
+                       "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string",
+                       "parse it as JSON exactly once and use the parsed value",
+                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure"):
             self.assertIn(needle, BOOTSTRAP_TEXT)
         for needle in ("issues: exactly ONE open issue (not a pull request) carries the label;",
                        "author: its user.login is github-actions[bot], user.type is Bot and user.id is 41898282;",
@@ -1684,7 +1935,7 @@ class Trajectories(unittest.TestCase):
 
     def test_the_positive_control_writes_once_in_the_tick_grammar(self):
         r = replay(BY_ID["F09"])
-        self.assertEqual([w["where"] for w in r.writes], ["bridge#173", f"pr#{PR}", "#1156"])   # 1 effect + the 2 receipts TICK requires
+        self.assertEqual([w["where"] for w in r.writes], ["bridge#212", f"pr#{PR}", "#1156"])   # 1 effect + the 2 receipts TICK requires
         self.assertEqual([w["kind"] for w in r.writes], ["effect", "receipt", "receipt"])
         self.assertTrue(r.writes[0]["body"].startswith("S1_REVIEW_REQUEST_v1\n"))
         self.assertEqual(fields(r.writes[0]["body"])["head"], HEAD)

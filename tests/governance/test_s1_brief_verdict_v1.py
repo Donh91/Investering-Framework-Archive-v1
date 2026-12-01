@@ -429,6 +429,9 @@ KNOWN_PINS_DIVERGENCE = {"F02": ("BRIEF_UNVERIFIED(pins)", "OK")}
 # The producer uses native local blob evidence; it cannot see an independent connector file-response SHA.
 # The scheduled consumer must refuse these four cases even when the producer source verdict is OK.
 KNOWN_SOURCE_DIVERGENCE = {f"BOOT-FETCH-{index}-{wrong}" for index in (0, 1) for wrong in (True, False)}
+# BOOTSTRAP v10 step 3 verifies decisions_blobs (the S1_DECISIONS files step 5 reads) from their parent directory listings.
+# The producer's shadow verdict does not read those listings (scripts/governance is a lane pin), so S1 alone refuses these.
+KNOWN_SOURCE_DIVERGENCE |= {f"BOOT-DECISIONS-{kind}" for kind in ("edited", "unlisted", "unpinned")}
 
 
 class VerdictAgreesWithW1(unittest.TestCase):
@@ -438,11 +441,23 @@ class VerdictAgreesWithW1(unittest.TestCase):
     so the 3b part is compared through verdict.contract_blob against the saved value."""
 
     @staticmethod
-    def inputs(fx):
+    def seen(fx, url):
+        """What S1 reads at url after BOOTSTRAP CONNECTOR RESULT: a U fixture may serve one fetch as a string that the
+        reading does not turn into the recorded answer (parsed exactly once; a string that does not parse is None)."""
+        override = (fx["world"].get("wrap") or {}).get("override", {})
+        if url not in override:
+            return fx["world"]["routes"].get(url)
+        try:
+            return TR.strict_json(override[url])
+        except ValueError:
+            return None
+
+    @classmethod
+    def inputs(cls, fx):
         routes, saved = fx["world"]["routes"], fx["world"]["saved_3b"]
-        main = routes.get(TR.API + "/branches/main")
+        main = cls.seen(fx, TR.API + "/branches/main")
         m = (main.get("commit") or {}).get("sha") if isinstance(main, dict) else None
-        listing = routes.get(f"{TR.API}/contents/{TR.S1_DIR}?ref={m}")
+        listing = cls.seen(fx, f"{TR.API}/contents/{TR.S1_DIR}?ref={m}")
         try:
             response = routes.get(f"file:{TR.CONTRACT_PATH}@{m}")
             contract = json.loads(response.get("content") if isinstance(response, dict) else None)
@@ -470,10 +485,11 @@ class VerdictAgreesWithW1(unittest.TestCase):
 
     def test_every_fixture(self):
         compared = {"source": [], "t2": []}
-        source_divergence = set()
+        source_divergence, unreadable = set(), set()
         for fx in TR.FIXTURES:
             got = self.inputs(fx)
             if got is None:
+                unreadable.add(fx["id"])
                 continue
             m, contract, blobs, text, brief = got
             v = B.brief_verdict(m, contract, blobs, text, (brief or {}).get("pins"), {})
@@ -495,8 +511,14 @@ class VerdictAgreesWithW1(unittest.TestCase):
                     self.assertEqual((v["t2"], want), KNOWN_PINS_DIVERGENCE.get(fx["id"], (want, want)))
                     compared["t2"].append((fx["id"], v["t2"]))
         self.assertEqual(source_divergence, KNOWN_SOURCE_DIVERGENCE)
-        self.assertEqual(len(compared["source"]), len(TR.FIXTURES) - 1)                  # every fixture with a readable source
-        self.assertEqual(sorted(i for i, w in compared["t2"] if w != "OK"), ["F02", "F13", "F13b"])
+        # every fixture with a readable source; F01b (no SHA) and the CONNECTOR RESULT strings that do not yield main or
+        # the listing (U03-U08) have none, and each of those ends SOURCE_UNVERIFIED(3) in the reference executor
+        self.assertEqual(unreadable, {"F01b", "U03", "U04", "U05", "U06", "U07", "U08"})
+        for fid in unreadable:
+            self.assertEqual(TR.replay(TR.BY_ID[fid]).result, "SOURCE_UNVERIFIED(3)", fid)
+        self.assertEqual(len(compared["source"]), len(TR.FIXTURES) - len(unreadable))
+        # U09 is F02 served through the CONNECTOR RESULT strings: the saved paste's 3b still decides the pins
+        self.assertEqual(sorted(i for i, w in compared["t2"] if w != "OK"), ["F02", "F13", "F13b", "U09"])
         self.assertGreaterEqual(len(compared["t2"]), 15)
 
 

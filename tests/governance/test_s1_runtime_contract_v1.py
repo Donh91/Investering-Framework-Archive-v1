@@ -5,17 +5,31 @@ RUNTIME_CONTRACT.json fails CI, so S1 behaviour can only change deliberately
 through a reviewed PR (00_FMOS/ is release-sensitive, never LOW).
 """
 import hashlib
+import importlib.util
+import io
 import json
+import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 S1 = ROOT / "00_FMOS" / "S1"
 KEYS = ["contract", "task_id", "owner_issue", "schedule", "bootstrap_path",
-        "bootstrap_version", "action_loop_path", "action_loop_blob", "tick_path", "tick_blob", "lane_switch_path", "lane_switch_blob", "rubric_blobs"]
+        "bootstrap_version", "action_loop_path", "action_loop_blob", "tick_path", "tick_blob", "lane_switch_path", "lane_switch_blob", "rubric_blobs",
+        "decisions_blobs", "bridge"]
 RUBRICS = ["00_FMOS/S1/STEWARD_STATES.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/OWNER_VISIBILITY.md",
            "00_FMOS/S1/DAILY_SUMMARY_BOOTSTRAP.txt", "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/EDGE_LEDGER.md",
            "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"]   # section 0.2i: the read-only task text for when the executor is LIVE
+# Every file BOOTSTRAP step 5 (S1_DECISIONS, Archive #2416) reads at M. Step 3 verifies each against its parent directory
+# listing, so a change to any of them needs a contract update, a 3b re-chain and an owner paste, like a rubric.
+DECISIONS = ["00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json", "00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json",
+             "00_FMOS/S1_DECISIONS/README.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
+             "scripts/s1_decisions/owner_queue.py", "scripts/s1_decisions/precedent_ledger.py",
+             "scripts/s1_decisions/render_banner.py", "scripts/s1_decisions/route_escalation.py"]
+# Files in those directories that step 5 never reads (no S1 behaviour depends on them).
+DECISIONS_UNREAD = {"scripts/s1_decisions/precedent_health.py"}     # #2416 dropped the scoped .gitignore files
 # Every file under 00_FMOS/S1/ is pinned (contract, bootstrap 3b or rubric_blobs) or is a legacy locator file.
 PINNED_BY_CHAIN = {"ACTION_LOOP.md", "TICK.md", "BOOTSTRAP.txt", "RUNTIME_CONTRACT.json", "REVIEWED_MERGE_LANE.json"}
 LEGACY = {"MISSION.md", "README.md", "OPERATING_MANIFEST.json"}
@@ -42,7 +56,7 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertEqual(self.c["contract"], "S1_RUNTIME_CONTRACT_v1")
         self.assertEqual(self.c["task_id"], "6ae5fd466b48819187abc224ec0f1c5f")
         self.assertEqual(self.c["owner_issue"], 1156)
-        self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v9")
+        self.assertEqual(self.c["bootstrap_version"], "S1_BOOTSTRAP_v10")
         self.assertEqual(self.c["tick_path"], "00_FMOS/S1/TICK.md")
         self.assertEqual(self.c["bootstrap_path"], "00_FMOS/S1/BOOTSTRAP.txt")
         self.assertEqual(self.c["action_loop_path"], "00_FMOS/S1/ACTION_LOOP.md")
@@ -132,7 +146,24 @@ class S1RuntimeContractTest(unittest.TestCase):
         # 4th hour, then (2026-11-25, three direct runs stopped at steps 1-3 with read_not_executed) grouped only, and
         # OUTPUT AT END: every v9 run that printed S1_STEP between tool calls stopped after one call (v8 printed nothing
         # before its calls and reached T1-T3), so every print is held until the single final message. Cap 4600.
-        self.assertLessEqual(len(boot), 4600)
+        # v9 rev 2026-11-29 (CONNECTOR RESULT): from 2026-11-27 every run ended "S1_STEP 1-3b fail TICK response parsing:
+        # connector returned raw text instead of expected JSON" -> SOURCE_UNVERIFIED(3): mcp__GitHub__fetch returns an
+        # object whose result.content is GitHub's raw JSON as a string, and step 4 said the fetch "returns GitHub's raw
+        # JSON". One paragraph says to parse that string exactly once; every failure keeps its ending. Bootstrap-only, like
+        # the v8 fence rev: no contract, TICK, pin or version change. Cap 5500.
+        # v10 (2026-11-30, S1_DECISIONS, Archive #2416): step 5 DECISIONS routes every OWNER APPROVAL REQUIRED entry through
+        # the two-key precedent router and keeps the owner queue on #1156; the banner block prints first; step 4's instruction
+        # set and CONNECTOR RESULT name step 5. A new step and new writes, so a version bump and an owner paste. Cap 8000.
+        # Same v10 (decisions pins and owner answers): step 3 lists the parent directory of every decisions_blobs path, step 5
+        # checks each fetched blob and routes with --queue on Q, then consumes an executed owner answer. Cap 8600.
+        # Same v10 (Codex 4738652250 on #2416, queue recovery): Q is the newest queue comment at any age (since-window, then
+        # the comment pages from the last one back), the seed only when no page holds one, an unreadable Q writes no queue,
+        # and the banner gets --posted to report a recovered stale Q. Cap 9000.
+        # Same v10 (bounded #1156 read, connector payload): one issue read for N, then at most 4 pages of 10 comments from
+        # ceil(N/10) back (owner_queue.py pages), no since= window; the seed is marked recovered_from_seed=true and posted,
+        # and --from-seed marks the banner; the queue is re-posted before it leaves the first two pages. Cap 9200.
+        # Codex round at #2419 a27fac6c: settle after an auto action, shown before the post, line counts. Cap 9300.
+        self.assertLessEqual(len(boot), 9300)
         self.assertIn("In T1 the block between the two markers is one ```json fenced code block: B is the JSON object between its opening ```json line and its closing ``` line; that fence is the published format, never a body failure.", boot)
         self.assertNotIn("committer.date", boot)
         self.assertNotIn("3stale", boot)
@@ -146,11 +177,44 @@ class S1RuntimeContractTest(unittest.TestCase):
             self.assertIn(needle, boot)
         self.assertEqual(boot.count("api.github.com"), 2, "main, and the 00_FMOS/S1 listing at that SHA; no other URL")
         self.assertEqual(boot.count("https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/"), 2)
-        for needle in ("S1 BOOTSTRAP v9", "00_FMOS/S1/RUNTIME_CONTRACT.json", "bootstrap_version must be S1_BOOTSTRAP_v9",
+        for needle in ("S1 BOOTSTRAP v10", "00_FMOS/S1/RUNTIME_CONTRACT.json", "bootstrap_version must be S1_BOOTSTRAP_v10",
                        "00_FMOS/S1/TICK.md", "ACTION_LOOP.md", "SOURCE_UNVERIFIED", "only instruction set"):
             self.assertIn(needle, boot)
         for forbidden in ("LADDER", "MERGE", "HARD STOPS", "owner-present"):
             self.assertNotIn(forbidden, boot)
+
+    def test_bootstrap_unwraps_a_string_connector_result_exactly_once_and_fails_closed(self):
+        # 2026-11-29 root cause (ChatGPT diagnostic of mcp__GitHub__fetch on branches/main): the response is an object
+        # whose result.content is a string of raw GitHub JSON; JSON.parse(response.result.content).commit.sha works and
+        # response.commit.sha is absent. BOOTSTRAP v9 said the fetch "returns GitHub's raw JSON", so S1 treated the
+        # wrapped string as a failure and ended SOURCE_UNVERIFIED(3) in every run.
+        boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
+        rule = boot[boot.index("CONNECTOR RESULT ("):]
+        rule = rule[:rule.index("\n")]
+        for needle in ("for every mcp__GitHub__fetch and fetch_file read in steps 1–5, TICK.md and ACTION_LOOP.md,",
+                       "if the tool returns an object whose text payload (for example result.content, or a single text content block) is a string, that string is the response:",
+                       "for a GitHub REST response or a .json file parse it as JSON exactly once and use the parsed value",
+                       "(step 1's commit.sha is that of the parsed object)",
+                       "any other file or a job log is that string as-is.",
+                       # fail closed: the same endings, never a substitute value
+                       "A string that does not parse, a missing field, or a SHA that does not match ^[0-9a-f]{40}$ is still a failure",
+                       "with the ending that step or TICK.md already gives it (in steps 1–3b SOURCE_UNVERIFIED(3) or SOURCE_UNVERIFIED(3b));",
+                       "never use a remembered, cached or search value instead."):
+            self.assertIn(needle, rule)
+        # placed before step 1 so that it governs steps 1-4 and every TICK.md / ACTION_LOOP.md read
+        self.assertLess(boot.index("OUTPUT AT END"), boot.index("CONNECTOR RESULT ("))
+        self.assertLess(boot.index("CONNECTOR RESULT ("), boot.index("1. Read current main"))
+        self.assertEqual(boot.count("CONNECTOR RESULT"), 2)       # the rule and step 4's pointer to it
+        self.assertIn("of that exact URL, which returns GitHub's raw JSON (read as CONNECTOR RESULT says); T1 and T2 use only that fetch", boot)
+        # it adds no source, URL, pin or authority, and keeps every earlier step-1 and 3b sentence
+        self.assertNotIn("api" + ".github" + ".com", rule)
+        self.assertNotRegex(rule, r"[0-9a-f]{40}")
+        for kept in ("If the connector returns no SHA: SOURCE_UNVERIFIED(3).", "M is the SHA that this fetch returned in this run, never a remembered or cached SHA",
+                     "(never a search result)", "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3) main=<8 or -> contract=-.",
+                     "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3b) main=<8 or -> contract=-.", "bootstrap_version must be S1_BOOTSTRAP_v10."):
+            self.assertIn(kept, boot)
+        for forbidden in ("parse it again", "twice", "fall back", "best effort", "if it cannot be parsed, continue"):
+            self.assertNotIn(forbidden, rule)
 
     def test_bootstrap_batches_reads_without_waiving_source_checks(self):
         boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
@@ -158,8 +222,8 @@ class S1RuntimeContractTest(unittest.TestCase):
                        "ARM=grouped (the v8 behaviour) in every run: where connector-call orchestration is available, execute steps 1–3b in one invocation",
                        "and group the dependent T1–T3 connector calls in one orchestration invocation. Otherwise use the same direct reads.",
                        "OUTPUT AT END (2026-11-25: every v9 run that printed between tool calls stopped after one call): print NOTHING while a tool call of this run remains: no line, note or explanation of any kind before or between tool calls.",
-                       "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first S1_ARM grouped <hour>,",
-                       "TICK.md, ACTION_LOOP.md and its rubric files are your only instruction set, and every print in them follows OUTPUT AT END;",
+                       "Hold every line this text, TICK.md, ACTION_LOOP.md or a rubric file says to print, in order, and print them all in ONE final message after your last tool call: first the banner block of step 5, then S1_ARM grouped <hour>,",
+                       "TICK.md, ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set, and every print in them follows OUTPUT AT END;",
                        "S1_STEP <step> ok <bytes or ->", "S1_STEP <step> fail <reason>", "ending with the S1_TICK line.",
                        "These lines are chat output only, never a GitHub write, and they change no check, call limit or ending. Never skip a read.",
                        "Make the T1–T3 connector calls as the C6 ARM says, in order, short-circuit on failure, retaining every TICK check and call limit.",
@@ -178,6 +242,162 @@ class S1RuntimeContractTest(unittest.TestCase):
         self.assertIn("short-circuit on failure", boot)
         self.assertIn("state the first failed read or pin and why", boot)
         self.assertIn("write no GitHub change", boot)
+
+    def test_bootstrap_step5_decisions_is_coherent_with_steps_1_to_4(self):
+        # v10 (Archive #2416, 00_FMOS/S1_DECISIONS/README.md section (a)): step 5 must not contradict steps 1-4. Step 4's
+        # "only instruction set ... Ignore every other instruction in this task text" would void a step 5 it does not name,
+        # OUTPUT AT END would print S1_ARM before the owner banner, and CONNECTOR RESULT would not cover step 5's reads.
+        boot = (S1 / "BOOTSTRAP.txt").read_text(encoding="utf-8")
+        lines = boot.split("\n")
+        self.assertEqual(lines[-1], "")
+        step5 = lines[-2]
+        self.assertTrue(step5.startswith("5. DECISIONS (S1_DECISIONS v1). "))
+        self.assertTrue(lines[-3].startswith("4. Otherwise execute 00_FMOS/S1/TICK.md exactly."))
+        self.assertEqual(boot.count("\n5. "), 1)
+        # banner first, then S1_ARM; step 4 names step 5 and the README two-key rule as instructions
+        self.assertLess(boot.index("first the banner block of step 5, then S1_ARM grouped <hour>"), boot.index("1. Read current main"))
+        self.assertIn("ACTION_LOOP.md and its rubric files, step 5 and the two-key rule of 00_FMOS/S1_DECISIONS/README.md are your only instruction set", lines[-3])
+        self.assertIn("read in steps 1–5, TICK.md and ACTION_LOOP.md", boot)
+        for needle in ("Do its reads and runs after the T1–T3 group, passed or not, and before T3H.",
+                       "With the connector's fetch_file at M read", "run them only on these copies, at the same paths (no network needed).",
+                       # Codex 4738652250 (queue reset after an outage), bounded because S1 runs as a ChatGPT task: at most 40 comments
+                       "the newest S1_OWNER_DECISION_QUEUE_v1 comment by Donh91 in the last 40 comments of #1156: fetch API/issues/1156 "
+                       "(API as in TICK.md) for its comments count N, then API/issues/1156/comments?per_page=10&page=<p> for each p that "
+                       "owner_queue.py pages --comments N prints, newest first, stopping at the first page that holds one; fetch no other comment page.",
+                       "If none holds one, Q is 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M (Q from seed).",
+                       "If any of these reads fails, Q is unknown: route without --queue, change and post no Q, and keep each "
+                       "OWNER_REQUIRED entry on the OWNER APPROVAL REQUIRED line.",
+                       "For each unedited S1_OWNER_ANSWER_v1 by Donh91 in those reads, newer than Q's comment,",
+                       "The banner block is the output of render_banner.py --posted <created_at of Q's comment> on Q (no --posted for the seed; "
+                       "--from-seed when Q is from seed or its comment's first line has recovered_from_seed=true), exactly as printed",
+                       "T3H's S1_HEARTBEAT_v1 adds the line of render_banner.py --heartbeat with the same flags.",
+                       "unedited S1_OWNER_ANSWER_v1 by Donh91", "never --remember",
+                       "For each entry of this run's OWNER APPROVAL REQUIRED line build one S1_ESCALATION_v1",
+                       "apply the two-key rule of 00_FMOS/S1_DECISIONS/README.md exactly and print ROUTER_MANUAL with that entry",
+                       "auto=true: do not queue it; in T6, at rule 6(a)'s place and inside the T6 budget, act on that decision",
+                       "read every decisions_blobs path (", "each fetched blob SHA must equal its decisions_blobs entry;",
+                       "decide it with route_escalation.py --queue on Q, so an owner answer in Q for the same action, targets and heads is key 1",
+                       "once you acted on a matched_rule OWNER_ANSWER:<id>, owner_queue.py consume that receipt on Q.",
+                       # Codex 4743752182: an item queued earlier that is now decided automatically leaves Q once S1 acted on it
+                       "After any auto action, owner_queue.py settle that receipt with its escalation on Q.",
+                       # Codex 4743752211: every printed banner counts as a showing, persisted through the queue post
+                       "Before the post, owner_queue.py shown on Q (counts to 3).",
+                       # Codex 4745234888: a reply is bound to the question the owner saw (resolve refuses one not newer than the item's last change)
+                       "owner_queue.py resolve with that item, its words, its comment id as source and its created_at as --answered, never --remember",
+                       # Codex 4743752200: a merge must carry line counts, so a truncation hits DATA_DELETION
+                       "changed files with status, additions, deletions;",
+                       "After the action, as T7 does,",
+                       "That disposition and this comment are step 5's only writes, and H1 and every TICK.md write rule apply to both; write no file on GitHub.",
+                       "when Q changed or is from seed, or its comment is older than 20 h or not on the first two pages read, post Q on #1156: "
+                       "first line S1_OWNER_DECISION_QUEUE_v1 (plus recovered_from_seed=true when Q is from seed), then Q in one ```json block.",
+                       "(nothing pending: S1_OWNER_QUEUE: 0)", "it is S1_OWNER_QUEUE: UNKNOWN (<why>)",
+                       "A receipt is never release authority, and no rule resolves a hard line."):
+            self.assertIn(needle, step5)
+        self.assertNotIn("; if none, 00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json at M.", step5)   # the pre-fix seed fallback
+        for unbounded in ("since=", "per_page=100", "every page", "at any age", "ceil(comments/100)"):
+            self.assertNotIn(unbounded, step5)
+        self.assertEqual(step5.count("per_page="), 1)
+        self.assertLess(step5.index("for its comments count N"), step5.index("&page=<p>"))
+        self.assertLess(step5.index("&page=<p>"), step5.index("(Q from seed)"))
+        self.assertLess(step5.index("(Q from seed)"), step5.index("in those reads, newer than Q's comment"))
+        self.assertLess(step5.index("owner_queue.py consume"), step5.index("owner_queue.py settle"))
+        self.assertLess(step5.index("owner_queue.py settle"), step5.index("owner_queue.py shown"))
+        self.assertLess(step5.index("owner_queue.py shown"), step5.index("post Q on #1156"))
+        self.assertLess(step5.index("post Q on #1156"), step5.index("The banner block is the output of render_banner.py"))
+        # no new host, URL or pin: the two api.github.com reads of steps 1-2 stay the only URLs, and 3b the only hex
+        self.assertNotIn("http", step5)
+        self.assertNotRegex(step5, r"[0-9a-f]{40}")
+        for path in ("00_FMOS/S1_DECISIONS/PRECEDENT_LEDGER.json", "00_FMOS/S1_DECISIONS/OWNER_DECISION_QUEUE.json",
+                     "00_FMOS/S1_DECISIONS/README.md", "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json"):
+            self.assertIn(path, step5)
+            self.assertTrue((ROOT / path).is_file(), path)
+        for name in ("route_escalation.py", "precedent_ledger.py", "owner_queue.py", "render_banner.py"):
+            self.assertIn(name, step5)
+            self.assertTrue((ROOT / "scripts" / "s1_decisions" / name).is_file(), name)
+        self.assertIn("### The two keys", (ROOT / "00_FMOS" / "S1_DECISIONS" / "README.md").read_text(encoding="utf-8"))
+
+    def test_decisions_blobs_pin_the_exact_bytes(self):
+        # Every file step 5 reads is pinned through 3b: a change to the precedent ledger, the router, the queue code, the
+        # banner, the two-key rule in the README or the policy manifest needs a contract update, a BOOTSTRAP re-chain and an
+        # owner paste. Step 3 verifies them from their parent directory listings (SOURCE_UNVERIFIED(3) on a mismatch).
+        self.assertEqual(list(self.c["decisions_blobs"]), DECISIONS)
+        for path, blob in self.c["decisions_blobs"].items():
+            with self.subTest(path=path):
+                self.assertRegex(blob, r"^[0-9a-f]{40}$")
+                self.assertEqual(_git_blob((ROOT / path).read_bytes()), blob, f"{path} changed without updating decisions_blobs")
+        boot = (ROOT / self.c["bootstrap_path"]).read_text(encoding="utf-8")
+        step3 = next(line for line in boot.split("\n") if line.startswith("3. "))
+        for needle in ("List at that same SHA, as in step 2 (its URL with the directory in place of 00_FMOS/S1), the parent directory of "
+                       "every decisions_blobs path: every decisions_blobs path must have its listed blob. If any check fails or cannot be verified:",
+                       "end with S1_TICK NOOP - - SOURCE_UNVERIFIED(3) main=<8 or -> contract=-."):
+            self.assertIn(needle, step3)
+
+    def test_decisions_blobs_cover_everything_step5_reads(self):
+        # Closed set: every decisions file step 5 names, every local module a pinned script imports, and every default path a
+        # pinned script opens is pinned; the only unpinned files in the two directories are ones step 5 never reads.
+        boot = (ROOT / self.c["bootstrap_path"]).read_text(encoding="utf-8")
+        step5 = next(line for line in boot.split("\n") if line.startswith("5. "))
+        named = set(re.findall(r"00_FMOS/S1_DECISIONS/[A-Z_]+\.(?:json|md)|00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1\.json", step5))
+        named |= {f"00_FMOS/S1_DECISIONS/{n}" for n in re.findall(r"\b(OWNER_DECISION_QUEUE\.json|README\.md)\b", step5)}
+        named |= {f"scripts/s1_decisions/{n}" for n in re.findall(r"\b([a-z_]+\.py)\b", step5)}
+        self.assertLessEqual(named, set(DECISIONS))
+        self.assertEqual(named, set(DECISIONS), "step 5 names every pinned decisions file")
+        pinned = set(self.c["decisions_blobs"])
+        for path in [p for p in DECISIONS if p.endswith(".py")]:
+            text = (ROOT / path).read_text(encoding="utf-8")
+            for module in re.findall(r"^import (\w+) as \w+  # noqa: E402$", text, flags=re.M):
+                with self.subTest(path=path, module=module):
+                    self.assertIn(f"scripts/s1_decisions/{module}.py", pinned)
+            for parts in re.findall(r'REPO_ROOT / ((?:"[^"]+" / )*"[^"]+")', text):
+                with self.subTest(path=path, opens=parts):
+                    self.assertIn("/".join(re.findall(r'"([^"]+)"', parts)), pinned)
+        on_disk = {p.relative_to(ROOT).as_posix() for d in ("00_FMOS/S1_DECISIONS", "scripts/s1_decisions") for p in (ROOT / d).iterdir() if p.is_file()}
+        self.assertEqual(on_disk - pinned, DECISIONS_UNREAD, "pin every new file step 5 reads in decisions_blobs")
+
+    def test_an_edit_to_a_decisions_file_without_a_rechain_fails_the_pin_suite(self):
+        # Proof on a copy of the tree: the pin tests of THIS file, loaded from the copy, fail for every one-byte edit of a
+        # pinned decisions file; updating decisions_blobs alone then fails 3b; only the full re-chain (decisions_blobs and
+        # the 3b value in BOOTSTRAP.txt, which the owner must paste) passes again.
+        pins = ("test_decisions_blobs_pin_the_exact_bytes", "test_bootstrap_pins_the_exact_contract_blob")
+
+        def run(root):
+            spec = importlib.util.spec_from_file_location(f"pin_copy_{abs(hash(str(root)))}", root / "tests" / "governance" / Path(__file__).name)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            suite = unittest.TestSuite(module.S1RuntimeContractTest(name) for name in pins)
+            result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+            return {getattr(test, "test_case", test)._testMethodName for test, _tb in result.failures + result.errors}   # a subTest names its test
+
+        def rechain(root, contract=True, bootstrap=True):
+            rc = root / "00_FMOS" / "S1" / "RUNTIME_CONTRACT.json"
+            if contract:
+                doc = json.loads(rc.read_text(encoding="utf-8"))
+                doc["decisions_blobs"] = {p: _git_blob((root / p).read_bytes()) for p in doc["decisions_blobs"]}
+                rc.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+            if bootstrap:
+                bp = root / "00_FMOS" / "S1" / "BOOTSTRAP.txt"
+                text = bp.read_text(encoding="utf-8")
+                bp.write_text(re.sub(r"(as GitHub reports it\) must equal )[0-9a-f]{40}\.", lambda m: m.group(1) + _git_blob(rc.read_bytes()) + ".", text),
+                              encoding="utf-8")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in DECISIONS + ["00_FMOS/S1", f"tests/governance/{Path(__file__).name}"]:
+                src, dst = ROOT / path, Path(tmp, "base", path)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                (shutil.copytree if src.is_dir() else shutil.copyfile)(src, dst)
+            base = Path(tmp, "base")
+            self.assertEqual(run(base), set(), "the copied tree passes the pin tests")
+            for i, path in enumerate(DECISIONS):
+                with self.subTest(path=path):
+                    root = Path(tmp, f"edit{i}")
+                    shutil.copytree(base, root)
+                    with (root / path).open("ab") as f:
+                        f.write(b"\n")
+                    self.assertEqual(run(root), {"test_decisions_blobs_pin_the_exact_bytes"})
+                    rechain(root, bootstrap=False)
+                    self.assertEqual(run(root), {"test_bootstrap_pins_the_exact_contract_blob"})
+                    rechain(root)
+                    self.assertEqual(run(root), set())
 
     def test_action_loop_keeps_hard_stops_and_observability(self):
         loop = (ROOT / self.c["action_loop_path"]).read_text(encoding="utf-8")

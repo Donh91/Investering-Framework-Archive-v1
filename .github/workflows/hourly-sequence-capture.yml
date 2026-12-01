@@ -81,6 +81,45 @@ jobs:
           git fetch origin main
           git merge-base --is-ancestor HEAD origin/main
           echo "source_commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Remember this hour's Kompas live path (append-only week memory, research display, never scored)
+        # KOMPAS_LIVE_WEEK_MEMORY_v1. Same registered producer as the Pages job, real clock only
+        # (--remember refuses --now). One immutable line per hourly bar; first issuance wins. A late,
+        # back-dated or tampered ledger is refused by the producer and nothing is committed.
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          MEMORY=05_CYCLE_NAVIGATOR/kompas_live_week_memory
+          mkdir -p "${RUNNER_TEMP}/kompas-live"
+          python3 scripts/cycle_navigator/build_kompas_live_path.py --repo-root . --latest-json '' \
+            --output "${RUNNER_TEMP}/kompas-live/kompas-live.json" \
+            --remember --source-commit "$(git rev-parse HEAD)" | tee "${RUNNER_TEMP}/kompas-live/summary.json"
+          if ! grep -q '"memory": "REMEMBERED"' "${RUNNER_TEMP}/kompas-live/summary.json"; then
+            echo "KOMPAS_LIVE_MEMORY_NOTHING_TO_COMMIT"; exit 0
+          fi
+          git add -- "${MEMORY}"
+          # Append-only proof on the staged diff: lines may be added, never removed or changed.
+          if [ "$(git diff --cached --numstat -- "${MEMORY}" | awk '{d+=$2} END{print d+0}')" != "0" ]; then
+            git restore --staged --worktree -- "${MEMORY}"
+            echo "::error::KOMPAS_LIVE_MEMORY_NOT_APPEND_ONLY"; exit 1
+          fi
+          git commit -m "research(kompas-live): remember live path ${GITHUB_RUN_ID}"
+          pushed=false
+          for attempt in 1 2 3; do
+            git rebase --abort 2>/dev/null || true
+            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+            sleep $((attempt * 5))
+          done
+          if [ "$pushed" != true ]; then
+            # Never leave an unpublished memory commit for a later step to carry to main.
+            git rebase --abort 2>/dev/null || true
+            git reset --hard origin/main
+            echo "::warning::KOMPAS_LIVE_MEMORY_PUSH_FAILED_ROW_DROPPED"; exit 1
+          fi
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+          echo "KOMPAS_LIVE_MEMORY_REMEMBERED_MAIN_READBACK_PASS"
       - name: Catch up immutable Challenger A SHADOW after hourly main readback
         continue-on-error: true
         timeout-minutes: 6

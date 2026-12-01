@@ -23,8 +23,11 @@ import {renderCycleEdge} from './cycle-edge-summary.mjs';
 import {renderCycleParticipation,altseasonDisplay} from '../cycle-participation.mjs';
 import './cycle-map.css';
 import {readSwingRotation,renderSwingRotation} from '../vnext-live/swing-rotation-readback.mjs';
-import {liveViewModel,liveChart} from './kompas-live.mjs';
+import {liveViewModel} from './kompas-live.mjs';
+import {liveWeekModel,liveWeekChart,scrubGeometry,stopAtX} from './kompas-live-week.mjs';
 import './kompas-live.css';
+import './kompas-live-week.css';
+import {readWeights} from './kompas-weights.mjs';
 import {
   renderProductExperience,initProductExperience
 } from '../vnext-live/premium-experience.mjs';
@@ -669,12 +672,139 @@ function liveSpan(className,text,attrs={}){
  for(const [key,value] of Object.entries(attrs))span.setAttribute(key,value);
  return span;
 }
+let liveWeekScrub=null,liveWeekFrame=0;
+// Kompas weight strip. Built once per render from the source's own integers. A reading only flips
+// attributes and the status text when the answer changes (no re-render, no transition); the sentence
+// it returns goes into the slider's value text, so keys and screen readers get the same reading.
+let liveWeights=null;
+function weightArgs(t){
+ return {nowMs:Date.now(),lang:document.documentElement.lang==='en'?'en':'da',asset:liveAsset,hz:liveHz,t};
+}
+function renderLiveWeights(show){
+ const host=$('cn-live-weights');
+ if(!host)return;
+ const w=show?readWeights(feeds?.kompasLive??null,weightArgs(null)):null;
+ liveWeights=w?{at:'',known:''}:null;
+ host.hidden=!w;
+ if(!w){$('cn-live-weights-rows')?.replaceChildren();return}
+ host.dataset.state=w.state;
+ set('cn-live-weights-h',w.labels.heading);set('cn-live-weights-kind',w.labels.kind);
+ const pips=n=>Array.from({length:n},()=>liveSpan('cn-lw-pip',''));
+ $('cn-live-weights-rows')?.replaceChildren(...(w.state==='OK'?w.rows:[]).map(r=>{
+  const row=document.createElement('div');row.className='cn-lw-row';row.setAttribute('role','listitem');
+  row.dataset.state=r.state;row.dataset.horizon=r.key;row.dataset.known='true';
+  row.append(liveSpan('cn-lw-hz',r.label));
+  if(r.state!=='OK'){
+   row.append(liveSpan('cn-lw-none',w.labels.notIssued));
+   return row;
+  }
+  // each side is one cell: numeral and word in text, its pips drawn towards the shared fulcrum
+  const side=(cls,n,label,first)=>{
+   const cell=liveSpan('cn-lw-side '+cls,''),text=liveSpan('cn-lw-count',''),num=document.createElement('b');
+   num.textContent=String(n);text.append(num,' '+label);
+   const half=liveSpan('cn-lw-half','',{'aria-hidden':'true'});
+   if(r.pips)half.append(...pips(n));
+   cell.append(...(first?[text,half]:[half,text]));
+   return cell;
+  };
+  row.dataset.pips=String(r.pips);
+  row.append(side('cn-lw-bear',r.bear,w.labels.bear,true),liveSpan('cn-lw-fulcrum','',{'aria-hidden':'true'}),side('cn-lw-bull',r.bull,w.labels.bull,false));
+  const meta=liveSpan('cn-lw-meta','');
+  if(r.word)meta.append(liveSpan('cn-lw-word',r.word));
+  if(r.tilts)meta.append(liveSpan('cn-lw-tilts',w.labels.tilts));
+  row.append(meta);
+  return row;
+ }));
+ paintLiveWeights(null);
+}
+function paintLiveWeights(stop){
+ const host=$('cn-live-weights');
+ if(!host||!liveWeights)return '';
+ const w=readWeights(feeds?.kompasLive??null,weightArgs(stop));
+ if(!w)return '';
+ const known=w.rows.map(r=>r.known?'1':'0').join('');
+ if(w.at!==liveWeights.at||known!==liveWeights.known){
+  liveWeights.at=w.at;liveWeights.known=known;
+  host.dataset.at=w.at;
+  for(const r of w.rows){
+   const row=host.querySelector('[data-horizon="'+r.key+'"]');
+   if(row&&r.state==='OK')row.dataset.known=String(r.known);
+  }
+  set('cn-live-weights-status',w.status);
+ }
+ return w.reading;
+}
+// Scrub: attribute writes on the scrub nodes, the trail lines whose state changed and two text
+// nodes. No re-render and no transition.
+function paintLiveWeekScrub(stop){
+ const s=liveWeekScrub,slider=$('cn-live-week-scrub');
+ if(!s){set('cn-live-week-readout-head','');set('cn-live-week-readout-body','');return}
+ const g=stop==null?null:scrubGeometry(s.model,s.layout,stop);
+ s.stop=g?stop:null;
+ const layer=s.svg.querySelector('.klw-scrub');
+ layer?.setAttribute('data-active',String(!!g));
+ s.svg.setAttribute('data-scrub',String(!!g));
+ if(g&&layer){
+  const [hl,cross,origin,dot]=layer.children;
+  hl.setAttribute('d',g.highlight);
+  cross.setAttribute('x1',g.cx);cross.setAttribute('x2',g.cx);
+  dot.setAttribute('cx',g.cx);dot.setAttribute('cy',g.cy);
+  origin.setAttribute('visibility',g.origin?'visible':'hidden');
+  if(g.origin){origin.setAttribute('cx',g.origin.cx);origin.setAttribute('cy',g.origin.cy)}
+ }
+ // a forecast issued after the read hour was not known then: hide it while that hour is read
+ s.trail??=[...s.svg.querySelectorAll('.klw-trail')].map(node=>({node,issue:node.getAttribute('data-issue'),later:false}));
+ const hidden=new Set(g?g.later:[]);
+ for(const line of s.trail){
+  const later=hidden.has(line.issue);
+  if(later!==line.later){line.later=later;line.node.setAttribute('data-later',String(later))}
+ }
+ const lang=s.model.lang,last=s.model.stops.length-1;
+ const head=g?g.readout.head:s.model.labels.line;
+ const body=g?g.readout.body:s.model.labels.hint;
+ set('cn-live-week-readout-head',head);set('cn-live-week-readout-body',body);
+ const weights=paintLiveWeights(g?stop:null);
+ if(slider){
+  slider.setAttribute('aria-valuenow',String(g?s.model.stops.indexOf(stop):Math.max(0,last)));
+  slider.setAttribute('aria-valuetext',g?g.readout.value+(weights?' '+weights:''):head+'. '+(lang==='en'?'Use the arrow keys to step back through the week.':'Brug piletasterne til at gå tilbage gennem ugen.'));
+ }
+}
+function bindLiveWeekScrub(){
+ const slider=$('cn-live-week-scrub');
+ if(!slider)return;
+ const at=event=>{
+  const s=liveWeekScrub;if(!s)return null;
+  const box=slider.getBoundingClientRect();
+  return stopAtX(s.model,s.layout,(event.clientX-box.left)/box.width*s.layout.Wd);
+ };
+ const move=event=>{
+  if(event.pointerType==='mouse'||event.buttons||event.type==='pointerdown'){
+   const stop=at(event);
+   if(stop===liveWeekScrub?.stop)return;
+   cancelAnimationFrame(liveWeekFrame);
+   liveWeekFrame=requestAnimationFrame(()=>paintLiveWeekScrub(stop));
+  }
+ };
+ slider.addEventListener('pointerdown',move);
+ slider.addEventListener('pointermove',move);
+ slider.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'){cancelAnimationFrame(liveWeekFrame);paintLiveWeekScrub(null)}});
+ slider.addEventListener('blur',()=>paintLiveWeekScrub(null));
+ slider.addEventListener('keydown',event=>{
+  const s=liveWeekScrub;if(!s||!s.model.stops.length)return;
+  const last=s.model.stops.length-1,now=s.stop==null?last:s.model.stops.indexOf(s.stop);
+  const next={ArrowLeft:now-1,ArrowDown:now-1,ArrowRight:now+1,ArrowUp:now+1,PageDown:now-24,PageUp:now+24,Home:0,End:last}[event.key];
+  if(event.key==='Escape'){paintLiveWeekScrub(null);return}
+  if(next===undefined)return;
+  event.preventDefault();
+  paintLiveWeekScrub(s.model.stops[Math.min(last,Math.max(0,next))]);
+ });
+}
 function renderLiveForecast(){
  const host=$('cn-live-forecast');
  if(!host)return;
  const lang=document.documentElement.lang==='en'?'en':'da';
  const model=liveViewModel(feeds?.kompasLive??null,{lang,hz:liveHz,asset:liveAsset,nowMs:Date.now(),pending:!feeds&&!failed});
- host.dataset.state=model.state;host.dataset.asset=model.asset;host.dataset.hz=String(model.hz);
+ host.dataset.state=model.state;host.dataset.liveAsset=model.asset;host.dataset.hz=String(model.hz);
  set('cn-live-heading',model.labels.heading);
  $('cn-live-assets')?.setAttribute('aria-label',model.labels.assetGroup);
  $('cn-live-hz')?.setAttribute('aria-label',model.labels.hzGroup);
@@ -702,6 +832,8 @@ function renderLiveForecast(){
   set('cn-live-unavailable-title',model.unavailable?.title||'');
   set('cn-live-unavailable-text',[model.unavailable?.text,model.unavailable?.note].filter(Boolean).join(' '));
   chartHost?.replaceChildren();feedList?.replaceChildren();$('cn-live-chips')?.replaceChildren();
+  liveWeekScrub=null;renderLiveWeights(false);paintLiveWeekScrub(null);set('cn-live-week-memory','');
+  {const slider=$('cn-live-week-scrub');if(slider)slider.hidden=true}
   $('cn-live-legend')?.replaceChildren();
   set('cn-live-price','—');set('cn-live-dir-title',model.unavailable?.title||'');
   set('cn-live-dir-sub','');set('cn-live-dir-source','');
@@ -718,13 +850,29 @@ function renderLiveForecast(){
  set('cn-live-dir-title',model.headline.title);
  set('cn-live-dir-sub',model.headline.sub);
  set('cn-live-dir-source',model.headline.source);
- $('cn-live-legend')?.replaceChildren(...model.legend.map(item=>{
+ // v8 live week: realized closes since Monday, the current path in one continuous envelope and the
+ // week's remembered live paths as a fading trail. Only validated snapshots are drawn.
+ const width=chartHost?.clientWidth||360;
+ const week=liveWeekModel(model,feeds?.kompasLiveWeek??null,{maxTrail:width<520?14:24});
+ $('cn-live-legend')?.replaceChildren(...(week?.legend||[]).map(item=>{
   const li=document.createElement('li');
   li.append(liveSpan('cn-live-swatch','',{'data-key':item.key,'aria-hidden':'true'}),document.createTextNode(item.label));
   return li;
  }));
- const chart=chartHost?liveChart(model,{width:chartHost.clientWidth||360}):null;
- chartHost?.replaceChildren(...(chart?[svgNode(chart.root)]:[]));
+ const chart=chartHost&&week?liveWeekChart(week,{width}):null;
+ const svg=chart?svgNode(chart.root):null;
+ chartHost?.replaceChildren(...(svg?[svg]:[]));
+ set('cn-live-week-memory',week?[week.labels.memory.replace(/\.$/,'')+'.',week.labels.note].join(' '):'');
+ set('cn-live-week-frozen',week?.labels.frozenLink||'');
+ const slider=$('cn-live-week-scrub');
+ liveWeekScrub=chart?{model:week,layout:chart.layout,svg,stop:null}:null;
+ if(slider){
+  slider.hidden=!chart;
+  slider.setAttribute('aria-label',week?.labels.scrub||'');
+  slider.setAttribute('aria-valuemax',String(Math.max(0,(week?.stops.length||1)-1)));
+ }
+ renderLiveWeights(!!chart);
+ paintLiveWeekScrub(null);
  feedList?.replaceChildren(...model.feed.map(item=>{
   const li=document.createElement('li');li.className='cn-live-cm';li.dataset.now=String(item.now);li.dataset.kind=item.kind;
   li.append(liveSpan('cn-live-dot','',{'aria-hidden':'true'}));
@@ -933,12 +1081,15 @@ async function load(){
   // numeric summary, never turn a valid Kompas action into a data outage.
   // Kompas live (KOMPAS_LIVE_PATH_v1) is optional too: a missing or failed GET shows
   // only the calm live-card UNAVAILABLE state, never an Official Compass outage.
-  const [[latest,compass],publicationLineage,kompasLive]=await Promise.all([
+  // The week memory (KOMPAS_LIVE_WEEK_v1) is optional as well: without it the live card draws
+  // the current path only and says that the week memory is unavailable.
+  const [[latest,compass],publicationLineage,kompasLive,kompasLiveWeek]=await Promise.all([
    Promise.all(assets.map(source)),
    source(new URL('../../data/publication-lineage.json',import.meta.url)).catch(()=>null),
-   source(new URL('../../data/kompas-live.json',import.meta.url)).catch(()=>null)
+   source(new URL('../../data/kompas-live.json',import.meta.url)).catch(()=>null),
+   source(new URL('../../data/kompas-live-week.json',import.meta.url)).catch(()=>null)
   ]);
-  if(my===request){feeds={latest,compass,publicationLineage,kompasLive};failed=false}
+  if(my===request){feeds={latest,compass,publicationLineage,kompasLive,kompasLiveWeek};failed=false}
  }catch{
   if(my===request){feeds=null;failed=true}
  }finally{
@@ -970,6 +1121,7 @@ document.querySelectorAll('[data-cn-reader-lens]').forEach(button=>
  }));
 document.querySelectorAll('[data-investor-lens]').forEach(button=>
  button.addEventListener('click',paint));
+bindLiveWeekScrub();
 document.querySelectorAll('[data-cn-live-asset]').forEach(button=>
  button.addEventListener('click',()=>{
    const asset=button.getAttribute('data-cn-live-asset');
