@@ -1098,6 +1098,33 @@ class CollectReplay(unittest.TestCase):
         self.assertEqual(top(B.parse_body(B.render(brief)))["head"], HEAD)
         self.assertLess(fake.calls, 40)
 
+    def test_optional_a01_stop_cannot_invalidate_complete_brief(self):
+        for exc_type in (B.ApiBudget, B.RateLimited):
+            for where in ("refresh", "census"):
+                with self.subTest(exc=exc_type.__name__, where=where):
+                    def configure(fake):
+                        real_get = fake.get
+                        fake.remaining = lambda: 100
+                        def get(path, params=None):
+                            if path == "branches/main":
+                                branch = real_get(path, params)
+                                if where == "refresh" and fake.paths.count(path) > 1:
+                                    raise exc_type("optional A01 refresh")
+                                return dict(branch, name="main", protected=True, protection={"enabled": False})
+                            if path == "rulesets":
+                                raise exc_type("optional A01 census")
+                            return real_get(path, params)
+                        fake.get = get
+                    snap, _, _ = self.run_collect(configure)
+                    self.assertEqual(snap["errors"], [])
+                    brief = B.build_brief(snap)
+                    self.assertTrue(brief["complete"], brief["unread"])
+                    self.assertIsNone(brief["incomplete"])
+                    observation = brief["a01_protected_main"]
+                    self.assertEqual((observation["state"], observation["reason"], observation["error_type"]),
+                                     ("UNKNOWN", "NATIVE_READ_STOPPED", exc_type.__name__))
+                    self.assertIs(observation["merge_authority"], False)
+
     def test_collect_proves_an_actions_bot_outcome_post_by_reading_its_run(self):
         # AGENTS.md section 0.2i (review of #2337, finding P2-4): every workflow with issues: write posts as the
         # Actions bot, so a bot post settles an intent only when the run it names is a run of THIS workflow on main.

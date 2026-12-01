@@ -98,4 +98,42 @@ class ProtectedMain(unittest.TestCase):
         self.check(Fake(),"BRANCH_UNREADABLE",dict(BRANCH,name="other"))
     def test_unknown_branch(self):
         f=Fake(); self.check(f,"BRANCH_UNREADABLE",{}); self.assertEqual(f.calls,[])
+    def test_inherited_or_wrong_source_ruleset(self):
+        for key, value in (("source_type", "Organization"), ("source", "other/repo")):
+            with self.subTest(key=key):
+                f = Fake()
+                f.row[key] = value
+                for d in f.details:
+                    d[key] = value
+                self.check(f, "RULESET_SCOPE_OR_BYPASS_UNPROVEN")
+
+    def test_duplicate_census_ids(self):
+        f = Fake()
+        get = f.get
+        def duplicate(path, params=None):
+            rows = get(path, params)
+            return rows + rows if path == "rulesets" and params["page"] == 1 else rows
+        f.get = duplicate
+        self.assertEqual(self.check(f, "NATIVE_READ_UNVERIFIED")["error_type"], "ValueError")
+
+    def test_non_list_census_page(self):
+        f = Fake()
+        get = f.get
+        def malformed(path, params=None):
+            rows = get(path, params)
+            return {} if path == "rulesets" and params["page"] == 1 else rows
+        f.get = malformed
+        self.assertEqual(self.check(f, "NATIVE_READ_UNVERIFIED")["error_type"], "ValueError")
+
+    def test_detail_identity_must_match_census(self):
+        f = Fake()
+        for d in f.details:
+            d["updated_at"] = "different"
+        self.assertEqual(self.check(f, "NATIVE_READ_UNVERIFIED")["error_type"], "ValueError")
+
+    def test_invalid_enforcement_enum(self):
+        f = Fake()
+        f.row["enforcement"] = "bogus"
+        self.assertEqual(self.check(f, "NATIVE_READ_UNVERIFIED")["error_type"], "ValueError")
+
 if __name__ == "__main__": unittest.main()
