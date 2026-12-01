@@ -1,0 +1,54 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/BOOTSTRAP.txt",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1/TICK.md",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "tests/governance/test_s1_bridge_212_migration_v1.py",
+    "tests/governance/test_s1_protected_main_observation_v1.py",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py",
+    "tests/governance/test_s1_runtime_contract_v1.py",
+    "tests/governance/test_s1_tick_brief_v1.py",
+    "tests/governance/test_s1_trajectory_replay_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-568b26c19ea82525",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(s1): red-first A01 protected-main capability observation * feat(s1): observe protected-main native capability without widening merge authority * test(s1): red-first A01 probe-stop isolation and five fail-closed guards",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/BOOTSTRAP.txt": "a0354cbbb781a811f1376ca0629a068dac4e9c14",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "b0e29b39ed141c65b3d91a400c3ce8ecda9d2e26",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "6e3c16466aaea9303bbe3d71f06b74c895bf8c3f",
+    "00_FMOS/S1/TICK.md": "20a7f30ee0295a0ee1f3e3a72910b01fcfbfbbc5",
+    "scripts/governance/s1_tick_brief_v1.py": "b7e30477449011981c379790fcb32fdcbbe5efcd",
+    "tests/governance/test_s1_bridge_212_migration_v1.py": "36252da6615d1153856afac73507f2b548675a51",
+    "tests/governance/test_s1_protected_main_observation_v1.py": "1dce8b55530da736705ecd90b3e11d6c788adfbc",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py": "91b2e4e6ff0a58b249d9e205ed0a31b9238f88bc",
+    "tests/governance/test_s1_runtime_contract_v1.py": "30541bff45da81aa9135793dbb76e1545bc1a236",
+    "tests/governance/test_s1_tick_brief_v1.py": "54382086016b5ebb74a97396b0dbd8ee79297e97",
+    "tests/governance/test_s1_trajectory_replay_v1.py": "aeccf7426216b2afb99fa5f0fea703973e20ebb5"
+  },
+  "source_commit_sha": "568b26c19ea82525b09a2028caad7194413d0682",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-01T14:21:40+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "DRAFT HIGH_IMPACT: S1 A01 native protected-main capability observation (fail closed) (#2426)"
+}

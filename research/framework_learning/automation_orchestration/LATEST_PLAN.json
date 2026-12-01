@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "6b3bea093676a4f18d4efb0240e82b9a2aa6ed3a438a3f843041806470c5bf4d",
+  "fingerprint": "4f4de055eb90c37c9104cdf2d2949d500da7bb56ef686dfe86e5e0bc03981d0b",
   "fleet": {
-    "amber_count": 19,
-    "green_count": 184,
-    "red_count": 4,
+    "amber_count": 34,
+    "green_count": 172,
+    "red_count": 1,
     "scheduled_workflow_count": 58,
     "workflow_count": 207,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-01T07:15:23Z",
+  "generated_at_utc": "2026-12-01T21:54:10Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -31,81 +31,6 @@
     "no_repository_write_authority_for_models": true
   },
   "items": [
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "REPEATED_CONSECUTIVE_FAILURES",
-        "route": "CODEX_PR",
-        "signature": "49bea51fd3a3137ce79f",
-        "state": "CODEX_READY"
-      },
-      "failure_streak": 6,
-      "findings": [
-        "LATEST_RUN_FAILED",
-        "REPEATED_CONSECUTIVE_FAILURES",
-        "SCHEDULE_STALE"
-      ],
-      "latest_head_sha": "98316168a950f76c587c632149e3231eecfc331c",
-      "latest_run_id": 46349114659,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46349114659",
-      "model_lane": "NONE",
-      "openai_enabled": true,
-      "recent_failure_count": 6,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
-      "scheduled": true,
-      "workflow": "adaptive-evidence-gap.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    },
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "REPEATED_CONSECUTIVE_FAILURES",
-        "route": "CODEX_PR",
-        "signature": "0e7231042813ac834d36",
-        "state": "CODEX_READY"
-      },
-      "failure_streak": 4,
-      "findings": [
-        "LATEST_RUN_FAILED",
-        "REPEATED_CONSECUTIVE_FAILURES"
-      ],
-      "latest_head_sha": "4484d7bdfe8a0f082aab164e8d440fbf89f3c180",
-      "latest_run_id": 46515085102,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46515085102",
-      "model_lane": "NONE",
-      "openai_enabled": true,
-      "recent_failure_count": 11,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
-      "scheduled": true,
-      "workflow": "research-execution-coordinator.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    },
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "SCHEDULE_STALE",
-        "route": "CODEX_PR",
-        "signature": "f5d79a5472c3be598fd6",
-        "state": "CODEX_READY"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED"
-      ],
-      "latest_head_sha": "6404ff50c0b1a7703a8fa30be4b6fccda49049a1",
-      "latest_run_id": 46505574437,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46505574437",
-      "model_lane": "NONE",
-      "openai_enabled": true,
-      "recent_failure_count": 9,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
-      "scheduled": true,
-      "workflow": "shadow-compass-v2.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}"
-    },
     {
       "cluster_id": null,
       "existing_remediation": {
@@ -134,7 +59,7 @@
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 3,
+    "existing_remediation_count": 0,
     "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -144,6 +69,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-01T07:08:52.693939Z",
+  "source_health_generated_at_utc": "2026-12-01T13:50:48.563201Z",
   "source_health_status": "RED"
 }
