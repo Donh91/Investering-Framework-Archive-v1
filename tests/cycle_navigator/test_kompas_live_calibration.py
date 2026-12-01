@@ -442,6 +442,27 @@ class ResumeTests(Base):
         summary = C.public_summary(self.root, NOW + 13 * D)
         self.assertEqual((summary["status"], summary["reason"]), ("INVALID", "SETTLEMENT_FALSE:2026-W46"))
 
+    def test_a_forged_early_settlement_with_a_matching_head_is_refused_while_keys_remain_open(self):
+        # #2425 review N1: a well-chained settlement row whose score_rows and score_head_sha256 match the
+        # score ledger exactly, written before every key is resolved. Only the unresolved-key re-proof in
+        # verify_settlement_claim catches it; otherwise the writer would skip the week for good.
+        self.score(NOW)
+        self.remember(NOW + M13)
+        got = self.score(SUN + 2 * H)
+        self.assertEqual(got["settled_weeks"], [])            # the honest writer does not settle yet
+        rows = self.scores()
+        self.assertTrue(rows)                                  # the forged head is a real, non-empty head
+        eligible_from = C.utc(C.read_floor(self.root)["eligible_from_utc"])
+        self.assertTrue(C.unresolved_keys(self.memory(), rows, eligible_from))   # later target days still open
+        forged = C.settlement_row([], "2026-W46", rows, SUN + 2 * H)
+        self.assertEqual((forged["score_rows"], forged["score_head_sha256"]), (len(rows), rows[-1]["row_sha256"]))
+        path = self.root / C.SETTLEMENT_PATH
+        path.write_text(json.dumps(forged, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+        self.assertEqual(C.read_settlement(self.root), [forged])   # the chain itself is valid
+        summary = C.public_summary(self.root, SUN + 3 * H)
+        self.assertEqual((summary["status"], summary["reason"]), ("INVALID", "SETTLEMENT_FALSE:2026-W46"))
+        self.assertNotIn("all", summary)                       # no numbers are published
+
 
 class TamperTests(Base):
     def setUp(self):
