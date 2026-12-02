@@ -1960,6 +1960,19 @@ def heartbeat_due(comments, now):
     return not any(stamp(c["created_at"]).astimezone(CPH).date() == local.date() for c in heartbeats(comments))
 
 
+def native_heartbeat_due(comments, now):
+    """One distinct, unedited Actions heartbeat per Copenhagen day, after 08:45. Never counts as the chat clock."""
+    local = now.astimezone(CPH)
+    if (local.hour, local.minute) < (8, 45):
+        return False
+    for c in comments:
+        if (isinstance(c, dict) and is_actions_bot(c.get("user")) and is_s1_unedited(c)
+                and first_line_token(c.get("body")) == "S1_NATIVE_HEARTBEAT_v1"):
+            if stamp(c["created_at"]).astimezone(CPH).date() >= local.date():
+                return False
+    return True
+
+
 def ledger_hint(comments, intents, ledger_ok, now=None):
     """B.ledger (S1 v3.3 W2b, D4), HINT ONLY: the newest heartbeat and the open intents, from the #1156 comments this
     build already read. S1 never acts on it: F5 still reads the newest comments; this fills the heartbeat's fields

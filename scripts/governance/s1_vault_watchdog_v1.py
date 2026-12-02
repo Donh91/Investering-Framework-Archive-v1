@@ -2,9 +2,10 @@
 """S1 and Vault watchdog that needs no Claude session (read-mostly; posts at most one alert).
 
 Runs inside the EXISTING twice-daily "Automation Production Health" workflow (no new
-schedule). It reads Archive issue comments only:
+schedule). It reads the checked-out operating manifest and Archive issue comments:
 
-  - #1156: the newest S1_HEARTBEAT_v1 must be younger than HEARTBEAT_MAX_AGE_H.
+  - #1156: before observer cutover, the chat clock; after cutover, the distinct native clock.
+    The selected heartbeat must be younger than HEARTBEAT_MAX_AGE_H.
   - #1593: the NEWEST VAULT_FINAL_REF_RECEIPT_v1 authored by the Vault receipt GitHub App
            (a bot identity S1 cannot impersonate) must parse as a valid seal (schema, state,
            ref, run, hashes) and be younger than VAULT_MAX_AGE_H. Text matching is never used.
@@ -22,6 +23,7 @@ import os
 import re
 import sys
 import urllib.request
+from pathlib import Path
 from typing import Callable, Iterable
 
 REPO = "Donh91/Investering-Framework-Archive-v1"
@@ -53,6 +55,10 @@ def unedited(c: dict) -> bool:
 
 
 HEARTBEAT_TOKEN = re.compile(r"S1_HEARTBEAT_v1(?:\s|$)")
+NATIVE_TOKEN = re.compile(r"S1_NATIVE_HEARTBEAT_v1(?:\s|$)")
+NATIVE_LOGIN = "github-actions[bot]"
+NATIVE_BOT_ID = 41898282
+LANE_BLOCKED = re.compile(r"lane: BLOCKED\([^\r\n()]+\) x([1-9][0-9]{0,3}) consecutive decisions")
 
 
 def is_heartbeat(c: dict) -> bool:
@@ -61,6 +67,26 @@ def is_heartbeat(c: dict) -> bool:
     user = c.get("user") if isinstance(c.get("user"), dict) else {}
     return (user.get("login") == S1_LOGIN and unedited(c)
             and HEARTBEAT_TOKEN.match(str(c.get("body", "")).lstrip()) is not None)
+
+
+def is_native_heartbeat(c: dict) -> bool:
+    """Distinct native clock: exact Actions identity, unedited token, never the chat clock."""
+    user = c.get("user") if isinstance(c.get("user"), dict) else {}
+    return (user.get("login") == NATIVE_LOGIN and user.get("id") == NATIVE_BOT_ID
+            and user.get("type") == "Bot" and unedited(c)
+            and NATIVE_TOKEN.match(str(c.get("body", "")).lstrip()) is not None)
+
+
+def read_chat_task() -> str | None:
+    """Read the repository checkout, not a mutable comment or a runtime environment override."""
+    path = Path(__file__).resolve().parents[2] / "00_FMOS/S1/OPERATING_MANIFEST.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or manifest.get("contract") != "S1_GITHUB_METHOD_LOCATOR_v1":
+        raise ValueError("OPERATING_MANIFEST_INVALID")
+    mode = manifest.get("chat_task")
+    if mode is not None and mode != "OBSERVER":
+        raise ValueError("CHAT_TASK_MODE_INVALID")
+    return mode
 
 
 RECEIPT_MARKER = re.compile(r"<!-- VAULT_FINAL_REF_RECEIPT_v1:(\d+)-(\d+) -->")
@@ -129,14 +155,26 @@ def seal_day(body: str) -> dt.date | None:
         return None
 
 
-def evaluate(s1_comments: list[dict], vault_comments: list[dict], now: dt.datetime) -> list[dict]:
-    """Return the list of breached causes (empty when healthy)."""
+def evaluate(s1_comments: list[dict], vault_comments: list[dict], now: dt.datetime, *, chat_task: str | None = None) -> list[dict]:
+    """Return breached causes. Only the manifest's explicit OBSERVER mode retires the chat clock."""
     causes = []
-    hb = newest(s1_comments, is_heartbeat)
-    if hb is None:
-        causes.append({"cause": "S1_HEARTBEAT_MISSING", "last": None})
-    elif now - utc(hb["created_at"]) > dt.timedelta(hours=HEARTBEAT_MAX_AGE_H):
-        causes.append({"cause": "S1_HEARTBEAT_STALE", "last": hb["created_at"]})
+    if chat_task == "OBSERVER":
+        hb = newest(s1_comments, is_native_heartbeat)
+        if hb is None:
+            causes.append({"cause": "S1_NATIVE_CLOCK_MISSING", "last": None})
+        elif not dt.timedelta(0) <= now - utc(hb["created_at"]) <= dt.timedelta(hours=HEARTBEAT_MAX_AGE_H):
+            causes.append({"cause": "S1_NATIVE_CLOCK_STALE", "last": hb["created_at"]})
+        if hb is not None:
+            lanes = [line for line in str(hb.get("body", "")).splitlines() if line.startswith("lane:")]
+            match = LANE_BLOCKED.fullmatch(lanes[0]) if len(lanes) == 1 else None
+            if match and int(match.group(1)) >= 24:
+                causes.append({"cause": "S1_LANE_BLOCKED", "last": hb["created_at"]})
+    else:
+        hb = newest(s1_comments, is_heartbeat)
+        if hb is None:
+            causes.append({"cause": "S1_HEARTBEAT_MISSING", "last": None})
+        elif now - utc(hb["created_at"]) > dt.timedelta(hours=HEARTBEAT_MAX_AGE_H):
+            causes.append({"cause": "S1_HEARTBEAT_STALE", "last": hb["created_at"]})
     vr = newest(vault_comments, is_receipt_comment)  # the NEWEST App receipt decides, never an older one
     if vr is None:
         native = newest(vault_comments, is_native_receipt_comment)
@@ -184,6 +222,9 @@ def alert_body(cause: dict, now: dt.datetime) -> str:
     fixes = {
         "S1_HEARTBEAT_MISSING": "Open the S1 task in ChatGPT and check its run history; restore the task text to 00_FMOS/S1/BOOTSTRAP.txt verbatim if it drifted.",
         "S1_HEARTBEAT_STALE": "Open the S1 task in ChatGPT and check its run history; restore the task text to 00_FMOS/S1/BOOTSTRAP.txt verbatim if it drifted.",
+        "S1_NATIVE_CLOCK_MISSING": "Inspect the existing s1-executor.yml native runs and the S1 tick brief issue. No manual heartbeat or dispatch.",
+        "S1_NATIVE_CLOCK_STALE": "Inspect the existing s1-executor.yml native runs and the S1 tick brief issue. Do not retry an evaluated brief.",
+        "S1_LANE_BLOCKED": "Inspect the native executor and the S1 tick brief for the repeated lane gate. Preserve all merge and recovery safeguards.",
         "VAULT_APP_RECEIPT_MISSING": "Neither an App-authored native receipt nor an App-authored final-ref receipt is visible. Have the independent Vault owner inspect the normal scheduled run and publisher before considering any further backup. Agents never dispatch Vault.",
         "VAULT_APP_FINAL_REF_MISSING": "A genuine App-authored native recovery receipt exists, but no App-authored FINAL REF seal is visible. Investigate the finalizer job, protected ref, App installation-token POST identity and 403/429 errors. Do not re-run the snapshot as the first remedy. HIGH merges remain on HOLD.",
         "VAULT_RECEIPT_STALE": "The App-authored final-ref seal is stale. Have the independent Vault owner inspect newer natural backup and finalizer receipts before considering another run. HIGH merges remain on HOLD.",
@@ -222,9 +263,9 @@ class Github:
         self._req("POST", f"/repos/{REPO}/issues/{issue}/comments", {"body": body})
 
 
-def run(gh, now: dt.datetime, dry_run: bool) -> dict:
+def run(gh, now: dt.datetime, dry_run: bool, *, chat_task: str | None = None) -> dict:
     s1, vault = gh.comments(S1_ISSUE), gh.comments(VAULT_ISSUE)
-    causes = evaluate(s1, vault, now)
+    causes = evaluate(s1, vault, now, chat_task=chat_task)
     posted, post_errors = [], []
     for cause in causes:
         if already_alerted(s1, cause["cause"], now):
@@ -252,7 +293,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     gh = Github(token)
     try:
-        result = run(gh, now, args.dry_run)
+        result = run(gh, now, args.dry_run, chat_task=read_chat_task())
     except Exception as exc:  # noqa: BLE001 - the step is continue-on-error; never fail silently
         result = {"contract": "S1_VAULT_WATCHDOG_RESULT_v1", "status": "WATCHDOG_ERROR", "error": type(exc).__name__,
                   "checked_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "dry_run": args.dry_run}

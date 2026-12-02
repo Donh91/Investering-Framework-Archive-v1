@@ -4,12 +4,12 @@ import unittest
 from scripts.governance import s1_decision_v1 as D
 from scripts.governance import s1_vault_watchdog_v1 as W
 from scripts.governance import s1_tick_brief_v1 as B
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
 
 def effective_brief():
-    return {"lane": {"state": "ON"}, "main_protected": True,
+    return {"repo": {"identity": True}, "lane": {"state": "ON"}, "main_protected": True,
             "main_classic_protection": False,
             "rulesets": {"stable": True, "active": 1,
                          "effective": {"stable": True, "types": ["deletion", "non_fast_forward"],
@@ -76,6 +76,16 @@ class NativeClock(unittest.TestCase):
         self.assertFalse(B.native_heartbeat_due([native_comment()], NOW))
         self.assertTrue(B.native_heartbeat_due([native_comment(login="Donh91")], NOW))
 
+    def test_native_clock_before_copenhagen_cutoff_and_edited_record(self):
+        self.assertFalse(B.native_heartbeat_due([], datetime(2026, 12, 2, 7, 44, tzinfo=timezone.utc)))
+        self.assertTrue(B.native_heartbeat_due([native_comment(edited=True)], NOW))
+
+    def test_observer_stale_native_clock_and_legacy_chat_clock(self):
+        c = native_comment()
+        c["created_at"] = c["updated_at"] = (NOW - timedelta(hours=27)).isoformat()
+        self.assertIn("S1_NATIVE_CLOCK_STALE", [x["cause"] for x in W.evaluate([c], [], NOW, chat_task="OBSERVER")])
+        self.assertIn("S1_HEARTBEAT_MISSING", [x["cause"] for x in W.evaluate([native_comment()], [], NOW)])
+
     def test_observer_uses_native_clock_and_preserves_vault_checks(self):
         causes = W.evaluate([native_comment()], [], NOW, chat_task="OBSERVER")
         self.assertEqual([x["cause"] for x in causes], ["VAULT_APP_RECEIPT_MISSING"])
@@ -87,6 +97,8 @@ class NativeClock(unittest.TestCase):
         c["body"] = c["body"].replace("lane: OPEN", "lane: BLOCKED(C8:ruleset_active) x30 consecutive decisions")
         causes = W.evaluate([c], [], NOW, chat_task="OBSERVER")
         self.assertIn("S1_LANE_BLOCKED", [x["cause"] for x in causes])
+        c["body"] = c["body"].replace("x30", "x23")
+        self.assertNotIn("S1_LANE_BLOCKED", [x["cause"] for x in W.evaluate([c], [], NOW, chat_task="OBSERVER")])
 
 if __name__ == "__main__":
     unittest.main()
