@@ -664,5 +664,271 @@ class PullbackTimeboxResearchTests(unittest.TestCase):
         self.assertFalse(radar["automatic_model_reweighting"])
         self.assertEqual(result["scientific_decision"]["admissible_automatic_calibration_changes"],[])
 
+
+class StormwatchAdmissionTests(unittest.TestCase):
+    """STORMWATCH SW1: a freeze the producer marked DEGRADED is not learning evidence.
+
+    Same admission rule as the M6 owner (`eligible_freezes`): the top-level
+    `data_status` must be exactly "OK", in addition to the tracker quality.
+    """
+
+    freeze=staticmethod(PullbackTimeboxResearchTests.freeze)
+    tape=staticmethod(PullbackTimeboxResearchTests.tape)
+
+    def status(self, when, state, data_status="OK", drop=False):
+        item=self.freeze(when,state)
+        if drop:
+            del item["data"]["data_status"]
+        else:
+            item["data"]["data_status"]=data_status
+        return item
+
+    def run_eval(self, items, t):
+        from scripts.learning.pullback_warning_timeliness_shadow import evaluate
+        return evaluate(items,self.tape(t,100),t+timedelta(hours=100))
+
+    def test_healthy_normal_to_elevated_transition_is_retained(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL"),self.status(t+timedelta(hours=1),"ELEVATED")],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],1)
+        self.assertEqual(r["alerts"][0]["new_alert_class"],"NEW_WARNING")
+        self.assertNotIn("SOURCE_UNAVAILABLE_OR_UNQUALIFIED",r["warning_state_counts"])
+
+    def test_degraded_warning_is_excluded(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL"),
+                         self.status(t+timedelta(hours=1),"ELEVATED","DEGRADED")],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],0)
+        self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1)
+
+    def test_degraded_normal_cannot_seed_a_new_warning(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL","DEGRADED"),
+                         self.status(t+timedelta(hours=1),"ELEVATED")],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],0)
+        self.assertEqual(r["warning_state_counts"]["LEFT_CENSORED_NO_TRANSITION_PROOF"],1)
+        self.assertEqual(r["no_warning_snapshot_controls"]["all_qualified_no_warning_issuances_n"],0)
+
+    def test_degraded_middle_breaks_continuity(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL"),
+                         self.status(t+timedelta(hours=1),"NORMAL","DEGRADED"),
+                         self.status(t+timedelta(hours=2),"ELEVATED")],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],0)
+        self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1)
+        self.assertEqual(r["warning_state_counts"]["LEFT_CENSORED_NO_TRANSITION_PROOF"],1)
+
+    def test_degraded_high_is_not_an_escalation(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL"),
+                         self.status(t+timedelta(hours=1),"ELEVATED"),
+                         self.status(t+timedelta(hours=2),"HIGH","DEGRADED")],t)
+        self.assertEqual([a["new_alert_class"] for a in r["alerts"]],["NEW_WARNING"])
+        self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1)
+
+    def test_missing_unknown_or_wrapped_status_is_excluded(self):
+        t=START+timedelta(hours=3)
+        for bad in ("UNKNOWN","ok",None,True,{"status":"OK"}):
+            r=self.run_eval([self.status(t,"NORMAL"),
+                             self.status(t+timedelta(hours=1),"ELEVATED",bad)],t)
+            self.assertEqual(r["new_warning_or_escalation_events"],0,bad)
+            self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1,bad)
+        r=self.run_eval([self.status(t,"NORMAL"),
+                         self.status(t+timedelta(hours=1),"ELEVATED",drop=True)],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],0)
+        self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1)
+
+    def test_healthy_controls_and_bad_tracker_are_unchanged(self):
+        t=START+timedelta(hours=3)
+        r=self.run_eval([self.status(t,"NORMAL"),self.status(t+timedelta(hours=13),"BUILDING")],t)
+        self.assertEqual(r["no_warning_snapshot_controls"]["all_qualified_no_warning_issuances_n"],2)
+        bad=self.freeze(t+timedelta(hours=1),"ELEVATED","BAD")
+        r=self.run_eval([self.status(t,"NORMAL"),bad],t)
+        self.assertEqual(r["new_warning_or_escalation_events"],0)
+        self.assertEqual(r["warning_state_counts"]["SOURCE_UNAVAILABLE_OR_UNQUALIFIED"],1)
+
+
+class StormwatchProtectReviewBandTests(unittest.TestCase):
+    """STORMWATCH SW1: frozen shadow PROTECT REVIEW band, ELEVATED to HIGH, before CONFIRMED.
+
+    Policy controls only. Nothing here is a hit rate, an edge or a sell rule.
+    """
+
+    freeze=staticmethod(PullbackTimeboxResearchTests.freeze)
+    tape=staticmethod(PullbackTimeboxResearchTests.tape)
+    KEY="protect_review_action_band_shadow"
+
+    def market(self, t, last=100.0, hours=100, fall_at=None, fall_to=96.0, collected_late=False):
+        """Post-issue tape plus 24 completed prior closes; `last` is the newest one known at t."""
+        from scripts.learning.pullback_warning_timeliness_shadow import iso
+        market=self.tape(t,hours,fall_at=fall_at,fall_to=fall_to)
+        for i in range(24):
+            close=t-timedelta(hours=23)+timedelta(hours=i)
+            clock=close+timedelta(hours=48) if collected_late and i==23 else close
+            market[close]={"btc":last if i==23 else 100.0,"eth":200.0,
+                           "source_window_end_utc":iso(clock)}
+        return market
+
+    def band(self, items, market, asof):
+        from scripts.learning.pullback_warning_timeliness_shadow import evaluate
+        return evaluate(items,market,asof)[self.KEY]
+
+    def test_elevated_without_worsening_price_is_watch_not_review(self):
+        t=START+timedelta(hours=3)
+        b=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=96.0),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],{"IN_BAND_WATCH":1})
+        self.assertEqual(b["decisions"],[])
+        self.assertEqual(b["review_episodes_n"],0)
+
+    def test_elevated_with_prior24h_5pct_drawdown_opens_protect_review(self):
+        from scripts.learning.pullback_warning_timeliness_shadow import iso, EXPIRY_HOURS
+        t=START+timedelta(hours=3)
+        item=self.freeze(t,"ELEVATED")
+        item["data"]["sell_assessment"]={"contract":"COMPASS_SELL_ASSESSMENT_v1","state":"UNAVAILABLE"}
+        item["data"]["protection_tracker"]["reentry_state"]="INACTIVE"
+        item["data"]["cn_protection_state_basis"]="INHERITED_FROM_PRIOR_ISSUE"
+        b=self.band([item],self.market(t,last=95.0),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],{"PROTECT_REVIEW":1})
+        self.assertEqual(b["review_episodes_n"],1)
+        d=b["decisions"][0]
+        self.assertEqual(d["action_band"],"PROTECT_REVIEW")
+        self.assertEqual(d["canonical_risk_state"],"ELEVATED")
+        self.assertIn("PRICE_ONLY_PRIOR24H_PEAK_DRAWDOWN_AT_OR_BEYOND_5PCT",d["reasons"])
+        self.assertIn("CANONICAL_STATE_INHERITED_NOT_REEVALUATED",d["contrary_evidence"])
+        self.assertIn("NO_GOVERNED_SELL_OWNER_BOUND",d["contrary_evidence"])
+        self.assertEqual(d["sell_owner_state"],"UNAVAILABLE")
+        self.assertEqual(d["protection_owner_reentry_state"],"INACTIVE")
+        self.assertEqual(d["reassess_by_utc"],iso(t+timedelta(hours=EXPIRY_HOURS)))
+        self.assertTrue(d["manual_review_only"])
+        self.assertFalse(d["sell_authority"])
+        self.assertFalse(d["portfolio_action"])
+        self.assertFalse(b["canonical_risk_state_changed"])
+        self.assertEqual(b["trade_permission"],"NONE")
+        self.assertIsNone(b["calibrated_probability"])
+        self.assertIsNone(b["economically_executable_edge"])
+
+    def test_exactly_at_threshold_boundary_follows_the_m6_proxy(self):
+        t=START+timedelta(hours=3)
+        just_inside=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=95.01),t+timedelta(hours=100))
+        self.assertEqual(just_inside["band_state_counts"],{"IN_BAND_WATCH":1})
+
+    def test_high_is_inside_the_band_and_confirmed_is_past_it(self):
+        t=START+timedelta(hours=3)
+        items=[self.freeze(t,"ELEVATED"),self.freeze(t+timedelta(hours=1),"HIGH"),
+               self.freeze(t+timedelta(hours=2),"CONFIRMED")]
+        b=self.band(items,self.market(t,last=100.0),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],
+                         {"IN_BAND_WATCH":1,"PROTECT_REVIEW":1,"PAST_BAND_CONFIRMED":1})
+        self.assertEqual(len(b["decisions"]),1)
+        self.assertEqual(b["decisions"][0]["canonical_risk_state"],"HIGH")
+        self.assertIn("CANONICAL_RISK_HIGH",b["decisions"][0]["reasons"])
+        self.assertIn("PRICE_NOT_WORSENING",b["decisions"][0]["contrary_evidence"])
+
+    def test_confirmed_never_opens_a_review(self):
+        t=START+timedelta(hours=3)
+        b=self.band([self.freeze(t,"CONFIRMED")],self.market(t,last=90.0),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],{"PAST_BAND_CONFIRMED":1})
+        self.assertEqual(b["decisions"],[])
+
+    def test_price_drop_alone_below_the_band_is_not_a_review(self):
+        t=START+timedelta(hours=3)
+        for state in ("NORMAL","BUILDING"):
+            b=self.band([self.freeze(t,state)],self.market(t,last=90.0),t+timedelta(hours=100))
+            self.assertEqual(b["band_state_counts"],{"NOT_IN_BAND":1},state)
+            self.assertEqual(b["decisions"],[],state)
+
+    def test_elevated_with_unknown_price_context_abstains(self):
+        t=START+timedelta(hours=3)
+        missing=self.band([self.freeze(t,"ELEVATED")],self.tape(t,100),t+timedelta(hours=100))
+        self.assertEqual(missing["band_state_counts"],{"ABSTAIN_EVIDENCE_GAP":1})
+        self.assertEqual(missing["decisions"],[])
+        late=self.band([self.freeze(t,"ELEVATED")],
+                       self.market(t,last=90.0,collected_late=True),t+timedelta(hours=100))
+        self.assertEqual(late["band_state_counts"],{"ABSTAIN_EVIDENCE_GAP":1})
+        self.assertEqual(late["decisions"],[])
+
+    def test_high_with_unknown_price_context_still_reviews_and_says_so(self):
+        t=START+timedelta(hours=3)
+        b=self.band([self.freeze(t,"HIGH")],self.tape(t,100),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],{"PROTECT_REVIEW":1})
+        self.assertIn("PRICE_CONTEXT_UNKNOWN",b["decisions"][0]["contrary_evidence"])
+
+    def test_degraded_or_unqualified_freeze_never_enters_the_band(self):
+        t=START+timedelta(hours=3)
+        degraded=self.freeze(t,"HIGH")
+        degraded["data"]["data_status"]="DEGRADED"
+        bad_tracker=self.freeze(t+timedelta(hours=1),"HIGH","BAD")
+        future=self.freeze(t+timedelta(hours=2),"HIGH")
+        future["data"]["market_reference"]["observation_open_utc"]=(t+timedelta(hours=5)).isoformat()
+        b=self.band([degraded,bad_tracker,future],self.market(t,last=90.0),t+timedelta(hours=100))
+        self.assertEqual(b["band_state_counts"],{})
+        self.assertEqual(b["decisions"],[])
+        self.assertEqual(b["slot_census"]["slots_n"],0)
+
+    def test_repeats_inside_the_72h_window_are_one_episode_and_expiry_reopens(self):
+        t=START+timedelta(hours=3)
+        items=[self.freeze(t+timedelta(hours=h),"HIGH") for h in (0,12,24,71,73,150)]
+        b=self.band(items,self.market(t,hours=260),t+timedelta(hours=250))
+        self.assertEqual(b["band_state_counts"],{"PROTECT_REVIEW":6})
+        self.assertEqual(b["review_episodes_n"],3)
+        self.assertEqual(b["repeat_within_open_review_n"],3)
+        self.assertEqual([d["issued_at_utc"] for d in b["decisions"]],
+                         [(t+timedelta(hours=h)).isoformat().replace("+00:00","Z") for h in (0,73,150)])
+
+    def test_decision_is_frozen_against_later_market_data(self):
+        t=START+timedelta(hours=3)
+        early=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=94.0,hours=5),t+timedelta(hours=2))
+        late=self.band([self.freeze(t,"ELEVATED")],
+                       self.market(t,last=94.0,hours=100,fall_at=3,fall_to=80.0),t+timedelta(hours=100))
+        a,b=early["decisions"][0],late["decisions"][0]
+        self.assertEqual(a["decision_id"],b["decision_id"])
+        self.assertEqual(a["decision_inputs_sha256"],b["decision_inputs_sha256"])
+        self.assertRegex(a["decision_id"],r"^PRV-[0-9a-f]{16}$")
+        self.assertEqual(a["outcomes"]["12h"]["maturity"],"PENDING")
+        self.assertEqual(b["outcomes"]["12h"]["maturity"],"MATURED_EXPOST_ONLY")
+        frozen=lambda d:{k:v for k,v in d.items() if k!="outcomes"}
+        self.assertEqual(frozen(a),frozen(b))
+        other=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=93.0,hours=5),t+timedelta(hours=2))
+        self.assertNotEqual(other["decisions"][0]["decision_id"],a["decision_id"])
+
+    def test_slot_census_counts_hits_false_alarms_misses_and_pending(self):
+        t=START+timedelta(hours=3)
+        # t:      ELEVATED, already -6% from the prior 24h peak; falls to 90 at +4h: review, hit.
+        # t+12h:  the 24h window still holds the peak: review; flat at 90 through +84h: false alarm.
+        # t+36h:  flat 24h window: watch only; the fall to 80 at +85h is a missed downside.
+        # t+130h: watch; its windows are still open at the analysis clock: pending.
+        market=self.market(t,last=94.0,hours=140)
+        for when,row in market.items():
+            hours=(when-t).total_seconds()/3600
+            if 4<=hours<85:
+                row["btc"]=90.0
+            elif hours>=85:
+                row["btc"]=80.0
+        items=[self.freeze(t+timedelta(hours=h),"ELEVATED") for h in (0,12,36,130)]
+        b=self.band(items,market,t+timedelta(hours=135))
+        census=b["slot_census"]
+        self.assertEqual(census["slots_n"],4)
+        h=census["horizons"]["72h"]
+        self.assertEqual((h["matured_n"],h["pending_n"],h["unknown_n"]),(3,1,0))
+        self.assertEqual(h["observed_downside_n"],2)
+        self.assertEqual(h["protect_review_n"],2)
+        self.assertEqual(h["protect_review_hit_n"],1)
+        self.assertEqual(h["protect_review_false_alarm_n"],1)
+        self.assertEqual(h["missed_downside_n"],1)
+        self.assertEqual(h["always_hold_missed_downside_n"],2)
+        self.assertEqual(h["always_protect_false_alarm_n"],1)
+        self.assertIsNone(h["skill_or_edge"])
+        self.assertEqual(h["price_only_alert_n"],h["protect_review_n"])
+
+    def test_pending_review_is_never_a_false_alarm(self):
+        t=START+timedelta(hours=3)
+        b=self.band([self.freeze(t,"HIGH")],self.market(t,hours=5),t+timedelta(hours=2))
+        for name in ("12h","24h","72h"):
+            h=b["slot_census"]["horizons"][name]
+            self.assertEqual((h["matured_n"],h["pending_n"]),(0,1),name)
+            self.assertEqual(h["protect_review_false_alarm_n"],0,name)
+            self.assertEqual(h["protect_review_n"],0,name)
+
+
 if __name__ == "__main__":
     unittest.main()
