@@ -7,6 +7,7 @@ writes per run type.
 """
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -332,7 +333,7 @@ class NativeObserverWrites(unittest.TestCase):
     """WO-02: no new scheduler/identity or merge rights; the native clock has its own token."""
     MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
 
-    def observer(self, *, candidate=False, mode="LIVE", protected=True, live=None):
+    def observer(self, *, candidate=False, mode="LIVE", protected=True, live=None, mutate_extra=None):
         def mutate(w):
             w["switch"]["live_scope"] = "MERGE_LOW_NORMAL_REVIEWED"
             manifest = {"contract": "S1_GITHUB_METHOD_LOCATOR_v1", "chat_task": "OBSERVER", "task_id": B.TASK_ID, "owner_issue": B.OWNER_ISSUE}
@@ -351,6 +352,8 @@ class NativeObserverWrites(unittest.TestCase):
             w["main_protected"] = protected
             if not candidate:
                 w["pulls"] = []
+            if mutate_extra is not None:
+                mutate_extra(w)
         run, gh, native, body, d = setup(mutate=mutate, mode=mode, live=live)
         run.files["manifest"] = json.loads(gh.w["manifest_text"])
         return run, gh, native, body, d
@@ -403,6 +406,136 @@ class NativeObserverWrites(unittest.TestCase):
         with self.assertRaises(E.Stop):
             run.write("comment", body="S1_NATIVE_HEARTBEAT_v1 fabricated")
         self.assertEqual(tokens(gh), [])
+
+
+    def effective_fixture(self, *, suite="pass", change=None, budget=None):
+        row = {"id": 28264162, "target": "branch", "enforcement": "active", "updated_at": "2026-11-30T12:10:50Z",
+               "source_type": "Repository", "source": B.REPO}
+        detail = dict(row, conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                      rules=[{"type": "deletion"}, {"type": "non_fast_forward"}], current_user_can_bypass="never")
+        digest = hashlib.sha256(json.dumps(detail, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        def mutate(w):
+            w.update(main_classic_protection=False, rulesets_1=[copy.deepcopy(row)], rulesets_2=[copy.deepcopy(row)],
+                     rulesets_complete=True, rulesets_effective={"stable": True, "types": ["deletion", "non_fast_forward"],
+                     "unsupported": [], "token_bypass": "never", "others_bypass": "NOT_VISIBLE", "classic": "EXPLICIT_ABSENCE",
+                     "corroboration": "MATCH", "ids": [row["id"]], "fingerprints": [[row["id"], digest]]})
+
+        def live(w, gh, native):
+            self.effective_api(gh, detail, suite)
+            if change is not None:
+                gh.after_intent = lambda _g: change(w, gh, native)
+            if budget is not None:
+                gh.remaining = lambda: budget
+
+        return self.observer(candidate=True, mutate_extra=mutate, live=live)
+
+    @staticmethod
+    def effective_api(gh, detail=None, suite="pass"):
+        previous = gh.get
+        gh.effective_detail = copy.deepcopy(detail)
+        gh.classic_status = 404
+
+        def get(path, params=None):
+            if path == "branches/main":
+                branch = previous(path, params)
+                return dict(branch, name="main", protection={"enabled": False})
+            if path == "rulesets/28264162":
+                gh._record("GET", path)
+                return copy.deepcopy(gh.effective_detail)
+            if path == "rules/branches/main":
+                gh._record("GET", path)
+                return [{"type": "deletion"}, {"type": "non_fast_forward"}]
+            if path == "branches/main/protection":
+                gh._record("GET", path)
+                raise urllib.error.HTTPError(path, gh.classic_status, "error", {}, io.BytesIO(b'{"message":"Branch not protected"}'))
+            if path == "rulesets/rule-suites":
+                gh._record("GET", path)
+                if suite == "UNREAD":
+                    return [{"after_sha": "f" * 40, "result": "pass"}]
+                return [{"after_sha": MERGE_SHA, "result": suite}, {"after_sha": "f" * 40, "result": "pass"}]
+            return previous(path, params)
+        gh.get = get
+
+    def test_effective_rules_exact_final_look_and_postmerge_suite(self):
+        for suite in ("pass", "fail", "bypass", "UNREAD"):
+            with self.subTest(suite=suite):
+                run, gh, _, body, d = self.effective_fixture(suite=suite)
+                self.assertEqual(d["action"], "MERGE", d)
+                out = run.execute(body)
+                expected = ["S1_LANE_MERGE_INTENT_v1", "MERGE"]
+                if suite in ("fail", "bypass"):
+                    expected += ["S1_LANE_HALTED"]
+                expected += ["S1_LANE_MERGE_v1"]
+                self.assertEqual(tokens(gh), expected, out)
+                self.assertEqual(out["action"], "MERGE")
+                self.assertIn("rule_suite: " + suite, gh.writes[-1][2]["body"])
+                self.assertIn("bypass: NOT_VISIBLE", gh.writes[-1][2]["body"])
+                self.assertEqual(bool(out["alarms"]), suite in ("fail", "bypass"))
+                merge_at = gh.calls.index(("PUT", "pulls/7/merge"))
+                intent_at = gh.calls.index(("POST", f"issues/{B.OWNER_ISSUE}/comments"))
+                self.assertGreaterEqual(gh.calls[intent_at:merge_at].count(("GET", "rulesets/28264162")), 2)
+                self.assertIn(("GET", "branches/main/protection"), gh.calls[intent_at:merge_at])
+
+    def test_active_rules_drift_after_intent_never_calls_merge(self):
+        for reason, change in (
+                ("bypass_unproven", lambda w, gh, n: gh.effective_detail.update(current_user_can_bypass="always")),
+                ("ruleset_census", lambda w, gh, n: w.update(rulesets_complete=False)),
+                ("classic_unproven", lambda w, gh, n: setattr(gh, "classic_status", 403))):
+            with self.subTest(reason=reason):
+                run, gh, _, body, d = self.effective_fixture(change=change)
+                self.assertEqual(d["action"], "MERGE", d)
+                out = run.execute(body)
+                self.assertEqual(tokens(gh), ["S1_LANE_MERGE_INTENT_v1"], out)
+                self.assertIn(reason, out["result"])
+                self.assertNotIn(("PUT", "pulls/7/merge"), gh.calls)
+
+    def test_active_rules_reserve_before_intent(self):
+        run, gh, _, body, d = self.effective_fixture(budget=E.MERGE_CALL_RESERVE + 49)
+        self.assertEqual(d["action"], "MERGE", d)
+        out = run.execute(body)
+        self.assertEqual(gh.writes, [], out)
+        self.assertIn("budget:merge_reserve", out["result"])
+
+    def test_native_standalone_halt_and_late_dedupe(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                def live(w, gh, n):
+                    if late:
+                        gh.late.append(TB.comment(90, "S1_LANE_HALTED PR=- head=-\nreason: unreviewed_code_on_main\ncommit: " + "c"*40,
+                                                   TB.BOT, 1))
+                run, gh, _, body, d = self.observer(candidate=True, mutate_extra=Halts().c1b, live=live)
+                self.assertEqual(d["action"], "HALT")
+                out = run.execute(body)
+                self.assertEqual(tokens(gh), [] if late else ["S1_LANE_HALTED"], out)
+                self.assertNotIn("MERGE", tokens(gh))
+
+    def test_native_reconcile_rule_suite_failure_is_halt_not_second_merge(self):
+        rec = Reconcile()
+        for suite in ("pass", "fail", "bypass", "UNREAD"):
+            with self.subTest(suite=suite):
+                def live(w, gh, n):
+                    rec.merged()(w, gh, n)
+                    self.effective_api(gh, suite=suite)
+                run, gh, _, body, _ = self.observer(candidate=True, mutate_extra=rec.intent, live=live)
+                out = run.execute(body)
+                expected = ["S1_LANE_HALTED"] if suite in ("fail", "bypass") else []
+                expected += ["S1_LANE_MERGE_v1"]
+                self.assertEqual(tokens(gh), expected, out)
+                self.assertNotIn(("PUT", "pulls/7/merge"), gh.calls)
+                self.assertIn("rule_suite: " + suite, gh.writes[-1][2]["body"])
+                self.assertEqual(bool(out["alarms"]), suite in ("fail", "bypass"))
+
+    def test_observer_pins_changed_after_publication_never_write(self):
+        for path in (self.MANIFEST, B.OBSERVER_BOOTSTRAP, B.LEGACY_BOOTSTRAP, "fixture/decision"):
+            with self.subTest(path=path):
+                def live(w, gh, n):
+                    w["pins_actual"][path] = "f"*40
+                run, gh, _, body, d = self.observer(live=live)
+                self.assertTrue(d["pins_ok"])
+                out = run.execute(body)
+                self.assertEqual(gh.writes, [], out)
+                self.assertIn("pins:" + path, out["result"])
 
 
 class LiveMerge(unittest.TestCase):
