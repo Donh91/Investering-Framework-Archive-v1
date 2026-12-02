@@ -885,12 +885,122 @@ def lane_state(switch, pins, halt_id, health):
 
 def ruleset_census(read1, read2, complete):
     """Section 0.2c F3: two identical complete reads of the ruleset list."""
-    key = lambda rows: sorted([r.get("id"), r.get("target"), r.get("enforcement"), r.get("updated_at")] for r in rows)
+    def key(rows):
+        if not isinstance(rows, list) or any(
+                not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] <= 0
+                or r.get("target") not in ("branch", "tag", "push")
+                or r.get("enforcement") not in ("active", "disabled", "evaluate")
+                or not isinstance(r.get("updated_at"), str) or not r["updated_at"] for r in rows):
+            raise ValueError("RULESET_CENSUS_SHAPE")
+        if len({r["id"] for r in rows}) != len(rows):
+            raise ValueError("RULESET_CENSUS_DUPLICATE")
+        return sorted([r["id"], r["target"], r["enforcement"], r["updated_at"]] for r in rows)
     try:
         a, b = key(read1), key(read2)
-    except (TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError):
         return {"stable": False, "census": None}
     return {"stable": bool(complete) and a == b, "census": a, "active": sum(1 for r in a if r[2] == "active")}
+
+
+def effective_main_rules(gh, branch, read1, read2, complete):
+    """WO-01: twice-read native details from a complete census. No permission changes or bypass."""
+    out = {"stable": False, "types": None, "unsupported": None, "token_bypass": "UNREAD",
+           "others_bypass": "UNREAD", "classic": "NOT_READ", "corroboration": "NOT_READ",
+           "ids": [], "fingerprints": []}
+    census = ruleset_census(read1, read2, complete)
+    if census.get("stable") is not True:
+        return out
+    if (not isinstance(branch, dict) or branch.get("name") != "main"
+            or branch.get("protected") is not True
+            or not isinstance(branch.get("commit"), dict)
+            or not isinstance(branch["commit"].get("sha"), str)
+            or SHA40.fullmatch(branch["commit"]["sha"]) is None):
+        return out
+    active1 = sorted((x for x in read1 if x["enforcement"] == "active"), key=lambda x: x["id"])
+    active2 = sorted((x for x in read2 if x["enforcement"] == "active"), key=lambda x: x["id"])
+    identity = ("id", "target", "enforcement", "updated_at", "source_type", "source")
+    if not active1 or len(active1) != len(active2) or any(
+            any(x.get(k) != y.get(k) for k in identity) for x, y in zip(active1, active2)):
+        return out
+    types, unsupported, bypass, others, fingerprints = set(), [], [], [], []
+    try:
+        for row in active1:
+            rid = row["id"]
+            first, second = gh.get(f"rulesets/{rid}"), gh.get(f"rulesets/{rid}")
+            if (not isinstance(first, dict) or not isinstance(second, dict) or first != second
+                    or any(first.get(k) != row.get(k) for k in identity)):
+                return out
+            fingerprints.append([rid, hashlib.sha256(json.dumps(first, sort_keys=True, separators=(",", ":")).encode()).hexdigest()])
+            rules = first.get("rules")
+            if (first.get("target") != "branch" or first.get("source_type") != "Repository"
+                    or first.get("source") != REPO
+                    or first.get("conditions") != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
+                    or not isinstance(rules, list) or not rules
+                    or any(not isinstance(r, dict) or set(r) != {"type"} or not isinstance(r["type"], str)
+                           or r["type"] not in ("deletion", "non_fast_forward") for r in rules)):
+                unsupported.append(rid)
+            else:
+                types.update(r["type"] for r in rules)
+            bypass.append(first.get("current_user_can_bypass") == "never")
+            others.append("NOT_VISIBLE" if "bypass_actors" not in first else
+                          "NONE" if first["bypass_actors"] == [] else "PRESENT_OR_MALFORMED")
+        out.update(stable=True, types=sorted(types), unsupported=unsupported,
+                   token_bypass="never" if all(bypass) else "UNREAD",
+                   others_bypass="PRESENT_OR_MALFORMED" if "PRESENT_OR_MALFORMED" in others else
+                   "NOT_VISIBLE" if "NOT_VISIBLE" in others else "NONE",
+                   ids=[r["id"] for r in active1], fingerprints=fingerprints)
+        if unsupported or not all(bypass) or out["others_bypass"] == "PRESENT_OR_MALFORMED":
+            return out
+        try:
+            rows = gh.get("rules/branches/main")
+            if (not isinstance(rows, list) or any(not isinstance(r, dict) or not isinstance(r.get("type"), str)
+                                                   for r in rows)
+                    or set(r["type"] for r in rows) != types):
+                return dict(out, stable=False, corroboration="DISAGREEMENT")
+            out["corroboration"] = "MATCH"
+        except urllib.error.HTTPError as exc:
+            if not 400 <= exc.code < 500 or exc.code == 429:
+                return dict(out, stable=False, corroboration="UNREAD")
+            out["corroboration"] = "UNAVAILABLE"
+        if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
+            return dict(out, classic="UNPROVEN")
+        try:
+            gh.get("branches/main/protection")
+            out["classic"] = "PRESENT_OR_UNEXPECTED"
+        except urllib.error.HTTPError as exc:
+            out["classic"] = f"HTTP_{exc.code}"
+            if exc.code == 404:
+                try:
+                    if json.loads(exc.read()).get("message") == "Branch not protected":
+                        out["classic"] = "EXPLICIT_ABSENCE"
+                except (ValueError, AttributeError, OSError):
+                    pass
+        latest = gh.get("branches/main")
+        if latest != branch:
+            return dict(out, stable=False)
+        return out
+    except StopReading:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError):
+        return dict(out, stable=False)
+
+
+def postmerge_rule_suite(gh, merge_sha):
+    """Exact merge-commit-bound observation. Failure/bypass dominates, absent is UNREAD."""
+    if not isinstance(merge_sha, str) or SHA40.fullmatch(merge_sha) is None:
+        return "UNREAD"
+    try:
+        rows = gh.get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 5})
+        if not isinstance(rows, list):
+            return "UNREAD"
+        matching = [r.get("result") for r in rows if isinstance(r, dict) and r.get("after_sha") == merge_sha]
+        if "bypass" in matching:
+            return "bypass"
+        if "fail" in matching:
+            return "fail"
+        return "pass" if matching and all(r == "pass" for r in matching) else "UNREAD"
+    except (ValueError, TypeError, AttributeError, OSError, RuntimeError):
+        return "UNREAD"
 
 
 def observe_protected_main(gh, branch):
@@ -2791,6 +2901,8 @@ def build_brief(snap):
                 entries[-1]["thin"]["fallback_candidates"] = None if mine is None else len(mine)
                 entries[-1]["thin"]["fallback_mismatch"] = None if mine is None else fallback_mismatch(mine)
     rules = ruleset_census(snap.get("rulesets_1") or [], snap.get("rulesets_2") or [], bool(snap.get("rulesets_complete")))
+    if isinstance(snap.get("rulesets_effective"), dict):
+        rules["effective"] = snap["rulesets_effective"]
     pulls_ok = bool(snap.get("pulls_complete"))
     codex = codex_availability([d.get("comments") for d in (snap.get("pr") or {}).values() if isinstance(d, dict)], now)
     activity = codex_activity(snap.get("codex_feed"), snap.get("pr"))
@@ -2849,6 +2961,8 @@ def build_brief(snap):
         # The executor job is the ONE actor. The legacy ChatGPT procedure (TICK.md v3.3) acts only on B.next and
         # B.claude_slots, so both are empty for it; the same ranked list is published as B.ranked.
         brief["ranked"], brief["next"], brief["claude_slots"] = brief["next"], [], []
+    if "main_classic_protection" in snap:
+        brief["main_classic_protection"] = snap["main_classic_protection"]
     if isinstance(snap.get("a01_protected_main"), dict):
         brief["a01_protected_main"] = snap["a01_protected_main"]  # observability only; not consumed by merge gates
     return log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
@@ -3369,7 +3483,8 @@ class GitHub:
                     return rows, False
                 total = doc.get("total_count")
             rows += batch
-            if len(batch) < 100:
+            # Ruleset census must reach an explicit empty page; a proxy may cap per_page at 30.
+            if (not batch if path == "rulesets" else len(batch) < 100):
                 ids = [r.get("id") for r in rows if isinstance(r, dict) and "id" in r]
                 ok = len(ids) == len(set(ids)) and (total is None or (total == len(rows) and total < 1000))
                 return rows, ok
@@ -3723,6 +3838,8 @@ def collect(gh, root, head_root, now, run):
     snap["repo"] = gh.get("")
     branch = gh.get("branches/main")
     snap["main_protected"] = branch.get("protected")
+    if branch.get("protected") is True:
+        snap["main_classic_protection"] = branch["protection"].get("enabled") if isinstance(branch.get("protection"), dict) else None
     # The brief is built against ONE pinned SHA, the checked-out main_sha (M0), and says so in `main`. Main moving
     # meanwhile is expected (data writers commit every few minutes) and is NOT an error: nothing below reads "current
     # main", and S1 applies the drift rule to the commits after M0 (TICK T3).
@@ -3772,6 +3889,10 @@ def collect(gh, root, head_root, now, run):
     r1, c1 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     r2, c2 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     snap.update(rulesets_1=r1, rulesets_2=r2, rulesets_complete=c1 and c2)
+    # The active-rule evidence is required for MERGE, not for publishing an honest blocked brief.
+    census = ruleset_census(r1, r2, c1 and c2)
+    if census.get("stable") is True and census.get("active", 0) > 0 and gh.remaining() >= 24:
+        snap["rulesets_effective"] = effective_main_rules(gh, branch, r1, r2, c1 and c2)
     snap["pulls"], snap["pulls_complete"] = gh.pages("pulls", {"state": "open", "sort": "created", "direction": "asc"}, max_pages=5)
     if snap["issue_comments_complete"]:
         try:                                                     # fix round 7 (R6-SH4): native edit records, fail closed

@@ -1,5 +1,8 @@
 """Fable6 WO-01/02 red-first acceptance controls. Offline fixtures; no merge or network."""
 import copy
+import io
+import json
+import urllib.error
 import unittest
 from scripts.governance import s1_decision_v1 as D
 from scripts.governance import s1_vault_watchdog_v1 as W
@@ -14,7 +17,8 @@ def effective_brief():
             "rulesets": {"stable": True, "active": 1,
                          "effective": {"stable": True, "types": ["deletion", "non_fast_forward"],
                                        "unsupported": [], "token_bypass": "never",
-                                       "others_bypass": "NOT_VISIBLE", "classic": "EXPLICIT_ABSENCE"}}}
+                                       "others_bypass": "NOT_VISIBLE", "classic": "EXPLICIT_ABSENCE",
+                                       "corroboration": "MATCH"}}}
 
 def native_comment(body=None, login="github-actions[bot]", uid=41898282, edited=False):
     at = "2026-12-02T08:50:00Z"
@@ -58,6 +62,85 @@ class EffectiveRules(unittest.TestCase):
         b = effective_brief()
         b["rulesets"]["active"] = 0
         self.assertIn("C8:main_protected", D.lane_gates(b))
+
+class NativeRulesRead(unittest.TestCase):
+    def setUp(self):
+        self.branch = {"name": "main", "protected": True, "protection": {"enabled": False}, "commit": {"sha": "a" * 40}}
+        self.row = {"id": 28264162, "target": "branch", "enforcement": "active", "updated_at": "t",
+                    "source_type": "Repository", "source": B.REPO}
+        self.detail = dict(self.row, conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                           rules=[{"type": "deletion"}, {"type": "non_fast_forward"}], current_user_can_bypass="never")
+        self.classic = 404
+        self.optional = None
+        self.drift = False
+        self.detail_reads = 0
+
+    def get(self, path, params=None):
+        if path == "rulesets/28264162":
+            self.detail_reads += 1
+            doc = copy.deepcopy(self.detail)
+            if self.drift and self.detail_reads == 2:
+                doc["current_user_can_bypass"] = "always"
+            return doc
+        if path == "rules/branches/main":
+            if self.optional:
+                raise urllib.error.HTTPError(path, self.optional, "error", {}, io.BytesIO(b"{}"))
+            return [{"type": "deletion"}, {"type": "non_fast_forward"}]
+        if path == "branches/main/protection":
+            raise urllib.error.HTTPError(path, self.classic, "error", {}, io.BytesIO(json.dumps({"message": "Branch not protected"}).encode()))
+        if path == "branches/main":
+            return copy.deepcopy(self.branch)
+        raise AssertionError(path)
+
+    def effective(self):
+        self.detail_reads = 0
+        return B.effective_main_rules(self, self.branch, [self.row], [copy.deepcopy(self.row)], True)
+
+    def gate(self):
+        b = effective_brief()
+        b["rulesets"]["effective"] = self.effective()
+        return D.c8_gate(b)
+
+    def test_native_reads_are_bound_and_classic_is_explicit(self):
+        self.assertIsNone(self.gate())
+        self.assertEqual(self.detail_reads, 2)
+        self.optional = 403
+        self.assertIsNone(self.gate())
+        self.classic = 403
+        self.assertEqual(self.gate(), "C8:classic_unproven")
+        self.classic = 404
+        self.drift = True
+        self.assertEqual(self.gate(), "C8:ruleset_census")
+
+    def test_unsafe_scope_and_bypass_are_not_admitted(self):
+        original = copy.deepcopy(self.detail)
+        for key, value in (("rules", [{"type": "deletion", "parameters": {}}]),
+                           ("rules", [{"type": "pull_request"}]), ("conditions", {}),
+                           ("current_user_can_bypass", "always"), ("bypass_actors", None),
+                           ("bypass_actors", [{"actor_id": 1}])):
+            with self.subTest(key=key, value=value):
+                self.detail = dict(original, **{key: value})
+                self.assertIsNotNone(self.gate())
+        self.detail = copy.deepcopy(original)
+        self.detail.pop("current_user_can_bypass")
+        self.assertEqual(self.gate(), "C8:bypass_unproven")
+
+    def test_incomplete_or_duplicate_census_fails_closed(self):
+        for rows, complete in (([self.row], False), ([self.row, self.row], True),
+                               ([dict(self.row, enforcement="unknown")], True)):
+            self.assertFalse(B.ruleset_census(rows, rows, complete)["stable"])
+
+    def test_rule_suite_bound_to_merge_commit_and_failure_dominates(self):
+        class Suite:
+            def __init__(self, rows): self.rows = rows
+            def get(self, path, params=None): return self.rows
+        sha = "a" * 40
+        for rows, expected in (([{"after_sha": "b" * 40, "result": "pass"}], "UNREAD"),
+                               ([{"after_sha": sha, "result": "pass"}], "pass"),
+                               ([{"after_sha": sha, "result": "pass"}, {"after_sha": sha, "result": "bypass"}], "bypass"),
+                               ([{"after_sha": sha, "result": "fail"}], "fail")):
+            self.assertEqual(B.postmerge_rule_suite(Suite(rows), sha), expected)
+
 
 class NativeClock(unittest.TestCase):
     def test_native_bot_identity_unedited_only(self):

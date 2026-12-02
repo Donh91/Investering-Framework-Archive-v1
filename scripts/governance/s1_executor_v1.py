@@ -419,6 +419,7 @@ class Run:
         branch = self.gh.get("branches/main")
         sha = (branch.get("commit") or {}).get("sha")
         need(isinstance(sha, str) and D.SHA40.fullmatch(sha) is not None, "main_unreadable")
+        self.main_branch = branch
         return sha, branch.get("protected")
 
     def no_code_drift(self, main, pr_paths=()):
@@ -467,14 +468,28 @@ class Run:
         # reason (unread, malformed, stale) is UNVERIFIED
         health = B.main_health(runs, B.health_window_ok(runs, complete), self.now_fn(), B.lane_merges(comments), halts, bindings["main_health"])
         need(health.get("status") == "PASS", f"lane:C7:main_health:{health.get('reason')}", BLOCKED if health.get("status") == "FAIL" else UNVERIFIED)
+        self.verify_rules_now(protected)
+        return health
+
+    def verify_rules_now(self, protected):
+        """Re-derive C8 from the native token and require the exact brief's evidence."""
         r1, c1 = self.gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
         r2, c2 = self.gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
         rules = B.ruleset_census(r1, r2, c1 and c2)
-        need(rules.get("stable") is True and rules.get("census") == (self.brief.get("rulesets") or {}).get("census"), "lane:C8:ruleset_census")
-        need(type(rules.get("active")) is int, "lane:C8:ruleset_census")
-        need(rules["active"] == 0, "lane:C8:ruleset_active", BLOCKED)
-        protection_known(protected, "")
-        return health
+        previous = self.brief.get("rulesets") or {}
+        need(rules.get("stable") is True and rules.get("census") == previous.get("census"), "lane:C8:ruleset_census")
+        need(type(rules.get("active")) is int and rules["active"] == previous.get("active"), "lane:C8:ruleset_census")
+        if rules["active"] == 0:
+            protection_known(protected, "")
+            return
+        branch = self.main_branch
+        rules["effective"] = B.effective_main_rules(self.gh, branch, r1, r2, c1 and c2)
+        classic = branch["protection"].get("enabled") if isinstance(branch.get("protection"), dict) else None
+        gate = D.c8_gate({"rulesets": rules, "main_protected": protected, "main_classic_protection": classic})
+        need(gate is None, f"lane:{gate}", UNVERIFIED if D.unverified_gate(gate) else BLOCKED)
+        need(rules["effective"] == previous.get("effective") and classic is self.brief.get("main_classic_protection"),
+             "lane:C8:effective_rules_changed")
+
 
     # ---- MERGE: every fact, natively, right before the write
     def verify_merge(self, comments, own_intent=None):
@@ -621,7 +636,10 @@ class Run:
             # look verified: main unprotected, main moved since the decision by data only (no code, no path of the PR),
             # and every pin and chain blob of the switch at the main read here. After the merge call the outcome posts
             # (receipt, halt, recall) need only the hold, the switch and the contract: they record what happened.
-            protection_known(protected, f":{where}")
+            if (self.brief.get("rulesets") or {}).get("active", 0) > 0:
+                self.verify_rules_now(protected)
+            else:
+                protection_known(protected, f":{where}")
             if main != self.decision.get("main"):
                 self.no_code_drift(main, self.guard_paths)
             self.pins_at(main, where)
@@ -658,7 +676,10 @@ class Run:
         statuses, k2 = self.gh.pages(f"commits/{head}/statuses", max_pages=3)
         need(B.checks_summary(checks, statuses, k1 and k2).get("green") is True, f"{n}:C4:checks_after_intent", BLOCKED if k1 and k2 else UNVERIFIED)
         main, protected = self.main_now()
-        protection_known(protected, "")
+        if (self.brief.get("rulesets") or {}).get("active", 0) > 0:
+            self.verify_rules_now(protected)
+        else:
+            protection_known(protected, "")
         if main != proof["main"]:
             self.no_code_drift(main, proof["paths"])
         late = self.gh.get(f"issues/{B.OWNER_ISSUE}/comments", {"since": self.ledger_read_at, "per_page": 100})
@@ -789,7 +810,9 @@ class Run:
         # calls for the final look, the merge call, the readback and the receipts, and the writes intent, merge,
         # receipt or halt, recall receipt and label. Not enough left: no intent (the next run starts fresh).
         remaining = self.gh.remaining() if callable(getattr(self.gh, "remaining", None)) else None
-        need(isinstance(remaining, int) and remaining >= MERGE_CALL_RESERVE and MAX_WRITES - len(self.writes) >= MERGE_WRITE_RESERVE,
+        active = (self.brief.get("rulesets") or {}).get("active", 0)
+        reserve = MERGE_CALL_RESERVE + (40 + 10 * active if type(active) is int and active > 0 else 0)
+        need(isinstance(remaining, int) and remaining >= reserve and MAX_WRITES - len(self.writes) >= MERGE_WRITE_RESERVE,
              f"budget:merge_reserve(calls={remaining},writes={MAX_WRITES - len(self.writes)})")
         self.live_stop("intent")                                 # the hold and the switch, read fresh, right before the intent
         if self.mode != "LIVE":
@@ -816,9 +839,16 @@ class Run:
             return "MERGE_REFUSED(not_merged)"
         state, why, rb = self.readback(m["pr"], m["sha"], intent.get("created_at") or B.iso(self.now_fn()), proof["paths"])
         if state == "MATCH":
+            effective = (self.brief.get("rulesets") or {}).get("effective")
+            suite = B.postmerge_rule_suite(self.gh, rb["merge_commit"]) if effective else None
+            if suite in ("fail", "bypass"):
+                self.alarms.append(f"rule_suite:{suite}")
+                self.write("comment", body=D.halt_body("rule_suite", pr=m["pr"], head=m["sha"], detail=suite, contract=d["contract"], run_id=run_id, intent=intent.get("id")))
             self.write("comment", body=D.merge_receipt_body(d, proof["repo_id"], intent.get("id"), rb, run_id, proof["privacy_run"], claude=proof["claude"],
-                                                            health_run=proof.get("final_health_run")))
+                                                            health_run=proof.get("final_health_run"), effective_rules=effective, rule_suite=suite))
             self.pending = None
+            if suite in ("fail", "bypass"):
+                return f"LANE_HALTED(rule_suite:{suite})"
             if first is not None:                                 # a fallback merge: flagged for Codex's revisit (the receipt above already says FALLBACK)
                 try:
                     self.write("comment", body=D.recall_pending_body(d, rb["merge_commit"], first.get("id"), B.executor_run(first.get("body")), run_id))

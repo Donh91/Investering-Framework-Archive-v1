@@ -759,25 +759,47 @@ def unverified_gate(gate):
     return code.startswith(UNVERIFIED_GATES)
 
 
+def c8_gate(brief):
+    """Only the narrow, explicitly proven ruleset-only class may pass C8."""
+    rules = brief.get("rulesets") if isinstance(brief.get("rulesets"), dict) else {}
+    active, protected = rules.get("active"), brief.get("main_protected")
+    if rules.get("stable") is not True or type(active) is not int or active < 0:
+        return "C8:ruleset_census"
+    if type(protected) is not bool:
+        return "C8:protection_unreadable"
+    if active == 0:
+        return "C8:main_protected" if protected else None
+    eff = rules.get("effective")
+    if not isinstance(eff, dict):
+        return "C8:ruleset_active"
+    if eff.get("stable") is not True:
+        return "C8:ruleset_census"
+    types = eff.get("types")
+    if (eff.get("unsupported") != [] or not isinstance(types, list) or not types
+            or any(t not in ("deletion", "non_fast_forward") for t in types)):
+        return "C8:ruleset_active"
+    if eff.get("token_bypass") != "never":
+        return "C8:bypass_unproven"
+    if eff.get("others_bypass") not in ("NONE", "NOT_VISIBLE"):
+        return "C8:bypass_present"
+    if eff.get("corroboration") not in ("MATCH", "UNAVAILABLE"):
+        return "C8:ruleset_census"
+    if protected is not True or brief.get("main_classic_protection") is not False:
+        return "C8:main_protected"
+    if eff.get("classic") != "EXPLICIT_ABSENCE":
+        return "C8:classic_unproven"
+    return None
+
+
 def lane_gates(brief):
     """The lane-level checks (C7, C8). Any reason: no merge in this decision, whatever the PRs look like."""
     out = []
     lane = brief.get("lane") if isinstance(brief.get("lane"), dict) else {}
     if lane.get("state") != "ON":
         out += [f"C7:{r}" for r in (lane.get("off_reasons") or ["lane_off"])][:3]
-    rules = brief.get("rulesets") if isinstance(brief.get("rulesets"), dict) else {}
-    active, protected = rules.get("active"), brief.get("main_protected")
-    # an active rule or a protected branch: compliance and bypass evidence cannot be proven with the job token. Fix round 6
-    # (S3): a proven active rule or a proven protected main is a verified block; a census that is not stable, a count
-    # that is not an integer, or a protection flag that is not a real bool is unread (UNVERIFIED), never "proven"
-    if rules.get("stable") is not True or type(active) is not int:
-        out.append("C8:ruleset_census")
-    elif active != 0:
-        out.append("C8:ruleset_active")
-    elif protected is True:
-        out.append("C8:main_protected")
-    elif protected is not False:
-        out.append("C8:protection_unreadable")
+    gate = c8_gate(brief)
+    if gate is not None:
+        out.append(gate)
     if not isinstance(brief.get("repo"), dict) or brief["repo"].get("identity") is not True:
         out.append("B1:repository_identity")
     return out
@@ -1098,7 +1120,8 @@ def intent_body(decision, repo_id, loop_blob, run_id):
         f"risk: {m['risk']}", f"review: {m['review']}", f"paths_sha256: {m.get('paths_sha256')}", f"contract={decision['contract']}", f"task: {TASK_ID}"])
 
 
-def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_run, reconciled=False, claude=None, health_run=None):
+def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_run, reconciled=False, claude=None, health_run=None,
+                       effective_rules=None, rule_suite=None):
     m = decision["merge"] if isinstance(decision.get("merge"), dict) else {}
     ci = " ".join(f"ci={name}@{v[0]}.{v[1]}" for name, v in sorted((m.get("ci") or {}).items()) if isinstance(v, list) and len(v) >= 2)
     c = claude or {}
@@ -1110,6 +1133,10 @@ def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_r
     # fix round 5 (#173/7190895883 D03): four mains, each what it is (the decision's, the one the final look verified,
     # the squash commit's actual parent, main after the merge), and a reconciled receipt claims nothing it did not read
     rules = "rules: UNVERIFIED(reconciled)" if reconciled else "rules: no_active_ruleset_and_main_unprotected(final_look)"
+    if not reconciled and isinstance(effective_rules, dict):
+        rules = ("rules: only_deletion_and_non_fast_forward(final_look rulesets="
+                 + ",".join(str(r) for r in effective_rules["ids"]) + ")\n"
+                 + f"bypass: {effective_rules['others_bypass']}\nrule_suite: {rule_suite or 'UNREAD'}")
     health = "main_health=UNVERIFIED(reconciled)" if reconciled else f"main_health=final_look run={health_run if health_run is not None else 'unavailable'}"
     return "\n".join([
         "S1_LANE_MERGE_v1" + (" reconciled" if reconciled else ""), f"pr: {readback['pr']}", f"head: {readback['head']}",
