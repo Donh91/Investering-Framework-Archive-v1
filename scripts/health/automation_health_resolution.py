@@ -6,11 +6,13 @@ import hashlib
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 HISTORY_CONTRACT = "AUTOMATION_HEALTH_RUN_STATUS_v1"
 RESOLUTION_CONTRACT = "SOURCE_QA_INCIDENT_RESOLUTION_v1"
+HEALTH_SOURCE = "research/architecture_health/LATEST_AUTOMATION_HEALTH.json"
 
 
 def canonical_hash(value: Any) -> str:
@@ -38,7 +40,7 @@ def write_new_json(path: Path, value: dict[str, Any]) -> bool:
 
 
 def record_status(repo_root: Path, run_id: int, run_attempt: int, head_sha: str = "", run_event: str | None = None) -> Path:
-    health_path = repo_root / "research/architecture_health/LATEST_AUTOMATION_HEALTH.json"
+    health_path = repo_root / HEALTH_SOURCE
     health = read_json(health_path)
     if not health or not health.get("generated_at_utc"):
         raise ValueError("AUTOMATION_HEALTH_UNAVAILABLE")
@@ -48,6 +50,16 @@ def record_status(repo_root: Path, run_id: int, run_attempt: int, head_sha: str 
         if isinstance(row, dict) and str(row.get("workflow") or "").strip()
         for finding in row.get("findings", [])
         if str(finding).strip()
+    })
+    # The runtime classifier demotes some findings to observations (for example
+    # RECOVERING_AFTER_RECENT_FAILURES on a workflow that is neither scheduled
+    # nor a main writer). Blocker-bound recovery must see them.
+    compact_observations = sorted({
+        f"{str(row.get('workflow') or '').strip()}:{str(item).strip()}"
+        for row in health.get("workflows", [])
+        if isinstance(row, dict) and str(row.get("workflow") or "").strip()
+        for item in (row.get("observations") or [])
+        if str(item).strip()
     })
     receipt: dict[str, Any] = {
         "contract": HISTORY_CONTRACT,
@@ -65,10 +77,11 @@ def record_status(repo_root: Path, run_id: int, run_attempt: int, head_sha: str 
         "api_error": health.get("api_error"),
         "warnings": sorted(str(item) for item in health.get("warnings", []) if str(item)),
         "findings": compact_findings,
+        "observations": compact_observations,
         "orphaned_registered_workflows": sorted(
             str(item) for item in health.get("orphaned_registered_workflows", []) if str(item)
         ),
-        "source_path": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
+        "source_path": HEALTH_SOURCE,
         "source_sha256": hashlib.sha256(health_path.read_bytes()).hexdigest(),
     }
     receipt["receipt_sha256"] = canonical_hash({k: v for k, v in receipt.items() if k != "receipt_sha256"})
@@ -125,8 +138,8 @@ def qualified_natural_fleet_recovery(row: dict[str, Any]) -> bool:
 
 # Findings that make a workflow RED: the `critical` set of
 # build_automation_health.classify plus the runtime-only WRITE_TARGET_UNKNOWN.
-# tests/health/test_automation_health_resolution.py fails when the classifier
-# gains a critical finding that is missing here.
+# The resolution test module's drift guard fails when the classifier gains a
+# critical finding that is missing here.
 BLOCKING_FINDINGS = frozenset({
     "PR_TARGET_WITH_WRITE_OR_SECRET",
     "LATEST_RUN_FAILED",
@@ -157,12 +170,22 @@ CADENCE_ONLY_FINDINGS = frozenset({
 })
 
 
-def findings_by_workflow(row: dict[str, Any]) -> dict[str, set[str]] | None:
-    """Parse the compact `workflow:FINDING` list of a history receipt.
+# The classifier's own threshold for "out of recovery" (strict successes in a
+# row). Kept local so this writer-job module imports nothing new; the
+# resolution test module pins it to the classifier's constant.
+RECOVERY_SUCCESS_STREAK_REQUIRED = 3
+
+# Run events that count as a production execution of a blocker. Pull-request
+# runs prove nothing about main; a skipped or unfinished run proves nothing.
+RECOVERY_RUN_EVENTS = frozenset({"schedule", "workflow_dispatch", "workflow_run", "push"})
+
+
+def findings_by_workflow(row: dict[str, Any], key: str = "findings") -> dict[str, set[str]] | None:
+    """Parse a compact `workflow:ITEM` list (findings or observations) of a history receipt.
 
     Returns None when the list is missing or malformed, so callers fail closed.
     """
-    raw = row.get("findings")
+    raw = row.get(key)
     if not isinstance(raw, list):
         return None
     grouped: dict[str, set[str]] = {}
@@ -187,6 +210,8 @@ def qualified_natural_census(row: dict[str, Any]) -> bool:
     """
     return (
         row.get("run_event") == "schedule"
+        # A re-run attempt is a person choosing when the census happens.
+        and type(row.get("run_attempt")) is int and row["run_attempt"] == 1
         and row.get("status") in {"GREEN", "AMBER"}
         and type(row.get("red_count")) is int and row["red_count"] == 0
         and type(row.get("amber_count")) is int and row["amber_count"] >= 0
@@ -196,6 +221,8 @@ def qualified_natural_census(row: dict[str, Any]) -> bool:
         and isinstance(row.get("warnings"), list)
         and isinstance(row.get("orphaned_registered_workflows"), list)
         and findings_by_workflow(row) is not None
+        # Receipts written before observations were recorded never qualify.
+        and findings_by_workflow(row, "observations") is not None
         and isinstance(row.get("source_sha256"), str)
         and re.fullmatch(r"[0-9a-f]{64}", row["source_sha256"]) is not None
         and isinstance(row.get("head_sha"), str)
@@ -203,19 +230,112 @@ def qualified_natural_census(row: dict[str, Any]) -> bool:
     )
 
 
-def blocker_bound_recovery(origin: dict[str, Any] | None, recent: list[dict[str, Any]]) -> dict[str, Any] | None:
+def parse_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return None
+    try:
+        return datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        return None
+
+
+def succeeded_after(run: Any, since: datetime, events: frozenset[str]) -> bool:
+    """A completed, successful production run created after `since`."""
+    if not isinstance(run, dict) or type(run.get("id")) is not int:
+        return False
+    created = parse_utc(run.get("created_at"))
+    return (
+        run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and run.get("event") in events
+        and created is not None
+        and created > since
+    )
+
+
+def bound_latest_report(repo_root: Path, latest: dict[str, Any]) -> dict[str, Any] | None:
+    """The full report of the latest census, only if its bytes match the receipt."""
+    path = repo_root / HEALTH_SOURCE
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(raw).hexdigest() != latest.get("source_sha256"):
+        return None
+    report = read_json(path)
+    if report.get("generated_at_utc") != latest.get("generated_at_utc"):
+        return None
+    return report
+
+
+def blocker_run_evidence(row: Any, since: datetime, needs_schedule: bool) -> dict[str, Any] | None:
+    """Positive evidence, from the latest census row, that one blocker recovered.
+
+    Absence of a finding is not enough. The workflow must be ACTIVE and
+    registered, carry no observation and only cadence findings, have reached
+    the classifier's recovery streak, and have a successful production run
+    created after the incident's census. A scheduled blocker (or one that showed
+    a cadence finding) must also have a successful scheduled run after it: a
+    workflow that no longer runs on schedule has not recovered.
+    """
+    if not isinstance(row, dict) or row.get("lifecycle_state") != "ACTIVE":
+        return None
+    findings = row.get("findings")
+    if not isinstance(findings, list) or not all(
+        isinstance(item, str) and item in CADENCE_ONLY_FINDINGS for item in findings
+    ):
+        return None
+    if row.get("observations") != []:
+        return None
+    scheduled = row.get("scheduled")
+    if type(scheduled) is not bool:
+        return None
+    live = row.get("live")
+    if not isinstance(live, dict) or live.get("state") != "active":
+        return None
+    streak = live.get("expected_success_streak")
+    if type(streak) is not int or streak < RECOVERY_SUCCESS_STREAK_REQUIRED:
+        return None
+    latest = live.get("latest_run")
+    if not succeeded_after(latest, since, RECOVERY_RUN_EVENTS):
+        return None
+    evidence: dict[str, Any] = {
+        "latest_run_id": latest["id"],
+        "latest_run_event": latest["event"],
+        "latest_run_created_at": latest["created_at"],
+        "expected_success_streak": streak,
+    }
+    if scheduled or needs_schedule:
+        latest_scheduled = live.get("latest_scheduled_run")
+        if not succeeded_after(latest_scheduled, since, frozenset({"schedule"})):
+            return None
+        evidence["latest_scheduled_run_id"] = latest_scheduled["id"]
+        evidence["latest_scheduled_run_created_at"] = latest_scheduled["created_at"]
+    return evidence
+
+
+def blocker_bound_recovery(
+    origin: dict[str, Any] | None,
+    recent: list[dict[str, Any]],
+    report: dict[str, Any] | None,
+) -> dict[str, Any] | None:
     """Evidence that the workflows which made the origin run RED have recovered.
 
-    `origin` is the hash-verified history receipt of the incident's own run.
+    `origin` is the hash-verified history receipt of the incident's own run and
+    `report` the full report of the latest census, bound to recent[-1] by hash.
     Returns the evidence for the resolution receipt, or None when recovery is
-    not proven. Unknown origin, an origin that was not RED, no identifiable
-    blocker, a blocker that still carries any non-cadence finding (for example
-    RECOVERING_AFTER_RECENT_FAILURES) and a blocker whose local file is gone
-    while GitHub still registers it all leave the incident open.
+    not proven. Unknown origin, an origin that was not RED or whose RED rows
+    are not all named, a blocker that carries any non-cadence finding or any
+    observation in either census, a blocker that is orphaned, absent, not
+    ACTIVE or without a successful run since the incident all leave the
+    incident open.
     """
     if not origin or origin.get("status") != "RED":
         return None
     if type(origin.get("red_count")) is not int or origin["red_count"] <= 0:
+        return None
+    since = parse_utc(origin.get("generated_at_utc"))
+    if since is None:
         return None
     origin_findings = findings_by_workflow(origin)
     if origin_findings is None:
@@ -227,27 +347,49 @@ def blocker_bound_recovery(origin: dict[str, Any] | None, recent: list[dict[str,
         if finding in BLOCKING_FINDINGS
     )
     blocker_workflows = sorted({item.split(":", 1)[0] for item in blockers})
-    if not blocker_workflows:
+    # Every RED row of the origin must be named; a RED cause this module does
+    # not know would otherwise be skipped silently.
+    if not blocker_workflows or len(blocker_workflows) != origin["red_count"]:
         return None
     residual: set[str] = set()
     for row in recent:
         if not qualified_natural_census(row):
             return None
         current = findings_by_workflow(row)
-        if current is None:
+        observed = findings_by_workflow(row, "observations")
+        if current is None or observed is None:
             return None
         orphaned = {str(item) for item in row["orphaned_registered_workflows"]}
         for workflow in blocker_workflows:
-            if workflow in orphaned:
+            if workflow in orphaned or observed.get(workflow):
                 return None
             findings = current.get(workflow, set())
             if findings - CADENCE_ONLY_FINDINGS:
                 return None
             residual.update(f"{workflow}:{finding}" for finding in findings)
+    if not isinstance(report, dict) or not isinstance(report.get("workflows"), list):
+        return None
+    rows: dict[str, Any] = {}
+    for item in report["workflows"]:
+        name = item.get("workflow") if isinstance(item, dict) else None
+        if not isinstance(name, str) or name in rows:
+            return None
+        rows[name] = item
+    recovery: dict[str, Any] = {}
+    for workflow in blocker_workflows:
+        # A blocker that is not in the census (deleted, renamed, unregistered)
+        # is not recovered.
+        needs_schedule = any(item.startswith(f"{workflow}:") for item in residual)
+        evidence = blocker_run_evidence(rows.get(workflow), since, needs_schedule)
+        if evidence is None:
+            return None
+        recovery[workflow] = evidence
     return {
         "origin_blockers": blockers,
         "origin_blocker_workflows": blocker_workflows,
         "residual_cadence_findings": sorted(residual),
+        "blocker_recovery_evidence": recovery,
+        "bound_report_sha256": recent[-1]["source_sha256"],
     }
 
 
@@ -285,6 +427,7 @@ def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
     fleet_green = all(qualified_natural_fleet_recovery(row) for row in recent)
     if not fleet_green and not all(qualified_natural_census(row) for row in recent):
         return []
+    bound_report = None if fleet_green else bound_latest_report(repo_root, recent[-1])
     incident_root = repo_root / "09_SOURCE_QA/incidents"
     already = resolved_incidents(repo_root)
     created: list[str] = []
@@ -335,7 +478,7 @@ def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
                 )
             else:
                 origin = latest_by_run.get(incident_run_id)
-            evidence = blocker_bound_recovery(origin, recent)
+            evidence = blocker_bound_recovery(origin, recent, bound_report)
             if evidence is None:
                 continue
             receipt.update(evidence)
