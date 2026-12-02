@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Isolated, source-first NEXT development UI; not canonical GitHub Pages production",
   "scripts": {
+    "pretest": "node --test ../proof/proof.test.mjs",
     "dev": "vite --host 127.0.0.1",
     "build:next": "vite build --config vite.config.mjs",
     "preview:next": "vite preview --config vite.config.mjs",

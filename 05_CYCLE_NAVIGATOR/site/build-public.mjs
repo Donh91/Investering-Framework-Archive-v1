@@ -657,6 +657,8 @@ const challengerSnapshot=execFileSync("python3",
   [resolve(siteDir,"public-challenger-score.py"),repoRoot],
   {encoding:"utf8",timeout:60000});
 await writeFile(resolve(challengerDirectory,"latest.json"),challengerSnapshot);
+// Public proof page /proof/ (static, presentation only). Fails closed per block and never throws.
+await (await import("./proof/build-proof.mjs")).buildProofPage({repoRoot,outputDir});
 
 for(const file of PUBLIC_SITE_FILES){await copyFile(resolve(siteDir,file),resolve(outputDir,file));}
  // CN SITE v2: one source-owned, renderer-neutral graph adapter for future
