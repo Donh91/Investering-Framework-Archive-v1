@@ -8,10 +8,14 @@
   "incident_origin_run_id": 35600896991,
   "incident_path": "09_SOURCE_QA/incidents/INCIDENT_daily-settled-etf-35600896991.md",
   "incident_repaired_or_merged_by_this_receipt": false,
+  "intervening_non_success_scheduled_run_ids": [
+    35721589123,
+    35854495462
+  ],
   "original_consumer_verified": false,
-  "owner": "daily-settled-etf-calibration.yml",
+  "owner": "daily-settled-etf-calibration",
   "resolution_author": "claude",
-  "resolution_basis": "FABLE-TOP5-ITEM3-OPERATIONS-RED-20261202: per-run failure incident; the next scheduled run of the same workflow on main succeeded and the workflow has not failed since last_non_success_run_id.",
+  "resolution_basis": "per-run failure incident; successful_run_id is the first later scheduled run of the same workflow on main that concluded success; the workflow has no non-success run after last_non_success_run_id as of verified_at_utc.",
   "resolved_at_utc": "2026-09-24T11:39:10Z",
   "run_event": "schedule",
   "successful_run_conclusion": "success",
