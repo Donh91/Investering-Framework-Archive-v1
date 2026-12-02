@@ -811,6 +811,8 @@ class StormwatchProtectReviewBandTests(unittest.TestCase):
         t=START+timedelta(hours=3)
         just_inside=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=95.01),t+timedelta(hours=100))
         self.assertEqual(just_inside["band_state_counts"],{"IN_BAND_WATCH":1})
+        exactly=self.band([self.freeze(t,"ELEVATED")],self.market(t,last=95.0),t+timedelta(hours=100))
+        self.assertEqual(exactly["band_state_counts"],{"PROTECT_REVIEW":1})
 
     def test_high_is_inside_the_band_and_confirmed_is_past_it(self):
         t=START+timedelta(hours=3)
@@ -872,8 +874,77 @@ class StormwatchProtectReviewBandTests(unittest.TestCase):
         self.assertEqual(b["band_state_counts"],{"PROTECT_REVIEW":6})
         self.assertEqual(b["review_episodes_n"],3)
         self.assertEqual(b["repeat_within_open_review_n"],3)
-        self.assertEqual([d["issued_at_utc"] for d in b["decisions"]],
-                         [(t+timedelta(hours=h)).isoformat().replace("+00:00","Z") for h in (0,73,150)])
+        stamp_of=lambda h:(t+timedelta(hours=h)).isoformat().replace("+00:00","Z")
+        self.assertEqual([d["issued_at_utc"] for d in b["decisions"]],[stamp_of(h) for h in (0,73,150)])
+        self.assertEqual([r["issued_at_utc"] for r in b["decisions"][0]["repeats_in_this_report"]],
+                         [stamp_of(h) for h in (12,24,71)])
+        self.assertEqual({d["episode_role_in_this_report"] for d in b["decisions"]},{"OPENS_REVIEW_EPISODE"})
+
+    def test_exactly_72h_later_is_a_new_episode_not_a_repeat(self):
+        t=START+timedelta(hours=3)
+        b=self.band([self.freeze(t,"HIGH"),self.freeze(t+timedelta(hours=72),"HIGH")],
+                    self.market(t,hours=180),t+timedelta(hours=170))
+        self.assertEqual((b["review_episodes_n"],b["repeat_within_open_review_n"]),(2,0))
+        inside=self.band([self.freeze(t,"HIGH"),self.freeze(t+timedelta(hours=71),"HIGH")],
+                         self.market(t,hours=180),t+timedelta(hours=170))
+        self.assertEqual((inside["review_episodes_n"],inside["repeat_within_open_review_n"]),(1,1))
+
+    def test_escalation_to_high_inside_an_open_review_is_shown_without_moving_the_clock(self):
+        from scripts.learning.pullback_warning_timeliness_shadow import iso, EXPIRY_HOURS
+        t=START+timedelta(hours=3)
+        items=[self.freeze(t,"ELEVATED"),self.freeze(t+timedelta(hours=5),"HIGH"),
+               self.freeze(t+timedelta(hours=6),"ELEVATED"),self.freeze(t+timedelta(hours=7),"HIGH")]
+        market=self.market(t,last=94.0,hours=100)
+        for when,row in market.items():
+            if when>t:
+                row["btc"]=94.0
+        b=self.band(items,market,t+timedelta(hours=90))
+        self.assertEqual((b["review_episodes_n"],b["escalation_within_open_review_n"],
+                          b["repeat_within_open_review_n"]),(1,1,2))
+        first,second=b["decisions"]
+        self.assertEqual((first["canonical_risk_state"],first["episode_role_in_this_report"]),
+                         ("ELEVATED","OPENS_REVIEW_EPISODE"))
+        self.assertEqual((second["canonical_risk_state"],second["episode_role_in_this_report"]),
+                         ("HIGH","ESCALATION_WITHIN_OPEN_REVIEW_CORRELATED"))
+        self.assertEqual(second["episode_opened_at_utc"],iso(t))
+        self.assertEqual(second["reassess_by_utc"],iso(t+timedelta(hours=EXPIRY_HOURS)))
+        self.assertEqual(len(second["repeats_in_this_report"]),2)
+
+    def test_decision_id_is_the_same_whichever_window_the_report_covers(self):
+        t=START+timedelta(hours=3)
+        items=[self.freeze(t+timedelta(hours=h),"HIGH") for h in (0,48,96,144,192)]
+        market=self.market(t,hours=300)
+        def ids(rows):
+            b=self.band(rows,market,t+timedelta(hours=290))
+            out,openers={},[]
+            for d in b["decisions"]:
+                out[d["issued_at_utc"]]=d["decision_id"]
+                openers.append(d["issued_at_utc"])
+                for r in d["repeats_in_this_report"]:
+                    out[r["issued_at_utc"]]=r["decision_id"]
+            return out,openers,b
+        full,full_openers,full_band=ids(items)
+        late,late_openers,_=ids(items[1:])
+        self.assertEqual(len(full),5)
+        self.assertEqual(len(set(full.values())),5)
+        self.assertEqual(late,{k:v for k,v in full.items() if k in late})
+        # The grouping does move with the window, and the report says so.
+        self.assertNotEqual(late_openers,[k for k in full_openers if k in late])
+        self.assertEqual(full_band["decision_id_scope"],"AT_ISSUE_INPUTS_OF_ONE_ISSUANCE_STABLE_ACROSS_REPORTS")
+        self.assertEqual(full_band["episode_grouping_scope"],
+                         "RELATIVE_TO_THE_ROWS_IN_THIS_REPORT_FULL_HISTORY_IS_REFERENCE")
+        # A different prior row (NORMAL before HIGH is a fresh transition) must not change the id either.
+        seeded,_,_=ids([self.freeze(t+timedelta(hours=47),"NORMAL")]+items[1:])
+        self.assertEqual(seeded,late)
+
+    def test_slots_are_fixed_utc_12h_buckets(self):
+        day=START+timedelta(days=1)
+        same=self.band([self.freeze(day+timedelta(hours=3),"HIGH"),self.freeze(day+timedelta(hours=11),"HIGH")],
+                       self.market(day+timedelta(hours=3),hours=120),day+timedelta(hours=110))
+        self.assertEqual(same["slot_census"]["slots_n"],1)
+        split=self.band([self.freeze(day+timedelta(hours=3),"HIGH"),self.freeze(day+timedelta(hours=13),"HIGH")],
+                        self.market(day+timedelta(hours=3),hours=120),day+timedelta(hours=110))
+        self.assertEqual(split["slot_census"]["slots_n"],2)
 
     def test_decision_is_frozen_against_later_market_data(self):
         t=START+timedelta(hours=3)

@@ -229,13 +229,17 @@ def protect_review_action_band(admitted: list[dict], market: dict, asof: datetim
     `admitted` holds the issuances that already passed the evaluator's source
     admission, in at-issue order. A decision uses the freeze and collector-
     clocked closes known at issuance; later market data can only fill in the
-    ex-post outcome block, never the decision or its id. The canonical
-    pullback_risk_state is read, never written.
+    ex-post outcome block, never the decision or its id. The id belongs to one
+    issuance and is stable across reports; which issuance opens a 72h review
+    episode depends on the rows a report covers, so a rolling-window report
+    labels its grouping as its own. The canonical pullback_risk_state is read,
+    never written.
     """
     counts = Counter()
     decisions = []
-    repeats = 0
+    repeats = escalations = episodes = 0
     episode_at = None
+    episode_peak = -1
     slots = {}
     for row in admitted:
         issued, risk, f = row["issued"], row["risk"], row["freeze"]
@@ -248,46 +252,67 @@ def protect_review_action_band(admitted: list[dict], market: dict, asof: datetim
         })
         if state != "PROTECT_REVIEW":
             continue
-        if (episode_at is not None and
-                timedelta(0) <= issued - episode_at < timedelta(hours=EXPIRY_HOURS)):
-            # One correlated shock is one review. A repeat neither re-arms the
-            # reassessment clock nor earns a second outcome.
-            repeats += 1
-            continue
-        episode_at = issued
         tracker = f.get("protection_tracker") or {}
         sell = f.get("sell_assessment")
         sell_state = str(sell.get("state") or "UNAVAILABLE") if isinstance(sell, dict) else "UNAVAILABLE"
         basis = f.get("cn_protection_state_basis")
         basis = basis if isinstance(basis, str) and basis else "UNSTATED"
-        if row["transition"] in {"NEW_WARNING", "ESCALATION"}:
-            reasons = reasons + ["FRESH_CANONICAL_TRANSITION"]
         if basis == "INHERITED_FROM_PRIOR_ISSUE":
             contrary = contrary + ["CANONICAL_STATE_INHERITED_NOT_REEVALUATED"]
         if sell_state == "UNAVAILABLE":
             contrary = contrary + ["NO_GOVERNED_SELL_OWNER_BOUND"]
         contrary = contrary + ["PROVIDER_FIRST_KNOWN_NOT_VERIFIED"]
         reentry = tracker.get("reentry_state")
+        # Hashed inputs come from THIS issuance alone: its freeze and the
+        # closes collected by its clock. Nothing here depends on earlier rows,
+        # so the id is the same in every report that contains the issuance.
         frozen = {
             "contract": PROTECT_REVIEW_CONTRACT,
             "source_path": row["path"], "source_sha256": row["sha256"],
             "issued_at_utc": iso(issued),
             "canonical_risk_state": risk,
             "canonical_state_basis": basis,
-            "canonical_transition_class": row["transition"],
             "action_band": state,
             "reasons": reasons, "contrary_evidence": contrary,
-            "invalidation": "CANONICAL_STATE_BELOW_ELEVATED_OR_REVIEW_WINDOW_EXPIRED",
-            "reassess_by_utc": iso(issued + timedelta(hours=EXPIRY_HOURS)),
+            "review_window_hours": EXPIRY_HOURS,
             "protection_owner_reentry_state": reentry if isinstance(reentry, str) else None,
             "sell_owner_state": sell_state,
             "price_only_prior24h": context,
         }
         digest = hashlib.sha256(json.dumps(
             frozen, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+        decision_id = "PRV-" + digest[:16]
+        open_episode = (episode_at is not None and
+                        timedelta(0) <= issued - episode_at < timedelta(hours=EXPIRY_HOURS))
+        if open_episode and RANK[risk] <= episode_peak:
+            # One correlated shock is one review. A repeat neither re-arms the
+            # reassessment clock nor earns a second outcome.
+            repeats += 1
+            decisions[-1]["repeats_in_this_report"].append(
+                {"decision_id": decision_id, "issued_at_utc": iso(issued)})
+            continue
+        if open_episode:
+            # A new severity peak (ELEVATED to HIGH) inside an open review is
+            # shown as its own correlated row; it does not move the clock.
+            role = "ESCALATION_WITHIN_OPEN_REVIEW_CORRELATED"
+            escalations += 1
+        else:
+            role = "OPENS_REVIEW_EPISODE"
+            episode_at, episode_peak = issued, -1
+            episodes += 1
+        episode_peak = max(episode_peak, RANK[risk])
         decisions.append({
-            "decision_id": "PRV-" + digest[:16], "decision_inputs_sha256": digest,
+            "decision_id": decision_id, "decision_inputs_sha256": digest,
             **frozen,
+            # Grouping fields below are relative to the rows in THIS report: a
+            # rolling window that starts later can group the same issuances
+            # differently. The full-history output is the reference grouping.
+            "episode_role_in_this_report": role,
+            "episode_opened_at_utc": iso(episode_at),
+            "reassess_by_utc": iso(episode_at + timedelta(hours=EXPIRY_HOURS)),
+            "canonical_transition_class_in_this_report": row["transition"],
+            "repeats_in_this_report": [],
+            "stand_down": "REVIEW_WINDOW_EXPIRY_ONLY_A_CANONICAL_DOWNGRADE_DOES_NOT_REARM",
             "manual_review_only": True, "frozen_shadow_paper_only": True,
             "sell_authority": False, "portfolio_action": False,
             "reduction_size_or_price_target": None,
@@ -344,8 +369,11 @@ def protect_review_action_band(admitted: list[dict], market: dict, asof: datetim
             "new_threshold_introduced": False,
         },
         "band_state_counts": dict(sorted(counts.items())),
-        "review_episodes_n": len(decisions),
+        "review_episodes_n": episodes,
+        "escalation_within_open_review_n": escalations,
         "repeat_within_open_review_n": repeats,
+        "decision_id_scope": "AT_ISSUE_INPUTS_OF_ONE_ISSUANCE_STABLE_ACROSS_REPORTS",
+        "episode_grouping_scope": "RELATIVE_TO_THE_ROWS_IN_THIS_REPORT_FULL_HISTORY_IS_REFERENCE",
         "decisions": decisions,
         "slot_census": {
             "selection": "FIRST_ADMITTED_ISSUANCE_PER_FIXED_UTC_12H_SLOT",
