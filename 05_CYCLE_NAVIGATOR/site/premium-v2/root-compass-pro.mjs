@@ -20,6 +20,7 @@ import {importantStatusLine,btcNextDays,extraHorizonRows} from './kompas-owner-b
 import {cycleSourceReadback} from './cycle-source-readback.mjs';
 import {renderCycleMap} from './cycle-map.mjs';
 import {renderCycleEdge} from './cycle-edge-summary.mjs';
+import {renderCyclePhaseSection} from './cycle-phase-section.mjs';
 import {renderCycleParticipation,altseasonDisplay} from '../cycle-participation.mjs';
 import './cycle-map.css';
 import {readSwingRotation,renderSwingRotation} from '../vnext-live/swing-rotation-readback.mjs';
@@ -933,6 +934,9 @@ function renderCycleSource(){
  const cycleView=publicationQualifiedObservationView({compass:feeds?.compass,view,publicationLineage:feeds?.publicationLineage});
  const model=cycleSourceReadback({view:cycleView,lang});
  renderCycleMap(document,{view:cycleView,latest:feeds?.latest,compass:feeds?.compass,lang});
+ // Section 02: full ten-step route only when the PATH runtime admitted a phase reference;
+ // otherwise one honest line instead of a heading over an empty list.
+ renderCyclePhaseSection(document,{latest:feeds?.latest,lang});
  renderCycleParticipation(document,feeds?.latest,feeds?.compass,{lang});
  set('cn-cycle-health',model.weekLabel);
  set('cn-cycle-meaning',model.meaning);
