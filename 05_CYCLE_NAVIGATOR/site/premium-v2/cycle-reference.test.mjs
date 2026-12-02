@@ -193,20 +193,29 @@ test('Pullback row: a stale carry leads with the last renewal date, a recent car
  const compass={issued_at_utc:'2026-12-02T06:20:02Z',full_stack:{truth_banner:{inherited:true}}};
  const prior={ordinal:3,public_issue_number:32,issued_date_utc:'2026-11-02'};
  const pro={severity:null,riskLabel:'Tidligere risikovurdering, ikke fornyet'};
- const stale=pullbackEdgeRow({pro,compass,lang:'da',truth:{state:'FRESH',inherited:true,prior,
-  renewal:{state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:30,max_age_days:14}}});
+ const renewal={state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:30,max_age_days:14};
+ const stale=pullbackEdgeRow({pro,compass,lang:'da',truth:{state:'FRESH',inherited:true,prior,renewal}});
  assert.equal(stale.state,'STALE');
  assert.equal(stale.value,'Ikke opdateret siden 2. nov. 2026');
  assert.equal(stale.meta,'Seneste vurdering: trin 3/5 i CN #32 · 30 dage gammel');
  assert.doesNotMatch(stale.value,/[1-5]\/5/,'the old stage is never the headline value');
- const en=pullbackEdgeRow({pro,compass,lang:'en',truth:{state:'FRESH',inherited:true,prior,renewal:{state:'STALE',age_days:30}}});
+ const en=pullbackEdgeRow({pro,compass,lang:'en',truth:{state:'FRESH',inherited:true,prior,renewal}});
  assert.equal(en.value,'Not updated since 2 Nov 2026');assert.equal(en.meta,'Last assessment: stage 3/5 in CN #32 · 30 days old');
+ // Expired Compass or unverifiable stage: the build-verified renewal date stays, the stage does not.
+ for(const truth of [{state:'STALE',inherited:true,prior,renewal},{state:'FRESH',inherited:true,prior:null,renewal},
+   {state:'FRESH',inherited:true,prior:{...prior,ordinal:7},renewal},{state:'FRESH',inherited:true,prior:{...prior,public_issue_number:31},renewal}]){
+  const r=pullbackEdgeRow({pro,compass,lang:'da',truth});
+  assert.equal(r.state,'STALE');assert.equal(r.value,'Ikke opdateret siden 2. nov. 2026');
+  assert.equal(r.meta,'Seneste vurdering: CN #32 · 30 dage gammel');assert.doesNotMatch(r.value+r.meta,/[1-5]\/5/);
+ }
  const recent=pullbackEdgeRow({pro,compass,lang:'da',truth:{state:'FRESH',inherited:true,prior:{...prior,issued_date_utc:'2026-11-23'},
-  renewal:{state:'RECENT',age_days:9}}});
+  renewal:{...renewal,state:'RECENT',last_renewed_utc:'2026-11-23',age_days:9}}});
  assert.equal(recent.state,'PREVIOUS');assert.equal(recent.value,'Tidligere trin 3/5 · ikke fornyet');
- for(const truth of [null,{state:'FRESH',inherited:true,prior:null,renewal:null},
-   {state:'STALE',inherited:true,prior,renewal:{state:'STALE',age_days:30}},
-   {state:'FRESH',inherited:true,prior:{...prior,issued_date_utc:'not-a-date'},renewal:{state:'STALE',age_days:30}}]){
+ // Missing or malformed: no date, no stage, no guess.
+ for(const truth of [null,{state:'FRESH',inherited:true,prior:null,renewal:null},{state:'STALE',inherited:true,prior,renewal:null},
+   {state:'FRESH',inherited:false,prior,renewal},{state:'FRESH',inherited:true,prior:null,renewal:{...renewal,last_renewed_utc:'not-a-date'}},
+   {state:'FRESH',inherited:true,prior:null,renewal:{...renewal,age_days:'30'}},{state:'FRESH',inherited:true,prior:null,renewal:{state:'STALE',age_days:30}},
+   {state:'STALE',inherited:true,prior,renewal:{...renewal,state:'RECENT',age_days:9}}]){
   const r=pullbackEdgeRow({pro,compass,lang:'da',truth});
   assert.equal(r.state,'UNAVAILABLE');assert.equal(r.value,'Utilgængelig');assert.doesNotMatch(r.value+r.meta,/[1-5]\/5|nov\./);
  }
