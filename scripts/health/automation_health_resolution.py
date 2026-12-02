@@ -123,6 +123,134 @@ def qualified_natural_fleet_recovery(row: dict[str, Any]) -> bool:
     )
 
 
+# Findings that make a workflow RED: the `critical` set of
+# build_automation_health.classify plus the runtime-only WRITE_TARGET_UNKNOWN.
+# tests/health/test_automation_health_resolution.py fails when the classifier
+# gains a critical finding that is missing here.
+BLOCKING_FINDINGS = frozenset({
+    "PR_TARGET_WITH_WRITE_OR_SECRET",
+    "LATEST_RUN_FAILED",
+    "REPEATED_CONSECUTIVE_FAILURES",
+    "NON_GLOBAL_WRITER_LOCK",
+    "MAIN_WRITER_WITHOUT_MAX_QUEUE",
+    "MAIN_WRITER_QUEUE_CANCEL_CONFLICT",
+    "NO_MAIN_READBACK",
+    "INVALID_LIFECYCLE_STATE",
+    "EXPECTED_BLOCK_HAS_SCHEDULE",
+    "EXPECTED_BLOCK_SINCE_INVALID",
+    "EXPECTED_BLOCK_REASON_MISSING",
+    "EXPECTED_BLOCK_EXIT_CODE_INVALID",
+    "EXPECTED_BLOCK_EXIT_CONTRACT_MISSING",
+    "EXPECTED_BLOCK_UNEXPECTED_SUCCESS",
+    "RETIRED_WORKFLOW_STILL_SCHEDULED",
+    "WRITE_TARGET_UNKNOWN",
+})
+
+# Native schedule-delivery observations. They say when GitHub created schedule
+# events, not whether the workflow executes correctly, so they do not keep an
+# execution incident open. This is an allowlist: every other finding on an
+# origin blocker, including one this module has never heard of, keeps it open.
+CADENCE_ONLY_FINDINGS = frozenset({
+    "SCHEDULE_STALE",
+    "SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE",
+    "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H",
+})
+
+
+def findings_by_workflow(row: dict[str, Any]) -> dict[str, set[str]] | None:
+    """Parse the compact `workflow:FINDING` list of a history receipt.
+
+    Returns None when the list is missing or malformed, so callers fail closed.
+    """
+    raw = row.get("findings")
+    if not isinstance(raw, list):
+        return None
+    grouped: dict[str, set[str]] = {}
+    for item in raw:
+        if not isinstance(item, str) or ":" not in item:
+            return None
+        workflow, finding = item.split(":", 1)
+        if not workflow or not finding:
+            return None
+        grouped.setdefault(workflow, set()).add(finding)
+    return grouped
+
+
+def qualified_natural_census(row: dict[str, Any]) -> bool:
+    """A complete, naturally scheduled census in which no workflow is RED.
+
+    Weaker than qualified_natural_fleet_recovery on purpose: unrelated AMBER
+    rows, warnings and orphaned registrations are allowed here. It proves
+    nothing about one incident by itself; blocker_bound_recovery adds the
+    per-incident evidence. Manual dispatch, an incomplete API census, a RED
+    workflow or a missing SHA still disqualify the run.
+    """
+    return (
+        row.get("run_event") == "schedule"
+        and row.get("status") in {"GREEN", "AMBER"}
+        and type(row.get("red_count")) is int and row["red_count"] == 0
+        and type(row.get("amber_count")) is int and row["amber_count"] >= 0
+        and type(row.get("workflow_count")) is int and row["workflow_count"] > 0
+        and type(row.get("scheduled_workflow_count")) is int and row["scheduled_workflow_count"] > 0
+        and row.get("api_error") is None
+        and isinstance(row.get("warnings"), list)
+        and isinstance(row.get("orphaned_registered_workflows"), list)
+        and findings_by_workflow(row) is not None
+        and isinstance(row.get("source_sha256"), str)
+        and re.fullmatch(r"[0-9a-f]{64}", row["source_sha256"]) is not None
+        and isinstance(row.get("head_sha"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", row["head_sha"]) is not None
+    )
+
+
+def blocker_bound_recovery(origin: dict[str, Any] | None, recent: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Evidence that the workflows which made the origin run RED have recovered.
+
+    `origin` is the hash-verified history receipt of the incident's own run.
+    Returns the evidence for the resolution receipt, or None when recovery is
+    not proven. Unknown origin, an origin that was not RED, no identifiable
+    blocker, a blocker that still carries any non-cadence finding (for example
+    RECOVERING_AFTER_RECENT_FAILURES) and a blocker whose local file is gone
+    while GitHub still registers it all leave the incident open.
+    """
+    if not origin or origin.get("status") != "RED":
+        return None
+    if type(origin.get("red_count")) is not int or origin["red_count"] <= 0:
+        return None
+    origin_findings = findings_by_workflow(origin)
+    if origin_findings is None:
+        return None
+    blockers = sorted(
+        f"{workflow}:{finding}"
+        for workflow, findings in origin_findings.items()
+        for finding in findings
+        if finding in BLOCKING_FINDINGS
+    )
+    blocker_workflows = sorted({item.split(":", 1)[0] for item in blockers})
+    if not blocker_workflows:
+        return None
+    residual: set[str] = set()
+    for row in recent:
+        if not qualified_natural_census(row):
+            return None
+        current = findings_by_workflow(row)
+        if current is None:
+            return None
+        orphaned = {str(item) for item in row["orphaned_registered_workflows"]}
+        for workflow in blocker_workflows:
+            if workflow in orphaned:
+                return None
+            findings = current.get(workflow, set())
+            if findings - CADENCE_ONLY_FINDINGS:
+                return None
+            residual.update(f"{workflow}:{finding}" for finding in findings)
+    return {
+        "origin_blockers": blockers,
+        "origin_blocker_workflows": blocker_workflows,
+        "residual_cadence_findings": sorted(residual),
+    }
+
+
 def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
     history_root = repo_root / "research/architecture_health/history"
     rows: list[dict[str, Any]] = []
@@ -145,7 +273,17 @@ def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
     recent = distinct_rows[-2:]
     if int(recent[-1].get("run_id") or 0) != run_id:
         return []
-    if not all(qualified_natural_fleet_recovery(row) for row in recent):
+    # Two ways to close, both on the two latest distinct natural runs:
+    # 1. the whole fleet is GREEN with nothing to report (closes every older
+    #    health incident, as before);
+    # 2. no workflow is RED and the incident's own origin blockers have
+    #    recovered (closes that incident only).
+    # Path 1 alone never fired in production: EXPECTED_BLOCK workflows are
+    # AMBER by lifecycle and deleted workflows stay registered at GitHub, so
+    # a census with zero AMBER, zero warnings and zero orphans does not occur
+    # and every RED run left an incident that could not close.
+    fleet_green = all(qualified_natural_fleet_recovery(row) for row in recent)
+    if not fleet_green and not all(qualified_natural_census(row) for row in recent):
         return []
     incident_root = repo_root / "09_SOURCE_QA/incidents"
     already = resolved_incidents(repo_root)
@@ -159,7 +297,7 @@ def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
         # incident's own run. A stale pair of earlier green runs cannot close
         # a newly discovered RED incident. Unknown legacy names stay open.
         match = re.fullmatch(
-            r"INCIDENT_automation-production-health-([1-9][0-9]*)(?:-attempt-[1-9][0-9]*)?\.md",
+            r"INCIDENT_automation-production-health-([1-9][0-9]*)(?:-attempt-([1-9][0-9]*))?\.md",
             incident.name,
         )
         if match is None:
@@ -175,13 +313,35 @@ def resolve_recovered(repo_root: Path, run_id: int) -> list[str]:
             "successful_run_id": run_id,
             "successful_run_conclusion": "success",
             "run_event": "schedule",
-            "fleet_green_run_ids": [int(row["run_id"]) for row in recent],
-            "evidence_scope": "FLEET_HEALTH_ONLY",
             "original_consumer_verified": False,
             "data_source_first_known_verified": False,
             "incident_repaired_or_merged_by_this_receipt": False,
             "resolved_at_utc": resolved_at,
         }
+        if fleet_green:
+            receipt["fleet_green_run_ids"] = [int(row["run_id"]) for row in recent]
+            receipt["evidence_scope"] = "FLEET_HEALTH_ONLY"
+        else:
+            # The origin receipt must be the incident's own run and attempt.
+            # A legacy name without an attempt binds to the latest attempt.
+            if match.group(2) is not None:
+                origin = next(
+                    (
+                        row for row in rows
+                        if int(row.get("run_id") or 0) == incident_run_id
+                        and int(row.get("run_attempt") or 0) == int(match.group(2))
+                    ),
+                    None,
+                )
+            else:
+                origin = latest_by_run.get(incident_run_id)
+            evidence = blocker_bound_recovery(origin, recent)
+            if evidence is None:
+                continue
+            receipt.update(evidence)
+            receipt["fleet_not_red_run_ids"] = [int(row["run_id"]) for row in recent]
+            receipt["fleet_amber_counts"] = [int(row["amber_count"]) for row in recent]
+            receipt["evidence_scope"] = "ORIGIN_BLOCKERS_RECOVERED_FLEET_NOT_RED"
         out = incident_root / "resolutions" / f"{incident.stem}.json"
         if write_new_json(out, receipt):
             created.append(out.relative_to(repo_root).as_posix())
