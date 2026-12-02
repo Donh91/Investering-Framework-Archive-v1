@@ -315,3 +315,44 @@ private source ingestion is authorized.
 Forecast science and calibration remain #1516; SITE release and live page
 verification remain #1578; Supervisor oversight remains #1156.
 A PR or preview is not proof of a successful production release.
+
+
+## Root page content honesty rules (2026-12-02, CN site part 2)
+
+These rules apply to the official root page `/` and to the public `data/latest.json`.
+They add no market authority, no scoring and no new data source.
+
+1. **Pullback radar renewal.** The pullback assessment comes from the weekly issue. The
+   API-free weekly issuer (`scripts/cycle_navigator/weekly_offline_issuer.py`) carries the
+   previous assessment forward and cannot renew it. The page measures the age of a carried
+   assessment from the origin issue's own date (`kompas-truth-banner.mjs`,
+   `INHERITED_RISK_MAX_AGE_DAYS = 14`, whole UTC days). Below 14 days (one carried weekly
+   issue) it reads "previous stage, not renewed". From 14 days on, when the second weekly
+   renewal is due, it MUST lead with "not updated since <date>" and may show the old stage
+   only as dated history. A missing or malformed origin stays unavailable.
+2. **Cycle phase.** The only phase field with a contract is the weekly issue's
+   `market_cycle_context.current_phase`; the weekly issuer publishes `UNAVAILABLE`. The
+   ten-step route does not read that field. It is owned by the PATH runtime
+   (`vnext-live/premium-experience.mjs` `pathModel` and `vnext-live/official-path.mjs`
+   `officialPathView`), which marks a step only when it admits a frozen weekly reference
+   (today: the weekly `market_state` names a BTC-led week and the BTC rotation row records
+   leadership, joined to a fresh, aligned Compass). Section 02 of the cycle tab follows only
+   that runtime state (`premium-v2/cycle-phase-section.mjs`): the full route when the runtime
+   reports a reference, otherwise one line. The line MUST say only what is true: no source
+   issues a phase yet, or the page cannot confirm a weekly reference. It MUST NOT promise
+   that stating a `current_phase` brings the steps back, and the section's own code MUST NOT
+   derive, name or guess a phase. Wiring `current_phase` into the route is a separate
+   product change that must update this rule and the pinned copy together.
+3. **Retired public pointers.** `range_score` and `prospective_range` stay as keys in
+   `data/latest.json` because consumers still read them, but a superseded pointer is a
+   tombstone: `pointer_status: RETIRED_SUPERSEDED`, no stale score or week at the top level,
+   no repository path, and `superseded_by.read_from` names the field to read instead
+   (`public-pointer-status.mjs`). Values are published only with `pointer_status: CURRENT`.
+   `tests/cn-v2-real-public-adapter.test.mjs` checks this on the built
+   `dist/data/latest.json` (`publicPointerViolations`) in the Pages job and the public
+   contract gate.
+4. **Completed weeks strip.** The Results tab may show up to eight completed weeks from
+   `history-scoreboard.json` (`premium-v2/proof/history-strip.mjs`): one scoring era only,
+   published scores unchanged, never the current week, no average or other aggregate, and
+   no held/missed class per week. The strip is hidden whenever the scoreboard is missing,
+   malformed or disagrees with `public_series.latest_completed_score`.

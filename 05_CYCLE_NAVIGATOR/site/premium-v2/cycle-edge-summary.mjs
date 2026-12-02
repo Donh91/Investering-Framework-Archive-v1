@@ -41,17 +41,33 @@ export function forwardEdgeRow({matrix,compass,lang='da'}={}){
 /**
  * Pullback Radar stage. An inherited risk assessment is shown only as the
  * previous stage and never as renewed, and only while the banner is fresh.
+ * Once the origin reaches the renewal threshold (14 days) the row says since when
+ * it has not been updated; the old stage moves to the dated meta line.
  */
 export function pullbackEdgeRow({pro,truth,compass,lang='da'}={}){
  if(compass?.full_stack?.truth_banner?.inherited===true){
   const p=truth?.inherited===true&&truth.state==='FRESH'?truth.prior:null;
-  const date=utcLabel(p?.issued_date_utc,lang);
-  if(!p||!Number.isInteger(p.ordinal)||p.ordinal<1||p.ordinal>5||!Number.isInteger(p.public_issue_number)||!date)
+  const stage=p&&Number.isInteger(p.ordinal)&&p.ordinal>=1&&p.ordinal<=5&&Number.isInteger(p.public_issue_number)?p:null;
+  // Age rule from the origin's own date (kompas-truth-banner INHERITED_RISK_MAX_AGE_DAYS): from the
+  // threshold on the row leads with the last renewal date. That date is verified at build time, so it
+  // stays visible when the Compass has expired; the old stage is added only while the banner is fresh.
+  const r=truth?.inherited===true?truth.renewal:null;
+  const since=r?.state==='STALE'&&Number.isInteger(r.age_days)&&r.age_days>=0&&Number.isInteger(r.public_issue_number)&&
+   /^\d{4}-\d{2}-\d{2}$/.test(String(r.last_renewed_utc))?utcLabel(r.last_renewed_utc,lang):null;
+  if(since){
+   const from=stage&&stage.public_issue_number===r.public_issue_number?
+    tr(lang,'trin '+stage.ordinal+'/5 i CN #','stage '+stage.ordinal+'/5 in CN #'):'CN #';
+   return {state:'STALE',value:tr(lang,'Ikke opdateret siden '+since,'Not updated since '+since),
+    meta:tr(lang,'Seneste vurdering: '+from+r.public_issue_number+' · '+r.age_days+' dage gammel',
+     'Last assessment: '+from+r.public_issue_number+' · '+r.age_days+' days old')};
+  }
+  const date=utcLabel(stage?.issued_date_utc,lang);
+  if(!stage||!date)
    return unavailable(lang,tr(lang,'Tidligere risikovurdering uden verificeret oprindelse eller aktuel kilde.',
     'Previous risk assessment without a verified origin or current source.'));
   return {state:'PREVIOUS',
-   value:tr(lang,'Tidligere trin '+p.ordinal+'/5 · ikke fornyet','Previous stage '+p.ordinal+'/5 · not renewed'),
-   meta:tr(lang,'Fra CN #'+p.public_issue_number+' · '+date,'From CN #'+p.public_issue_number+' · '+date)};
+   value:tr(lang,'Tidligere trin '+stage.ordinal+'/5 · ikke fornyet','Previous stage '+stage.ordinal+'/5 · not renewed'),
+   meta:tr(lang,'Fra CN #'+stage.public_issue_number+' · '+date,'From CN #'+stage.public_issue_number+' · '+date)};
  }
  const issued=utcLabel(compass?.issued_at_utc,lang);
  if(!Number.isInteger(pro?.severity)||pro.severity<1||pro.severity>5||!issued||typeof pro.riskLabel!=='string')

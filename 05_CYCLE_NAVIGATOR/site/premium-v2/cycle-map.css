@@ -49,6 +49,7 @@
 .cn-map-edge-meta{font-size:12px;opacity:.78}
 .cn-map-edge-row[data-state="UNAVAILABLE"] .cn-map-edge-value{font-weight:500;opacity:.8}
 .cn-map-edge-row[data-state="PREVIOUS"] .cn-map-edge-value{font-weight:500}
+.cn-map-edge-row[data-state="STALE"] .cn-map-edge-value{font-weight:500}
 .cn-map-leadership .cn-map-edge-value{display:grid;grid-template-columns:minmax(0,1fr) 92px;align-items:center;gap:8px}
 .cn-map-leadership .cn-map-engrave{stroke-opacity:.55}
 .cn-map-detail-panel summary{cursor:pointer;min-height:44px;line-height:44px;font-weight:650}
@@ -58,3 +59,12 @@
 @media(prefers-color-scheme:dark){.cn-cycle-map{--cn-map-accent:#6f9ef0}}
 /* Phone widths: the viewBox scales down, so raise SVG text to stay legible. */
 @media(max-width:440px){.cn-map-phase-numbers{font-size:14px}.cn-map-band-label{font-size:11px}.cn-map-reference-tag{font-size:13px}.cn-map-reference-ring{stroke-width:2.6}}
+
+/* Section 02 without a phase source: one compact line, not a heading over an empty list.
+ * The full section returns when data-phase-source is PHASE_SOURCED (cycle-phase-section.mjs). */
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"]{padding-block:clamp(14px,2.4vw,18px)}
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"] .path-section-head{margin-bottom:0;padding-bottom:0;border-bottom:0}
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"] .path-section-head :is(h2,.path-section-intro){display:none}
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"] .path-route{margin:6px 0 0;padding:0}
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"] .path-route::before{display:none}
+.premium-next #official-path-view .path-cycle-section[data-phase-source="NO_PHASE_SOURCE"] .path-empty{padding:0;font-size:13px;line-height:1.5;color:var(--cn21-muted,#5b6f85);max-width:68ch}
