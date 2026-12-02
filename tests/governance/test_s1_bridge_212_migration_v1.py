@@ -157,6 +157,13 @@ def before_observer_cutover():
         del rows[matches[0]-1:matches[0]+1]
         out[path] = "".join(rows)
     ag = out["AGENTS.md"]
+    # Reverse WO-C8P's two exact later sentence changes before the historical observer cutover.
+    # The WO-C8P paragraph itself is within the observer paragraph removed below.
+    c8p = (("only the build step receives the owner-approved, Archive-only Administration-read `S1_PROTECTION_READ_TOKEN` (WO-C8P); the due and publish steps receive no separate secret", "it uses no secret"),
+           ("only the execute step receives the same restricted WO-C8P read-only protection proof token", "it holds no secret"))
+    for later, earlier in c8p:
+        assert ag.count(later) == 1, later
+        ag = ag.replace(later, earlier)
     line = next(x for x in ag.splitlines() if x.startswith("- **Fable 6 WO-01/02 observer cutover"))
     assert ag.count("\n\n" + line) == 1
     out["AGENTS.md"] = ag.replace("\n\n" + line, "")
@@ -165,6 +172,9 @@ def before_observer_cutover():
     del lane["pins"]["00_FMOS/S1/OPERATING_MANIFEST.json"]
     lane["pins"]["AGENTS.md"] = git_blob(out["AGENTS.md"].encode())
     lane["pins"]["scripts/governance"] = "8dde36d3214582766e99a948a85099871fcc1948"
+    # Restore the pre-WO-C8P workflow and isolation pins; still authenticate the original bytes below.
+    lane["pins"][".github"] = "c2f13ac4bd5ab2790fd5b3642418cc84e355dfb2"
+    lane["pins"]["00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"] = "03986ee7a3a8fd10fd62f9eb6202b7b4b5fcea8c"
     out[lane_path] = re.sub(r'"canary": \{\n.*?\n  \},', '"canary": ' + json.dumps(lane["canary"]) + ",", json.dumps(lane, indent=2) + "\n", flags=re.S)
     del current["chat_task"]
     del current["legacy_bootstrap_blob"]
