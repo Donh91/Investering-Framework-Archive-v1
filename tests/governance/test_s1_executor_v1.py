@@ -1217,7 +1217,7 @@ class WorkflowAndSwitch(unittest.TestCase):
                                             "sparse-checkout": "scripts/governance\n00_FMOS\n.github/workflows\n"})
         steps = steps[:3] + steps[5:]                                                  # the execute step, unchanged
         self.assertEqual([line.strip() for line in steps[3]["run"].strip().splitlines()], ["python scripts/governance/s1_executor_v1.py execute-published"])
-        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_PROTECTION_READ_TOKEN": "${{ secrets.S1_PROTECTION_READ_TOKEN }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
+        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_PROTECTION_READ_TOKEN": "${{ hashFiles('scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
                                            "S1_BRIEF_RUN_ATTEMPT": "${{ github.event.workflow_run.run_attempt }}",
                                            "S1_BRIEF_MAIN": "${{ github.event.workflow_run.head_sha }}",
                                            "S1_BRIEF_EVENT": "${{ github.event.workflow_run.event }}",

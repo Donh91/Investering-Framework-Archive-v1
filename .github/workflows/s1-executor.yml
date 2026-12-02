@@ -102,7 +102,7 @@ jobs:
         timeout-minutes: 8
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          S1_PROTECTION_READ_TOKEN: ${{ secrets.S1_PROTECTION_READ_TOKEN }}
+          S1_PROTECTION_READ_TOKEN: ${{ hashFiles('scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}
           S1_BRIEF_RUN_ID: ${{ github.event.workflow_run.id }}
           S1_BRIEF_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           S1_BRIEF_MAIN: ${{ github.event.workflow_run.head_sha }}

@@ -105,7 +105,7 @@ jobs:
         id: build
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          S1_PROTECTION_READ_TOKEN: ${{ secrets.S1_PROTECTION_READ_TOKEN }}
+          S1_PROTECTION_READ_TOKEN: ${{ hashFiles('main/scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}
           GIT_LFS_SKIP_SMUDGE: '1'
           PYTHONDONTWRITEBYTECODE: '1'
         run: |

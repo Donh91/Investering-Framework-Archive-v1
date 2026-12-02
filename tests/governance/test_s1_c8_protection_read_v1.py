@@ -129,6 +129,30 @@ class C8ProtectionProof(unittest.TestCase):
         self.assertIn("/" + SUITES + "?", req.full_url)
         gh.get.assert_not_called()
 
+    def test_error_projection_receipt_and_heartbeat_never_contain_fixture_token(self):
+        for code, message in [(404, "Branch not protected"), (401, "Bad credentials"),
+                              (403, "Forbidden"), (404, "Not Found"), (200, "")]:
+            with self.subTest(code=code, message=message):
+                effective, gate, *_ = self.proof(code=code, message=message)
+                result = ("NOTHING_ACTIONABLE(skipped=lane:" + gate + ")" if gate else "NOTHING_ACTIONABLE")
+                decision = {"id": "fixture", "action": "NOOP", "pins_ok": True, "main": "a" * 40,
+                            "contract": "a" * 8, "tick": "S1_TICK NOOP - - " + result,
+                            "result": result, "merge": {"review": "CODEX"}, "skipped": ["lane:" + gate] if gate else []}
+                brief = {"rulesets": {"stable": True, "active": 1,
+                         "census": [[28264162, "branch", "active", "t"]], "effective": effective},
+                         "main_protected": True, "main_classic_protection": False,
+                         "complete": True, "lane": {"state": "ON"}, "executor_watch": {"state": "OK"}}
+                heartbeat = D.native_heartbeat_body(decision, brief, "123")
+                self.assertNotIn(SECRET, heartbeat)
+                self.assertNotIn(JOB, heartbeat)
+                if gate is None:
+                    receipt = D.merge_receipt_body(decision, 1, 2,
+                        {"pr": 3, "head": "b" * 40, "merge_commit": "c" * 40, "main_after": "c" * 40, "paths": 1},
+                        "123", 4, effective_rules=effective, rule_suite="pass")
+                    self.assertNotIn(SECRET, receipt)
+                    self.assertNotIn(JOB, receipt)
+        self.assertNotIn("S1_PROTECTION_READ_TOKEN", B.token_git_env(JOB, {"S1_PROTECTION_READ_TOKEN": SECRET}))
+
     def test_secret_only_in_two_main_steps_never_run_or_publish(self):
         name = "S1_PROTECTION_READ_TOKEN"
         expected = {"s1-tick-brief.yml": ("build", "Build the brief from native reads"),
@@ -142,7 +166,8 @@ class C8ProtectionProof(unittest.TestCase):
                 self.assertNotIn(name, json.dumps({k:v for k,v in data.items() if k != "steps"}))
                 for step in data["steps"]:
                     if (job, step.get("name")) == (jobname, stepname):
-                        self.assertEqual(step["env"][name], "${{ secrets.S1_PROTECTION_READ_TOKEN }}")
+                        reader = ("main/" if job == "build" else "") + "scripts/governance/s1_protection_read_v1.py"
+                        self.assertEqual(step["env"][name], "${{ hashFiles('" + reader + "') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}")
                         self.assertIn("refs/heads/main", data["if"])
                     else:
                         self.assertNotIn(name, json.dumps(step))
