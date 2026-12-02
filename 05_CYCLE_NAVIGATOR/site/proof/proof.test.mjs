@@ -853,4 +853,9 @@ test('wiring: the public bundle builds the page, the root links to it once, and 
   assert.match(builder, /\bconst siteDir=dirname\(fileURLToPath\(import\.meta\.url\)\);.*\bconst outputDir=resolve\(siteDir,"dist"\)/);
   const pkg = JSON.parse(await readFile(resolve(here, '../premium-v2/package.json'), 'utf8'));
   assert.equal(pkg.scripts.pretest, 'node --test ../proof/proof.test.mjs');
+  // The Pages deploy stages NEXT with stage-next.mjs, which runs `npm test`. It skips the pretest hook there, so
+  // these optional-page tests (one reads live repository data) gate PRs but never the canonical deploy.
+  const stage = await readFile(resolve(here, '../premium-v2/stage-next.mjs'), 'utf8');
+  assert.match(stage, /^ run\('npm',\['test','--ignore-scripts'\]\);$/m);
+  assert.doesNotMatch(stage, /run\('npm',\['test'\]\)/);
 });
