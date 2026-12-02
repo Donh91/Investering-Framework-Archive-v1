@@ -86,6 +86,47 @@ class ProtectedMain(unittest.TestCase):
                 f=Fake()
                 for d in f.details: d[k]=v
                 self.check(f,"RULESET_SCOPE_OR_BYPASS_UNPROVEN")
+    def test_omitted_bypass_actors_is_not_visible_never_no_bypass(self):
+        """R5 (WO-01): the job token gets no bypass_actors key (no write access to the ruleset). That is NOT_VISIBLE,
+        recorded as such; the token's own current_user_can_bypass == "never" is what the probe can prove."""
+        f = Fake()
+        for d in f.details:
+            del d["bypass_actors"]
+        out = self.check(f, "POSTMERGE_PROOF_NOT_ADMITTED")
+        self.assertEqual((out["state"], out["others_bypass"], out["token_bypass"]), ("PREFLIGHT_COMPATIBLE_SHADOW", "NOT_VISIBLE", "never"))
+        self.assertIs(out["merge_authority"], False)
+        # the fingerprint is the same as before R5 (projection unchanged): omitted and explicit null hash alike
+        self.assertEqual(out["ruleset_sha256"], self._sha(dict(DETAIL, bypass_actors=None)))
+        # the same detail with an explicit null is not the same evidence: unproven, and the two never compare equal
+        f = Fake()
+        for d in f.details:
+            d["bypass_actors"] = None
+        out = self.check(f, "RULESET_SCOPE_OR_BYPASS_UNPROVEN")
+        self.assertEqual(out["others_bypass"], "PRESENT_OR_MALFORMED")
+        f = Fake(); del f.details[1]["bypass_actors"]; f.details[0]["bypass_actors"] = None
+        self.check(f, "RULESET_DRIFT")
+
+    def test_token_bypass_must_be_present_and_never(self):
+        for v in ("always", "pull_requests_only", "exempt", None, "NEVER", 0):
+            with self.subTest(v=v):
+                f = Fake()
+                for d in f.details:
+                    d["current_user_can_bypass"] = v
+                self.check(f, "RULESET_SCOPE_OR_BYPASS_UNPROVEN")
+        f = Fake()
+        for d in f.details:
+            del d["current_user_can_bypass"]
+        self.assertEqual(self.check(f, "RULESET_SCOPE_OR_BYPASS_UNPROVEN")["token_bypass"], "UNREAD")
+
+    def test_visible_empty_bypass_is_none(self):
+        self.assertEqual(self.check(Fake(), "POSTMERGE_PROOF_NOT_ADMITTED")["others_bypass"], "NONE")
+
+    @staticmethod
+    def _sha(detail):
+        import hashlib
+        keys = ("id", "target", "enforcement", "updated_at", "source_type", "source", "conditions", "rules", "bypass_actors", "current_user_can_bypass")
+        return hashlib.sha256(json.dumps({k: detail.get(k) for k in keys}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
     def test_classic_flag(self):
         self.check(Fake(),"CLASSIC_PROTECTION_UNPROVEN",dict(BRANCH,protection={"enabled":True}))
     def test_branch_drift(self):
