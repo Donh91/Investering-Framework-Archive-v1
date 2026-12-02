@@ -41,6 +41,8 @@ export function forwardEdgeRow({matrix,compass,lang='da'}={}){
 /**
  * Pullback Radar stage. An inherited risk assessment is shown only as the
  * previous stage and never as renewed, and only while the banner is fresh.
+ * Once the origin is older than the renewal threshold the row says since when
+ * it has not been updated; the old stage moves to the dated meta line.
  */
 export function pullbackEdgeRow({pro,truth,compass,lang='da'}={}){
  if(compass?.full_stack?.truth_banner?.inherited===true){
@@ -49,6 +51,13 @@ export function pullbackEdgeRow({pro,truth,compass,lang='da'}={}){
   if(!p||!Number.isInteger(p.ordinal)||p.ordinal<1||p.ordinal>5||!Number.isInteger(p.public_issue_number)||!date)
    return unavailable(lang,tr(lang,'Tidligere risikovurdering uden verificeret oprindelse eller aktuel kilde.',
     'Previous risk assessment without a verified origin or current source.'));
+  // Age rule from the origin's own date (kompas-truth-banner INHERITED_RISK_MAX_AGE_DAYS):
+  // past the threshold the row leads with the last renewal date, never with the old stage.
+  const r=truth.renewal;
+  if(r?.state==='STALE'&&Number.isInteger(r.age_days))
+   return {state:'STALE',value:tr(lang,'Ikke opdateret siden '+date,'Not updated since '+date),
+    meta:tr(lang,'Seneste vurdering: trin '+p.ordinal+'/5 i CN #'+p.public_issue_number+' · '+r.age_days+' dage gammel',
+     'Last assessment: stage '+p.ordinal+'/5 in CN #'+p.public_issue_number+' · '+r.age_days+' days old')};
   return {state:'PREVIOUS',
    value:tr(lang,'Tidligere trin '+p.ordinal+'/5 · ikke fornyet','Previous stage '+p.ordinal+'/5 · not renewed'),
    meta:tr(lang,'Fra CN #'+p.public_issue_number+' · '+date,'From CN #'+p.public_issue_number+' · '+date)};

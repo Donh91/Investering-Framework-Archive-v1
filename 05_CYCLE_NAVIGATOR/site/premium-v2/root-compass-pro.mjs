@@ -285,15 +285,20 @@ function renderRiskQuick(pro){
  const inherited=feeds?.compass?.full_stack?.truth_banner?.inherited===true;
  const stage=pro.severity===null?null:pro.severity+'/5 · '+pro.riskLabel;
  const p=stage?feeds.compass.protection_tracker:null;
- set('cn-risk-quick-state',stage||(inherited?
-   (en?'— / 5 · inherited risk, not refreshed':'— / 5 · tidligere risikovurdering, ikke fornyet'):
-   (en?'— / 5 · awaiting fresh data':'— / 5 · afventer nye data')));
  // Evidence gate: no proven pullback edge yet (pullback_learning suspended, 0 closed
  // episodes). Say so on the card itself instead of implying a calibrated warning.
  const lang=en?'en':'da';
  const truth=kompasTruthBanner(feeds?.compass,{lang,
    weeklyAligned:feeds?.compass?.weekly_context?.status==='ALIGNED'&&
      feeds.compass.weekly_context.forecast_week===view?.weekly?.forecast_week});
+ // Past the renewal threshold the headline names the last renewal date (data-driven age rule).
+ const since=truth.renewal?.state==='STALE'?truth.renewal.since_label:null;
+ set('cn-risk-quick-state',stage||(inherited?
+   (since?(en?'— / 5 · not updated since '+since:'— / 5 · ikke opdateret siden '+since):
+    (en?'— / 5 · inherited risk, not refreshed':'— / 5 · tidligere risikovurdering, ikke fornyet')):
+   (en?'— / 5 · awaiting fresh data':'— / 5 · afventer nye data')));
+ const state=$('cn-risk-quick-state');
+ if(state)state.dataset.renewal=stage?'CURRENT':since?'STALE':inherited?'NOT_RENEWED':'MISSING';
  const hourly=hourlyFloorBanner(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
  const daily=completedDailyFloorLines(feeds?.compass,{lang,forecastWeek:view?.weekly?.forecast_week});
  set('cn-risk-truth-banner',[truth.text,...daily,hourly.age,...hourly.lines].filter(Boolean).join(' · '));
