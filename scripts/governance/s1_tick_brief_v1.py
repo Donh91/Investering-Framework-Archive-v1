@@ -37,6 +37,7 @@ if str(_HERE) not in sys.path:
 import check_codex_review_finality as codex_finality  # noqa: E402  (same directory, pinned with this file)
 import s1_native_job_identity_v1 as job_identity  # noqa: E402  (its redirect handler: no bearer token across hosts)
 import s1_decision_v1 as decision_v1  # noqa: E402  (pure functions: S1_DECISION_V1, AGENTS.md section 0.2i)
+from s1_protection_read_v1 import ProtectionReadClient  # noqa: E402  (WO-C8P: separate GET-only identity)
 
 SCHEMA = "S1_TICK_BRIEF_V1"
 REPO = "Donh91/Investering-Framework-Archive-v1"
@@ -1023,7 +1024,7 @@ def effective_main_rules(gh, branch, read1, read2, complete):
         if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
             return dict(out, classic="UNPROVEN")
         try:
-            gh.get("branches/main/protection")
+            gh.protection_get("branches/main/protection")
             out["classic"] = "PRESENT_OR_UNEXPECTED"
         except urllib.error.HTTPError as exc:
             out["classic"] = f"HTTP_{exc.code}"
@@ -1048,7 +1049,7 @@ def postmerge_rule_suite(gh, merge_sha):
     if not isinstance(merge_sha, str) or SHA40.fullmatch(merge_sha) is None:
         return "UNREAD"
     try:
-        rows = gh.get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 5})
+        rows = gh.protection_get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 5})
         if not isinstance(rows, list):
             return "UNREAD"
         matching = [r.get("result") for r in rows if isinstance(r, dict) and r.get("after_sha") == merge_sha]
@@ -1133,7 +1134,7 @@ def observe_protected_main(gh, branch):
         if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
             return dict(out, reason="CLASSIC_PROTECTION_UNPROVEN")
         try:
-            gh.get("branches/main/protection")
+            gh.protection_get("branches/main/protection")
             out["classic"] = "PRESENT_OR_UNEXPECTED"
         except urllib.error.HTTPError as exc:
             out["classic"] = f"HTTP_{exc.code}"
@@ -1144,7 +1145,7 @@ def observe_protected_main(gh, branch):
                 except (ValueError, AttributeError, OSError):
                     pass
         try:
-            suites = gh.get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 1})
+            suites = gh.protection_get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 1})
             out["rule_suites"] = "READABLE" if isinstance(suites, list) else "UNEXPECTED_SHAPE"
         except urllib.error.HTTPError as exc:
             out["rule_suites"] = f"HTTP_{exc.code}"
@@ -3469,8 +3470,18 @@ def rate_limited(exc):
 class GitHub:
     """Minimal REST reader. GET only, except graphql() (a read query sent by POST) and the two issue writes of publish."""
 
-    def __init__(self, token, repo=REPO, base="https://api.github.com", budget=MAX_API_CALLS):
+    def __init__(self, token, repo=REPO, base="https://api.github.com", budget=MAX_API_CALLS, *, protection_token=""):
         self.token, self.repo, self.base, self.calls, self.budget = token, repo, base, 0, budget
+        self._protection = ProtectionReadClient(protection_token if repo == REPO else "", self._reserve_protection_read)
+
+    def _reserve_protection_read(self):
+        # Same local call cap as the ordinary client; never substitute the ordinary token.
+        self.calls += 1
+        if self.calls > self.budget:
+            raise ApiBudget("API_BUDGET_EXHAUSTED")
+
+    def protection_get(self, path, params=None):
+        return self._protection.get(path, params)
 
     def _request(self, method, url, data=None, accept="application/vnd.github+json"):
         req = urllib.request.Request(url, method=method, data=None if data is None else json.dumps(data).encode())
@@ -3599,6 +3610,7 @@ def token_git_env(token, base=None):
     """The environment for git: the token as an HTTP header for github.com, passed per process and never written to
     the checkout's configuration (the checkout step does not persist a credential)."""
     env = dict(os.environ if base is None else base)
+    env.pop("S1_PROTECTION_READ_TOKEN", None)  # never pass the separate admin reader to git
     env["GIT_TERMINAL_PROMPT"] = "0"
     if token:
         n = int(env.get("GIT_CONFIG_COUNT") or 0)
@@ -4216,6 +4228,7 @@ def readback_line(gh, number, body):
 def main(argv):
     global GIT_ENV
     mode = argv[1] if len(argv) > 1 else ""
+    protection_token = os.environ.pop("S1_PROTECTION_READ_TOKEN", "")
     token = os.environ.get("GITHUB" + "_TOKEN", "")
     repo = os.environ.get("GITHUB_REPOSITORY", REPO)
     if repo != REPO:
@@ -4268,7 +4281,7 @@ def main(argv):
         root, head_root, out = argv[2], argv[3], Path(argv[4])
         run = {"id": int(os.environ["GITHUB_RUN_ID"]), "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]), "event": os.environ["GITHUB_EVENT_NAME"]}
         GIT_ENV = token_git_env(token)
-        gh = GitHub(token)
+        gh = GitHub(token, protection_token=protection_token)
         snap = collect(gh, root, head_root, datetime.now(timezone.utc), run)
         brief = build_brief(snap)
         brief["api_calls"] = gh.calls

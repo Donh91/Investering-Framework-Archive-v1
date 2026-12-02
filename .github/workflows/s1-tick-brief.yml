@@ -14,7 +14,7 @@ name: S1 tick brief
 # The executor (AGENTS.md section 0.2i) is NOT a job of this workflow (fix round 6, F2): .github/workflows/s1-executor.yml
 # starts only after a run of this workflow has COMPLETED with success, so this run's conclusion (TICK.md T2, and the
 # next build's C1b anchor) never depends on it. No job here executes anything.
-# No secrets anywhere.
+# WO-C8P: only the build step receives the owner-provisioned read-only protection proof token.
 
 on:
   schedule:
@@ -105,6 +105,7 @@ jobs:
         id: build
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          S1_PROTECTION_READ_TOKEN: ${{ secrets.S1_PROTECTION_READ_TOKEN }}
           GIT_LFS_SKIP_SMUDGE: '1'
           PYTHONDONTWRITEBYTECODE: '1'
         run: |

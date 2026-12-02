@@ -98,6 +98,9 @@ class FakeGitHub:
     def _record(self, kind, path):
         self.calls.append((kind, path))
 
+    def protection_get(self, path, params=None):
+        return self.get(path, params)  # explicit offline proof fixture
+
     def get(self, path, params=None):
         self._record("GET", path)
         w = self.w
@@ -1214,13 +1217,14 @@ class WorkflowAndSwitch(unittest.TestCase):
                                             "sparse-checkout": "scripts/governance\n00_FMOS\n.github/workflows\n"})
         steps = steps[:3] + steps[5:]                                                  # the execute step, unchanged
         self.assertEqual([line.strip() for line in steps[3]["run"].strip().splitlines()], ["python scripts/governance/s1_executor_v1.py execute-published"])
-        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
+        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_PROTECTION_READ_TOKEN": "${{ secrets.S1_PROTECTION_READ_TOKEN }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
                                            "S1_BRIEF_RUN_ATTEMPT": "${{ github.event.workflow_run.run_attempt }}",
                                            "S1_BRIEF_MAIN": "${{ github.event.workflow_run.head_sha }}",
                                            "S1_BRIEF_EVENT": "${{ github.event.workflow_run.event }}",
                                            "S1_EXECUTOR_HOLD": "${{ vars.S1_EXECUTOR_HOLD }}", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertNotIn("${{", steps[3]["run"])                                       # no event or issue text in a run: line
-        self.assertNotIn("secrets.", self.text)
+        self.assertEqual(self.text.count("secrets.S1_PROTECTION_READ_TOKEN"), 1)
+        self.assertNotIn("secrets.", self.text.replace("secrets.S1_PROTECTION_READ_TOKEN", ""))
         for step in steps:
             self.assertNotIn("continue-on-error", step)
         # the PR head is data: the executor never fetches, checks out, imports or runs it

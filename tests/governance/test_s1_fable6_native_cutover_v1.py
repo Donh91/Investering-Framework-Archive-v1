@@ -93,6 +93,9 @@ class NativeRulesRead(unittest.TestCase):
             return copy.deepcopy(self.branch)
         raise AssertionError(path)
 
+    def protection_get(self, path, params=None):
+        return self.get(path, params)  # explicit offline proof fixture
+
     def effective(self):
         self.detail_reads = 0
         return B.effective_main_rules(self, self.branch, [self.row], [copy.deepcopy(self.row)], True)
@@ -134,7 +137,7 @@ class NativeRulesRead(unittest.TestCase):
     def test_rule_suite_bound_to_merge_commit_and_failure_dominates(self):
         class Suite:
             def __init__(self, rows): self.rows = rows
-            def get(self, path, params=None): return self.rows
+            def protection_get(self, path, params=None): return self.rows
         sha = "a" * 40
         for rows, expected in (([{"after_sha": "b" * 40, "result": "pass"}], "UNREAD"),
                                ([{"after_sha": sha, "result": "pass"}], "pass"),
