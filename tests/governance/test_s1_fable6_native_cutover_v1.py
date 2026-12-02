@@ -24,7 +24,7 @@ def native_comment(body=None, login="github-actions[bot]", uid=41898282, edited=
     at = "2026-12-02T08:50:00Z"
     return {"body": body or ("S1_NATIVE_HEARTBEAT_v1 main=12345678 contract=87654321 run=123 mode=LIVE\n"
                              "decision: S1_TICK NOOP - - NOTHING_ACTIONABLE\nlane: OPEN\n"
-                             "last_native_merge: NONE\ntask: " + B.TASK_ID),
+                             "executor_watch: OK\nlast_native_merge: NONE\ntask: " + B.TASK_ID),
             "user": {"login": login, "id": uid, "type": "Bot"},
             "created_at": at, "updated_at": "2026-12-02T08:55:00Z" if edited else at}
 
@@ -174,6 +174,12 @@ class NativeClock(unittest.TestCase):
         self.assertEqual([x["cause"] for x in causes], ["VAULT_APP_RECEIPT_MISSING"])
         causes = W.evaluate([], [], NOW, chat_task="OBSERVER")
         self.assertIn("S1_NATIVE_CLOCK_MISSING", [x["cause"] for x in causes])
+
+    def test_native_watch_every_non_ok_state_alerts(self):
+        for state in ("OFF", "FAILED", "MISSING", "STALE", "NONE", "UNREAD", "UNVERIFIED", "DEGRADED", "AMBIGUOUS", "NOHEALTH", "MANY"):
+            c = native_comment()
+            c["body"] = c["body"].replace("executor_watch: OK", f"executor_watch: NOT_OK({state})")
+            self.assertIn("S1_NATIVE_EXECUTOR_NOT_OK", [x["cause"] for x in W.evaluate([c], [], NOW, chat_task="OBSERVER")])
 
     def test_observer_lane_alarm_after_24_consecutive_decisions(self):
         c = native_comment()

@@ -169,6 +169,9 @@ def evaluate(s1_comments: list[dict], vault_comments: list[dict], now: dt.dateti
             match = LANE_BLOCKED.fullmatch(lanes[0]) if len(lanes) == 1 else None
             if match and int(match.group(1)) >= 24:
                 causes.append({"cause": "S1_LANE_BLOCKED", "last": hb["created_at"]})
+            watch = [line for line in str(hb.get("body", "")).splitlines() if line.startswith("executor_watch:")]
+            if watch != ["executor_watch: OK"]:
+                causes.append({"cause": "S1_NATIVE_EXECUTOR_NOT_OK", "last": hb["created_at"]})
     else:
         hb = newest(s1_comments, is_heartbeat)
         if hb is None:
@@ -225,6 +228,7 @@ def alert_body(cause: dict, now: dt.datetime) -> str:
         "S1_NATIVE_CLOCK_MISSING": "Inspect the existing s1-executor.yml native runs and the S1 tick brief issue. No manual heartbeat or dispatch.",
         "S1_NATIVE_CLOCK_STALE": "Inspect the existing s1-executor.yml native runs and the S1 tick brief issue. Do not retry an evaluated brief.",
         "S1_LANE_BLOCKED": "Inspect the native executor and the S1 tick brief for the repeated lane gate. Preserve all merge and recovery safeguards.",
+        "S1_NATIVE_EXECUTOR_NOT_OK": "Read the native executor watch in the S1 tick brief; OFF, FAILED, MISSING, STALE, NONE, UNREAD, UNVERIFIED, DEGRADED, AMBIGUOUS, NOHEALTH and MANY are not OK.",
         "VAULT_APP_RECEIPT_MISSING": "Neither an App-authored native receipt nor an App-authored final-ref receipt is visible. Have the independent Vault owner inspect the normal scheduled run and publisher before considering any further backup. Agents never dispatch Vault.",
         "VAULT_APP_FINAL_REF_MISSING": "A genuine App-authored native recovery receipt exists, but no App-authored FINAL REF seal is visible. Investigate the finalizer job, protected ref, App installation-token POST identity and 403/429 errors. Do not re-run the snapshot as the first remedy. HIGH merges remain on HOLD.",
         "VAULT_RECEIPT_STALE": "The App-authored final-ref seal is stale. Have the independent Vault owner inspect newer natural backup and finalizer receipts before considering another run. HIGH merges remain on HOLD.",

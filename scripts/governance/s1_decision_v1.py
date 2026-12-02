@@ -861,6 +861,11 @@ def _decide(brief, now=None):
         d["tick"] = f"S1_TICK NOOP {pr} {h8} {d['result']} main={(main or '-')[:8]} contract={contract8}"
         if cfg["executor"] != "LIVE":
             d["tick"] = shadow_tick(d["tick"])                   # fix round 6 (F3): never a ready-made S1_TICK line in SHADOW
+        reason, count = current_lane_streak(b, d)
+        if count >= 6:
+            lines = list(d["status_lines"])
+            lines[0] += f" ; LANE_BLOCKED({reason} x{count} builds)"
+            d["status_lines"] = lines
         d["print"] = observer_print(d, b.get("ledger"))
         return d
 
@@ -1202,6 +1207,58 @@ def halt_body(reason, pr=None, head=None, commit=None, run=None, detail=None, co
 def op_done_body(intent_id, result, evidence, contract="-", run_id=None):
     return "\n".join(["S1_OP_DONE_v1", f"intent: {intent_id}", f"result: {result}", f"evidence: {evidence}",
                       f"executor: GITHUB run={run_id if run_id is not None else '-'}", f"contract={contract}", f"task: {TASK_ID}"])
+
+
+NATIVE_WATCH_STATES = frozenset(("OFF", "OK", "FAILED", "MISSING", "STALE", "NONE", "UNREAD",
+                                 "UNVERIFIED", "DEGRADED", "AMBIGUOUS", "NOHEALTH", "MANY"))
+
+
+def lane_block_streak(rows):
+    """Count the distinct newest consecutive NOOP decisions with the same first lane-level reason."""
+    seen, reason, count = set(), None, 0
+    if not isinstance(rows, list):
+        return None, 0
+    for row in reversed(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("d"), str) or not row["d"]:
+            break
+        if row["d"] in seen:
+            continue
+        seen.add(row["d"])
+        result = row.get("r")
+        match = re.match(r"^NOTHING_ACTIONABLE\(skipped=lane:([A-Za-z0-9_:.=-]+)(?=[;)]|$)", result) if isinstance(result, str) else None
+        if row.get("a") != "NOOP" or match is None or (reason is not None and match.group(1) != reason):
+            break
+        reason = match.group(1)
+        count += 1
+    return reason, count
+
+
+def current_lane_streak(brief, decision):
+    rows = brief.get("decision_log")
+    history = [r for r in rows if isinstance(r, dict) and r.get("d") != decision.get("id")] if isinstance(rows, list) else []
+    return lane_block_streak((history + [{"d": decision.get("id"), "a": decision.get("action"), "r": decision.get("result")}])[-24:])
+
+
+def native_heartbeat_body(decision, brief, run_id, last_native_merge="NONE"):
+    reason, count = current_lane_streak(brief, decision)
+    if reason is not None:
+        lane = f"BLOCKED({reason}) x{count} consecutive decisions"
+    elif (decision.get("pins_ok") is True and not decision.get("unverified")
+          and brief.get("complete") is True and not lane_gates(brief)
+          and not any(str(s).startswith("lane:") for s in decision.get("skipped") or [])):
+        lane = "OPEN"
+    else:
+        lane = "UNKNOWN"
+    watch = brief.get("executor_watch")
+    state = watch.get("state") if isinstance(watch, dict) else None
+    state = state if isinstance(state, str) and state in NATIVE_WATCH_STATES else "UNREAD"
+    return "\n".join([
+        f"S1_NATIVE_HEARTBEAT_v1 main={str(decision.get('main') or '-')[:8]} contract={decision.get('contract')} run={run_id} mode=LIVE",
+        f"decision: {decision.get('tick')}",
+        f"lane: {lane}",
+        f"executor_watch: {'OK' if state == 'OK' else 'NOT_OK(' + state + ')'}",
+        f"last_native_merge: {last_native_merge}",
+        f"task: {TASK_ID}"])
 
 
 def heartbeat_body(decision, brief, ticks_24h, mode, run_id):

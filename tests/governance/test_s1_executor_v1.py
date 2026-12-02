@@ -1122,7 +1122,7 @@ class WorkflowAndSwitch(unittest.TestCase):
     def test_read_files_reads_the_real_policy_files(self):
         files = E.read_files(ROOT)
         self.assertEqual(files["switch"], SWITCH)
-        self.assertEqual(sorted(files), ["bindings", "budgets", "contract", "gate_isolation", "policy", "push_filters", "switch"])
+        self.assertEqual(sorted(files), ["bindings", "budgets", "contract", "gate_isolation", "manifest", "policy", "push_filters", "switch"])
         self.assertIsInstance(files["push_filters"], list)                              # fix round 5 (D05): main's own push filters, read here
         self.assertEqual(files["gate_isolation"], "LIVE")
         self.assertEqual(len(files["bindings"]["required_job_tuples"]), 5)
