@@ -285,3 +285,32 @@ private source ingestion is authorized.
 Forecast science and calibration remain #1516; SITE release and live page
 verification remain #1578; Supervisor oversight remains #1156.
 A PR or preview is not proof of a successful production release.
+
+
+## Root page content honesty rules (2026-12-02, CN site part 2)
+
+These rules apply to the official root page `/` and to the public `data/latest.json`.
+They add no market authority, no scoring and no new data source.
+
+1. **Pullback radar renewal.** The pullback assessment comes from the weekly issue. The
+   API-free weekly issuer (`scripts/cycle_navigator/weekly_offline_issuer.py`) carries the
+   previous assessment forward and cannot renew it. The page measures the age of a carried
+   assessment from the origin issue's own date (`kompas-truth-banner.mjs`,
+   `INHERITED_RISK_MAX_AGE_DAYS = 14`). Up to 14 days it reads "previous stage, not
+   renewed". Past 14 days it MUST lead with "not updated since <date>" and may show the old
+   stage only as dated history. A missing or malformed origin stays unavailable.
+2. **Cycle phase.** The only phase source with a contract is the weekly issue's
+   `market_cycle_context.current_phase`. While it is `UNAVAILABLE`, section 02 of the cycle
+   tab collapses to one line (`premium-v2/cycle-phase-section.mjs`). The ten-step route
+   returns unchanged when the PATH runtime reports a phase reference. The browser MUST NOT
+   derive a phase.
+3. **Retired public pointers.** `range_score` and `prospective_range` stay as keys in
+   `data/latest.json` because consumers still read them, but a superseded pointer is a
+   tombstone: `pointer_status: RETIRED_SUPERSEDED`, no stale score or week at the top level,
+   no repository path, and `superseded_by.read_from` names the field to read instead
+   (`public-pointer-status.mjs`). Values are published only with `pointer_status: CURRENT`.
+4. **Completed weeks strip.** The Results tab may show up to eight completed weeks from
+   `history-scoreboard.json` (`premium-v2/proof/history-strip.mjs`): one scoring era only,
+   published scores unchanged, never the current week, no average or other aggregate, and
+   no held/missed class per week. The strip is hidden whenever the scoreboard is missing,
+   malformed or disagrees with `public_series.latest_completed_score`.
