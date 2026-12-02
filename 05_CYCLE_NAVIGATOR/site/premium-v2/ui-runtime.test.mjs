@@ -251,6 +251,17 @@ test('Proof shows the completed-weeks strip from the public scoreboard and hides
   assert.match(h2.get('proof-status').textContent,/FORELØBIG/);
  }
 });
+test('a hung scoreboard read does not hold back the source links, and the strip stays hidden meanwhile',async()=>{
+ const latest=snapshot(),urls=[];
+ const fetcher=async url=>{urls.push(String(url));
+  if(String(url).endsWith('history-scoreboard.json'))return new Promise(()=>{});
+  return {ok:true,json:async()=>latest}};
+ const h=await harness('./proof/proof-explorer.mjs',{latest,fetcher});
+ assert.ok(urls.some(u=>u.endsWith('v2/scorebook-index.json')),urls.join(','));
+ assert.ok(urls.some(u=>u.endsWith('_PUBLIC_READBACK.json')),urls.join(','));
+ assert.equal(h.get('proof-history').hidden,true);assert.equal(h.get('proof-history').children.length,0);
+ assert.match(h.get('proof-status').textContent,/FORELØBIG/);
+});
 test('P2-C failed Proof source exposes unavailable freshness, no leftover score',async()=>{
  const h=await harness('./proof/proof-explorer.mjs',{fetcher:async()=>{throw Error('TEST_OFFLINE')}});
  h.language('en');assert.equal(h.get('proof-freshness').dataset.freshness,'unavailable');

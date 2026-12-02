@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {labelProspectiveRangePointer,labelPublishedPointer,labelRangeScorePointer} from '../public-pointer-status.mjs';
+import {labelProspectiveRangePointer,labelPublishedPointer,labelRangeScorePointer,publicPointerViolations} from '../public-pointer-status.mjs';
 
 // Raw index shape of 05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json on 2026-12-01.
 const raw={contract:'CN_PUBLIC_SERIES_INDEX_v1',
@@ -119,4 +119,29 @@ test('prospective_range: an admitted bridge keeps its values and is labelled CUR
  const out=labelProspectiveRangePointer(admitted,raw,pkg);
  assert.equal(out.pointer_status,'CURRENT');assert.deepEqual(out.weekly,admitted.weekly);
  assert.equal(out.target_week,'2026-W49');assert.equal(out.retired,undefined);
+});
+
+test('built-snapshot gate: labelled pointers pass; an unlabelled build output fails with the reason',()=>{
+ const labelled={range_score:labelRangeScorePointer(rangeFull,raw),prospective_range:labelProspectiveRangePointer(readback,raw,pkg)};
+ assert.deepEqual(publicPointerViolations(labelled),[]);
+ assert.deepEqual(publicPointerViolations({range_score:labelRangeScorePointer({...range,forecast_week:'2026-W48'},raw)}),[],'CURRENT keeps values');
+ assert.deepEqual(publicPointerViolations({range_score:labelRangeScorePointer({...range,forecast_week:'W39'},raw)}),[],'UNVERIFIED tombstone');
+ assert.deepEqual(publicPointerViolations({}),[]);assert.deepEqual(publicPointerViolations(null),[]);
+ // The build without the labellers (raw source objects published as-is).
+ const raw38=publicPointerViolations({range_score:rangeFull});
+ assert.deepEqual(raw38,['range_score:UNLABELLED_POINTER_STATUS']);
+ assert.deepEqual(publicPointerViolations({prospective_range:readback}),['prospective_range:UNLABELLED_POINTER_STATUS']);
+ // The pre-retirement label (status kept, values kept) is no longer an accepted state.
+ assert.deepEqual(publicPointerViolations({range_score:{...rangeFull,pointer_status:'STALE_SUPERSEDED'}}),['range_score:UNLABELLED_POINTER_STATUS']);
+ // A retired label with values left in, or a path smuggled into another field, still fails.
+ const leaky={...labelled.range_score,price_range_score:81.85,path:rangeFull.path};
+ assert.deepEqual(publicPointerViolations({range_score:leaky}),
+  ['range_score:VALUE_WITHOUT_CURRENT:price_range_score','range_score:VALUE_WITHOUT_CURRENT:path','range_score:REPOSITORY_PATH']);
+ assert.deepEqual(publicPointerViolations({range_score:{...labelled.range_score,last_pointer:{forecast_week:'2026-W39',price_range_score:81.85}}}),
+  ['range_score:LAST_POINTER_CARRIES_VALUES']);
+ assert.deepEqual(publicPointerViolations({prospective_range:{...labelled.prospective_range,note:'see 05_CYCLE_NAVIGATOR/LATEST_PROSPECTIVE_RANGE.json'}}),
+  ['prospective_range:REPOSITORY_PATH']);
+ assert.deepEqual(publicPointerViolations({prospective_range:{...labelled.prospective_range,source_path:readback.source_path,content_sha256:'ab'}}),
+  ['prospective_range:VALUE_WITHOUT_CURRENT:source_path','prospective_range:VALUE_WITHOUT_CURRENT:content_sha256','prospective_range:REPOSITORY_PATH']);
+ assert.deepEqual(publicPointerViolations({range_score:'81.85',prospective_range:[]}),['range_score:NOT_AN_OBJECT','prospective_range:NOT_AN_OBJECT']);
 });

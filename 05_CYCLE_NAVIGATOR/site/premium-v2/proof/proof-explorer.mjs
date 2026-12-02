@@ -176,14 +176,15 @@ async function refreshLatest(){
 }
 async function initialize(){
  await refreshLatest();
- // Static per deploy, so read once. A failed read leaves the strip hidden and nothing else changes.
- try{scoreboard=await json(scoreboardUrl)}catch{scoreboard=null}
- display();
+ // Static per deploy, so read once, beside the source links: neither read waits for the other.
+ // A failed read leaves the strip hidden and nothing else changes.
+ const strip=json(scoreboardUrl).then(x=>{scoreboard=x},()=>{scoreboard=null}).then(display);
  try{
   const [index,receipt]=await Promise.all([json(INDEX),json(RECEIPT)]);
   links=sourceReadbackProofRows(index,receipt);
  }catch{links=[];}
  display();
+ await strip;
 }
 document.querySelectorAll('[data-proof-step]').forEach(button=>
  button.addEventListener('click',()=>{step=button.dataset.proofStep;display()}));

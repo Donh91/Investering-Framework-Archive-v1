@@ -85,3 +85,28 @@ export function labelProspectiveRangePointer(readback,raw,pkg){
   out.superseded_by={...pick(current,['public_issue_number','forecast_week']),read_from:'package.forecast_freeze'};
  return out;
 }
+
+// Gate on the BUILT public snapshot (SITE_CONTRACT.md, root page rule 3). The unit tests above
+// cover the labellers; this checks that the build actually applied them. It runs on
+// dist/data/latest.json in tests/cn-v2-real-public-adapter.test.mjs, which the Pages job and
+// the public contract gate both execute after build-public.mjs. Returns violation codes.
+const POINTER_STATUSES=new Set(['CURRENT','RETIRED_SUPERSEDED','UNVERIFIED','UNAVAILABLE']);
+const POINTER_VALUE_KEYS={
+ range_score:['forecast_week','issue_scored','price_range_score','btc_score','eth_score','intraday_window_scores','path','status'],
+ prospective_range:['target_week','observed_target_week','source_path','content_sha256','consumer','weekly','intraday','rules']};
+const REPOSITORY_STRING=/\d{2}_[A-Z][A-Z0-9_]*\/|LATEST_[A-Z_]+\.json|MASTER_MONDAY|Donh91|Investering-Framework|week_dir/;
+export function publicPointerViolations(snapshot){
+ const out=[];
+ for(const [key,values] of Object.entries(POINTER_VALUE_KEYS)){
+  const p=snapshot?.[key];
+  if(p===null||p===undefined)continue;
+  if(typeof p!=='object'||Array.isArray(p)){out.push(key+':NOT_AN_OBJECT');continue}
+  if(!POINTER_STATUSES.has(p.pointer_status)){out.push(key+':UNLABELLED_POINTER_STATUS');continue}
+  if(p.pointer_status==='CURRENT')continue;
+  for(const k of values)if(Object.prototype.hasOwnProperty.call(p,k))out.push(key+':VALUE_WITHOUT_CURRENT:'+k);
+  if(p.last_pointer!==undefined&&(typeof p.last_pointer!=='object'||p.last_pointer===null||
+     Object.keys(p.last_pointer).some(k=>k!=='forecast_week'&&k!=='issue_scored')))out.push(key+':LAST_POINTER_CARRIES_VALUES');
+  if(REPOSITORY_STRING.test(JSON.stringify(p)))out.push(key+':REPOSITORY_PATH');
+ }
+ return out;
+}

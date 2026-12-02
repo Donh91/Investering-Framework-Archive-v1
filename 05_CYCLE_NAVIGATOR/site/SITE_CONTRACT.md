@@ -318,6 +318,9 @@ They add no market authority, no scoring and no new data source.
    tombstone: `pointer_status: RETIRED_SUPERSEDED`, no stale score or week at the top level,
    no repository path, and `superseded_by.read_from` names the field to read instead
    (`public-pointer-status.mjs`). Values are published only with `pointer_status: CURRENT`.
+   `tests/cn-v2-real-public-adapter.test.mjs` checks this on the built
+   `dist/data/latest.json` (`publicPointerViolations`) in the Pages job and the public
+   contract gate.
 4. **Completed weeks strip.** The Results tab may show up to eight completed weeks from
    `history-scoreboard.json` (`premium-v2/proof/history-strip.mjs`): one scoring era only,
    published scores unchanged, never the current week, no average or other aggregate, and
