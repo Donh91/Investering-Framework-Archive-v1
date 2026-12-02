@@ -172,7 +172,7 @@ def s1brief_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
 S1EXEC_PUBLICATION_READS = 3          # fresh successful brief runs inspected for the ACTUAL publication (2 reads each)
 S1EXEC_ATTEMPT_READS = 6              # executor run attempts classified for that publication (2 reads each)
 EXECUTE_STEP = "Execute the one decided action (re-verified natively; writes only when the switch on main is LIVE)"
-HEALTH_LINE = re.compile(r"S1_EXECUTOR_HEALTH (\{[^\n]*\})")
+HEALTH_LINE = re.compile(r"(?m)^(?:\S+ )?S1_EXECUTOR_HEALTH (\{[^\n]*\})")   # R5: same anchoring as the brief's
 EVALUATED, NOT_EVALUATED, UNKNOWN, ACTIVE = "EVALUATED", "PROVEN_NOT_EVALUATED", "UNKNOWN", "ACTIVE"
 
 
@@ -237,7 +237,12 @@ def attempt_state(reader: Any, run: dict, n: int, brief: dict) -> str:
             or not isinstance(line.get("result"), str):
         return UNKNOWN
     result, brief_run, brief_attempt = line["result"], line.get("brief_run"), line.get("brief_attempt")
-    if str(brief_run) == str(brief["id"]) and brief_attempt in (None, "", str(brief.get("run_attempt", 1))):
+    # R5 compatibility rule, the same as the executor's evaluated_before: a brief_run or brief_attempt that is present but
+    # not a positive number is UNKNOWN (no retry), never "about another brief"; an absent, null or empty brief_attempt
+    # next to this brief run matches every attempt of it (legacy lines before 2026-11-27T10:56Z: suppress only)
+    if any(v not in (None, "") and (isinstance(v, bool) or not re.fullmatch(r"[1-9][0-9]*", str(v))) for v in (brief_run, brief_attempt)):
+        return UNKNOWN
+    if str(brief_run) == str(brief["id"]) and (brief_attempt in (None, "") or str(brief_attempt) == str(brief.get("run_attempt", 1))):
         if not result.startswith("NO_DECISION(") or result.startswith("NO_DECISION(already_evaluated="):
             return EVALUATED
         return UNKNOWN                                           # the executor refused this publication: no blind retry

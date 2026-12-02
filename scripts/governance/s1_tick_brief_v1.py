@@ -635,29 +635,79 @@ def read_executor_watch(gh, current_run):
     """Fix round 4 (ChatGPT #8): the watchdog's native reads. Fix round 6 (F2): the executor is its own workflow, so the
     newest completed runs of s1-executor.yml on main (one list read), and for at most EXECUTOR_WATCH_RUNS of them,
     newest first, the jobs and the execute job's log, until one whose execute job ran and had a decision (a run whose
-    job was skipped, or whose health line reads NO_DECISION, had nothing to execute)."""
+    job was skipped, or whose health line reads NO_DECISION, had nothing to execute).
+    R5 (WO-02): the jobs are read for exactly the attempt the run row names (the same route evaluated_before uses, one
+    read as before), every job row must carry that run id and attempt, and the health line must name them too. A run
+    row with no attempt, or a job row of another run or attempt, makes this build's watch unread, never OK."""
     doc = gh.get(f"actions/workflows/{Path(EXECUTOR_WORKFLOW_PATH).name}/runs", {"branch": "main", "status": "completed", "per_page": 30})
     runs = sorted((r for r in (doc.get("workflow_runs") or []) if isinstance(r, dict) and r.get("event") in EXECUTOR_EVENTS
                    and r.get("status") == "completed" and r.get("conclusion") != "skipped" and isinstance(r.get("id"), int)),
                   key=lambda r: r["id"], reverse=True)
     seen = []
     for r in runs[:EXECUTOR_WATCH_RUNS]:
-        jobs, ok = gh.pages(f"actions/runs/{r['id']}/jobs", {"filter": "latest"}, key="jobs", max_pages=1)
-        names = {j.get("name"): j.get("conclusion") for j in jobs or [] if isinstance(j, dict)}
+        attempt = r.get("run_attempt")
+        if type(attempt) is not int or attempt < 1:
+            seen.append({"run": r["id"], "at": r.get("created_at"), "publish": "none", "execute": None, "complete": False})
+            break
+        jobs, ok = gh.pages(f"actions/runs/{r['id']}/attempts/{attempt}/jobs", key="jobs", max_pages=1)
+        jobs = [j for j in jobs or [] if isinstance(j, dict)]
+        ok = bool(ok) and all(type(j.get("run_id")) is int and j["run_id"] == r["id"]
+                              and type(j.get("run_attempt")) is int and j["run_attempt"] == attempt for j in jobs)
+        names = {j.get("name"): j.get("conclusion") for j in jobs}
         # "publish": whether the brief run of this executor run published the brief it acted on ("success": it had a
         # decision; "none": its job was skipped, or its health line reads NO_DECISION)
-        seen.append({"run": r["id"], "at": r.get("created_at"), "publish": "none", "execute": names.get("execute"), "complete": bool(ok)})
+        seen.append({"run": r["id"], "attempt": attempt, "at": r.get("created_at"), "publish": "none",
+                     "execute": names.get("execute"), "complete": ok})
+        if not ok:
+            break
         if names.get("execute") in (None, "skipped"):
             continue
         # fix round 5 (#173/7188234670 P1-08): the job conclusion is not the executor's health (an UNVERIFIED run exits
         # 0). The ONE health line of that job's own log is read.
-        job = [j for j in jobs or [] if isinstance(j, dict) and j.get("name") == "execute" and j.get("status") == "completed" and isinstance(j.get("id"), int)]
+        job = [j for j in jobs if j.get("name") == "execute" and j.get("status") == "completed" and isinstance(j.get("id"), int)]
         text = gh.text(f"actions/jobs/{job[0]['id']}/logs") if len(job) == 1 else None
-        seen[-1]["health"] = health_of_log(text)
+        seen[-1]["health"], line = bound_health(text, r["id"], attempt)
+        seen[-1]["brief_run"] = positive_id(line.get("brief_run")) if line is not None else None
         if seen[-1]["health"] != "UNVERIFIED" or not no_decision_log(text):
             seen[-1]["publish"] = "success"
             break
     return {"runs": seen, "listed": len(runs)}
+
+
+def positive_id(value):
+    """A run id or attempt number as GitHub sends it (an int) or as the executor prints it (a decimal string), else None."""
+    if type(value) is int:
+        return value if value >= 1 else None
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        return int(value)
+    return None
+
+
+def _unique_keys(pairs):
+    """object_pairs_hook: a health line with a repeated key is unread (json.loads would keep the last value)."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("HEALTH_DUPLICATE_KEY")
+        out[key] = value
+    return out
+
+
+def bound_health(text, run_id, attempt):
+    """R5 (WO-02): (state, line) of the ONE health line of an execute job's log, bound to the native identity GitHub gave
+    that job. A line that names another run or attempt, repeats a key, or lacks v=1 or a result is ("UNREAD", None):
+    never OK. The states health_of_log returns for no line, several lines or an unparsable line are kept."""
+    state = health_of_log(text)
+    if state not in HEALTH_STATES:
+        return state, None
+    try:
+        line = json.loads(HEALTH_LINE.findall(text)[0], object_pairs_hook=_unique_keys)
+    except (ValueError, TypeError, IndexError):
+        return "UNREAD", None
+    if (not isinstance(line, dict) or type(line.get("v")) is not int or line["v"] != 1 or not isinstance(line.get("result"), str)
+            or positive_id(line.get("run")) != run_id or positive_id(line.get("attempt")) != attempt):
+        return "UNREAD", None
+    return state, line
 
 
 def no_decision_log(text):
@@ -669,7 +719,10 @@ def no_decision_log(text):
         return False
 
 
-HEALTH_LINE = re.compile(r"S1_EXECUTOR_HEALTH (\{[^\n]*\})")
+# R5 (WO-02): the token must open the log line (after GitHub's one timestamp field). actions/checkout prints
+# "HEAD is now at <sha7> <commit subject>" in the execute job's log, so a subject that carries the token mid-line is
+# not a health line (it used to count: MANY beside the real line, or a lone forged line).
+HEALTH_LINE = re.compile(r"(?m)^(?:\S+ )?S1_EXECUTOR_HEALTH (\{[^\n]*\})")
 HEALTH_STATES = ("OK", "HELD", "UNVERIFIED", "DEGRADED", "AMBIGUOUS")
 
 
@@ -716,7 +769,10 @@ def executor_watch(doc, mode, now):
         state = state if isinstance(state, str) else "UNREAD"
     if age > EXECUTOR_STALE_HOURS:
         state = "STALE"
-    return {"state": state, "run": first.get("run"), "execute": first.get("execute"), "health": health, "age_h": round(age, 1)}
+    # R5: attempt (a rerun is visible, not hidden) and the brief run that run evaluated (last executed brief, which can
+    # differ from the brief being built now); observability only
+    return {"state": state, "run": first.get("run"), "attempt": first.get("attempt"), "brief_run": first.get("brief_run"),
+            "execute": first.get("execute"), "health": health, "age_h": round(age, 1)}
 
 
 def recall_window(items, now, n=RECALL_READS_PER_BUILD):
@@ -876,25 +932,35 @@ def observe_protected_main(gh, branch):
         d = gh.get(f"rulesets/{row['id']}")
         if not isinstance(d, dict) or any(d.get(k) != row.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source")):
             raise ValueError("DETAIL_IDENTITY")
-        return {k: d.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source",
-                                       "conditions", "rules", "bypass_actors", "current_user_can_bypass")}
+        # R5 (WO-01): dict.get cannot tell an omitted key from an explicit null, so key presence is kept beside the
+        # projection (the projection, and so ruleset_sha256, is unchanged). GitHub omits bypass_actors for a token
+        # without write access to the ruleset (the job token); current_user_can_bypass is the requesting token's own.
+        return ({k: d.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source",
+                                        "conditions", "rules", "bypass_actors", "current_user_can_bypass")},
+                {k: k in d for k in ("bypass_actors", "current_user_can_bypass")})
 
     try:
         first = census()
         active = [x for x in first if x["enforcement"] == "active"]
         if len(active) != 1:
             return dict(out, reason="ACTIVE_SCOPE_UNSUPPORTED")
-        d1 = detail(active[0])
+        d1, keys = detail(active[0])
         second = census()
-        if first != second or d1 != detail(active[0]):
+        if first != second or (d1, keys) != detail(active[0]):
             return dict(out, reason="RULESET_DRIFT")
         out["ruleset_id"] = d1["id"]
         out["ruleset_sha256"] = hashlib.sha256(json.dumps(d1, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        # the token's own bypass, as GitHub states it for this token: present and exactly "never", else unproven
+        out["token_bypass"] = d1["current_user_can_bypass"] if keys["current_user_can_bypass"] and d1["current_user_can_bypass"] in (
+            "never", "always", "pull_requests_only", "exempt") else "UNREAD"
+        # other actors' bypass: NONE only when GitHub showed the key with an empty list; an omitted key is NOT_VISIBLE
+        # (unknown, never "no bypass"); a null, non-list or non-empty value is unproven
+        out["others_bypass"] = ("NOT_VISIBLE" if not keys["bypass_actors"] else "NONE" if d1["bypass_actors"] == [] else "PRESENT_OR_MALFORMED")
         if (d1["source_type"] != "Repository" or d1["source"] != REPO
                 or d1["conditions"] != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
                 or d1["rules"] not in ([{"type": "deletion"}, {"type": "non_fast_forward"}],
                                        [{"type": "non_fast_forward"}, {"type": "deletion"}])
-                or d1["bypass_actors"] != [] or d1["current_user_can_bypass"] != "never"):
+                or out["others_bypass"] == "PRESENT_OR_MALFORMED" or out["token_bypass"] != "never"):
             return dict(out, reason="RULESET_SCOPE_OR_BYPASS_UNPROVEN")
         if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
             return dict(out, reason="CLASSIC_PROTECTION_UNPROVEN")
