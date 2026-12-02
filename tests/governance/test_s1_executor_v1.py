@@ -335,13 +335,24 @@ class NativeObserverWrites(unittest.TestCase):
     def observer(self, *, candidate=False, mode="LIVE", protected=True, live=None):
         def mutate(w):
             w["switch"]["live_scope"] = "MERGE_LOW_NORMAL_REVIEWED"
-            w["switch"]["pins"][self.MANIFEST] = "e" * 40
-            w["pins_actual"][self.MANIFEST] = "e" * 40
+            manifest = {"contract": "S1_GITHUB_METHOD_LOCATOR_v1", "chat_task": "OBSERVER", "task_id": B.TASK_ID, "owner_issue": B.OWNER_ISSUE}
+            w["manifest_text"] = json.dumps(manifest)
+            w["observer_text"] = (ROOT / B.OBSERVER_BOOTSTRAP).read_text(encoding="utf-8")
+            w["contract"].update(contract="S1_RUNTIME_CONTRACT_v1", task_id=B.TASK_ID, owner_issue=B.OWNER_ISSUE,
+                                 chat_task="OBSERVER", legacy_bootstrap_blob=B.git_blob_text(w["bootstrap_text"]),
+                                 decisions_blobs={"fixture/decision": "d" * 40})
+            for path, raw in ((self.MANIFEST, w["manifest_text"]), (B.OBSERVER_BOOTSTRAP, w["observer_text"])):
+                blob = B.git_blob_text(raw)
+                w["contract"]["rubric_blobs"][path] = w["pins_actual"][path] = blob
+            w["switch"]["pins"][self.MANIFEST] = w["pins_actual"][self.MANIFEST]
+            w["pins_actual"][B.LEGACY_BOOTSTRAP] = w["contract"]["legacy_bootstrap_blob"]
+            w["pins_actual"]["fixture/decision"] = "d" * 40
+            w["executor_watch"] = None
             w["main_protected"] = protected
             if not candidate:
                 w["pulls"] = []
         run, gh, native, body, d = setup(mutate=mutate, mode=mode, live=live)
-        run.files["manifest"] = {"contract": "S1_GITHUB_METHOD_LOCATOR_v1", "chat_task": "OBSERVER"}
+        run.files["manifest"] = json.loads(gh.w["manifest_text"])
         return run, gh, native, body, d
 
     def test_scoped_live_blocked_lane_emits_only_native_heartbeat(self):

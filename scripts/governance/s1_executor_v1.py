@@ -279,7 +279,11 @@ class Run:
         need(len(self.writes) < MAX_WRITES, "write_cap")
         token = B.first_line_token(kw.get("body")) if kind == "comment" else None
         native_observation = token == NATIVE_HEARTBEAT or (token == "S1_LANE_HALTED" and self.native_halt_plan is not None)
-        self.live_stop(f"write:{kind}", observability=True) if native_observation else self.live_stop(f"write:{kind}")
+        settlement = self.native_clock() and self.reconciling and token in ("S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1")
+        if native_observation or settlement:
+            self.live_stop(f"write:{kind}", observability=True)
+        else:
+            self.live_stop(f"write:{kind}")
         clock = D.clock_gate(self.now_fn(), self.decision["generated_at"], self.decision["expires_at"], D.EXECUTE_MAX_AGE_MINUTES)
         need(clock is None, f"clock:{clock}", HELD if clock == "MONDAY_READ_ONLY" else UNVERIFIED)
         if kind == "comment":
@@ -369,9 +373,13 @@ class Run:
     def native_clock(self):
         manifest = self.files.get("manifest")
         pins = (self.files.get("switch") or {}).get("pins")
-        return (isinstance(manifest, dict) and manifest.get("contract") == "S1_GITHUB_METHOD_LOCATOR_v1"
-                and manifest.get("chat_task") == "OBSERVER" and isinstance(pins, dict)
-                and isinstance(pins.get(OPERATING_MANIFEST), str)
+        contract = self.files.get("contract") or {}
+        rubric = contract.get("rubric_blobs")
+        return (contract.get("chat_task") == "OBSERVER"
+                and isinstance(manifest, dict) and manifest.get("contract") == "S1_GITHUB_METHOD_LOCATOR_v1"
+                and manifest.get("chat_task") == "OBSERVER" and manifest.get("task_id") == B.TASK_ID
+                and manifest.get("owner_issue") == B.OWNER_ISSUE and isinstance(pins, dict) and isinstance(rubric, dict)
+                and isinstance(pins.get(OPERATING_MANIFEST), str) and pins[OPERATING_MANIFEST] == rubric.get(OPERATING_MANIFEST)
                 and D.SHA40.fullmatch(pins[OPERATING_MANIFEST]) is not None)
 
     def scope_gate(self, kind, kw):
@@ -480,6 +488,10 @@ class Run:
         need(isinstance(pins, dict) and pins, "lane:C7:pins_missing")
         chain = {contract.get("lane_switch_path"): contract.get("lane_switch_blob"), contract.get("action_loop_path"): contract.get("action_loop_blob"),
                  contract.get("tick_path"): contract.get("tick_blob"), **(contract.get("rubric_blobs") or {})}
+        if contract.get("chat_task") == "OBSERVER":
+            need(self.native_clock(), "lane:C7:observer_chain")
+            chain.update(contract.get("decisions_blobs") or {})
+            chain[B.LEGACY_BOOTSTRAP] = contract.get("legacy_bootstrap_blob")
         want = dict(pins, **chain)
         need(all(isinstance(k, str) and isinstance(v, str) for k, v in want.items()), "lane:C7:contract_unreadable")
         actual = self.native.tree_shas(main, sorted(want) + [B.CONTRACT_FILE])
@@ -884,7 +896,7 @@ class Run:
                                                             health_run=proof.get("final_health_run"), effective_rules=effective, rule_suite=suite))
             self.pending = None
             if suite in ("fail", "bypass"):
-                return f"LANE_HALTED(rule_suite:{suite})"
+                return f"MERGED(n=1,main={str(rb['main_after'])[:8]},lane_halted:rule_suite:{suite})"
             if first is not None:                                 # a fallback merge: flagged for Codex's revisit (the receipt above already says FALLBACK)
                 try:
                     self.write("comment", body=D.recall_pending_body(d, rb["merge_commit"], first.get("id"), B.executor_run(first.get("body")), run_id))
@@ -942,7 +954,14 @@ class Run:
                 old = {"id": f.get("decision"), "run_id": f.get("brief"), "main": (f.get("main") or "").strip() or None, "contract": contract,
                        "merge": {"review": (f.get("review") or "unavailable").strip()}}      # a fallback merge keeps its recall (B.recalls)
                 gap = "review, privacy, ci, main_health"
-                self.write("comment", body=D.merge_receipt_body(old, self.brief["repo"]["id"], it["id"], rb, run_id, None, reconciled=True) + f"\nevidence_gap: {gap}")
+                suite = B.postmerge_rule_suite(self.gh, rb["merge_commit"]) if self.native_clock() else None
+                if suite in ("fail", "bypass"):
+                    self.alarms.append(f"reconcile_rule_suite:{suite}")
+                    self.write("comment", body=D.halt_body("rule_suite", pr=it["pr"], head=head, detail=suite, contract=contract, run_id=run_id, intent=it["id"]))
+                body = D.merge_receipt_body(old, self.brief["repo"]["id"], it["id"], rb, run_id, None, reconciled=True) + f"\nevidence_gap: {gap}"
+                if suite is not None:
+                    body += f"\nrule_suite: {suite}"
+                self.write("comment", body=body)
                 return f"RECONCILED(c={it['id']})"
             if state == "MISMATCH":
                 self.write("comment", body=D.halt_body("reconcile_readback", pr=it["pr"], head=head, detail=why, contract=contract, run_id=run_id, intent=it["id"]))
@@ -1374,6 +1393,7 @@ class Run:
             published = f"unreadable:{type(exc).__name__}"
         if published is not None:
             return end("NOOP", None, None, f"BRIEF_UNVERIFIED(publication:{published})")
+        comments = None
         try:
             # fix round 5 (D08), liveness round: LIVE reads the hold live once at start (today: 403, fail closed, so LIVE
             # cannot run); SHADOW uses the job-start value, which the check above already applied
@@ -1409,7 +1429,7 @@ class Run:
         except Stop as stop:
             # A proven blocked merge (e.g. canary cap) may still report liveness, never after an intent/write.
             if (self.native_clock() and d.get("action") == "MERGE" and not self.writes and not self.pending
-                    and stop.kind in (BLOCKED, HELD) and self.ledger_read_at is not None):
+                    and stop.kind in (BLOCKED, HELD) and isinstance(comments, list) and self.ledger_read_at is not None):
                 try:
                     beat = self.heartbeat(comments)
                     if beat:
@@ -1691,7 +1711,7 @@ def read_files(root):
     """main's own policy files, from the checkout this script runs in (the workflow checks out github.sha)."""
     read = lambda rel: (Path(root) / rel).read_text(encoding="utf-8")
     return {"switch": json.loads(read(B.SWITCH)), "contract": json.loads(read(B.CONTRACT_FILE)), "policy": json.loads(read(B.POLICY_FILE)),
-            "manifest": json.loads(read(OPERATING_MANIFEST)),
+            "manifest": B.strict_loads(read(OPERATING_MANIFEST)),
             "gate_isolation": json.loads(read(B.ISOLATION_FILE)).get("gate_isolation"),
             "push_filters": B.read_push_filters(root),            # fix round 5 (D05): main's own push-triggered workflows; None: every PR matches
             "bindings": B.parse_json_block(read(B.BINDINGS_FILE), "S1_EVIDENCE_BINDINGS_v1"),

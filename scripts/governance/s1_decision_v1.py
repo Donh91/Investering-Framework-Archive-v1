@@ -774,6 +774,14 @@ def c8_gate(brief):
         return "C8:ruleset_active"
     if eff.get("stable") is not True:
         return "C8:ruleset_census"
+    census, ids, fingerprints = rules.get("census"), eff.get("ids"), eff.get("fingerprints")
+    if (not isinstance(census, list) or not all(isinstance(r, list) and len(r) == 4 and type(r[0]) is int for r in census)
+            or not isinstance(ids, list) or len(ids) != active or ids != sorted(r[0] for r in census if r[2] == "active")
+            or not isinstance(fingerprints, list) or len(fingerprints) != active
+            or not all(isinstance(r, list) and len(r) == 2 and isinstance(r[1], str)
+                       and re.fullmatch(r"[0-9a-f]{64}", r[1]) for r in fingerprints)
+            or [r[0] for r in fingerprints] != ids):
+        return "C8:ruleset_census"
     types = eff.get("types")
     if (eff.get("unsupported") != [] or not isinstance(types, list) or not types
             or any(t not in ("deletion", "non_fast_forward") for t in types)):
@@ -1243,7 +1251,7 @@ def native_heartbeat_body(decision, brief, run_id, last_native_merge="NONE"):
     reason, count = current_lane_streak(brief, decision)
     if reason is not None:
         lane = f"BLOCKED({reason}) x{count} consecutive decisions"
-    elif (decision.get("pins_ok") is True and not decision.get("unverified")
+    elif (decision.get("action") == "NOOP" and decision.get("pins_ok") is True and not decision.get("unverified")
           and brief.get("complete") is True and not lane_gates(brief)
           and not any(str(s).startswith("lane:") for s in decision.get("skipped") or [])):
         lane = "OPEN"

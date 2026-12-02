@@ -242,7 +242,57 @@ def has_line(body, token):
 
 
 # ----------------------------------------------------------------------------------------------- pins
-def pin_check(switch, contract, actual, bootstrap_text):
+OBSERVER_MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
+OBSERVER_BOOTSTRAP = "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"
+LEGACY_BOOTSTRAP = "00_FMOS/S1/BOOTSTRAP.txt"
+
+
+def git_blob_text(value):
+    if not isinstance(value, str):
+        return None
+    data = value.encode("utf-8")
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+
+def observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text):
+    """The reviewed-main observer chain replaces the pasted 3b only in explicit OBSERVER mode.
+    The frozen legacy text remains a rollback artifact; no text can authorize its own promotion."""
+    reasons = []
+    rubric = contract.get("rubric_blobs")
+    if not isinstance(rubric, dict):
+        return ["observer:rubric"]
+    if contract.get("contract") != "S1_RUNTIME_CONTRACT_v1" or contract.get("task_id") != TASK_ID or contract.get("owner_issue") != OWNER_ISSUE:
+        reasons.append("observer:contract_identity")
+    try:
+        manifest = strict_loads(manifest_text)
+    except (ValueError, TypeError):
+        manifest = None
+    if (not isinstance(manifest, dict) or manifest.get("contract") != "S1_GITHUB_METHOD_LOCATOR_v1"
+            or manifest.get("chat_task") != "OBSERVER" or manifest.get("task_id") != TASK_ID
+            or manifest.get("owner_issue") != OWNER_ISSUE):
+        reasons.append("observer:manifest_mode")
+    for path, data in ((OBSERVER_MANIFEST, manifest_text), (OBSERVER_BOOTSTRAP, observer_text)):
+        want = rubric.get(path)
+        if not isinstance(want, str) or SHA40.fullmatch(want) is None or actual.get(path) != want or git_blob_text(data) != want:
+            reasons.append(f"observer:pin:{path}")
+    if (not isinstance(observer_text, str) or not observer_text.startswith("S1 OBSERVER BOOTSTRAP v10 (read-only).")
+            or "You NEVER write:" not in observer_text or "Make exactly ONE tool invocation:" not in observer_text):
+        reasons.append("observer:bootstrap_text")
+    legacy = contract.get("legacy_bootstrap_blob")
+    if (not isinstance(legacy, str) or SHA40.fullmatch(legacy) is None or actual.get(LEGACY_BOOTSTRAP) != legacy
+            or git_blob_text(bootstrap_text) != legacy):
+        reasons.append("observer:legacy_rollback_blob")
+    decisions = contract.get("decisions_blobs")
+    if not isinstance(decisions, dict) or not decisions:
+        reasons.append("observer:decisions_blobs")
+    else:
+        for path, want in sorted(decisions.items()):
+            if not isinstance(want, str) or SHA40.fullmatch(want) is None or actual.get(path) != want:
+                reasons.append(f"observer:decision:{path}")
+    return reasons
+
+
+def pin_check(switch, contract, actual, bootstrap_text, manifest_text=None, observer_text=None):
     """LANE INTEGRITY plus the S1 chain, at the brief's main. `actual` maps every pinned path to its blob or tree SHA."""
     mismatch = []
     pins = switch.get("pins") if isinstance(switch, dict) else None
@@ -260,9 +310,16 @@ def pin_check(switch, contract, actual, bootstrap_text):
     for path, want in sorted((contract.get("rubric_blobs") or {}).items()):
         if actual.get(path) != want:
             mismatch.append(f"contract:rubric:{path}")
-    m = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
-    if not m or m.group(1) != actual.get(CONTRACT_FILE):
-        mismatch.append("bootstrap:3b")
+    if contract.get("chat_task") == "OBSERVER":
+        mismatch.extend(observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text))
+        if pins.get(OBSERVER_MANIFEST) != (contract.get("rubric_blobs") or {}).get(OBSERVER_MANIFEST):
+            mismatch.append("observer:manifest_switch_pin")
+    elif "chat_task" in contract:
+        mismatch.append("observer:unknown_mode")
+    else:
+        m = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
+        if not m or m.group(1) != actual.get(CONTRACT_FILE):
+            mismatch.append("bootstrap:3b")
     return {"ok": not mismatch, "mismatch": mismatch[:10], "paths": sorted(pins), "contract_blob": actual.get(CONTRACT_FILE),
             "action_loop_blob": actual.get(contract.get("action_loop_path") or ""),
             "tick_blob": actual.get(contract.get("tick_path") or ""),
@@ -955,6 +1012,7 @@ def effective_main_rules(gh, branch, read1, read2, complete):
             rows = gh.get("rules/branches/main")
             if (not isinstance(rows, list) or any(not isinstance(r, dict) or not isinstance(r.get("type"), str)
                                                    for r in rows)
+                    or any("parameters" in r or ("ruleset_id" in r and r["ruleset_id"] not in out["ids"]) for r in rows)
                     or set(r["type"] for r in rows) != types):
                 return dict(out, stable=False, corroboration="DISAGREEMENT")
             out["corroboration"] = "MATCH"
@@ -2795,7 +2853,7 @@ def _sha_or_none(value):
     return value if isinstance(value, str) and SHA40.fullmatch(value) else None
 
 
-def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees):
+def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees, manifest_text=None, observer_text=None):
     """B.verdict, SHADOW (S1 v3.3 W2, charter A01/A02): the checks of BOOTSTRAP steps 3 and 3b and of the TICK T2 pins
     clause that the producer can decide at B.main, computed here on their own (not copied from pin_check), plus the
     tree SHAs at B.main that T3 C1b compares. S1 ignores this field until a reviewed TICK change promotes it.
@@ -2821,17 +2879,24 @@ def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees):
         for path, want in sorted(rubric.items()):
             if _sha_or_none(want) is None or blob(path) != want:
                 step3.append(f"3:rubric:{path}")
-    stated = re.search(r"bootstrap_version must be (S1_BOOTSTRAP_v\d+)\.", bootstrap_text or "")
-    if not stated or contract.get("bootstrap_version") != stated.group(1):
-        step3.append("3:bootstrap_version")
     contract_blob = blob(CONTRACT_FILE)
-    pasted = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
-    bootstrap_3b = pasted.group(1) if pasted else None
-    if contract_blob is None or contract_blob != bootstrap_3b:
-        step3b.append("3b:bootstrap_text")
+    observer = contract.get("chat_task") == "OBSERVER"
+    bootstrap_3b = None
+    if observer:
+        step3.extend(observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text))
+    elif "chat_task" in contract:
+        step3.append("observer:unknown_mode")
+    else:
+        stated = re.search(r"bootstrap_version must be (S1_BOOTSTRAP_v\d+)\.", bootstrap_text or "")
+        if not stated or contract.get("bootstrap_version") != stated.group(1):
+            step3.append("3:bootstrap_version")
+        pasted = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
+        bootstrap_3b = pasted.group(1) if pasted else None
+        if contract_blob is None or contract_blob != bootstrap_3b:
+            step3b.append("3b:bootstrap_text")
     if pins.get("ok") is not True:
         t2.append("pins:ok")
-    if contract_blob is None or pins.get("contract_blob") != contract_blob or pins.get("contract_blob") != bootstrap_3b:
+    if contract_blob is None or pins.get("contract_blob") != contract_blob or (not observer and pins.get("contract_blob") != bootstrap_3b):
         t2.append("pins:contract_blob")
     for key in ("action_loop_blob", "tick_blob"):
         if _sha_or_none(pins.get(key)) is None or pins.get(key) != contract.get(key):
@@ -2851,7 +2916,7 @@ def build_brief(snap):
     now = stamp(snap["now"])
     params = snap["bindings"]
     switch, contract = snap["switch"], snap["contract"]
-    pins = pin_check(switch, contract, snap["pins_actual"], snap.get("bootstrap_text"))
+    pins = pin_check(switch, contract, snap["pins_actual"], snap.get("bootstrap_text"), snap.get("manifest_text"), snap.get("observer_text"))
     comments = snap.get("issue_comments") or []
     ledger_ok = bool(snap.get("issue_comments_complete"))
     halts, merges = lane_halts(comments), lane_merges(comments)
@@ -2950,7 +3015,8 @@ def build_brief(snap):
                          "CLAUDE_REVIEW_v1 (private Bridge)", "exclusions 4,5,6,8,9, the judgment half of 3 and 7 (see shrinks)"],
         "c1b": c1b,                                              # D1: the T3 C1b halt test, done here (TICK T3 reads it)
         "ledger": ledger_hint(comments, intents, ledger_ok, now),   # D4: hint only
-        "verdict": brief_verdict(snap["main_sha"], contract, snap["pins_actual"], snap.get("bootstrap_text"), pins, snap.get("trees_actual")),
+        "verdict": brief_verdict(snap["main_sha"], contract, snap["pins_actual"], snap.get("bootstrap_text"), pins, snap.get("trees_actual"),
+                                 snap.get("manifest_text"), snap.get("observer_text")),
         "thin": decision_v1.thin_config(switch),                 # section 0.2i: executor mode and review policy of the switch
         "recall": {"pending": len(recall_pending) if ledger_ok else None, "items": recall_shown},   # merges that wait for Codex's revisit
         "codex_evidence": limit,                                 # Codex's newest activity in the repository, when it is a usage-limit answer
@@ -3818,6 +3884,9 @@ def collect(gh, root, head_root, now, run):
     snap["bootstrap_text"] = read(snap["contract"]["bootstrap_path"])
     wanted = set(snap["switch"].get("pins") or {}) | {CONTRACT_FILE, snap["contract"].get("action_loop_path"), snap["contract"].get("lane_switch_path"),
                                                          snap["contract"].get("tick_path")} | set(snap["contract"].get("rubric_blobs") or {})
+    if snap["contract"].get("chat_task") == "OBSERVER":
+        snap["manifest_text"], snap["observer_text"] = read(OBSERVER_MANIFEST), read(OBSERVER_BOOTSTRAP)
+        wanted |= {LEGACY_BOOTSTRAP, OBSERVER_MANIFEST, OBSERVER_BOOTSTRAP} | set(snap["contract"].get("decisions_blobs") or {})
     snap["pins_actual"] = {}
     for path in sorted(p for p in wanted if p):
         try:

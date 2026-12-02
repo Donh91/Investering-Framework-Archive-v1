@@ -14,8 +14,9 @@ NOW = datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc)
 def effective_brief():
     return {"repo": {"identity": True}, "lane": {"state": "ON"}, "main_protected": True,
             "main_classic_protection": False,
-            "rulesets": {"stable": True, "active": 1,
-                         "effective": {"stable": True, "types": ["deletion", "non_fast_forward"],
+            "rulesets": {"stable": True, "active": 1, "census": [[28264162, "branch", "active", "t"]],
+                         "effective": {"stable": True, "ids": [28264162], "fingerprints": [[28264162, "a" * 64]],
+                                       "types": ["deletion", "non_fast_forward"],
                                        "unsupported": [], "token_bypass": "never",
                                        "others_bypass": "NOT_VISIBLE", "classic": "EXPLICIT_ABSENCE",
                                        "corroboration": "MATCH"}}}
@@ -33,7 +34,7 @@ class EffectiveRules(unittest.TestCase):
         self.assertEqual(D.lane_gates(effective_brief()), [])
 
     def test_unknown_or_unsafe_rules_never_pass(self):
-        for key, value in (("stable", False), ("unsupported", [28264162]),
+        for key, value in (("stable", False), ("ids", []), ("fingerprints", []), ("unsupported", [28264162]),
                            ("types", ["deletion", "pull_request"]), ("types", ["required_status_checks"]),
                            ("types", None), ("token_bypass", "always"), ("token_bypass", "exempt"),
                            ("token_bypass", None), ("others_bypass", "PRESENT_OR_MALFORMED"),

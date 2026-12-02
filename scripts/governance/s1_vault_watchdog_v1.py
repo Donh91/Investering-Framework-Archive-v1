@@ -79,13 +79,27 @@ def is_native_heartbeat(c: dict) -> bool:
 
 def read_chat_task() -> str | None:
     """Read the repository checkout, not a mutable comment or a runtime environment override."""
-    path = Path(__file__).resolve().parents[2] / "00_FMOS/S1/OPERATING_MANIFEST.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+    import hashlib
+    root = Path(__file__).resolve().parents[2] / "00_FMOS/S1"
+    path = root / "OPERATING_MANIFEST.json"
+    raw = path.read_bytes()
+    manifest = json.loads(raw)
     if not isinstance(manifest, dict) or manifest.get("contract") != "S1_GITHUB_METHOD_LOCATOR_v1":
         raise ValueError("OPERATING_MANIFEST_INVALID")
     mode = manifest.get("chat_task")
     if mode is not None and mode != "OBSERVER":
         raise ValueError("CHAT_TASK_MODE_INVALID")
+    contract = json.loads((root / "RUNTIME_CONTRACT.json").read_text(encoding="utf-8"))
+    switch = json.loads((root / "REVIEWED_MERGE_LANE.json").read_text(encoding="utf-8"))
+    if mode == "OBSERVER":
+        key = "00_FMOS/S1/OPERATING_MANIFEST.json"
+        blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+        if (contract.get("chat_task") != "OBSERVER" or manifest.get("task_id") != contract.get("task_id")
+                or manifest.get("owner_issue") != contract.get("owner_issue")
+                or (contract.get("rubric_blobs") or {}).get(key) != blob or (switch.get("pins") or {}).get(key) != blob):
+            raise ValueError("CHAT_TASK_OBSERVER_CHAIN_INVALID")
+    elif "chat_task" in contract:
+        raise ValueError("CHAT_TASK_MODE_DISAGREEMENT")
     return mode
 
 

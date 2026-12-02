@@ -18,10 +18,10 @@ ROOT = Path(__file__).resolve().parents[2]
 S1 = ROOT / "00_FMOS" / "S1"
 KEYS = ["contract", "task_id", "owner_issue", "schedule", "bootstrap_path",
         "bootstrap_version", "action_loop_path", "action_loop_blob", "tick_path", "tick_blob", "lane_switch_path", "lane_switch_blob", "rubric_blobs",
-        "decisions_blobs", "bridge"]
+        "decisions_blobs", "bridge", "chat_task", "legacy_bootstrap_blob"]
 RUBRICS = ["00_FMOS/S1/STEWARD_STATES.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/OWNER_VISIBILITY.md",
            "00_FMOS/S1/DAILY_SUMMARY_BOOTSTRAP.txt", "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/EDGE_LEDGER.md",
-           "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"]   # section 0.2i: the read-only task text for when the executor is LIVE
+           "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt", "00_FMOS/S1/OPERATING_MANIFEST.json"]   # section 0.2i: the read-only task text for when the executor is LIVE
 # Every file BOOTSTRAP step 5 (S1_DECISIONS, Archive #2416) reads at M. Step 5 verifies each fetched blob against its
 # decisions_blobs entry (v10.1; v10 listed their parent directories in step 3), so a change to any of them needs a contract
 # update, a 3b re-chain and an owner paste, like a rubric.
@@ -77,8 +77,22 @@ class S1RuntimeContractTest(unittest.TestCase):
         # ACTION_LOOP change without a matching BOOTSTRAP update (and an owner paste) fails CI here.
         data = (S1 / "RUNTIME_CONTRACT.json").read_bytes()
         boot = (ROOT / self.c["bootstrap_path"]).read_text(encoding="utf-8")
-        self.assertIn(f"RUNTIME_CONTRACT.json at that same main SHA (as GitHub reports it) must equal {_git_blob(data)}.", boot,
-                      "update the RUNTIME_CONTRACT blob in BOOTSTRAP.txt step 3b")
+        if self.c.get("chat_task") == "OBSERVER":
+            self.assertEqual(self.c["legacy_bootstrap_blob"], "cfae8f905c0509a1889b0fa94b909b4dee2b33d1")
+            self.assertEqual(_git_blob((S1 / "BOOTSTRAP.txt").read_bytes()), self.c["legacy_bootstrap_blob"])
+            manifest = S1 / "OPERATING_MANIFEST.json"
+            observer = S1 / "OBSERVER_BOOTSTRAP.txt"
+            loc = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=_no_dupes)
+            switch = json.loads((S1 / "REVIEWED_MERGE_LANE.json").read_text(encoding="utf-8"), object_pairs_hook=_no_dupes)
+            self.assertEqual(loc["chat_task"], "OBSERVER")
+            self.assertEqual((loc["task_id"], loc["owner_issue"]), (self.c["task_id"], self.c["owner_issue"]))
+            self.assertEqual(_git_blob(manifest.read_bytes()), self.c["rubric_blobs"]["00_FMOS/S1/OPERATING_MANIFEST.json"])
+            self.assertEqual(switch["pins"]["00_FMOS/S1/OPERATING_MANIFEST.json"], _git_blob(manifest.read_bytes()))
+            self.assertEqual(_git_blob(observer.read_bytes()), self.c["rubric_blobs"]["00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"])
+            self.assertNotIn("must equal " + _git_blob(data) + ".", observer.read_text(encoding="utf-8"))
+        else:
+            self.assertIn(f"RUNTIME_CONTRACT.json at that same main SHA (as GitHub reports it) must equal {_git_blob(data)}.", boot,
+                          "update the RUNTIME_CONTRACT blob in BOOTSTRAP.txt step 3b")
 
     def test_rubric_blobs_pin_the_exact_bytes(self):
         self.assertEqual(list(self.c["rubric_blobs"]), RUBRICS)
@@ -518,9 +532,34 @@ class S1RuntimeContractTest(unittest.TestCase):
                         f.write(b"\n")
                     self.assertEqual(run(root), {"test_decisions_blobs_pin_the_exact_bytes"})
                     rechain(root, bootstrap=False)
-                    self.assertEqual(run(root), {"test_bootstrap_pins_the_exact_contract_blob"})
-                    rechain(root)
-                    self.assertEqual(run(root), set())
+                    if self.c.get("chat_task") == "OBSERVER":
+                        self.assertEqual(run(root), set())
+                        self.assertEqual((root / "00_FMOS/S1/BOOTSTRAP.txt").read_bytes(), (base / "00_FMOS/S1/BOOTSTRAP.txt").read_bytes())
+                    else:
+                        self.assertEqual(run(root), {"test_bootstrap_pins_the_exact_contract_blob"})
+                        rechain(root)
+                        self.assertEqual(run(root), set())
+
+    def test_observer_chain_rejects_modified_rollback_manifest_and_observer_text(self):
+        if self.c.get("chat_task") != "OBSERVER":
+            self.skipTest("legacy mode")
+        with tempfile.TemporaryDirectory() as tmp:
+            original = S1
+            base = Path(tmp) / "00_FMOS/S1"
+            shutil.copytree(original, base)
+            for name in ("BOOTSTRAP.txt", "OPERATING_MANIFEST.json", "OBSERVER_BOOTSTRAP.txt"):
+                with self.subTest(path=name):
+                    path = base / name
+                    raw = path.read_bytes()
+                    try:
+                        path.write_bytes(raw + b"\n")
+                        if name == "BOOTSTRAP.txt":
+                            self.assertNotEqual(_git_blob(path.read_bytes()), self.c["legacy_bootstrap_blob"])
+                        else:
+                            self.assertNotEqual(_git_blob(path.read_bytes()), self.c["rubric_blobs"]["00_FMOS/S1/" + name])
+                    finally:
+                        path.write_bytes(raw)
+            self.assertEqual((base / "BOOTSTRAP.txt").read_bytes(), original.joinpath("BOOTSTRAP.txt").read_bytes())
 
     def test_action_loop_keeps_hard_stops_and_observability(self):
         loop = (ROOT / self.c["action_loop_path"]).read_text(encoding="utf-8")
