@@ -242,7 +242,57 @@ def has_line(body, token):
 
 
 # ----------------------------------------------------------------------------------------------- pins
-def pin_check(switch, contract, actual, bootstrap_text):
+OBSERVER_MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
+OBSERVER_BOOTSTRAP = "00_FMOS/S1/OBSERVER_BOOTSTRAP.txt"
+LEGACY_BOOTSTRAP = "00_FMOS/S1/BOOTSTRAP.txt"
+
+
+def git_blob_text(value):
+    if not isinstance(value, str):
+        return None
+    data = value.encode("utf-8")
+    return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+
+
+def observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text):
+    """The reviewed-main observer chain replaces the pasted 3b only in explicit OBSERVER mode.
+    The frozen legacy text remains a rollback artifact; no text can authorize its own promotion."""
+    reasons = []
+    rubric = contract.get("rubric_blobs")
+    if not isinstance(rubric, dict):
+        return ["observer:rubric"]
+    if contract.get("contract") != "S1_RUNTIME_CONTRACT_v1" or contract.get("task_id") != TASK_ID or contract.get("owner_issue") != OWNER_ISSUE:
+        reasons.append("observer:contract_identity")
+    try:
+        manifest = strict_loads(manifest_text)
+    except (ValueError, TypeError):
+        manifest = None
+    if (not isinstance(manifest, dict) or manifest.get("contract") != "S1_GITHUB_METHOD_LOCATOR_v1"
+            or manifest.get("chat_task") != "OBSERVER" or manifest.get("task_id") != TASK_ID
+            or manifest.get("owner_issue") != OWNER_ISSUE):
+        reasons.append("observer:manifest_mode")
+    for path, data in ((OBSERVER_MANIFEST, manifest_text), (OBSERVER_BOOTSTRAP, observer_text)):
+        want = rubric.get(path)
+        if not isinstance(want, str) or SHA40.fullmatch(want) is None or actual.get(path) != want or git_blob_text(data) != want:
+            reasons.append(f"observer:pin:{path}")
+    if (not isinstance(observer_text, str) or not observer_text.startswith("S1 OBSERVER BOOTSTRAP v10 (read-only).")
+            or "You NEVER write:" not in observer_text or "Make exactly ONE tool invocation:" not in observer_text):
+        reasons.append("observer:bootstrap_text")
+    legacy = contract.get("legacy_bootstrap_blob")
+    if (not isinstance(legacy, str) or SHA40.fullmatch(legacy) is None or actual.get(LEGACY_BOOTSTRAP) != legacy
+            or git_blob_text(bootstrap_text) != legacy):
+        reasons.append("observer:legacy_rollback_blob")
+    decisions = contract.get("decisions_blobs")
+    if not isinstance(decisions, dict) or not decisions:
+        reasons.append("observer:decisions_blobs")
+    else:
+        for path, want in sorted(decisions.items()):
+            if not isinstance(want, str) or SHA40.fullmatch(want) is None or actual.get(path) != want:
+                reasons.append(f"observer:decision:{path}")
+    return reasons
+
+
+def pin_check(switch, contract, actual, bootstrap_text, manifest_text=None, observer_text=None):
     """LANE INTEGRITY plus the S1 chain, at the brief's main. `actual` maps every pinned path to its blob or tree SHA."""
     mismatch = []
     pins = switch.get("pins") if isinstance(switch, dict) else None
@@ -260,9 +310,16 @@ def pin_check(switch, contract, actual, bootstrap_text):
     for path, want in sorted((contract.get("rubric_blobs") or {}).items()):
         if actual.get(path) != want:
             mismatch.append(f"contract:rubric:{path}")
-    m = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
-    if not m or m.group(1) != actual.get(CONTRACT_FILE):
-        mismatch.append("bootstrap:3b")
+    if contract.get("chat_task") == "OBSERVER":
+        mismatch.extend(observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text))
+        if pins.get(OBSERVER_MANIFEST) != (contract.get("rubric_blobs") or {}).get(OBSERVER_MANIFEST):
+            mismatch.append("observer:manifest_switch_pin")
+    elif "chat_task" in contract:
+        mismatch.append("observer:unknown_mode")
+    else:
+        m = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
+        if not m or m.group(1) != actual.get(CONTRACT_FILE):
+            mismatch.append("bootstrap:3b")
     return {"ok": not mismatch, "mismatch": mismatch[:10], "paths": sorted(pins), "contract_blob": actual.get(CONTRACT_FILE),
             "action_loop_blob": actual.get(contract.get("action_loop_path") or ""),
             "tick_blob": actual.get(contract.get("tick_path") or ""),
@@ -635,29 +692,79 @@ def read_executor_watch(gh, current_run):
     """Fix round 4 (ChatGPT #8): the watchdog's native reads. Fix round 6 (F2): the executor is its own workflow, so the
     newest completed runs of s1-executor.yml on main (one list read), and for at most EXECUTOR_WATCH_RUNS of them,
     newest first, the jobs and the execute job's log, until one whose execute job ran and had a decision (a run whose
-    job was skipped, or whose health line reads NO_DECISION, had nothing to execute)."""
+    job was skipped, or whose health line reads NO_DECISION, had nothing to execute).
+    R5 (WO-02): the jobs are read for exactly the attempt the run row names (the same route evaluated_before uses, one
+    read as before), every job row must carry that run id and attempt, and the health line must name them too. A run
+    row with no attempt, or a job row of another run or attempt, makes this build's watch unread, never OK."""
     doc = gh.get(f"actions/workflows/{Path(EXECUTOR_WORKFLOW_PATH).name}/runs", {"branch": "main", "status": "completed", "per_page": 30})
     runs = sorted((r for r in (doc.get("workflow_runs") or []) if isinstance(r, dict) and r.get("event") in EXECUTOR_EVENTS
                    and r.get("status") == "completed" and r.get("conclusion") != "skipped" and isinstance(r.get("id"), int)),
                   key=lambda r: r["id"], reverse=True)
     seen = []
     for r in runs[:EXECUTOR_WATCH_RUNS]:
-        jobs, ok = gh.pages(f"actions/runs/{r['id']}/jobs", {"filter": "latest"}, key="jobs", max_pages=1)
-        names = {j.get("name"): j.get("conclusion") for j in jobs or [] if isinstance(j, dict)}
+        attempt = r.get("run_attempt")
+        if type(attempt) is not int or attempt < 1:
+            seen.append({"run": r["id"], "at": r.get("created_at"), "publish": "none", "execute": None, "complete": False})
+            break
+        jobs, ok = gh.pages(f"actions/runs/{r['id']}/attempts/{attempt}/jobs", key="jobs", max_pages=1)
+        jobs = [j for j in jobs or [] if isinstance(j, dict)]
+        ok = bool(ok) and all(type(j.get("run_id")) is int and j["run_id"] == r["id"]
+                              and type(j.get("run_attempt")) is int and j["run_attempt"] == attempt for j in jobs)
+        names = {j.get("name"): j.get("conclusion") for j in jobs}
         # "publish": whether the brief run of this executor run published the brief it acted on ("success": it had a
         # decision; "none": its job was skipped, or its health line reads NO_DECISION)
-        seen.append({"run": r["id"], "at": r.get("created_at"), "publish": "none", "execute": names.get("execute"), "complete": bool(ok)})
+        seen.append({"run": r["id"], "attempt": attempt, "at": r.get("created_at"), "publish": "none",
+                     "execute": names.get("execute"), "complete": ok})
+        if not ok:
+            break
         if names.get("execute") in (None, "skipped"):
             continue
         # fix round 5 (#173/7188234670 P1-08): the job conclusion is not the executor's health (an UNVERIFIED run exits
         # 0). The ONE health line of that job's own log is read.
-        job = [j for j in jobs or [] if isinstance(j, dict) and j.get("name") == "execute" and j.get("status") == "completed" and isinstance(j.get("id"), int)]
+        job = [j for j in jobs if j.get("name") == "execute" and j.get("status") == "completed" and isinstance(j.get("id"), int)]
         text = gh.text(f"actions/jobs/{job[0]['id']}/logs") if len(job) == 1 else None
-        seen[-1]["health"] = health_of_log(text)
+        seen[-1]["health"], line = bound_health(text, r["id"], attempt)
+        seen[-1]["brief_run"] = positive_id(line.get("brief_run")) if line is not None else None
         if seen[-1]["health"] != "UNVERIFIED" or not no_decision_log(text):
             seen[-1]["publish"] = "success"
             break
     return {"runs": seen, "listed": len(runs)}
+
+
+def positive_id(value):
+    """A run id or attempt number as GitHub sends it (an int) or as the executor prints it (a decimal string), else None."""
+    if type(value) is int:
+        return value if value >= 1 else None
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        return int(value)
+    return None
+
+
+def _unique_keys(pairs):
+    """object_pairs_hook: a health line with a repeated key is unread (json.loads would keep the last value)."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("HEALTH_DUPLICATE_KEY")
+        out[key] = value
+    return out
+
+
+def bound_health(text, run_id, attempt):
+    """R5 (WO-02): (state, line) of the ONE health line of an execute job's log, bound to the native identity GitHub gave
+    that job. A line that names another run or attempt, repeats a key, or lacks v=1 or a result is ("UNREAD", None):
+    never OK. The states health_of_log returns for no line, several lines or an unparsable line are kept."""
+    state = health_of_log(text)
+    if state not in HEALTH_STATES:
+        return state, None
+    try:
+        line = json.loads(HEALTH_LINE.findall(text)[0], object_pairs_hook=_unique_keys)
+    except (ValueError, TypeError, IndexError):
+        return "UNREAD", None
+    if (not isinstance(line, dict) or type(line.get("v")) is not int or line["v"] != 1 or not isinstance(line.get("result"), str)
+            or positive_id(line.get("run")) != run_id or positive_id(line.get("attempt")) != attempt):
+        return "UNREAD", None
+    return state, line
 
 
 def no_decision_log(text):
@@ -669,7 +776,10 @@ def no_decision_log(text):
         return False
 
 
-HEALTH_LINE = re.compile(r"S1_EXECUTOR_HEALTH (\{[^\n]*\})")
+# R5 (WO-02): the token must open the log line (after GitHub's one timestamp field). actions/checkout prints
+# "HEAD is now at <sha7> <commit subject>" in the execute job's log, so a subject that carries the token mid-line is
+# not a health line (it used to count: MANY beside the real line, or a lone forged line).
+HEALTH_LINE = re.compile(r"(?m)^(?:\S+ )?S1_EXECUTOR_HEALTH (\{[^\n]*\})")
 HEALTH_STATES = ("OK", "HELD", "UNVERIFIED", "DEGRADED", "AMBIGUOUS")
 
 
@@ -716,7 +826,10 @@ def executor_watch(doc, mode, now):
         state = state if isinstance(state, str) else "UNREAD"
     if age > EXECUTOR_STALE_HOURS:
         state = "STALE"
-    return {"state": state, "run": first.get("run"), "execute": first.get("execute"), "health": health, "age_h": round(age, 1)}
+    # R5: attempt (a rerun is visible, not hidden) and the brief run that run evaluated (last executed brief, which can
+    # differ from the brief being built now); observability only
+    return {"state": state, "run": first.get("run"), "attempt": first.get("attempt"), "brief_run": first.get("brief_run"),
+            "execute": first.get("execute"), "health": health, "age_h": round(age, 1)}
 
 
 def recall_window(items, now, n=RECALL_READS_PER_BUILD):
@@ -829,12 +942,123 @@ def lane_state(switch, pins, halt_id, health):
 
 def ruleset_census(read1, read2, complete):
     """Section 0.2c F3: two identical complete reads of the ruleset list."""
-    key = lambda rows: sorted([r.get("id"), r.get("target"), r.get("enforcement"), r.get("updated_at")] for r in rows)
+    def key(rows):
+        if not isinstance(rows, list) or any(
+                not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] <= 0
+                or r.get("target") not in ("branch", "tag", "push")
+                or r.get("enforcement") not in ("active", "disabled", "evaluate")
+                or not isinstance(r.get("updated_at"), str) or not r["updated_at"] for r in rows):
+            raise ValueError("RULESET_CENSUS_SHAPE")
+        if len({r["id"] for r in rows}) != len(rows):
+            raise ValueError("RULESET_CENSUS_DUPLICATE")
+        return sorted([r["id"], r["target"], r["enforcement"], r["updated_at"]] for r in rows)
     try:
         a, b = key(read1), key(read2)
-    except (TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError):
         return {"stable": False, "census": None}
     return {"stable": bool(complete) and a == b, "census": a, "active": sum(1 for r in a if r[2] == "active")}
+
+
+def effective_main_rules(gh, branch, read1, read2, complete):
+    """WO-01: twice-read native details from a complete census. No permission changes or bypass."""
+    out = {"stable": False, "types": None, "unsupported": None, "token_bypass": "UNREAD",
+           "others_bypass": "UNREAD", "classic": "NOT_READ", "corroboration": "NOT_READ",
+           "ids": [], "fingerprints": []}
+    census = ruleset_census(read1, read2, complete)
+    if census.get("stable") is not True:
+        return out
+    if (not isinstance(branch, dict) or branch.get("name") != "main"
+            or branch.get("protected") is not True
+            or not isinstance(branch.get("commit"), dict)
+            or not isinstance(branch["commit"].get("sha"), str)
+            or SHA40.fullmatch(branch["commit"]["sha"]) is None):
+        return out
+    active1 = sorted((x for x in read1 if x["enforcement"] == "active"), key=lambda x: x["id"])
+    active2 = sorted((x for x in read2 if x["enforcement"] == "active"), key=lambda x: x["id"])
+    identity = ("id", "target", "enforcement", "updated_at", "source_type", "source")
+    if not active1 or len(active1) != len(active2) or any(
+            any(x.get(k) != y.get(k) for k in identity) for x, y in zip(active1, active2)):
+        return out
+    types, unsupported, bypass, others, fingerprints = set(), [], [], [], []
+    try:
+        for row in active1:
+            rid = row["id"]
+            first, second = gh.get(f"rulesets/{rid}"), gh.get(f"rulesets/{rid}")
+            if (not isinstance(first, dict) or not isinstance(second, dict) or first != second
+                    or any(first.get(k) != row.get(k) for k in identity)):
+                return out
+            fingerprints.append([rid, hashlib.sha256(json.dumps(first, sort_keys=True, separators=(",", ":")).encode()).hexdigest()])
+            rules = first.get("rules")
+            if (first.get("target") != "branch" or first.get("source_type") != "Repository"
+                    or first.get("source") != REPO
+                    or first.get("conditions") != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
+                    or not isinstance(rules, list) or not rules
+                    or any(not isinstance(r, dict) or set(r) != {"type"} or not isinstance(r["type"], str)
+                           or r["type"] not in ("deletion", "non_fast_forward") for r in rules)):
+                unsupported.append(rid)
+            else:
+                types.update(r["type"] for r in rules)
+            bypass.append(first.get("current_user_can_bypass") == "never")
+            others.append("NOT_VISIBLE" if "bypass_actors" not in first else
+                          "NONE" if first["bypass_actors"] == [] else "PRESENT_OR_MALFORMED")
+        out.update(stable=True, types=sorted(types), unsupported=unsupported,
+                   token_bypass="never" if all(bypass) else "UNREAD",
+                   others_bypass="PRESENT_OR_MALFORMED" if "PRESENT_OR_MALFORMED" in others else
+                   "NOT_VISIBLE" if "NOT_VISIBLE" in others else "NONE",
+                   ids=[r["id"] for r in active1], fingerprints=fingerprints)
+        if unsupported or not all(bypass) or out["others_bypass"] == "PRESENT_OR_MALFORMED":
+            return out
+        try:
+            rows = gh.get("rules/branches/main")
+            if (not isinstance(rows, list) or any(not isinstance(r, dict) or not isinstance(r.get("type"), str)
+                                                   for r in rows)
+                    or any("parameters" in r or ("ruleset_id" in r and r["ruleset_id"] not in out["ids"]) for r in rows)
+                    or set(r["type"] for r in rows) != types):
+                return dict(out, stable=False, corroboration="DISAGREEMENT")
+            out["corroboration"] = "MATCH"
+        except urllib.error.HTTPError as exc:
+            if not 400 <= exc.code < 500 or exc.code == 429:
+                return dict(out, stable=False, corroboration="UNREAD")
+            out["corroboration"] = "UNAVAILABLE"
+        if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
+            return dict(out, classic="UNPROVEN")
+        try:
+            gh.get("branches/main/protection")
+            out["classic"] = "PRESENT_OR_UNEXPECTED"
+        except urllib.error.HTTPError as exc:
+            out["classic"] = f"HTTP_{exc.code}"
+            if exc.code == 404:
+                try:
+                    if json.loads(exc.read()).get("message") == "Branch not protected":
+                        out["classic"] = "EXPLICIT_ABSENCE"
+                except (ValueError, AttributeError, OSError):
+                    pass
+        latest = gh.get("branches/main")
+        if latest != branch:
+            return dict(out, stable=False)
+        return out
+    except StopReading:
+        raise
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError):
+        return dict(out, stable=False)
+
+
+def postmerge_rule_suite(gh, merge_sha):
+    """Exact merge-commit-bound observation. Failure/bypass dominates, absent is UNREAD."""
+    if not isinstance(merge_sha, str) or SHA40.fullmatch(merge_sha) is None:
+        return "UNREAD"
+    try:
+        rows = gh.get("rulesets/rule-suites", {"ref": "refs/heads/main", "per_page": 5})
+        if not isinstance(rows, list):
+            return "UNREAD"
+        matching = [r.get("result") for r in rows if isinstance(r, dict) and r.get("after_sha") == merge_sha]
+        if "bypass" in matching:
+            return "bypass"
+        if "fail" in matching:
+            return "fail"
+        return "pass" if matching and all(r == "pass" for r in matching) else "UNREAD"
+    except (ValueError, TypeError, AttributeError, OSError, RuntimeError):
+        return "UNREAD"
 
 
 def observe_protected_main(gh, branch):
@@ -876,25 +1100,35 @@ def observe_protected_main(gh, branch):
         d = gh.get(f"rulesets/{row['id']}")
         if not isinstance(d, dict) or any(d.get(k) != row.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source")):
             raise ValueError("DETAIL_IDENTITY")
-        return {k: d.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source",
-                                       "conditions", "rules", "bypass_actors", "current_user_can_bypass")}
+        # R5 (WO-01): dict.get cannot tell an omitted key from an explicit null, so key presence is kept beside the
+        # projection (the projection, and so ruleset_sha256, is unchanged). GitHub omits bypass_actors for a token
+        # without write access to the ruleset (the job token); current_user_can_bypass is the requesting token's own.
+        return ({k: d.get(k) for k in ("id", "target", "enforcement", "updated_at", "source_type", "source",
+                                        "conditions", "rules", "bypass_actors", "current_user_can_bypass")},
+                {k: k in d for k in ("bypass_actors", "current_user_can_bypass")})
 
     try:
         first = census()
         active = [x for x in first if x["enforcement"] == "active"]
         if len(active) != 1:
             return dict(out, reason="ACTIVE_SCOPE_UNSUPPORTED")
-        d1 = detail(active[0])
+        d1, keys = detail(active[0])
         second = census()
-        if first != second or d1 != detail(active[0]):
+        if first != second or (d1, keys) != detail(active[0]):
             return dict(out, reason="RULESET_DRIFT")
         out["ruleset_id"] = d1["id"]
         out["ruleset_sha256"] = hashlib.sha256(json.dumps(d1, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        # the token's own bypass, as GitHub states it for this token: present and exactly "never", else unproven
+        out["token_bypass"] = d1["current_user_can_bypass"] if keys["current_user_can_bypass"] and d1["current_user_can_bypass"] in (
+            "never", "always", "pull_requests_only", "exempt") else "UNREAD"
+        # other actors' bypass: NONE only when GitHub showed the key with an empty list; an omitted key is NOT_VISIBLE
+        # (unknown, never "no bypass"); a null, non-list or non-empty value is unproven
+        out["others_bypass"] = ("NOT_VISIBLE" if not keys["bypass_actors"] else "NONE" if d1["bypass_actors"] == [] else "PRESENT_OR_MALFORMED")
         if (d1["source_type"] != "Repository" or d1["source"] != REPO
                 or d1["conditions"] != {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
                 or d1["rules"] not in ([{"type": "deletion"}, {"type": "non_fast_forward"}],
                                        [{"type": "non_fast_forward"}, {"type": "deletion"}])
-                or d1["bypass_actors"] != [] or d1["current_user_can_bypass"] != "never"):
+                or out["others_bypass"] == "PRESENT_OR_MALFORMED" or out["token_bypass"] != "never"):
             return dict(out, reason="RULESET_SCOPE_OR_BYPASS_UNPROVEN")
         if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:
             return dict(out, reason="CLASSIC_PROTECTION_UNPROVEN")
@@ -1894,6 +2128,19 @@ def heartbeat_due(comments, now):
     return not any(stamp(c["created_at"]).astimezone(CPH).date() == local.date() for c in heartbeats(comments))
 
 
+def native_heartbeat_due(comments, now):
+    """One distinct, unedited Actions heartbeat per Copenhagen day, after 08:45. Never counts as the chat clock."""
+    local = now.astimezone(CPH)
+    if (local.hour, local.minute) < (8, 45):
+        return False
+    for c in comments:
+        if (isinstance(c, dict) and is_actions_bot(c.get("user")) and is_s1_unedited(c)
+                and first_line_token(c.get("body")) == "S1_NATIVE_HEARTBEAT_v1"):
+            if stamp(c["created_at"]).astimezone(CPH).date() >= local.date():
+                return False
+    return True
+
+
 def ledger_hint(comments, intents, ledger_ok, now=None):
     """B.ledger (S1 v3.3 W2b, D4), HINT ONLY: the newest heartbeat and the open intents, from the #1156 comments this
     build already read. S1 never acts on it: F5 still reads the newest comments; this fills the heartbeat's fields
@@ -2606,7 +2853,7 @@ def _sha_or_none(value):
     return value if isinstance(value, str) and SHA40.fullmatch(value) else None
 
 
-def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees):
+def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees, manifest_text=None, observer_text=None):
     """B.verdict, SHADOW (S1 v3.3 W2, charter A01/A02): the checks of BOOTSTRAP steps 3 and 3b and of the TICK T2 pins
     clause that the producer can decide at B.main, computed here on their own (not copied from pin_check), plus the
     tree SHAs at B.main that T3 C1b compares. S1 ignores this field until a reviewed TICK change promotes it.
@@ -2632,17 +2879,24 @@ def brief_verdict(main_sha, contract, actual, bootstrap_text, pins, trees):
         for path, want in sorted(rubric.items()):
             if _sha_or_none(want) is None or blob(path) != want:
                 step3.append(f"3:rubric:{path}")
-    stated = re.search(r"bootstrap_version must be (S1_BOOTSTRAP_v\d+)\.", bootstrap_text or "")
-    if not stated or contract.get("bootstrap_version") != stated.group(1):
-        step3.append("3:bootstrap_version")
     contract_blob = blob(CONTRACT_FILE)
-    pasted = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
-    bootstrap_3b = pasted.group(1) if pasted else None
-    if contract_blob is None or contract_blob != bootstrap_3b:
-        step3b.append("3b:bootstrap_text")
+    observer = contract.get("chat_task") == "OBSERVER"
+    bootstrap_3b = None
+    if observer:
+        step3.extend(observer_chain_reasons(contract, actual, bootstrap_text, manifest_text, observer_text))
+    elif "chat_task" in contract:
+        step3.append("observer:unknown_mode")
+    else:
+        stated = re.search(r"bootstrap_version must be (S1_BOOTSTRAP_v\d+)\.", bootstrap_text or "")
+        if not stated or contract.get("bootstrap_version") != stated.group(1):
+            step3.append("3:bootstrap_version")
+        pasted = re.search(r"must equal ([0-9a-f]{40})\.", bootstrap_text or "")
+        bootstrap_3b = pasted.group(1) if pasted else None
+        if contract_blob is None or contract_blob != bootstrap_3b:
+            step3b.append("3b:bootstrap_text")
     if pins.get("ok") is not True:
         t2.append("pins:ok")
-    if contract_blob is None or pins.get("contract_blob") != contract_blob or pins.get("contract_blob") != bootstrap_3b:
+    if contract_blob is None or pins.get("contract_blob") != contract_blob or (not observer and pins.get("contract_blob") != bootstrap_3b):
         t2.append("pins:contract_blob")
     for key in ("action_loop_blob", "tick_blob"):
         if _sha_or_none(pins.get(key)) is None or pins.get(key) != contract.get(key):
@@ -2662,7 +2916,7 @@ def build_brief(snap):
     now = stamp(snap["now"])
     params = snap["bindings"]
     switch, contract = snap["switch"], snap["contract"]
-    pins = pin_check(switch, contract, snap["pins_actual"], snap.get("bootstrap_text"))
+    pins = pin_check(switch, contract, snap["pins_actual"], snap.get("bootstrap_text"), snap.get("manifest_text"), snap.get("observer_text"))
     comments = snap.get("issue_comments") or []
     ledger_ok = bool(snap.get("issue_comments_complete"))
     halts, merges = lane_halts(comments), lane_merges(comments)
@@ -2712,6 +2966,8 @@ def build_brief(snap):
                 entries[-1]["thin"]["fallback_candidates"] = None if mine is None else len(mine)
                 entries[-1]["thin"]["fallback_mismatch"] = None if mine is None else fallback_mismatch(mine)
     rules = ruleset_census(snap.get("rulesets_1") or [], snap.get("rulesets_2") or [], bool(snap.get("rulesets_complete")))
+    if isinstance(snap.get("rulesets_effective"), dict):
+        rules["effective"] = snap["rulesets_effective"]
     pulls_ok = bool(snap.get("pulls_complete"))
     codex = codex_availability([d.get("comments") for d in (snap.get("pr") or {}).values() if isinstance(d, dict)], now)
     activity = codex_activity(snap.get("codex_feed"), snap.get("pr"))
@@ -2759,7 +3015,8 @@ def build_brief(snap):
                          "CLAUDE_REVIEW_v1 (private Bridge)", "exclusions 4,5,6,8,9, the judgment half of 3 and 7 (see shrinks)"],
         "c1b": c1b,                                              # D1: the T3 C1b halt test, done here (TICK T3 reads it)
         "ledger": ledger_hint(comments, intents, ledger_ok, now),   # D4: hint only
-        "verdict": brief_verdict(snap["main_sha"], contract, snap["pins_actual"], snap.get("bootstrap_text"), pins, snap.get("trees_actual")),
+        "verdict": brief_verdict(snap["main_sha"], contract, snap["pins_actual"], snap.get("bootstrap_text"), pins, snap.get("trees_actual"),
+                                 snap.get("manifest_text"), snap.get("observer_text")),
         "thin": decision_v1.thin_config(switch),                 # section 0.2i: executor mode and review policy of the switch
         "recall": {"pending": len(recall_pending) if ledger_ok else None, "items": recall_shown},   # merges that wait for Codex's revisit
         "codex_evidence": limit,                                 # Codex's newest activity in the repository, when it is a usage-limit answer
@@ -2770,6 +3027,8 @@ def build_brief(snap):
         # The executor job is the ONE actor. The legacy ChatGPT procedure (TICK.md v3.3) acts only on B.next and
         # B.claude_slots, so both are empty for it; the same ranked list is published as B.ranked.
         brief["ranked"], brief["next"], brief["claude_slots"] = brief["next"], [], []
+    if "main_classic_protection" in snap:
+        brief["main_classic_protection"] = snap["main_classic_protection"]
     if isinstance(snap.get("a01_protected_main"), dict):
         brief["a01_protected_main"] = snap["a01_protected_main"]  # observability only; not consumed by merge gates
     return log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
@@ -3290,7 +3549,8 @@ class GitHub:
                     return rows, False
                 total = doc.get("total_count")
             rows += batch
-            if len(batch) < 100:
+            # Ruleset census must reach an explicit empty page; a proxy may cap per_page at 30.
+            if (not batch if path == "rulesets" else len(batch) < 100):
                 ids = [r.get("id") for r in rows if isinstance(r, dict) and "id" in r]
                 ok = len(ids) == len(set(ids)) and (total is None or (total == len(rows) and total < 1000))
                 return rows, ok
@@ -3624,6 +3884,9 @@ def collect(gh, root, head_root, now, run):
     snap["bootstrap_text"] = read(snap["contract"]["bootstrap_path"])
     wanted = set(snap["switch"].get("pins") or {}) | {CONTRACT_FILE, snap["contract"].get("action_loop_path"), snap["contract"].get("lane_switch_path"),
                                                          snap["contract"].get("tick_path")} | set(snap["contract"].get("rubric_blobs") or {})
+    if snap["contract"].get("chat_task") == "OBSERVER":
+        snap["manifest_text"], snap["observer_text"] = read(OBSERVER_MANIFEST), read(OBSERVER_BOOTSTRAP)
+        wanted |= {LEGACY_BOOTSTRAP, OBSERVER_MANIFEST, OBSERVER_BOOTSTRAP} | set(snap["contract"].get("decisions_blobs") or {})
     snap["pins_actual"] = {}
     for path in sorted(p for p in wanted if p):
         try:
@@ -3644,6 +3907,8 @@ def collect(gh, root, head_root, now, run):
     snap["repo"] = gh.get("")
     branch = gh.get("branches/main")
     snap["main_protected"] = branch.get("protected")
+    if branch.get("protected") is True:
+        snap["main_classic_protection"] = branch["protection"].get("enabled") if isinstance(branch.get("protection"), dict) else None
     # The brief is built against ONE pinned SHA, the checked-out main_sha (M0), and says so in `main`. Main moving
     # meanwhile is expected (data writers commit every few minutes) and is NOT an error: nothing below reads "current
     # main", and S1 applies the drift rule to the commits after M0 (TICK T3).
@@ -3693,6 +3958,10 @@ def collect(gh, root, head_root, now, run):
     r1, c1 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     r2, c2 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     snap.update(rulesets_1=r1, rulesets_2=r2, rulesets_complete=c1 and c2)
+    # The active-rule evidence is required for MERGE, not for publishing an honest blocked brief.
+    census = ruleset_census(r1, r2, c1 and c2)
+    if census.get("stable") is True and census.get("active", 0) > 0 and gh.remaining() >= 24:
+        snap["rulesets_effective"] = effective_main_rules(gh, branch, r1, r2, c1 and c2)
     snap["pulls"], snap["pulls_complete"] = gh.pages("pulls", {"state": "open", "sort": "created", "direction": "asc"}, max_pages=5)
     if snap["issue_comments_complete"]:
         try:                                                     # fix round 7 (R6-SH4): native edit records, fail closed

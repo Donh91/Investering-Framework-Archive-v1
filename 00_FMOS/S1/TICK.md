@@ -1,4 +1,6 @@
 S1 TICK v3.3 "Brief-First" (the procedure of every S1 run; pinned as tick_blob in 00_FMOS/S1/RUNTIME_CONTRACT.json; AGENTS.md section 0.2h)
+
+FABLE 6 OWNER-GATED OBSERVER CUTOVER: reviewed main OBSERVER mode uses OBSERVER_BOOTSTRAP.txt only (one read, six lines, no writes or T3H). GitHub is the sole executor; AGENTS.md section 0.2i governs C8, native clock, halt, and existing safety gates. The legacy checklist below is retained for rollback only.
 Task 6ae5fd466b48819187abc224ec0f1c5f. Hourly at :45 Europe/Copenhagen. Single task, single identity.
 
 WHAT THIS FILE IS

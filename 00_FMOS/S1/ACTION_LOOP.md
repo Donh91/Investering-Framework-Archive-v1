@@ -1,4 +1,6 @@
 S1 ACTION LOOP v3.0 "Evidence-Bound Steward" (GitHub-rooted, reviewed-merge lane, work-item state machine with budgets and forced dispositions, review without Claude, owner approval only for OWNER_GATED; v3 adds identity, lease, operation, CI-identity, closure and edge-ledger bindings)
+
+FABLE 6 OWNER-GATED OBSERVER CUTOVER: when the reviewed main runtime contract and operating manifest agree on OBSERVER, the ChatGPT task follows OBSERVER_BOOTSTRAP.txt only and never writes. The legacy chat action procedure below is retained for rollback, not as concurrent authority. Native executor C8 uses complete double census and twice-read effective rule evidence, current_user_can_bypass=never, explicit classic-protection absence (403 stays HOLD), fresh final look and exact-squash rule-suite readback. The existing narrow native write scope permits the daily distinct S1_NATIVE_HEARTBEAT_v1 and natively re-proven halt; no widened merge rights. See AGENTS.md section 0.2i. Revert the reviewed combined squash before restoring legacy BOOTSTRAP v10.4.
 Task 6ae5fd466b48819187abc224ec0f1c5f. Hourly at :45 Europe/Copenhagen. Single task, single identity.
 
 CHANGE CONTROL

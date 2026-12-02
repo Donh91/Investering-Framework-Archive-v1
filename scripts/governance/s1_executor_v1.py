@@ -81,7 +81,9 @@ BRIEF_ENV = ("S1_BRIEF_RUN_ID", "S1_BRIEF_RUN_ATTEMPT", "S1_BRIEF_MAIN", "S1_BRI
 # evaluation.
 EXECUTOR_RUNS_PAGE = 30
 EVALUATION_READS = 6                   # executor run attempts read (FA-P1-01: per attempt); bound 1 + 2 * 6 = 13 calls
-POSTS = ("S1_LANE_MERGE_INTENT_v1", "S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1", "S1_HEARTBEAT_v1",
+NATIVE_HEARTBEAT = "S1_NATIVE_HEARTBEAT_v1"
+OPERATING_MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
+POSTS = ("S1_LANE_MERGE_INTENT_v1", "S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1", "S1_HEARTBEAT_v1", NATIVE_HEARTBEAT,
          "S1_FALLBACK_CANDIDATE_v1", "S1_CODEX_RECALL_PENDING_v1", "S1_CODEX_RECALL_CLEARED_v1", B.REVIEW_INTENT, B.REVIEW_RECEIPT)
 MAX_POST_CHARS = 4000
 HOLD_VARIABLE = "S1_EXECUTOR_HOLD"     # the job env (vars context, set by GitHub at job start), in every mode (LIVE v1: gate 2 (i))
@@ -106,7 +108,7 @@ HOLD_ENV_MISSING = "hold_unreadable:start(env)"
 LIVE_SCOPES = {"MERGE_LOW_NORMAL_ONLY": {"routes": ("CLAUDE",), "risks": ("LOW", "MEDIUM")},
                "MERGE_LOW_NORMAL_REVIEWED": {"routes": ("CODEX", "CLAUDE"), "risks": ("LOW", "MEDIUM")},
                "FULL_SECTION_0_2I": None}
-SCOPE_TOKENS = ("S1_LANE_MERGE_INTENT_v1", "S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1")
+SCOPE_TOKENS = ("S1_LANE_MERGE_INTENT_v1", "S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1", NATIVE_HEARTBEAT)
 # Canary (gate 8 / D07 K): at most K executor merges per UTC day under a scoped LIVE; K from the switch's
 # canary.max_merges_per_utc_day (missing: 1). Counted from the ledger's S1 merge intents and receipts of the current UTC
 # day (one per PR and head; any S1 author, edited or not: it can only stop). No automatic expiry: lifting the cap after the
@@ -248,6 +250,8 @@ class Run:
         self.review_reservation = None                            # exact PR/head/run/intent, one per run
         self.scope_cleared = None                                 # LIVE v1: (pr, sha) whose scope and canary this run verified
         self.reconciling = False                                  # LIVE v1: settlement writes of this run's reconcile
+        self.native_heartbeat_plan = None                        # exact derived body, never caller supplied authority
+        self.native_halt_plan = None
         self.late_comments = []                                   # LIVE v1: the ledger rows last_look() read
         self.review_plan = None
         self.review_request_record = None
@@ -273,13 +277,28 @@ class Run:
         need(self.mode == "LIVE", "executor_not_live")
         self.scope_gate(kind, kw)                                 # LIVE v1: the write scope of the switch, before any read
         need(len(self.writes) < MAX_WRITES, "write_cap")
-        self.live_stop(f"write:{kind}")                           # fix round 4 (#11, 7186140947-07): hold, switch and contract, live, before EVERY write
+        token = B.first_line_token(kw.get("body")) if kind == "comment" else None
+        native_observation = token == NATIVE_HEARTBEAT or (token == "S1_LANE_HALTED" and self.native_halt_plan is not None)
+        settlement = self.native_clock() and self.reconciling and token in ("S1_LANE_MERGE_v1", "S1_LANE_HALTED", "S1_OP_DONE_v1")
+        if native_observation or settlement:
+            self.live_stop(f"write:{kind}", observability=True)
+        else:
+            self.live_stop(f"write:{kind}")
         clock = D.clock_gate(self.now_fn(), self.decision["generated_at"], self.decision["expires_at"], D.EXECUTE_MAX_AGE_MINUTES)
         need(clock is None, f"clock:{clock}", HELD if clock == "MONDAY_READ_ONLY" else UNVERIFIED)
         if kind == "comment":
             body = kw["body"]
             need(isinstance(body, str) and 0 < len(body) <= MAX_POST_CHARS and B.first_line_token(body) in POSTS, "post_shape")
             token = B.first_line_token(body)
+            if native_observation:
+                need(isinstance(self.ledger_read_at, str), "native_clock:ledger_unread")
+                late = self.gh.get(f"issues/{B.OWNER_ISSUE}/comments", {"since": self.ledger_read_at, "per_page": 100})
+                need(isinstance(late, list) and len(late) < 100 and all(isinstance(c, dict) for c in late),
+                     "native_clock:late_ledger_unread")
+                if token == NATIVE_HEARTBEAT and not B.native_heartbeat_due(late, self.now_fn()):
+                    return None
+                if token == "S1_LANE_HALTED" and B.lane_halts(late):
+                    return None
             if token in (B.REVIEW_INTENT, B.REVIEW_RECEIPT):
                 need(self.review_plan is not None, "review_no_plan")
                 pr, head, rid, attempt = self.review_plan
@@ -351,6 +370,18 @@ class Run:
         """True under a narrow LIVE scope (MERGE_LOW_NORMAL_*): only the merge and its records may be written."""
         return live_scope(self.files.get("switch"))[1] is not None
 
+    def native_clock(self):
+        manifest = self.files.get("manifest")
+        pins = (self.files.get("switch") or {}).get("pins")
+        contract = self.files.get("contract") or {}
+        rubric = contract.get("rubric_blobs")
+        return (contract.get("chat_task") == "OBSERVER"
+                and isinstance(manifest, dict) and manifest.get("contract") == "S1_GITHUB_METHOD_LOCATOR_v1"
+                and manifest.get("chat_task") == "OBSERVER" and manifest.get("task_id") == B.TASK_ID
+                and manifest.get("owner_issue") == B.OWNER_ISSUE and isinstance(pins, dict) and isinstance(rubric, dict)
+                and isinstance(pins.get(OPERATING_MANIFEST), str) and pins[OPERATING_MANIFEST] == rubric.get(OPERATING_MANIFEST)
+                and D.SHA40.fullmatch(pins[OPERATING_MANIFEST]) is not None)
+
     def scope_gate(self, kind, kw):
         """LIVE v1: what the switch's live_scope allows. Missing or unknown scope: nothing. A narrow scope: the merge this
         run cleared (route, risk, canary), the intent and receipt of that merge, a readback halt after this run's merge
@@ -358,6 +389,17 @@ class Run:
         fallback candidate, review dispatch)."""
         name, spec = live_scope(self.files.get("switch"))
         need(name is not None, "live_scope_unknown")
+        token = B.first_line_token(kw.get("body")) if kind == "comment" else None
+        need(not any(w[0] == "comment" and w[1] == NATIVE_HEARTBEAT for w in self.writes),
+             "native_clock:run_already_observed")
+        if token == NATIVE_HEARTBEAT or (token == "S1_LANE_HALTED" and self.native_halt_plan is not None):
+            plan = self.native_heartbeat_plan if token == NATIVE_HEARTBEAT else self.native_halt_plan
+            need(self.native_clock() and isinstance(plan, str) and kw.get("body") == plan
+                 and not self.writes and not self.reconciling and not self.pending
+                 and (self.decision or {}).get("pins_ok") is True
+                 and (token == NATIVE_HEARTBEAT or self.decision.get("action") == "HALT"),
+                 "native_clock:scope")
+            return
         if spec is None:
             return
         merged = any(w[0] == "merge" for w in self.writes)
@@ -419,6 +461,7 @@ class Run:
         branch = self.gh.get("branches/main")
         sha = (branch.get("commit") or {}).get("sha")
         need(isinstance(sha, str) and D.SHA40.fullmatch(sha) is not None, "main_unreadable")
+        self.main_branch = branch
         return sha, branch.get("protected")
 
     def no_code_drift(self, main, pr_paths=()):
@@ -445,6 +488,10 @@ class Run:
         need(isinstance(pins, dict) and pins, "lane:C7:pins_missing")
         chain = {contract.get("lane_switch_path"): contract.get("lane_switch_blob"), contract.get("action_loop_path"): contract.get("action_loop_blob"),
                  contract.get("tick_path"): contract.get("tick_blob"), **(contract.get("rubric_blobs") or {})}
+        if contract.get("chat_task") == "OBSERVER":
+            need(self.native_clock(), "lane:C7:observer_chain")
+            chain.update(contract.get("decisions_blobs") or {})
+            chain[B.LEGACY_BOOTSTRAP] = contract.get("legacy_bootstrap_blob")
         want = dict(pins, **chain)
         need(all(isinstance(k, str) and isinstance(v, str) for k, v in want.items()), "lane:C7:contract_unreadable")
         actual = self.native.tree_shas(main, sorted(want) + [B.CONTRACT_FILE])
@@ -467,14 +514,28 @@ class Run:
         # reason (unread, malformed, stale) is UNVERIFIED
         health = B.main_health(runs, B.health_window_ok(runs, complete), self.now_fn(), B.lane_merges(comments), halts, bindings["main_health"])
         need(health.get("status") == "PASS", f"lane:C7:main_health:{health.get('reason')}", BLOCKED if health.get("status") == "FAIL" else UNVERIFIED)
+        self.verify_rules_now(protected)
+        return health
+
+    def verify_rules_now(self, protected):
+        """Re-derive C8 from the native token and require the exact brief's evidence."""
         r1, c1 = self.gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
         r2, c2 = self.gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
         rules = B.ruleset_census(r1, r2, c1 and c2)
-        need(rules.get("stable") is True and rules.get("census") == (self.brief.get("rulesets") or {}).get("census"), "lane:C8:ruleset_census")
-        need(type(rules.get("active")) is int, "lane:C8:ruleset_census")
-        need(rules["active"] == 0, "lane:C8:ruleset_active", BLOCKED)
-        protection_known(protected, "")
-        return health
+        previous = self.brief.get("rulesets") or {}
+        need(rules.get("stable") is True and rules.get("census") == previous.get("census"), "lane:C8:ruleset_census")
+        need(type(rules.get("active")) is int and rules["active"] == previous.get("active"), "lane:C8:ruleset_census")
+        if rules["active"] == 0:
+            protection_known(protected, "")
+            return
+        branch = self.main_branch
+        rules["effective"] = B.effective_main_rules(self.gh, branch, r1, r2, c1 and c2)
+        classic = branch["protection"].get("enabled") if isinstance(branch.get("protection"), dict) else None
+        gate = D.c8_gate({"rulesets": rules, "main_protected": protected, "main_classic_protection": classic})
+        need(gate is None, f"lane:{gate}", UNVERIFIED if D.unverified_gate(gate) else BLOCKED)
+        need(rules["effective"] == previous.get("effective") and classic is self.brief.get("main_classic_protection"),
+             "lane:C8:effective_rules_changed")
+
 
     # ---- MERGE: every fact, natively, right before the write
     def verify_merge(self, comments, own_intent=None):
@@ -603,7 +664,7 @@ class Run:
                 "health_run": health.get("run_id")}
 
     # ---- fix round 3 (ChatGPT audit: HOLD semantics, TOCTOU): fresh reads at the two write boundaries
-    def live_stop(self, where):
+    def live_stop(self, where, observability=False):
         """The owner's stop before every write. LIVE v1 (gate 2 option (i)): the job-start S1_EXECUTOR_HOLD (hold_now: a
         non-empty or unreadable value stops) and, read live, the lane switch and the RUNTIME_CONTRACT at current main: a
         switch blob that is no longer the one this run verified (the switch no longer reads LIVE, or anything in it
@@ -621,7 +682,12 @@ class Run:
             # look verified: main unprotected, main moved since the decision by data only (no code, no path of the PR),
             # and every pin and chain blob of the switch at the main read here. After the merge call the outcome posts
             # (receipt, halt, recall) need only the hold, the switch and the contract: they record what happened.
-            protection_known(protected, f":{where}")
+            # Native heartbeat/standalone proven halt report a blocked lane, never grant merge authority.
+            if not observability:
+                if (self.brief.get("rulesets") or {}).get("active", 0) > 0 or (self.native_clock() and where == "write:merge"):
+                    self.verify_rules_now(protected)
+                else:
+                    protection_known(protected, f":{where}")
             if main != self.decision.get("main"):
                 self.no_code_drift(main, self.guard_paths)
             self.pins_at(main, where)
@@ -658,7 +724,10 @@ class Run:
         statuses, k2 = self.gh.pages(f"commits/{head}/statuses", max_pages=3)
         need(B.checks_summary(checks, statuses, k1 and k2).get("green") is True, f"{n}:C4:checks_after_intent", BLOCKED if k1 and k2 else UNVERIFIED)
         main, protected = self.main_now()
-        protection_known(protected, "")
+        if (self.brief.get("rulesets") or {}).get("active", 0) > 0:
+            self.verify_rules_now(protected)
+        else:
+            protection_known(protected, "")
         if main != proof["main"]:
             self.no_code_drift(main, proof["paths"])
         late = self.gh.get(f"issues/{B.OWNER_ISSUE}/comments", {"since": self.ledger_read_at, "per_page": 100})
@@ -789,7 +858,9 @@ class Run:
         # calls for the final look, the merge call, the readback and the receipts, and the writes intent, merge,
         # receipt or halt, recall receipt and label. Not enough left: no intent (the next run starts fresh).
         remaining = self.gh.remaining() if callable(getattr(self.gh, "remaining", None)) else None
-        need(isinstance(remaining, int) and remaining >= MERGE_CALL_RESERVE and MAX_WRITES - len(self.writes) >= MERGE_WRITE_RESERVE,
+        active = (self.brief.get("rulesets") or {}).get("active", 0)
+        reserve = MERGE_CALL_RESERVE + (40 + 10 * active if type(active) is int and active > 0 else 0)
+        need(isinstance(remaining, int) and remaining >= reserve and MAX_WRITES - len(self.writes) >= MERGE_WRITE_RESERVE,
              f"budget:merge_reserve(calls={remaining},writes={MAX_WRITES - len(self.writes)})")
         self.live_stop("intent")                                 # the hold and the switch, read fresh, right before the intent
         if self.mode != "LIVE":
@@ -816,9 +887,16 @@ class Run:
             return "MERGE_REFUSED(not_merged)"
         state, why, rb = self.readback(m["pr"], m["sha"], intent.get("created_at") or B.iso(self.now_fn()), proof["paths"])
         if state == "MATCH":
+            effective = (self.brief.get("rulesets") or {}).get("effective")
+            suite = B.postmerge_rule_suite(self.gh, rb["merge_commit"]) if effective else None
+            if suite in ("fail", "bypass"):
+                self.alarms.append(f"rule_suite:{suite}")
+                self.write("comment", body=D.halt_body("rule_suite", pr=m["pr"], head=m["sha"], detail=suite, contract=d["contract"], run_id=run_id, intent=intent.get("id")))
             self.write("comment", body=D.merge_receipt_body(d, proof["repo_id"], intent.get("id"), rb, run_id, proof["privacy_run"], claude=proof["claude"],
-                                                            health_run=proof.get("final_health_run")))
+                                                            health_run=proof.get("final_health_run"), effective_rules=effective, rule_suite=suite))
             self.pending = None
+            if suite in ("fail", "bypass"):
+                return f"MERGED(n=1,main={str(rb['main_after'])[:8]},lane_halted:rule_suite:{suite})"
             if first is not None:                                 # a fallback merge: flagged for Codex's revisit (the receipt above already says FALLBACK)
                 try:
                     self.write("comment", body=D.recall_pending_body(d, rb["merge_commit"], first.get("id"), B.executor_run(first.get("body")), run_id))
@@ -876,7 +954,14 @@ class Run:
                 old = {"id": f.get("decision"), "run_id": f.get("brief"), "main": (f.get("main") or "").strip() or None, "contract": contract,
                        "merge": {"review": (f.get("review") or "unavailable").strip()}}      # a fallback merge keeps its recall (B.recalls)
                 gap = "review, privacy, ci, main_health"
-                self.write("comment", body=D.merge_receipt_body(old, self.brief["repo"]["id"], it["id"], rb, run_id, None, reconciled=True) + f"\nevidence_gap: {gap}")
+                suite = B.postmerge_rule_suite(self.gh, rb["merge_commit"]) if self.native_clock() else None
+                if suite in ("fail", "bypass"):
+                    self.alarms.append(f"reconcile_rule_suite:{suite}")
+                    self.write("comment", body=D.halt_body("rule_suite", pr=it["pr"], head=head, detail=suite, contract=contract, run_id=run_id, intent=it["id"]))
+                body = D.merge_receipt_body(old, self.brief["repo"]["id"], it["id"], rb, run_id, None, reconciled=True) + f"\nevidence_gap: {gap}"
+                if suite is not None:
+                    body += f"\nrule_suite: {suite}"
+                self.write("comment", body=body)
                 return f"RECONCILED(c={it['id']})"
             if state == "MISMATCH":
                 self.write("comment", body=D.halt_body("reconcile_readback", pr=it["pr"], head=head, detail=why, contract=contract, run_id=run_id, intent=it["id"]))
@@ -914,9 +999,15 @@ class Run:
             need(anc is True, "-:C1b:not_on_main", BLOCKED)
             if h["commit"] in named:
                 return "LANE_HALTED(c1b:already_posted)"
-            if self.mode != "LIVE" or self.scoped():             # LIVE v1: a halt decision is not in the write scope
+            if self.mode != "LIVE" or (self.scoped() and not self.native_clock()):
                 return f"WOULD_HALT(c1b:{h['commit'][:8]})"
-            self.write("comment", body=D.halt_body("unreviewed_code_on_main", commit=h["commit"], contract=d["contract"], run_id=run_id))
+            body = D.halt_body("unreviewed_code_on_main", commit=h["commit"], contract=d["contract"], run_id=run_id)
+            if self.native_clock():
+                self.native_halt_plan = body
+            try:
+                self.write("comment", body=body)
+            finally:
+                self.native_halt_plan = None
             return "LANE_HALTED(c1b)"
         run = self.gh.get(f"actions/runs/{h['run']}")
         health = self.files["bindings"]["main_health"]
@@ -925,9 +1016,15 @@ class Run:
              and run.get("status") == "completed" and run.get("conclusion") in B.FAILED_CONCLUSIONS, "-:C7:run", BLOCKED)
         if re.search(rf"(?<!\d){h['run']}(?!\d)", named):
             return "LANE_HALTED(main_health:already_posted)"
-        if self.mode != "LIVE" or self.scoped():
+        if self.mode != "LIVE" or (self.scoped() and not self.native_clock()):
             return f"WOULD_HALT(main_health:{h['run']})"
-        self.write("comment", body=D.halt_body("main_health", run=h["run"], contract=d["contract"], run_id=run_id))
+        body = D.halt_body("main_health", run=h["run"], contract=d["contract"], run_id=run_id)
+        if self.native_clock():
+            self.native_halt_plan = body
+        try:
+            self.write("comment", body=body)
+        finally:
+            self.native_halt_plan = None
         return "LANE_HALTED(main_health)"
 
     # ---- CODEX RECALL: bookkeeping, never the action; at most one clear per run
@@ -1013,8 +1110,43 @@ class Run:
         return None
 
     # ---- HEARTBEAT: observability, never the action
+    def last_native_merge(self, comments):
+        candidates = [c for c in comments if isinstance(c, dict) and B.is_actions_bot(c.get("user"))
+                      and B.first_line_token(c.get("body")) == "S1_LANE_MERGE_v1"]
+        if not candidates:
+            return "NONE"
+        try:
+            latest = max(candidates, key=lambda c: B.stamp(c["created_at"]))
+            if not B.executor_post(latest, self.run_of, self.now_fn()):
+                return "UNKNOWN"
+            fields = B.fields(latest.get("body"))
+            pr = int(fields["pr"])
+            native = self.merge_of(pr)
+            if (isinstance(native, dict) and native.get("number") == pr and native.get("merged") is True
+                    and native.get("merged_by") == B.ACTIONS_BOT["login"] and native.get("head_sha") == fields.get("head")
+                    and D.SHA40.fullmatch(str(fields.get("head") or "")) and native.get("merge_commit_sha") == fields.get("merge")
+                    and D.SHA40.fullmatch(str(fields.get("merge") or "")) and type(latest.get("id")) is int):
+                return f"{latest['id']}@{B.iso(B.stamp(latest['created_at']))}"
+        except (ValueError, KeyError, TypeError, AttributeError, OSError):
+            pass
+        return "UNKNOWN"
+
     def heartbeat(self, comments):
         now = self.now_fn()
+        if self.native_clock():
+            if self.writes or self.reconciling or self.pending or not B.native_heartbeat_due(comments, now):
+                return None
+            if self.mode != "LIVE":
+                return "WOULD_NATIVE_HEARTBEAT"
+            run_id = self.env.get("GITHUB_RUN_ID")
+            need(isinstance(run_id, str) and re.fullmatch(r"[1-9][0-9]*", run_id) is not None,
+                 "native_clock:run_identity")
+            self.native_heartbeat_plan = D.native_heartbeat_body(self.decision, self.brief, run_id, self.last_native_merge(comments))
+            try:
+                posted = self.write("comment", body=self.native_heartbeat_plan)
+                return "NATIVE_HEARTBEAT" if posted is not None else None
+            finally:
+                self.native_heartbeat_plan = None
         if not self.decision["heartbeat"]["due"] or not B.heartbeat_due(comments, now):
             return None
         if self.mode != "LIVE" or self.scoped():                 # LIVE v1: the heartbeat is not in the write scope
@@ -1261,6 +1393,7 @@ class Run:
             published = f"unreadable:{type(exc).__name__}"
         if published is not None:
             return end("NOOP", None, None, f"BRIEF_UNVERIFIED(publication:{published})")
+        comments = None
         try:
             # fix round 5 (D08), liveness round: LIVE reads the hold live once at start (today: 403, fail closed, so LIVE
             # cannot run); SHADOW uses the job-start value, which the check above already applied
@@ -1269,7 +1402,8 @@ class Run:
             settled = self.reconcile(comments)
             if settled is not None:                              # a reconciled receipt, a reconcile halt or settled outcomes: this run's action
                 return end("MERGE" if settled.startswith("RECONCILED") else "NOOP", None, None, settled)
-            beat = self.heartbeat(comments)
+            # Native clock runs only after a no-merge decision; the legacy mode is unchanged until cutover.
+            beat = self.heartbeat(comments) if not self.native_clock() else None
             if beat:
                 self.say(f"S1_EXECUTOR_HEARTBEAT {beat}")
             cleared = self.recall(comments)
@@ -1279,12 +1413,29 @@ class Run:
                 return end("NOOP", None, None, self.do_halt(comments))
             if d["action"] == "MERGE":
                 result = self.do_merge(comments)
+                if self.native_clock() and not self.writes:
+                    beat = self.heartbeat(comments)
+                    if beat:
+                        self.say(f"S1_EXECUTOR_HEARTBEAT {beat}")
                 return end("MERGE" if result.startswith("MERGED") else "NOOP", d["pr"], d["head"], result)   # only a read-back merge is a MERGE line
             requested = self.review_or_skip(comments)
+            if self.native_clock() and not self.writes:
+                beat = self.heartbeat(comments)
+                if beat:
+                    self.say(f"S1_EXECUTOR_HEARTBEAT {beat}")
             if requested is not None:
                 return end("NOOP", None, None, requested)
             return end("NOOP", None, None, d["result"])
         except Stop as stop:
+            # A proven blocked merge (e.g. canary cap) may still report liveness, never after an intent/write.
+            if (self.native_clock() and d.get("action") == "MERGE" and not self.writes and not self.pending
+                    and stop.kind in (BLOCKED, HELD) and isinstance(comments, list) and self.ledger_read_at is not None):
+                try:
+                    beat = self.heartbeat(comments)
+                    if beat:
+                        self.say(f"S1_EXECUTOR_HEARTBEAT {beat}")
+                except (Stop, B.StopReading, ValueError, TypeError, KeyError, OSError):
+                    pass
             self.stop_kind = stop.kind
             pr, head = (d.get("pr"), d.get("head")) if d["action"] == "MERGE" else (None, None)
             return end("NOOP", pr, head, f"NOTHING_ACTIONABLE(skipped={stop.reason})")
@@ -1560,6 +1711,7 @@ def read_files(root):
     """main's own policy files, from the checkout this script runs in (the workflow checks out github.sha)."""
     read = lambda rel: (Path(root) / rel).read_text(encoding="utf-8")
     return {"switch": json.loads(read(B.SWITCH)), "contract": json.loads(read(B.CONTRACT_FILE)), "policy": json.loads(read(B.POLICY_FILE)),
+            "manifest": B.strict_loads(read(OPERATING_MANIFEST)),
             "gate_isolation": json.loads(read(B.ISOLATION_FILE)).get("gate_isolation"),
             "push_filters": B.read_push_filters(root),            # fix round 5 (D05): main's own push-triggered workflows; None: every PR matches
             "bindings": B.parse_json_block(read(B.BINDINGS_FILE), "S1_EVIDENCE_BINDINGS_v1"),
