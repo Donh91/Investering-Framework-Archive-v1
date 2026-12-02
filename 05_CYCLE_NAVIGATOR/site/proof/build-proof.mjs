@@ -15,9 +15,13 @@
  * This step never throws and never blocks the canonical site: a block whose source is
  * missing or malformed is published as "Ikke tilgængelig", and if the whole builder fails the
  * page is still published with every block unavailable (so the root's link is never a 404).
- * If this module cannot even load (a syntax or import error here or in a module it imports),
- * the hook in build-public.mjs catches that, names the cause in a warning and publishes the
- * static ./unavailable.html instead. The import there stays dynamic for that reason.
+ * The page is rendered fully in memory before any file is written, and the data file is written
+ * last, so a render failure writes nothing and a data file never exists without its page. A render
+ * or write failure returns status NOT_WRITTEN. The hook in build-public.mjs treats every status
+ * other than PUBLISHED and UNAVAILABLE_PAGE_PUBLISHED as a failure, exactly like a module that
+ * cannot load (a syntax or import error here or in a module it imports): it names the cause in a
+ * warning, removes data/proof.json and publishes the static ./unavailable.html instead. The import
+ * there stays dynamic for that reason.
  * Presentation only: authority=false, no score is computed, no market data is fetched.
  */
 import {copyFile, mkdir, writeFile} from 'node:fs/promises';
@@ -29,7 +33,7 @@ import {renderProofHtml} from './proof-render.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 
 export async function buildProofPage({repoRoot = resolve(here, '../../..'), outputDir = resolve(here, '../dist'), now = new Date(),
-  trailPath = resolve(here, 'scores-repo-trail.json'), log = console} = {}) {
+  trailPath = resolve(here, 'scores-repo-trail.json'), log = console, render = renderProofHtml} = {}) {
   let data, failure = null;
   try {
     data = await buildProofData({repoRoot, now, trailPath,
@@ -43,11 +47,14 @@ export async function buildProofPage({repoRoot = resolve(here, '../../..'), outp
     completed_weeks: data.completed_weeks.state === 'OK' ? data.completed_weeks.n : data.completed_weeks.state,
     pullback: data.pullback.state, challenger_a: data.challenger_a.state, scores_repository: data.scores_repository.state};
   try {
+    // Everything in memory first: a render failure leaves no file behind.
+    const html = render(data), json = JSON.stringify(data, null, 2) + '\n';
     await mkdir(resolve(outputDir, 'proof'), {recursive: true});
     await mkdir(resolve(outputDir, 'data'), {recursive: true});
-    await writeFile(resolve(outputDir, 'data/proof.json'), JSON.stringify(data, null, 2) + '\n');
-    await writeFile(resolve(outputDir, 'proof/index.html'), renderProofHtml(data));
+    await writeFile(resolve(outputDir, 'proof/index.html'), html);
     await copyFile(resolve(here, 'proof.css'), resolve(outputDir, 'proof/proof.css'));
+    // The data file last: it never exists without the page that it belongs to.
+    await writeFile(resolve(outputDir, 'data/proof.json'), json);
   } catch (error) {
     summary.status = 'NOT_WRITTEN';
     summary.failure = String(error && error.message ? error.message : error).split('\n')[0].slice(0, 80);

@@ -8,10 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {access, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {buildProofData, readChallenger, readPublicScorecard, readPullbackReadback, readScoresTrail, isoMonday,
   FORBIDDEN_IN_DATA, PROOF_CONTRACT} from './proof-data.mjs';
 import {renderProofHtml, NAVIGATOR_COPY, SMALL_N, daNumber, daDate, daDateTime, daPeriod, daWeek, sig4} from './proof-render.mjs';
@@ -710,7 +710,7 @@ function proofHook(builder) {
  * Runs the real hook lines in a throwaway site directory whose proof/build-proof.mjs is replaced by `builder`,
  * then a stand-in for the rest of the canonical build. Returns the exit status, the output and the files written.
  */
-async function runHook(builderSource, {extra = {}, fallback = true} = {}) {
+async function runHook(builderSource, {extra = {}, fallback = true, prepare = async () => {}} = {}) {
   const hook = proofHook(await readFile(resolve(here, '../build-public.mjs'), 'utf8'));
   const site = await mkdtemp(join(tmpdir(), 'cn-proof-hook-'));
   await mkdir(join(site, 'proof'), {recursive: true});
@@ -720,13 +720,16 @@ async function runHook(builderSource, {extra = {}, fallback = true} = {}) {
   for (const [name, text] of Object.entries(extra)) await writeFile(join(site, 'proof', name), text);
   if (fallback) await writeFile(join(site, 'proof/unavailable.html'), await readFile(join(here, 'unavailable.html')));
   await writeFile(join(site, 'proof/proof.css'), await readFile(join(here, 'proof.css')));
+  await prepare(join(site, 'dist'));
   // The same bindings build-public.mjs gives the hook (the wiring test checks that it imports them).
   await writeFile(join(site, 'build.mjs'), ['import {mkdir, rm, copyFile} from "node:fs/promises";', 'import {dirname, resolve} from "node:path";',
     'import {fileURLToPath} from "node:url";', 'const siteDir=dirname(fileURLToPath(import.meta.url)); const repoRoot=resolve(siteDir,"../.."); const outputDir=resolve(siteDir,"dist");',
     hook, 'console.log("CANONICAL_BUILD_CONTINUES");', ''].join('\n'));
   const run = spawnSync(process.execPath, [join(site, 'build.mjs')], {encoding: 'utf8', timeout: 30000});
   const read = async rel => { try { return await readFile(join(site, 'dist', rel), 'utf8'); } catch { return null; } };
-  const out = {status: run.status, stdout: run.stdout, stderr: run.stderr, index: await read('proof/index.html'), css: await read('proof/proof.css'), data: await read('data/proof.json')};
+  let files = null;
+  try { files = (await readdir(join(site, 'dist/proof'))).sort(); } catch { files = null; }
+  const out = {status: run.status, stdout: run.stdout, stderr: run.stderr, index: await read('proof/index.html'), css: await read('proof/proof.css'), data: await read('data/proof.json'), files};
   await rm(site, {recursive: true, force: true});
   return out;
 }
@@ -755,13 +758,104 @@ test('build-public hook: a proof module that fails to load, link or run is named
     assert.equal(r.data, null, name + ': no stale or partial data file is left behind');
   }
   // A working builder: no warning, its own page, the fallback is not used.
-  const ok = await runHook("import {mkdir, writeFile} from 'node:fs/promises';\nexport async function buildProofPage({outputDir}) { await mkdir(outputDir + '/proof', {recursive: true}); await writeFile(outputDir + '/proof/index.html', 'REAL'); }\n");
+  const ok = await runHook("import {mkdir, writeFile} from 'node:fs/promises';\nexport async function buildProofPage({outputDir}) { await mkdir(outputDir + '/proof', {recursive: true}); await writeFile(outputDir + '/proof/index.html', 'REAL'); return {status: 'PUBLISHED'}; }\n");
   assert.deepEqual([ok.status, ok.index, ok.stderr], [0, 'REAL', '']);
   // Even the fallback missing is a named warning, never a failed canonical build.
   const none = await runHook('export const broken = ;\n', {fallback: false});
   assert.equal(none.status, 0);
   assert.match(none.stdout, /CANONICAL_BUILD_CONTINUES/);
   assert.match(none.stderr, /::warning::CN_PROOF_PAGE_NOT_WRITTEN: Error: ENOENT/);
+});
+
+/**
+ * A proof/build-proof.mjs for runHook that runs the REAL builder on a fixture repository, with options merged in
+ * (`render` replaces the renderer). The real hook then decides what is published.
+ */
+const realBuilder = (root, options = '') => "import {buildProofPage as real} from " + JSON.stringify(pathToFileURL(join(here, 'build-proof.mjs')).href) + ";\n" +
+  'export const buildProofPage = o => real({...o, repoRoot: ' + JSON.stringify(root) + ', now: new Date(' + NOW + '), log: {log() {}, warn() {}}' + options + '});\n';
+
+test('build-public hook with the real builder: after any outcome dist holds the rendered page with its data, or the fallback without data', async () => {
+  const fallbackPage = await readFile(join(here, 'unavailable.html'), 'utf8');
+  const css = await readFile(join(here, 'proof.css'), 'utf8');
+  const root = await makeRepo({weeks: THREE});
+  // State (a): the rendered page, its stylesheet and its data file; no warning.
+  const ok = await runHook(realBuilder(root));
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stderr, '');
+  assert.deepEqual(ok.files, ['index.html', 'proof.css']);
+  assert.equal(ok.index, renderProofHtml(JSON.parse(ok.data)), 'the page is the rendering of the data file next to it');
+  assert.equal(JSON.parse(ok.data).completed_weeks.n, 3);
+  // UNAVAILABLE_PAGE_PUBLISHED is state (a) too: the builder's own all-unavailable rendering with its data file.
+  const leaky = await makeRepo({weeks: [{issue: 34, wk: 47, held: ['see Donh91/secrets']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const guarded = await runHook(realBuilder(leaky));
+  await rm(leaky, {recursive: true, force: true});
+  assert.equal(guarded.stderr, '');
+  assert.equal(JSON.parse(guarded.data).completed_weeks.reason, 'BUILDER_FAILED');
+  assert.equal(guarded.index, renderProofHtml(JSON.parse(guarded.data)));
+  assert.doesNotMatch(guarded.index + guarded.data, /secrets/);
+  // State (b) for every failure inside the builder: the static page, its stylesheet, and no data file.
+  const failures = [
+    ['renderer throws', realBuilder(root, ", render: () => { throw new Error('render failure'); }"), async () => {}, /builder status NOT_WRITTEN: render failure/],
+    ['write of index.html fails', realBuilder(root), dist => mkdir(join(dist, 'proof/index.html'), {recursive: true}), /builder status NOT_WRITTEN: EISDIR/],
+    ['write of proof.json fails after the page was written', realBuilder(root), async dist => { await rm(join(dist, 'data/proof.json')); await mkdir(join(dist, 'data/proof.json')); }, /builder status NOT_WRITTEN: EISDIR/],
+    ['unknown builder status', "import {mkdir, writeFile} from 'node:fs/promises';\nexport async function buildProofPage({outputDir}) { await mkdir(outputDir + '/proof', {recursive: true}); " +
+      "await writeFile(outputDir + '/proof/index.html', 'PARTIAL'); await writeFile(outputDir + '/data/proof.json', '{}'); return {status: 'HALF_DONE', failure: 'x'}; }\n", async () => {}, /builder status HALF_DONE: x/],
+    ['builder returns nothing', 'export async function buildProofPage() {}\n', async () => {}, /builder status undefined: undefined/],
+  ];
+  for (const [name, source, prepare, cause] of failures) {
+    const r = await runHook(source, {prepare});
+    assert.equal(r.status, 0, name + ': ' + r.stderr);
+    assert.match(r.stdout, /CANONICAL_BUILD_CONTINUES/, name);
+    assert.match(r.stderr, /::warning::CN_PROOF_PAGE_BUILDER_FAILED: Error: /, name);
+    assert.match(r.stderr, cause, name + ': ' + r.stderr);
+    assert.doesNotMatch(r.stderr, /CN_PROOF_PAGE_NOT_WRITTEN/, name + ': the fallback itself was written');
+    assert.deepEqual(r.files, ['index.html', 'proof.css'], name);
+    assert.equal(r.index, fallbackPage, name);
+    assert.equal(r.css, css, name);
+    assert.equal(r.data, null, name + ': no data file without its page');
+  }
+  await rm(root, {recursive: true, force: true});
+});
+
+test('build-public hook: the fallback removes the data file and the page files before it copies, so a failed copy never leaves data behind', async () => {
+  // The builder wrote its data and a partial page, then failed; the fallback page cannot be copied (missing).
+  // Removing first leaves nothing behind the link but a named warning; copying first would fail before the
+  // removal and leave an orphaned data file and a partial page.
+  const partial = "import {mkdir, writeFile} from 'node:fs/promises';\nexport async function buildProofPage({outputDir}) { await mkdir(outputDir + '/proof', {recursive: true}); " +
+    "await writeFile(outputDir + '/data/proof.json', '{\"fresh\":true}'); await writeFile(outputDir + '/proof/index.html', 'PARTIAL'); return {status: 'NOT_WRITTEN', failure: 'disk'}; }\n";
+  const r = await runHook(partial, {fallback: false});
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /CANONICAL_BUILD_CONTINUES/);
+  assert.match(r.stderr, /::warning::CN_PROOF_PAGE_BUILDER_FAILED: Error: builder status NOT_WRITTEN: disk/);
+  assert.match(r.stderr, /::warning::CN_PROOF_PAGE_NOT_WRITTEN: Error: ENOENT/);
+  assert.equal(r.data, null, 'no orphaned data file');
+  assert.equal(r.index, null, 'no partial page');
+});
+
+test('build step: the page is rendered in memory before any file is written; the data file is written last', async () => {
+  const root = await makeRepo({weeks: THREE});
+  const quietRun = async (out, options = {}) => buildProofPage({repoRoot: root, outputDir: out, now: new Date(NOW), log: quiet, ...options});
+  const exists = async path => { try { await access(path); return true; } catch { return false; } };
+  // A renderer failure writes nothing at all.
+  let out = await mkdtemp(join(tmpdir(), 'cn-proof-out-'));
+  let summary = await quietRun(out, {render: () => { throw new Error('render failure'); }});
+  assert.deepEqual([summary.status, summary.failure], ['NOT_WRITTEN', 'render failure']);
+  assert.deepEqual(await readdir(out), []);
+  await rm(out, {recursive: true, force: true});
+  // The page cannot be written: the data file is not written either.
+  out = await mkdtemp(join(tmpdir(), 'cn-proof-out-'));
+  await mkdir(join(out, 'proof/index.html'), {recursive: true});
+  summary = await quietRun(out);
+  assert.equal(summary.status, 'NOT_WRITTEN');
+  assert.equal(await exists(join(out, 'data/proof.json')), false);
+  await rm(out, {recursive: true, force: true});
+  // The data file cannot be written: the page was written first, and the status says NOT_WRITTEN so the hook replaces it.
+  out = await mkdtemp(join(tmpdir(), 'cn-proof-out-'));
+  await mkdir(join(out, 'data/proof.json'), {recursive: true});
+  summary = await quietRun(out);
+  assert.equal(summary.status, 'NOT_WRITTEN');
+  assert.equal(await exists(join(out, 'proof/index.html')), true);
+  await rm(out, {recursive: true, force: true}); await rm(root, {recursive: true, force: true});
 });
 
 test('the static unavailable page: Danish, no figure, no date, no data link, no private string, same stylesheet', async () => {
@@ -841,7 +935,7 @@ test('wiring: the public bundle builds the page, the root links to it once, and 
   const builder = await readFile(resolve(here, '../build-public.mjs'), 'utf8');
   assert.equal(builder.split('import("./proof/build-proof.mjs")').length - 1, 1, 'the proof builder is loaded in one place only');
   // Dynamic import inside try: a load or link failure of proof/*.mjs is caught instead of aborting the canonical build.
-  assert.match(proofHook(builder), /^try\{await \(await import\("\.\/proof\/build-proof\.mjs"\)\)\.buildProofPage\(\{repoRoot,outputDir\}\);\}$/m);
+  assert.match(proofHook(builder), /^try\{const proofSummary=await \(await import\("\.\/proof\/build-proof\.mjs"\)\)\.buildProofPage\(\{repoRoot,outputDir\}\);$/m);
   assert.doesNotMatch(builder, /^import[^\n]*proof\//m, 'no static import of proof/*: it would fail before any try could catch it');
   assert.ok(builder.indexOf('buildProofPage(') > builder.indexOf('resolve(challengerDirectory,"latest.json")'), 'after the Challenger snapshot is written');
   assert.ok(builder.indexOf('buildProofPage(') > builder.indexOf('resolve(dataDir,"latest.json")'), 'after data/latest.json is written');
