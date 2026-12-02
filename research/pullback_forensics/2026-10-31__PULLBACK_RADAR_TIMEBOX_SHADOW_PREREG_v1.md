@@ -43,7 +43,7 @@ Grok reproduced 72 apparent NEW_WARNING triggers across six days of alternating 
 
 ## Addendum, 2 December 2026: STORMWATCH SW1 (admission repair and shadow PROTECT REVIEW band)
 
-Owners unchanged: #1553, #1596, #1827; M6 comparator #1918. Research only. No new cron, classifier, threshold, alert display, sell rule or trade authority. The original text above is not edited.
+Owners unchanged: #1553, #1596, #1827. The price comparator belongs to the existing M6 warning-event outcomes (`scripts/learning/m6_warning_event_outcomes.py`). Research only. No new cron, classifier, threshold, alert display, sell rule or trade authority. The original text above is not edited.
 
 **Admission repair.** The rule above says "Degraded or missing status breaks transition proof". The evaluator checked the tracker's `data_quality` but not the freeze's own top-level `data_status`. It now requires `data_status == "OK"`, the same rule M6 `eligible_freezes` already uses. On the published 2 December rolling report (window 18 November to 2 December, 224 issuances) this moves 13 ELEVATED issuances that the producer had marked DEGRADED from admitted to unqualified (unqualified 7 to 20). No new warning existed before or after; old published reports are not rewritten.
 
