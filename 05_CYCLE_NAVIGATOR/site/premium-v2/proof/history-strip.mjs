@@ -115,7 +115,7 @@ export function renderHistoryStrip(doc,scoreboard,snapshot,lang='da'){
   item.append(label,score,track);list.append(item);
  }
  host.append(title,list,node('p','proof-history-note',t(
-  'Offentliggjorte ugescorer fra det offentlige scorekort, uændrede. Den igangværende uge er ikke med, og der beregnes intet gennemsnit på tværs af uger.',
-  'Published weekly scores from the public scoreboard, unchanged. The week in progress is not included, and no average is computed across weeks.')));
+  'Offentliggjorte ugescorer fra det offentlige scorekort, uændrede. Den igangværende uge er ikke med, og der beregnes intet gennemsnit på tværs af uger. Hver score er en formelscore 0–100 (70 % dækning + 30 % Jaccard), ikke en træfrate eller sandsynlighed.',
+  'Published weekly scores from the public scoreboard, unchanged. The week in progress is not included, and no average is computed across weeks. Each score is a 0–100 formula score (70% containment + 30% Jaccard), not a hit rate or a probability.')));
  return model;
 }

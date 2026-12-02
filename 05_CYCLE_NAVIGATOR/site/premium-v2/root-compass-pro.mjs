@@ -292,7 +292,7 @@ function renderRiskQuick(pro){
  const truth=kompasTruthBanner(feeds?.compass,{lang,
    weeklyAligned:feeds?.compass?.weekly_context?.status==='ALIGNED'&&
      feeds.compass.weekly_context.forecast_week===view?.weekly?.forecast_week});
- // Past the renewal threshold the headline names the last renewal date (data-driven age rule).
+ // From the renewal threshold on, the headline names the last renewal date (data-driven age rule).
  const since=truth.renewal?.state==='STALE'?truth.renewal.since_label:null;
  set('cn-risk-quick-state',stage||(inherited?
    (since?(en?'— / 5 · not updated since '+since:'— / 5 · ikke opdateret siden '+since):

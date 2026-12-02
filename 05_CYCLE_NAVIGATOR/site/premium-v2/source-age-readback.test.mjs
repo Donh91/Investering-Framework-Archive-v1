@@ -242,11 +242,14 @@ test('inherited risk renewal age: fresh carry, stale carry and missing origin',(
  const origin={public_issue_number:32,issued_date_utc:'2026-11-02'};
  const at=iso=>Date.parse(iso);
  assert.equal(INHERITED_RISK_MAX_AGE_DAYS,14);
- // Fresh: the next weekly issue carries the assessment (7 to 14 days old).
+ // Fresh: the next weekly issue carries the assessment (7 to 13 whole days old).
  assert.deepEqual(inheritedRiskRenewal(origin,at('2026-11-09T08:00:00Z')),
   {state:'RECENT',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:7,max_age_days:14});
- assert.equal(inheritedRiskRenewal(origin,at('2026-11-16T23:59:59Z')).state,'RECENT');
- // Stale: one day past the threshold, and the live case of 2 December.
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-15T23:59:59Z')).state,'RECENT');
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-15T23:59:59Z')).age_days,13);
+ // Stale from day 14, when the second weekly renewal is due, and the live case of 2 December.
+ assert.deepEqual(inheritedRiskRenewal(origin,at('2026-11-16T00:00:00Z')),
+  {state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:14,max_age_days:14});
  assert.equal(inheritedRiskRenewal(origin,at('2026-11-17T00:00:00Z')).state,'STALE');
  assert.deepEqual(inheritedRiskRenewal(origin,at('2026-12-02T06:55:00Z')),
   {state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:30,max_age_days:14});

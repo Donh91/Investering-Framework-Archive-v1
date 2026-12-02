@@ -156,9 +156,12 @@ test('render: a labelled list in Danish and English, and the newest week marked'
  const track=list.children[5].children[2];
  assert.equal(track.attrs['aria-hidden'],'true');assert.equal(track.children[0].style.width,'33.69%');
  assert.match(note.textContent,/uændrede\. Den igangværende uge er ikke med, og der beregnes intet gennemsnit/);
+ // The unit is named so a row of percentages does not read as a success rate.
+ assert.match(note.textContent,/Hver score er en formelscore 0–100 \(70 % dækning \+ 30 % Jaccard\), ikke en træfrate eller sandsynlighed\.$/);
  assert.doesNotMatch(flat(host).join(' '),/W49|#36|gennemsnit: |Holdt|Missede/);
  renderHistoryStrip(doc,board(),snap(),'en');
  assert.equal(host.children[0].textContent,'LAST 8 COMPLETED WEEKS · PRICE RANGE PRECISION');
+ assert.match(host.children[2].textContent,/Each score is a 0–100 formula score \(70% containment \+ 30% Jaccard\), not a hit rate or a probability\.$/);
  assert.deepEqual(flat(host.children[1].children[7]),['W48','CN #35','55.11 %']);
  assert.equal(host.children.length,3,'a repaint replaces, never appends');
 });

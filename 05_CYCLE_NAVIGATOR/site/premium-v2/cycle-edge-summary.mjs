@@ -41,15 +41,15 @@ export function forwardEdgeRow({matrix,compass,lang='da'}={}){
 /**
  * Pullback Radar stage. An inherited risk assessment is shown only as the
  * previous stage and never as renewed, and only while the banner is fresh.
- * Once the origin is older than the renewal threshold the row says since when
+ * Once the origin reaches the renewal threshold (14 days) the row says since when
  * it has not been updated; the old stage moves to the dated meta line.
  */
 export function pullbackEdgeRow({pro,truth,compass,lang='da'}={}){
  if(compass?.full_stack?.truth_banner?.inherited===true){
   const p=truth?.inherited===true&&truth.state==='FRESH'?truth.prior:null;
   const stage=p&&Number.isInteger(p.ordinal)&&p.ordinal>=1&&p.ordinal<=5&&Number.isInteger(p.public_issue_number)?p:null;
-  // Age rule from the origin's own date (kompas-truth-banner INHERITED_RISK_MAX_AGE_DAYS): past the
-  // threshold the row leads with the last renewal date. That date is verified at build time, so it
+  // Age rule from the origin's own date (kompas-truth-banner INHERITED_RISK_MAX_AGE_DAYS): from the
+  // threshold on the row leads with the last renewal date. That date is verified at build time, so it
   // stays visible when the Compass has expired; the old stage is added only while the banner is fresh.
   const r=truth?.inherited===true?truth.renewal:null;
   const since=r?.state==='STALE'&&Number.isInteger(r.age_days)&&r.age_days>=0&&Number.isInteger(r.public_issue_number)&&

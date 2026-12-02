@@ -296,14 +296,23 @@ They add no market authority, no scoring and no new data source.
    API-free weekly issuer (`scripts/cycle_navigator/weekly_offline_issuer.py`) carries the
    previous assessment forward and cannot renew it. The page measures the age of a carried
    assessment from the origin issue's own date (`kompas-truth-banner.mjs`,
-   `INHERITED_RISK_MAX_AGE_DAYS = 14`). Up to 14 days it reads "previous stage, not
-   renewed". Past 14 days it MUST lead with "not updated since <date>" and may show the old
-   stage only as dated history. A missing or malformed origin stays unavailable.
-2. **Cycle phase.** The only phase source with a contract is the weekly issue's
-   `market_cycle_context.current_phase`. While it is `UNAVAILABLE`, section 02 of the cycle
-   tab collapses to one line (`premium-v2/cycle-phase-section.mjs`). The ten-step route
-   returns unchanged when the PATH runtime reports a phase reference. The browser MUST NOT
-   derive a phase.
+   `INHERITED_RISK_MAX_AGE_DAYS = 14`, whole UTC days). Below 14 days (one carried weekly
+   issue) it reads "previous stage, not renewed". From 14 days on, when the second weekly
+   renewal is due, it MUST lead with "not updated since <date>" and may show the old stage
+   only as dated history. A missing or malformed origin stays unavailable.
+2. **Cycle phase.** The only phase field with a contract is the weekly issue's
+   `market_cycle_context.current_phase`; the weekly issuer publishes `UNAVAILABLE`. The
+   ten-step route does not read that field. It is owned by the PATH runtime
+   (`vnext-live/premium-experience.mjs` `pathModel` and `vnext-live/official-path.mjs`
+   `officialPathView`), which marks a step only when it admits a frozen weekly reference
+   (today: the weekly `market_state` names a BTC-led week and the BTC rotation row records
+   leadership, joined to a fresh, aligned Compass). Section 02 of the cycle tab follows only
+   that runtime state (`premium-v2/cycle-phase-section.mjs`): the full route when the runtime
+   reports a reference, otherwise one line. The line MUST say only what is true: no source
+   issues a phase yet, or the page cannot confirm a weekly reference. It MUST NOT promise
+   that stating a `current_phase` brings the steps back, and the section's own code MUST NOT
+   derive, name or guess a phase. Wiring `current_phase` into the route is a separate
+   product change that must update this rule and the pinned copy together.
 3. **Retired public pointers.** `range_score` and `prospective_range` stay as keys in
    `data/latest.json` because consumers still read them, but a superseded pointer is a
    tombstone: `pointer_status: RETIRED_SUPERSEDED`, no stale score or week at the top level,

@@ -1,18 +1,24 @@
 /**
  * Root page · section 02 (the ten-step cycle route).
  *
- * The only phase source with a contract is the weekly issue's
- * market_cycle_context.current_phase. The weekly issuer has published
- * UNAVAILABLE in every issue so far, so the ten steps have never been drawn and
- * the section was a large heading over an empty list.
+ * Two different things decide what this section can say:
+ *  - The weekly issue's market_cycle_context.current_phase is the only phase field with a
+ *    contract. The weekly issuer has published UNAVAILABLE in every issue since W42.
+ *  - The rail itself is owned by the existing PATH runtime (vnext-live/premium-experience.mjs
+ *    pathModel -> vnext-live/official-path.mjs officialPathView). It does NOT read
+ *    current_phase. It marks a step only when it admits a frozen weekly reference: today
+ *    that is the weekly issue's own market_state naming a BTC-led week together with a BTC
+ *    leadership row, joined to a fresh, aligned Compass (verifiedBtcFrozenReference).
+ *    The ten steps were drawn that way for W41.
  *
- * This module does not read, derive or guess a phase. The existing PATH runtime
- * (vnext-live/premium-experience.mjs) stays the single owner of the rail and of
- * data-cycle-ladder-state. Here we only decide how the section is presented:
+ * This module does not read, derive, name or guess a phase, and it does not change when the
+ * rail opens. It only decides how the section is presented, from the runtime's
+ * data-cycle-ladder-state:
  *   REFERENCE  -> the full section, exactly as the runtime painted it;
  *   otherwise  -> one short line that says why no steps are shown.
- * When the weekly issue starts to state a phase the runtime sets REFERENCE and
- * the full section returns without any change here.
+ * The copy promises only that rule: the steps appear when the page can confirm a weekly
+ * reference. It never promises that a stated current_phase opens the rail, because it
+ * does not (pinned in cycle-phase-section.test.mjs against the real runtime).
  */
 const WEEK=/^20\d{2}-W(?:0[1-9]|[1-4][0-9]|5[0-3])$/;
 
@@ -29,12 +35,13 @@ export function cyclePhaseSectionModel({ladderState,latest,lang='da'}={}){
     'Cyklusfase: ugeudgaven er ikke tilgængelig, så de ti trin vises ikke.'};
  if(code==='UNAVAILABLE')
   return {state:'NO_PHASE_SOURCE',collapsed:true,reason:'WEEKLY_ISSUE_STATES_NO_PHASE',
-   line:en?'Cycle phase: no source issues one yet'+(named?' ('+named+' states none)':'')+'. The ten steps appear once the weekly issue states a phase.':
-    'Cyklusfase: ingen kilde udsteder den endnu'+(named?' ('+named+' angiver ingen)':'')+'. De ti trin vises, når ugeudgaven angiver en fase.'};
- // A phase is stated but the runtime did not admit it (expired or misaligned source).
- return {state:'NO_PHASE_SOURCE',collapsed:true,reason:'PHASE_NOT_VERIFIED',
-  line:en?'Cycle phase: the weekly phase cannot be verified right now, so the ten steps are not shown.':
-   'Cyklusfase: ugeudgavens fase kan ikke bekræftes lige nu, så de ti trin vises ikke.'};
+   line:en?'Cycle phase: no source issues one yet'+(named?' ('+named+' states none)':'')+'. The ten steps are shown only when the page can confirm a weekly reference.':
+    'Cyklusfase: ingen kilde udsteder den endnu'+(named?' ('+named+' angiver ingen)':'')+'. De ti trin vises kun, når siden kan bekræfte en ugereference.'};
+ // The phase field is filled, but the runtime admitted no weekly reference. current_phase does
+ // not open the rail, so say only that no reference is confirmed; never name the field's value.
+ return {state:'NO_PHASE_SOURCE',collapsed:true,reason:'NO_ROUTE_REFERENCE',
+  line:en?'Cycle phase: the page cannot confirm a weekly reference, so the ten steps are not shown.':
+   'Cyklusfase: siden kan ikke bekræfte en ugereference, så de ti trin vises ikke.'};
 }
 
 /** Applies the model to the already painted section. Fails open: missing DOM changes nothing. */

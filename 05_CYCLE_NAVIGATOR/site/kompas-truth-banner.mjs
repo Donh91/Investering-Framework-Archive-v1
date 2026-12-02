@@ -4,8 +4,10 @@ const INHERITED='INHERITED_FROM_PRIOR_ISSUE';
 const OFFLINE_METHOD='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1';
 const CONTRACT='CN_KOMPAS_TRUTH_BANNER_v1';
 const positiveInt=n=>Number.isSafeInteger(n)&&n>0;
-// The risk assessment is issued weekly. One carried week keeps it at most 14 days old by the
-// end of that week; older means two or more consecutive weekly renewals were missed.
+// The risk assessment is issued weekly (Monday issues). An assessment carried by the next issue is
+// 7 to 13 whole days old during that carried week. On day 14 the second weekly renewal is due
+// and the state has been carried for more than one weekly issue, so from 14 whole days on the
+// page leads with "not updated since <date>".
 export const INHERITED_RISK_MAX_AGE_DAYS=14;
 const riskDateLabel=(day,en)=>new Intl.DateTimeFormat(en?'en-GB':'da-DK',
   {timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}).format(new Date(day+'T00:00:00Z'));
@@ -21,7 +23,7 @@ export function inheritedRiskRenewal(origin,nowMs=Date.now()){
   if(!Number.isFinite(start)||new Date(start).toISOString().slice(0,10)!==day||
      typeof nowMs!=='number'||!Number.isFinite(nowMs)||start>nowMs)return null;
   const ageDays=Math.floor((nowMs-start)/86400000);
-  return {state:ageDays>INHERITED_RISK_MAX_AGE_DAYS?'STALE':'RECENT',last_renewed_utc:day,
+  return {state:ageDays>=INHERITED_RISK_MAX_AGE_DAYS?'STALE':'RECENT',last_renewed_utc:day,
     public_issue_number:origin.public_issue_number,age_days:ageDays,max_age_days:INHERITED_RISK_MAX_AGE_DAYS};
 }
 
