@@ -175,9 +175,15 @@ CADENCE_ONLY_FINDINGS = frozenset({
 # resolution test module pins it to the classifier's constant.
 RECOVERY_SUCCESS_STREAK_REQUIRED = 3
 
-# Run events that count as a production execution of a blocker. Pull-request
-# runs prove nothing about main; a skipped or unfinished run proves nothing.
-RECOVERY_RUN_EVENTS = frozenset({"schedule", "workflow_dispatch", "workflow_run", "push"})
+# Run events that count as a production execution of a blocker: the runtime's
+# production events for a scheduled workflow (main only, forks dropped). The
+# resolution test module pins this to the runtime's PRODUCTION_EVENTS.
+RECOVERY_RUN_EVENTS = frozenset({"schedule", "workflow_dispatch", "workflow_run"})
+
+# The runtime scopes a live view to the default branch only for scheduled
+# workflows. Every other live view mixes all branches, pull requests and fork
+# runs, and its run views carry no branch, so it is not production evidence.
+PRODUCTION_SCOPE_PREFIX = "default_branch:"
 
 
 def findings_by_workflow(row: dict[str, Any], key: str = "findings") -> dict[str, set[str]] | None:
@@ -268,15 +274,18 @@ def bound_latest_report(repo_root: Path, latest: dict[str, Any]) -> dict[str, An
     return report
 
 
-def blocker_run_evidence(row: Any, since: datetime, needs_schedule: bool) -> dict[str, Any] | None:
-    """Positive evidence, from the latest census row, that one blocker recovered.
+def blocker_run_evidence(row: Any, since: datetime) -> dict[str, Any] | None:
+    """Positive production evidence, from the latest census row, that one blocker recovered.
 
     Absence of a finding is not enough. The workflow must be ACTIVE and
-    registered, carry no observation and only cadence findings, have reached
-    the classifier's recovery streak, and have a successful production run
-    created after the incident's census. A scheduled blocker (or one that showed
-    a cadence finding) must also have a successful scheduled run after it: a
-    workflow that no longer runs on schedule has not recovered.
+    registered, carry no observation and only cadence findings, and still be
+    scheduled with a live view scoped to the default branch: only that view is
+    built from main runs alone. A workflow that is not scheduled (or whose
+    schedule was removed) has a view mixing branches and pull requests with no
+    branch on its runs, so it never closes here. It must have reached the
+    classifier's recovery streak, its latest production run must be a success
+    created after the incident's census, and so must its latest scheduled run:
+    a workflow that no longer runs on schedule has not recovered.
     """
     if not isinstance(row, dict) or row.get("lifecycle_state") != "ACTIVE":
         return None
@@ -287,31 +296,32 @@ def blocker_run_evidence(row: Any, since: datetime, needs_schedule: bool) -> dic
         return None
     if row.get("observations") != []:
         return None
-    scheduled = row.get("scheduled")
-    if type(scheduled) is not bool:
+    if row.get("scheduled") is not True:
         return None
     live = row.get("live")
     if not isinstance(live, dict) or live.get("state") != "active":
+        return None
+    scope = live.get("production_scope")
+    if not isinstance(scope, str) or not scope.startswith(PRODUCTION_SCOPE_PREFIX):
         return None
     streak = live.get("expected_success_streak")
     if type(streak) is not int or streak < RECOVERY_SUCCESS_STREAK_REQUIRED:
         return None
     latest = live.get("latest_run")
+    latest_scheduled = live.get("latest_scheduled_run")
     if not succeeded_after(latest, since, RECOVERY_RUN_EVENTS):
         return None
-    evidence: dict[str, Any] = {
+    if not succeeded_after(latest_scheduled, since, frozenset({"schedule"})):
+        return None
+    return {
+        "production_scope": scope,
         "latest_run_id": latest["id"],
         "latest_run_event": latest["event"],
         "latest_run_created_at": latest["created_at"],
+        "latest_scheduled_run_id": latest_scheduled["id"],
+        "latest_scheduled_run_created_at": latest_scheduled["created_at"],
         "expected_success_streak": streak,
     }
-    if scheduled or needs_schedule:
-        latest_scheduled = live.get("latest_scheduled_run")
-        if not succeeded_after(latest_scheduled, since, frozenset({"schedule"})):
-            return None
-        evidence["latest_scheduled_run_id"] = latest_scheduled["id"]
-        evidence["latest_scheduled_run_created_at"] = latest_scheduled["created_at"]
-    return evidence
 
 
 def blocker_bound_recovery(
@@ -327,8 +337,8 @@ def blocker_bound_recovery(
     not proven. Unknown origin, an origin that was not RED or whose RED rows
     are not all named, a blocker that carries any non-cadence finding or any
     observation in either census, a blocker that is orphaned, absent, not
-    ACTIVE or without a successful run since the incident all leave the
-    incident open.
+    ACTIVE, not scheduled on the default branch, or without a successful
+    scheduled run since the incident all leave the incident open.
     """
     if not origin or origin.get("status") != "RED":
         return None
@@ -379,8 +389,7 @@ def blocker_bound_recovery(
     for workflow in blocker_workflows:
         # A blocker that is not in the census (deleted, renamed, unregistered)
         # is not recovered.
-        needs_schedule = any(item.startswith(f"{workflow}:") for item in residual)
-        evidence = blocker_run_evidence(rows.get(workflow), since, needs_schedule)
+        evidence = blocker_run_evidence(rows.get(workflow), since)
         if evidence is None:
             return None
         recovery[workflow] = evidence

@@ -211,6 +211,9 @@ UNRELATED_AMBER = {
 ORPHANS = ["cfgi-live-smoke-temp.yml"]
 
 
+MAIN_SCOPE = "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+
+
 def iso_before(generated: str, hours: int = 1) -> str:
     moment = datetime.fromisoformat(generated.replace("Z", "+00:00")) - timedelta(hours=hours)
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -225,28 +228,33 @@ def run_view(run_id: int, created_at: str, *, event: str = "workflow_dispatch", 
 def workflow_row(name: str, items: list[str], generated: str, override: dict | None = None) -> dict:
     """A census row as the runtime classifier writes it.
 
-    The default is positive evidence of health: an ACTIVE, registered workflow
-    whose latest run succeeded an hour before the census, with no failure
-    streak and a long strict success streak. `override` replaces top-level
-    keys; its `live` dict is merged into the default live view.
+    The default is positive evidence of health: an ACTIVE, registered,
+    scheduled workflow whose live view is scoped to the default branch (as the
+    runtime builds it for scheduled workflows) and whose latest run, a
+    scheduled run on main, succeeded an hour before the census, with a long
+    strict success streak. `override` replaces top-level keys; its `live` dict
+    is merged into the default live view. NOT_SCHEDULED gives the view the
+    runtime builds for every other workflow: all registered runs, any branch.
     """
     red = bool(resolution.BLOCKING_FINDINGS.intersection(items))
+    latest = run_view(9000 + len(name), iso_before(generated), event="schedule")
     row = {
         "workflow": name,
         "findings": list(items),
         "observations": [],
         "status": "RED" if red else ("AMBER" if items else "GREEN"),
         "lifecycle_state": "ACTIVE",
-        "scheduled": False,
+        "scheduled": True,
         "writes_main": False,
         "live": {
             "state": "active",
+            "production_scope": MAIN_SCOPE,
             "failure_streak": 0,
             "success_streak": 10,
             "expected_success_streak": 10,
             "recent_failure_count": 0,
-            "latest_run": run_view(9000 + len(name), iso_before(generated)),
-            "latest_scheduled_run": None,
+            "latest_run": latest,
+            "latest_scheduled_run": dict(latest),
         },
     }
     override = dict(override or {})
@@ -525,43 +533,62 @@ BEFORE = "2026-11-30T06:00:00Z"
 NAV = "cycle-navigator-pages.yml"     # not scheduled, not a main writer
 SCHED = "blocker-sched.yml"           # scheduled daily at 06:00 UTC
 
-# workflow -> (findings in both later censuses, row override)
+def sched_origin(root: Path) -> None:
+    red_origin(root, blockers={SCHED: ["LATEST_RUN_FAILED"]})
+
+
+def sched_row(latest_scheduled: dict | None, latest: dict | None, **live) -> dict:
+    return {"scheduled": True, "live": {"latest_scheduled_run": latest_scheduled, "latest_run": latest, **live}}
+
+
+NOT_SCHEDULED = {"scheduled": False, "live": {"production_scope": "all_registered_runs", "latest_scheduled_run": None}}
+
+
+def nav(override: dict) -> dict:
+    """A row the runtime built from every registered run (any branch, any event)."""
+    merged = {**NOT_SCHEDULED, **override}
+    merged["live"] = {**NOT_SCHEDULED["live"], **override.get("live", {})}
+    return merged
+
+
+# workflow -> (findings in both later censuses, row override); realistic rows of
+# a workflow that is not scheduled (checked against the real classifier).
 STAYS_OPEN_NOT_SCHEDULED = {
-    "three_failures_in_a_row_no_success": ([], {
+    "three_failures_in_a_row_no_success": ([], nav({
         "observations": ["PR_GATE_REJECTION", "RECOVERING_AFTER_RECENT_FAILURES"],
         "live": {"latest_run": run_view(801, AFTER, event="pull_request", conclusion="failure"),
                  "success_streak": 0, "expected_success_streak": 0, "recent_failure_count": 2,
-                 "pr_gate_rejection_streak": 1}}),
-    "skipped_dispatch_after_failures": ([], {
+                 "pr_gate_rejection_streak": 1}})),
+    "skipped_dispatch_after_failures": ([], nav({
         "observations": ["RECOVERING_AFTER_RECENT_FAILURES"],
         "live": {"latest_run": run_view(802, AFTER, conclusion="skipped"),
-                 "success_streak": 1, "expected_success_streak": 0, "recent_failure_count": 2}}),
-    "success_only_on_a_pull_request": ([], {
+                 "success_streak": 1, "expected_success_streak": 0, "recent_failure_count": 2}})),
+    "success_only_on_a_pull_request": ([], nav({
         "observations": ["RECOVERING_AFTER_RECENT_FAILURES"],
         "live": {"latest_run": run_view(803, AFTER, event="pull_request"),
-                 "success_streak": 1, "expected_success_streak": 1, "recent_failure_count": 2}}),
-    "one_success_on_main_after_failures": ([], {
+                 "success_streak": 1, "expected_success_streak": 1, "recent_failure_count": 2}})),
+    "one_success_on_main_after_failures": ([], nav({
         "observations": ["RECOVERING_AFTER_RECENT_FAILURES"],
         "live": {"latest_run": run_view(804, AFTER, event="push"),
-                 "success_streak": 1, "expected_success_streak": 1, "recent_failure_count": 2}}),
-    "run_history_empty": ([], {
-        "live": {"latest_run": None, "success_streak": 0, "expected_success_streak": 0}}),
-    # One guard each, everything else healthy and no observation:
-    "latest_run_skipped": ([], {"live": {"latest_run": run_view(805, AFTER, conclusion="skipped")}}),
-    "latest_run_on_a_pull_request": ([], {"live": {"latest_run": run_view(806, AFTER, event="pull_request")}}),
-    "latest_run_in_progress": ([], {"live": {"latest_run": run_view(807, AFTER, status="in_progress", conclusion=None)}}),
-    "latest_run_success_but_not_completed": ([], {"live": {"latest_run": run_view(812, AFTER, status="in_progress")}}),
-    "latest_success_older_than_the_incident": ([], {"live": {"latest_run": run_view(808, "2026-12-01T20:00:00Z")}}),
-    "latest_run_time_unreadable": ([], {"live": {"latest_run": run_view(809, "yesterday")}}),
-    "latest_run_without_id": ([], {"live": {"latest_run": {**run_view(810, AFTER), "id": None}}}),
-    "fewer_successes_than_the_classifier_recovery_streak": ([], {"live": {"expected_success_streak": 2}}),
-    "success_streak_not_an_int": ([], {"live": {"expected_success_streak": "10"}}),
-    "workflow_disabled": ([], {"live": {"state": "disabled_manually"}}),
-    "retired_inventory_only": ([], {"lifecycle_state": "RETIRED", "observations": ["RETIRED_WORKFLOW_LOCAL_FILE_PRESENT"]}),
-    "retired_without_observation": ([], {"lifecycle_state": "RETIRED"}),
-    "pending_first_expected_run": ([], {"lifecycle_state": "PENDING_FIRST_EXPECTED_RUN"}),
-    "observations_missing_from_the_row": ([], {"observations": None}),
-    "scheduled_flag_not_a_bool": ([], {"scheduled": "no"}),
+                 "success_streak": 1, "expected_success_streak": 1, "recent_failure_count": 2}})),
+    "run_history_empty": ([], nav({
+        "live": {"latest_run": None, "success_streak": 0, "expected_success_streak": 0}})),
+    "retired_inventory_only": ([], nav({"lifecycle_state": "RETIRED", "observations": ["RETIRED_WORKFLOW_LOCAL_FILE_PRESENT"]})),
+    # N1: these three look exactly like three successes on main, because the run
+    # view of a workflow that is not scheduled carries no branch.
+    "three_dispatch_successes_on_a_branch": ([], nav({
+        "live": {"latest_run": run_view(820, AFTER), "success_streak": 3, "expected_success_streak": 3,
+                 "recent_failure_count": 2}})),
+    "three_push_successes_on_a_branch": ([], nav({
+        "live": {"latest_run": run_view(821, AFTER, event="push"), "success_streak": 3, "expected_success_streak": 3,
+                 "recent_failure_count": 2}})),
+    "two_pull_request_successes_then_one_main_push": ([], nav({
+        "live": {"latest_run": run_view(822, AFTER, event="push"), "success_streak": 3, "expected_success_streak": 3,
+                 "recent_failure_count": 2}})),
+    # Control: even three real successes on main stay open for this class.
+    "three_dispatch_successes_on_main": ([], nav({
+        "live": {"latest_run": run_view(823, AFTER), "success_streak": 3, "expected_success_streak": 3,
+                 "recent_failure_count": 2}})),
 }
 
 
@@ -570,11 +597,67 @@ def nav_origin(root: Path) -> None:
 
 
 @pytest.mark.parametrize("case", sorted(STAYS_OPEN_NOT_SCHEDULED))
-def test_blocker_without_positive_evidence_of_recovery_stays_open(tmp_path, case):
+def test_blocker_without_production_evidence_of_recovery_stays_open(tmp_path, case):
     nav_origin(tmp_path)
     findings, override = STAYS_OPEN_NOT_SCHEDULED[case]
     later = {NAV: findings}
     assert later_runs(tmp_path, later, later, rows={NAV: override}) == []
+
+
+# One guard each on a scheduled, main-scoped blocker; everything else healthy.
+GUARD_CASES = {
+    "latest_run_skipped": {"live": {"latest_run": run_view(805, AFTER, conclusion="skipped")}},
+    "latest_run_on_a_pull_request": {"live": {"latest_run": run_view(806, AFTER, event="pull_request")}},
+    "latest_run_is_a_push": {"live": {"latest_run": run_view(813, AFTER, event="push")}},
+    "latest_run_in_progress": {"live": {"latest_run": run_view(807, AFTER, status="in_progress", conclusion=None)}},
+    "latest_run_success_but_not_completed": {"live": {"latest_run": run_view(812, AFTER, status="in_progress")}},
+    "latest_success_older_than_the_incident": {"live": {"latest_run": run_view(808, "2026-12-01T20:00:00Z")}},
+    "latest_run_time_unreadable": {"live": {"latest_run": run_view(809, "yesterday")}},
+    "latest_run_without_id": {"live": {"latest_run": {**run_view(810, AFTER), "id": None}}},
+    "fewer_successes_than_the_classifier_recovery_streak": {"live": {"expected_success_streak": 2}},
+    "success_streak_not_an_int": {"live": {"expected_success_streak": "10"}},
+    "workflow_disabled": {"live": {"state": "disabled_manually"}},
+    "retired_without_observation": {"lifecycle_state": "RETIRED"},
+    "pending_first_expected_run": {"lifecycle_state": "PENDING_FIRST_EXPECTED_RUN"},
+    "observations_missing_from_the_row": {"observations": None},
+    "observation_on_the_row": {"observations": ["RECOVERING_AFTER_RECENT_FAILURES"]},
+    "scheduled_flag_a_truthy_string": {"scheduled": "yes"},
+    "scheduled_flag_none": {"scheduled": None},
+    "scheduled_flag_one": {"scheduled": 1},
+    "scope_all_registered_runs": {"live": {"production_scope": "all_registered_runs"}},
+    "scope_missing": {"live": {"production_scope": None}},
+    "scope_not_a_string": {"live": {"production_scope": ["default_branch:main"]}},
+    "row_findings_with_an_empty_item": {"findings": [""]},
+}
+
+
+@pytest.mark.parametrize("case", sorted(GUARD_CASES))
+def test_blocker_without_positive_evidence_of_recovery_stays_open(tmp_path, case):
+    sched_origin(tmp_path)
+    assert later_runs(tmp_path, {SCHED: []}, {SCHED: []}, rows={SCHED: GUARD_CASES[case]}) == []
+
+
+def test_bound_row_without_a_findings_list_stays_open(tmp_path):
+    # The classifier always writes a findings list; only a hand-built report
+    # lacks one. The receipt then records nothing for the blocker.
+    sched_origin(tmp_path)
+    write_fleet(tmp_path, "2026-12-21T05:00:00Z", {**UNRELATED_AMBER, SCHED: []})
+    record_status(tmp_path, 21, 1, "c" * 40, "schedule")
+    write_fleet(tmp_path, "2026-12-22T05:00:00Z", {**UNRELATED_AMBER, SCHED: []})
+    report = tmp_path / "research/architecture_health/LATEST_AUTOMATION_HEALTH.json"
+    data = json.loads(report.read_text())
+    for row in data["workflows"]:
+        if row["workflow"] == SCHED:
+            del row["findings"]
+    report.write_text(json.dumps(data) + "\n")
+    record_status(tmp_path, 22, 1, "d" * 40, "schedule")
+    assert resolve_recovered(tmp_path, 22) == []
+
+
+def test_guard_cases_are_open_only_because_of_their_guard(tmp_path):
+    # Control for the guard cases: the same blocker with no override closes.
+    sched_origin(tmp_path)
+    assert len(later_runs(tmp_path, {SCHED: []}, {SCHED: []})) == 1
 
 
 def test_blocker_with_live_view_absent_stays_open(tmp_path):
@@ -592,15 +675,18 @@ def test_blocker_with_live_view_absent_stays_open(tmp_path):
     assert resolve_recovered(tmp_path, 22) == []
 
 
-def test_healthy_not_scheduled_blocker_closes_with_its_run_evidence(tmp_path):
-    nav_origin(tmp_path)
-    rows = {NAV: {"live": {"latest_run": run_view(811, AFTER, event="push"), "expected_success_streak": 3}}}
-    created = later_runs(tmp_path, {NAV: []}, {NAV: []}, rows=rows)
+def test_healthy_scheduled_blocker_closes_with_its_run_evidence(tmp_path):
+    sched_origin(tmp_path)
+    rows = {SCHED: sched_row(run_view(811, AFTER, event="schedule"), run_view(814, "2026-12-20T11:00:00Z"),
+                             expected_success_streak=3)}
+    created = later_runs(tmp_path, {SCHED: []}, {SCHED: []}, rows=rows)
     assert len(created) == 1
     receipt = json.loads((tmp_path / created[0]).read_text())
     assert receipt["blocker_recovery_evidence"] == {
-        NAV: {"expected_success_streak": 3, "latest_run_created_at": AFTER, "latest_run_event": "push",
-              "latest_run_id": 811},
+        SCHED: {"expected_success_streak": 3, "latest_run_created_at": "2026-12-20T11:00:00Z",
+                "latest_run_event": "workflow_dispatch", "latest_run_id": 814,
+                "latest_scheduled_run_created_at": AFTER, "latest_scheduled_run_id": 811,
+                "production_scope": MAIN_SCOPE},
     }
     report = tmp_path / "research/architecture_health/LATEST_AUTOMATION_HEALTH.json"
     import hashlib
@@ -610,11 +696,11 @@ def test_healthy_not_scheduled_blocker_closes_with_its_run_evidence(tmp_path):
 def test_recovering_observation_in_the_earlier_census_keeps_incident_open(tmp_path):
     # The bound report of the latest run is clean; the earlier run carried the
     # demoted RECOVERING observation, which only the history receipt remembers.
-    nav_origin(tmp_path)
-    write_fleet(tmp_path, "2026-12-21T05:00:00Z", {**UNRELATED_AMBER, NAV: []},
-                rows={NAV: {"observations": ["RECOVERING_AFTER_RECENT_FAILURES"]}})
+    sched_origin(tmp_path)
+    write_fleet(tmp_path, "2026-12-21T05:00:00Z", {**UNRELATED_AMBER, SCHED: []},
+                rows={SCHED: {"observations": ["RECOVERING_AFTER_RECENT_FAILURES"]}})
     record_status(tmp_path, 21, 1, "c" * 40, "schedule")
-    write_fleet(tmp_path, "2026-12-22T05:00:00Z", {**UNRELATED_AMBER, NAV: []})
+    write_fleet(tmp_path, "2026-12-22T05:00:00Z", {**UNRELATED_AMBER, SCHED: []})
     record_status(tmp_path, 22, 1, "d" * 40, "schedule")
     assert resolve_recovered(tmp_path, 22) == []
 
@@ -633,27 +719,19 @@ def test_replay_of_incident_45023782598_at_run_45316179023_stays_open(tmp_path):
     incident = tmp_path / "09_SOURCE_QA/incidents/INCIDENT_automation-production-health-45023782598-attempt-1.md"
     incident.parent.mkdir(parents=True, exist_ok=True)
     incident.write_text("# Automation Production Health\nStatus: **RED**\n")
-    write_fleet(tmp_path, "2026-11-23T15:04:20.061378Z", {**UNRELATED_AMBER, NAV: []}, rows={NAV: {"live": {
+    write_fleet(tmp_path, "2026-11-23T15:04:20.061378Z", {**UNRELATED_AMBER, NAV: []}, rows={NAV: nav({"live": {
         "latest_run": run_view(45193377714, "2026-11-23T14:21:46Z"),
-        "success_streak": 10, "expected_success_streak": 10, "recent_failure_count": 0}}})
+        "success_streak": 10, "expected_success_streak": 10, "recent_failure_count": 0}})})
     record_status(tmp_path, 45200895051, 1, "c" * 40, "schedule")
-    write_fleet(tmp_path, "2026-11-24T02:59:07.327352Z", {**UNRELATED_AMBER, NAV: []}, rows={NAV: {
+    write_fleet(tmp_path, "2026-11-24T02:59:07.327352Z", {**UNRELATED_AMBER, NAV: []}, rows={NAV: nav({
         "observations": ["RECOVERING_AFTER_RECENT_FAILURES"],
         "live": {"latest_run": run_view(45311792752, "2026-11-24T02:21:41Z"),
-                 "success_streak": 2, "expected_success_streak": 2, "recent_failure_count": 4}}})
+                 "success_streak": 2, "expected_success_streak": 2, "recent_failure_count": 4}})})
     record_status(tmp_path, 45316179023, 1, "d" * 40, "schedule")
     assert resolve_recovered(tmp_path, 45316179023) == []
 
 
 # --- F2: a scheduled blocker must have run on schedule since the incident ----
-
-def sched_origin(root: Path) -> None:
-    red_origin(root, blockers={SCHED: ["LATEST_RUN_FAILED"]})
-
-
-def sched_row(latest_scheduled: dict | None, latest: dict | None, **live) -> dict:
-    return {"scheduled": True, "live": {"latest_scheduled_run": latest_scheduled, "latest_run": latest, **live}}
-
 
 FAILED_SCHEDULE = run_view(901, BEFORE, event="schedule", conclusion="failure")
 STAYS_OPEN_SCHEDULED = {
@@ -700,7 +778,27 @@ def test_cadence_finding_requires_a_scheduled_success_even_if_the_row_says_unsch
     # The earlier census saw SCHEDULE_STALE; the latest row claims the workflow
     # is no longer scheduled. Without a scheduled success the incident stays open.
     sched_origin(tmp_path)
-    assert later_runs(tmp_path, {SCHED: ["SCHEDULE_STALE"]}, {SCHED: []}, rows={SCHED: {"scheduled": False}}) == []
+    unscheduled = {"scheduled": False, "live": {"latest_scheduled_run": None}}
+    assert later_runs(tmp_path, {SCHED: ["SCHEDULE_STALE"]}, {SCHED: []}, rows={SCHED: unscheduled}) == []
+
+
+def test_blocker_whose_schedule_was_removed_after_the_incident_stays_open(tmp_path):
+    # N2: the origin finding LATEST_RUN_FAILED is emitted only for scheduled
+    # rows. The schedule was then removed and three dispatches on main
+    # succeeded; there is no scheduled success after the incident.
+    sched_origin(tmp_path)
+    removed = nav({"live": {"latest_run": run_view(930, AFTER), "success_streak": 3, "expected_success_streak": 3,
+                            "recent_failure_count": 1}})
+    assert later_runs(tmp_path, {SCHED: []}, {SCHED: []}, rows={SCHED: removed}) == []
+
+
+def test_scheduled_blocker_without_cadence_finding_still_needs_a_scheduled_success(tmp_path):
+    # M20: a weekly workflow, on time (no cadence finding). The incident came
+    # from a failed dispatch; a dispatch then succeeded. Its last scheduled
+    # success predates the incident, so recovery on schedule is not shown.
+    sched_origin(tmp_path)
+    row = sched_row(run_view(931, BEFORE, event="schedule"), run_view(932, AFTER), expected_success_streak=3)
+    assert later_runs(tmp_path, {SCHED: []}, {SCHED: []}, rows={SCHED: row}) == []
 
 
 # --- F3: a blocker that is not in the census is not recovered -------------------
@@ -821,6 +919,14 @@ def test_origin_whose_red_count_exceeds_its_named_blockers_stays_open(tmp_path):
     assert later_runs(tmp_path, HEALTHY, HEALTHY) == []
 
 
+@pytest.mark.parametrize("red_count", [True, 1.0])
+def test_origin_red_count_of_the_wrong_type_cannot_be_bound(tmp_path, red_count):
+    # record_status always writes an int; only a hand-built receipt can do this.
+    red_origin(tmp_path)
+    rewrite_receipt(tmp_path / "research/architecture_health/history/20-attempt-1.json", red_count=red_count)
+    assert later_runs(tmp_path, HEALTHY, HEALTHY) == []
+
+
 def test_rerun_attempt_of_a_health_run_does_not_count_as_a_natural_census(tmp_path):
     red_origin(tmp_path)
     write_fleet(tmp_path, "2026-12-21T05:00:00Z", {**UNRELATED_AMBER, **HEALTHY})
@@ -870,7 +976,8 @@ def test_fixture_rows_match_the_runtime_classifier():
     realistic = {k: v for k, v in STAYS_OPEN_NOT_SCHEDULED.items() if k in {
         "three_failures_in_a_row_no_success", "skipped_dispatch_after_failures",
         "success_only_on_a_pull_request", "one_success_on_main_after_failures", "run_history_empty",
-        "retired_inventory_only"}}
+        "retired_inventory_only", "three_dispatch_successes_on_a_branch", "three_push_successes_on_a_branch",
+        "two_pull_request_successes_then_one_main_push"}}
     for name, (findings, override) in realistic.items():
         row = {**static, **workflow_row(NAV, findings, "2026-12-22T05:00:00Z", override)}
         expected = (row["status"], row["findings"], row["observations"])
@@ -885,7 +992,13 @@ def test_fixture_rows_match_the_runtime_classifier():
         status, got = runtime.classify(row, now)
         assert (status, got, row["observations"]) == expected, name
         checked += 1
-    assert checked == 8
+    assert checked == 11
+
+
+def test_recovery_run_events_match_the_runtime_production_events():
+    from scripts.health import build_automation_health_runtime as runtime
+
+    assert resolution.RECOVERY_RUN_EVENTS == runtime.PRODUCTION_EVENTS
 
 
 def test_recovery_streak_matches_the_classifier():
