@@ -1,0 +1,33 @@
+{
+  "contract": "SOURCE_QA_INCIDENT_RESOLUTION_v1",
+  "data_source_first_known_verified": false,
+  "evidence_scope": "SAME_WORKFLOW_LATER_SCHEDULED_SUCCESS_ONLY",
+  "incident_origin_run_attempts": 1,
+  "incident_origin_run_event": "schedule",
+  "incident_origin_run_final_conclusion": "failure",
+  "incident_origin_run_id": 39593559858,
+  "incident_path": "09_SOURCE_QA/incidents/INCIDENT_daily-settled-etf-39593559858.md",
+  "incident_repaired_or_merged_by_this_receipt": false,
+  "original_consumer_verified": false,
+  "owner": "daily-settled-etf-calibration",
+  "resolution_author": "claude",
+  "resolution_basis": "per-run failure incident; successful_run_id is the first later scheduled run of the same workflow on main that concluded success; the workflow has no non-success run after last_non_success_run_id as of verified_at_utc.",
+  "resolved_at_utc": "2026-10-22T11:42:53Z",
+  "run_event": "schedule",
+  "successful_run_conclusion": "success",
+  "successful_run_created_at_utc": "2026-10-22T11:41:09Z",
+  "successful_run_head_branch": "main",
+  "successful_run_head_sha": "54eb78880352c73aaeae35f01a735d7b7dc0b449",
+  "successful_run_id": 39772439084,
+  "verification": {
+    "consecutive_successful_completed_runs_since": 41,
+    "last_non_success_run_conclusion": "failure",
+    "last_non_success_run_created_at_utc": "2026-10-21T11:39:24Z",
+    "last_non_success_run_id": 39593559858,
+    "latest_scheduled_success_created_at_utc": "2026-12-02T04:17:58Z",
+    "latest_scheduled_success_run_id": 46808848859,
+    "source": "GitHub REST GET /repos/Donh91/Investering-Framework-Archive-v1/actions/workflows/daily-settled-etf-calibration.yml/runs (all pages)",
+    "verified_at_utc": "2026-12-02T07:00:00Z",
+    "workflow_run_count_read": 117
+  }
+}
