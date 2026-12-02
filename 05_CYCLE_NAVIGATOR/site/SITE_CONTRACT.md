@@ -202,6 +202,36 @@ Build output directory:
 The production website remains plain HTML, CSS and browser JavaScript so the presentation is portable and is not coupled to one hosting vendor.
 
 
+## One canonical public site (owner decision 2026-12-02)
+
+Owner decision: "`/` is the official site, and the rest are retired." The public Pages bundle has one version. The parallel versions `/vnext/` ("Premium Preview"), `/next/` (staged pilot, unified preview and nested Graph B entry), `/legacy/` (classic shell) and the `kompas-pro-test` pages are no longer public destinations.
+
+What is published:
+
+- `/` is the promoted unified root. It links to no prior version and carries no "Preview" label.
+- Each of the eight retired HTML documents is a small static redirect stub to `/`: an instant meta refresh, a canonical link, a plain link, `noindex`, Danish text with one English line. Old links from X posts never return 404. The stub has no script and no external asset, and its target is relative, so it also works behind another host prefix.
+- `/next/assets/` stays byte-identical at the same URL. The official root loads its compiled JS and CSS from there (Vite base `/Investering-Framework-Archive-v1/next/`), and so does the Navigator One mirror that embeds the root.
+- Every other file of a retired version (the `/vnext/` modules and styles, the `kompas-pro-test/alternativer` assets and its synthetic fixture) is removed from the bundle. Root-level files, `data/`, `graph-history/` and `research-w45/` are unchanged.
+
+How it is done: `premium-v2/promote-root.mjs` promotes the root and then calls `premium-v2/retire-versions.mjs`. Both workflows that run this command (the Pages job and the PR product gate) therefore audit the same final bundle in `next-browser.test.mjs --root`, which now asserts the stubs, the absence of any link or label for a retired version, and the root's compiled assets. No workflow file changed for the retirement. `tests/verify-pages-parity.mjs` checks the exact stub bytes on the CDN after each deployment.
+
+Rollback and fail-safe:
+
+- `/legacy/` and `/vnext/` were never an automatic fallback. They were prior shells kept reachable as pages; the deploy fail-safe is, and remains, that every gate runs before the upload, so a failing run leaves the previous deployment live.
+- `build-public.mjs`, `stage-next.mjs` and all source directories (`vnext-live/`, `kompas-pro-test/`, the classic root files, `premium-v2/`) are unchanged. The prior shells are still built and tested on every run before the retirement step: the classic shell and Premium 1.0 shell by the mobile browser gate and the final-shell checks, the kompas-pro-test candidates by their own tests, the staged pilot by the PR gate's browser run without `--root`. They are simply not uploaded.
+- Rollback is a revert of the retirement change. The next Pages run then publishes the prior pages again from the same, still-tested build.
+- Navigator One's pinned build runs `build-public.mjs` only and is unaffected.
+
+Alternatives rejected:
+
+1. Delete the retired sources and build steps. Irreversible, breaks the two unchanged gate workflows and Navigator One's pinned build (which requires `legacy/index.html` from `build-public.mjs` and imports `vnext-live/` modules), and removes the tested revert target.
+2. Re-plumb the Vite base so the root's assets move out of `/next/`. Changes every compiled asset URL, the artifact verifier and the browser gates for no visible gain; the root must keep working byte-for-byte.
+3. A separate retirement step in the Pages workflow. Needs a governed workflow edit, and the PR product gate (not in scope) would no longer audit the bundle that is deployed.
+4. Keep the retired pages as honest "this version is retired" pages without a redirect. Leaves a dead end for old links; the stub says the same in text for any client that does not follow the redirect.
+5. Keep an untracked copy of the retired pages next to `dist` for browser tests. The S1 site readback fails a build that writes outside the publish root.
+
+Known residue, deliberately left: about thirty root-level classic assets (`app.js`, `public-product.js` and similar) are still served but no page loads them. Removing them means editing the three workflows that assert them. The stub does not carry a URL fragment over (`/vnext/#compass` lands on `/`).
+
 ## PATH daily-journey revision (2026-10-08)
 
 This section supersedes earlier PATH layout requirements where they conflict. Source authority and frozen scoring contracts remain unchanged.
