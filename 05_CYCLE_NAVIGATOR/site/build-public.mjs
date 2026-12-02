@@ -657,8 +657,15 @@ const challengerSnapshot=execFileSync("python3",
   [resolve(siteDir,"public-challenger-score.py"),repoRoot],
   {encoding:"utf8",timeout:60000});
 await writeFile(resolve(challengerDirectory,"latest.json"),challengerSnapshot);
-// Public proof page /proof/ (static, presentation only). Fails closed per block and never throws.
-await (await import("./proof/build-proof.mjs")).buildProofPage({repoRoot,outputDir});
+// CN proof page hook (begin). /proof/ is optional; the canonical build is not. A load, link or run failure of
+// proof/*.mjs is named in a warning and the static proof/unavailable.html is published, so the root link never 404s.
+const proofCause=e=>{const at=(String(e&&e.stack).match(/[\w.-]+\/[\w.-]+\.m?js:\d+/)||[])[0];return String(e&&e.name||"Error")+": "+String(e&&e.message||e).split("\n")[0].slice(0,160)+(at?" at "+at:"");};
+try{await (await import("./proof/build-proof.mjs")).buildProofPage({repoRoot,outputDir});}
+catch(proofError){console.warn("::warning::CN_PROOF_PAGE_BUILDER_FAILED: "+proofCause(proofError)+" (loading or running proof/build-proof.mjs and its imports; publishing proof/unavailable.html)");
+  try{await mkdir(resolve(outputDir,"proof"),{recursive:true});await rm(resolve(outputDir,"data/proof.json"),{force:true});
+    for(const[from,to]of[["unavailable.html","index.html"],["proof.css","proof.css"]])await copyFile(resolve(siteDir,"proof",from),resolve(outputDir,"proof",to));}
+  catch(fallbackError){console.warn("::warning::CN_PROOF_PAGE_NOT_WRITTEN: "+proofCause(fallbackError));}}
+// CN proof page hook (end)
 
 for(const file of PUBLIC_SITE_FILES){await copyFile(resolve(siteDir,file),resolve(outputDir,file));}
  // CN SITE v2: one source-owned, renderer-neutral graph adapter for future

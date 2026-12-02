@@ -6,9 +6,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,6 +20,8 @@ import {snapshotScoresRepo} from './snapshot-scores-repo.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NOW = Date.parse('2026-12-02T07:00:00Z');
+/** The Monday after ISO week 2026-W49 (30 Nov to 6 Dec) has begun: W49 is over on this clock. */
+const AFTER_W49 = Date.parse('2026-12-08T07:00:00Z');
 const sha = text => createHash('sha256').update(text).digest('hex');
 const quiet = {log() {}, warn() {}};
 
@@ -42,6 +44,7 @@ function scorecard(issue, wk, overrides = {}) {
 /**
  * weeks: [{issue, wk, card?:object|string(raw bytes), held?:string[], missed?:string[]}], the last is the open week
  * (it gets a lineage row and a package, and a scorecard only if `card` is given).
+ * settled: {issue, wk, score?} is the index's latest_completed_score; score null leaves price_range_score out of the index.
  */
 async function makeRepo({weeks, settled, series, pullback, omit = []}) {
   const root = await mkdtemp(join(tmpdir(), 'cn-proof-'));
@@ -58,7 +61,7 @@ async function makeRepo({weeks, settled, series, pullback, omit = []}) {
     contract: 'CN_PUBLIC_SERIES_INDEX_v1',
     current_public_projection: {public_issue_number: open.issue, forecast_week: weekLabel(open.wk)},
     latest_completed_score: last ? {public_issue_number: last.issue, forecast_week: weekLabel(last.wk), status: 'FINAL_DUAL_TRACK',
-      price_range_score: last.score ?? 40 + last.issue} : {public_issue_number: 0, forecast_week: '2026-W01'},
+      ...(last.score === null ? {} : {price_range_score: last.score ?? 40 + last.issue})} : {public_issue_number: 0, forecast_week: '2026-W01'},
     recent_lineage: lineage});
   for (const w of weeks) {
     const dir = '05_CYCLE_NAVIGATOR/weekly/2026/W' + String(w.wk).padStart(2, '0');
@@ -117,7 +120,7 @@ test('normal history: every completed, scored week is shown newest first with th
   assert.equal(block.state, 'OK');
   assert.equal(block.n, 3);
   assert.deepEqual(block.weeks.map(w => w.public_issue_number), [35, 34, 33]);
-  assert.deepEqual(data.open_issue, {public_issue_number: 36, forecast_week: '2026-W49'});
+  assert.deepEqual(data.open_issue, {public_issue_number: 36, forecast_week: '2026-W49', week_ended: false});
   const w35 = block.weeks[0];
   assert.equal(w35.price_range_score, 75);
   assert.equal(w35.btc_score, 76);
@@ -169,11 +172,20 @@ test('a week that is not yet complete is excluded: the open week, a week still r
   assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
   assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36]);
   assert.doesNotMatch(r.html, /CN #36 · uge 49, 2026<\/span><span class="week-score"/);
-  // (b) The series index claims W49 is settled while the ISO week is still running on the build clock.
-  r = await build({weeks: [{issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 37, wk: 50}], settled: {issue: 35, wk: 48}});
+  // (b) The series index claims W49 is settled while the ISO week is still running on the build clock. Only the
+  // build-clock guard stands between CN36 and the page here: it is FINAL, settled by the index and before the open issue.
   assert.equal(isoMonday('2026-W49') + 7 * 86400000 > NOW, true);
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35]);
+  const running = [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 37, wk: 50}];
+  r = await build({weeks: running, settled: {issue: 36, wk: 49, score: null}});
+  assert.equal(r.data.completed_weeks.state, 'OK');
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
   assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36]);
+  // With the index's score present the newest shown week no longer matches it, so the block is hidden instead.
+  r = await build({weeks: running, settled: {issue: 36, wk: 49}});
+  assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'SERIES_SCORECARD_MISMATCH'});
+  // Once W49 is over on the build clock, the same files show CN36.
+  r = await build({weeks: running, settled: {issue: 36, wk: 49}}, {now: AFTER_W49});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [36, 35, 34]);
   // (c) A provisional (non-FINAL) scorecard is not a completed week.
   r = await build({weeks: [{issue: 34, wk: 47, card: scorecard(34, 47, {status: 'PROVISIONAL_LIVE'})}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
   assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35]);
@@ -182,6 +194,59 @@ test('a week that is not yet complete is excluded: the open week, a week still r
   r = await build({weeks: [{issue: 33, wk: 46}, {issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}], settled: {issue: 34, wk: 47}});
   assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [34, 33]);
   assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [35]);
+});
+
+test('the open issue is never shown, even when the index settles it and its week is over: each half of the guard holds', async () => {
+  // Every case runs after W49 has ended and the index settles CN36/W49 (score left out, so the readers' own
+  // exclusion is what the test sees). Only the open-issue guard can keep CN36 off the page.
+  const settled = {issue: 36, wk: 49, score: null};
+  const cases = [
+    // The index names CN36/W49 as both the open projection and the latest settled week: issue and week both equal.
+    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49, card: scorecard(36, 49)}],
+    // The open issue is later (CN37) but in the same week: only the week half excludes CN36.
+    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 37, wk: 49}],
+    // The open week is later (W50) but has the same issue number: only the issue half excludes CN36.
+    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 36, wk: 50}],
+  ];
+  for (const weeks of cases) {
+    const r = await build({weeks, settled}, {now: AFTER_W49});
+    assert.equal(r.data.completed_weeks.state, 'OK', JSON.stringify(weeks));
+    assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34], JSON.stringify(weeks));
+    assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36], JSON.stringify(weeks));
+    assert.doesNotMatch(r.html, /id="cn-36"/);
+  }
+  // The realistic form of the first case: with the index's score present the block is hidden, never shown with CN36.
+  const r = await build({weeks: cases[0], settled: {issue: 36, wk: 49}}, {now: AFTER_W49});
+  assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'SERIES_SCORECARD_MISMATCH'});
+});
+
+test('an open week that has ended but is not yet scored is said so, not called unfinished', async () => {
+  let r = await build({weeks: THREE});
+  assert.equal(r.data.open_issue.week_ended, false);
+  assert.match(r.html, /data-open-week="running"/);
+  r = await build({weeks: THREE}, {now: AFTER_W49});
+  assert.deepEqual(r.data.open_issue, {public_issue_number: 36, forecast_week: '2026-W49', week_ended: true});
+  const text = visible(r.html);
+  assert.match(text, /Den åbne uge, CN #36 · uge 49, 2026, er afsluttet, men endnu ikke scoret, og er ikke med\./);
+  assert.doesNotMatch(text, /den er ikke afsluttet/);
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34, 33]);
+});
+
+test('window scores are shown for a week whose source has no per-row ranges', async () => {
+  const {rows, ...noRows} = scorecard(34, 47).price_range_precision;
+  assert.equal(rows.length, 6);
+  const {data, html} = await build({weeks: [{issue: 34, wk: 47, card: scorecard(34, 47, {price_range_precision: noRows})}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const w34 = data.completed_weeks.weeks.find(w => w.public_issue_number === 34);
+  assert.deepEqual([w34.rows.length, w34.windows.map(w => w.score)], [0, [64, 74, 84]]);
+  const detail = html.slice(html.indexOf('id="cn-34"'), html.indexOf('</details>', html.indexOf('id="cn-34"')));
+  assert.doesNotMatch(detail, /rows-table/);
+  const text = visible(detail);
+  assert.match(text, /Scorede rækker Ingen rækker i kilden/);
+  assert.match(text, /Pr\. vindue Dag 1–2 vinduets score 64 Dag 3–4 vinduets score 74 Dag 5–7 vinduets score 84/);
+  // A week with rows keeps the row table and says how many rows.
+  const w35 = html.slice(html.indexOf('id="cn-35"'), html.indexOf('</details>', html.indexOf('id="cn-35"')));
+  assert.match(w35, /rows-table/);
+  assert.match(visible(w35), /Scorede rækker 6 rækker \(BTC og ETH × 3 vinduer\)/);
 });
 
 test('legacy cards without a Price Range score are counted and left out, never shown as zero', async () => {
@@ -213,7 +278,10 @@ test('malformed source: a broken scorecard is left out and counted; a broken ind
   assert.equal(r.data.completed_weeks.excluded.unreadable, 1);
   assert.match(visible(r.html), /1 scorekort kunne ikke læses og er udeladt\. Mangler er ikke nul/);
   // Wrong identity (file says CN34, body says CN99), out-of-range score, malformed rows: all unreadable.
-  for (const card of [scorecard(99, 47), scorecard(34, 47, {price_range_precision: {score: 140}}),
+  // The two identity cases below are valid cards on their own, so only the file/body identity check rejects them.
+  const wrongIssue = scorecard(99, 47, {price_range_precision: scorecard(34, 47).price_range_precision}), wrongWeek = scorecard(34, 46);
+  for (const card of [wrongIssue, wrongWeek]) assert.equal(readPublicScorecard(card).state, 'OK');
+  for (const card of [wrongIssue, wrongWeek, scorecard(99, 47), scorecard(34, 47, {price_range_precision: {score: 140}}),
     scorecard(34, 47, {price_range_precision: {score: 50, rows: [{asset: 'DOGE', window: 'day_1_2', score: 10}]}}),
     scorecard(34, 47, {contract: 'SOMETHING_ELSE'})]) {
     r = await build({weeks: [{issue: 34, wk: 47, card}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
@@ -373,6 +441,13 @@ test('Challenger A: missing, not issued, tampered or early files show no numbers
   for (const [payload, reason] of cases) assert.deepEqual(readChallenger(payload, NOW), {state: 'INVALID', reason, visibility: 'SHADOW_ONLY'});
   // Before the week has matured nothing can be read: the clock is not causal yet.
   assert.equal(readChallenger(good, Date.parse('2026-11-23T09:00:00Z')).state, 'INVALID');
+  // Inside the issuance week, after the file is public: the file itself is valid, but the week is not complete.
+  const midWeek = Date.parse('2026-11-25T12:00:00Z');
+  assert.deepEqual(readChallenger(good, midWeek), {state: 'INVALID', reason: 'WEEK_NOT_COMPLETE', visibility: 'SHADOW_ONLY'});
+  const running = await build({weeks: THREE}, {now: midWeek});
+  assert.doesNotMatch(running.html, /data-figure="cn-interval"|data-figure="a-interval"|0,06926|0,1567/);
+  assert.match(visible(running.html), /Challenger-ugen er ikke afsluttet endnu\. Der vises ingen tal fra den\./);
+  assert.doesNotMatch(visible(running.html), /blev afvist/);
   // A comparison that was scored before maturity is dropped; the frozen issuance stays, without numbers.
   const early = readChallenger({...good, comparison: {...good.comparison, first_in_main_utc: '2026-11-27T00:00:00Z'}}, NOW);
   assert.equal(early.state, 'OK');
@@ -532,12 +607,50 @@ test('privacy: the data file carries no repository owner, internal path key, mac
   assert.equal((page.match(/data-state="unavailable"/g) || []).length, 3);
 });
 
+test('privacy guard: case-insensitive, and it covers the Meme-Alpha-Lab name and wallet addresses', async () => {
+  const wallet = '0x' + 'ab12'.repeat(10);
+  for (const s of ['Donh91', 'donh91', 'DONH91', 'investering-framework-archive-v1', 'WEEK_DIR', 'Machine_Issue', 'Meme-Alpha-Lab', 'meme-alpha-lab',
+    wallet, '0x' + 'AB12'.repeat(10)]) assert.equal(FORBIDDEN_IN_DATA.test('a ' + s + ' b'), true, s);
+  assert.equal(FORBIDDEN_IN_DATA.test('0x' + 'ab12'.repeat(9)), false, '36 hex digits are not an address');
+  // End to end: a source sentence carrying any of them takes the page down instead of publishing it.
+  for (const s of ['see donh91 secrets', 'copied from meme-alpha-lab', 'paid to ' + wallet]) {
+    const root = await makeRepo({weeks: [{issue: 34, wk: 47, held: [s]}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+    await assert.rejects(buildProofData({repoRoot: root, now: NOW}), /PROOF_DATA_FORBIDDEN_STRING/, s);
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('source text is HTML-escaped: markup in a held line, a missed line or a commit subject is shown as text', async () => {
+  const {data, html} = await build({weeks: [{issue: 34, wk: 47, held: ['<img src=x onerror=alert(1)>'], missed: ['a & b "q" <b>']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('a &amp; b &quot;q&quot; &lt;b&gt;'));
+  assert.doesNotMatch(html, /<img|<b>/);
+  const tampered = {...data, scores_repository: {...data.scores_repository,
+    commits: [{...data.scores_repository.commits[0], subject: '<script>alert(1)</script>'}, ...data.scores_repository.commits.slice(1)]}};
+  const page = renderProofHtml(tampered);
+  assert.ok(page.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.doesNotMatch(page, /<script/);
+});
+
+test('no heading or page label says rate or hit accuracy: the page shows counts', async () => {
+  const {html} = await build({weeks: THREE});
+  const labels = [...html.matchAll(/<(h[1-4]|title|small|p class="eyebrow"|th scope="row")[^>]*>([\s\S]*?)<\//g)].map(m => m[2].replace(/<[^>]+>/g, ''));
+  assert.ok(labels.length > 20);
+  for (const label of labels) assert.doesNotMatch(label, /træfrate|træfsikkerhed|\brate\b|hit rate/i, label);
+  assert.match(html, /<h2 id="pullback-h">Pullback-advarsler pr\. horisont \(antal\)<\/h2>/);
+  const tabs = await readFile(resolve(here, '../premium-v2/premium-tabs.mjs'), 'utf8');
+  assert.match(tabs, /'Offentligt regnskab: afsluttede uger →'/);
+  assert.doesNotMatch(tabs, /Træfsikkerhed/);
+});
+
 test('the same words as the private Navigator page for the same concepts', () => {
   // Verbatim from navigator-app src/i18n/proof.ts (Danish). A change here must be made in both places.
   const pinned = {title: 'Holdt prognosen?', priceRange: 'Price Range-præcision', scale: 'skala 0–100, ikke en sandsynlighed', held: 'Holdt', missed: 'Ramte ikke',
     noDetail: 'Kvitteringen har ingen detaljer her.', srcLang: 'Kildens egen tekst', rowsN: '{n} rækker (BTC og ETH × 3 vinduer)', coverageN: '{n} af 168 timer',
     combinedNone: 'Ikke defineret af kilden', structureNone: 'Kun analyse, ingen nøjagtighedsscore', frozenN: 'score {s} · {n} af {t} parametre scoret',
-    pullbackH: 'Pullback-træfrate pr. horisont', pullbackLead: 'Modne advarsler fordelt på træf og falske alarmer. Søjlerne er antal, ikke en rate.',
+    // pullbackH deliberately differs from navigator-app ("Pullback-træfrate pr. horisont"): the block shows counts only,
+    // so a heading that says "rate" claims what the block does not show (review F3, PR #2436). Navigator follows separately.
+    pullbackH: 'Pullback-advarsler pr. horisont (antal)', pullbackLead: 'Modne advarsler fordelt på træf og falske alarmer. Søjlerne er antal, ikke en rate.',
     hits: 'Træf', falseAlarms: 'Falske alarmer', horizonLine: '{h} træf · {f} falske alarmer · n = {m} modne', horizonRest: 'af {e} hændelser · {p} afventer · {u} ukendt',
     pullbackEmpty: 'Ingen modne pullback-advarsler endnu: 0 træf og 0 falske alarmer i alle tre horisonter. Ingen træfrate vises.',
     edgeNotProven: 'Ikke bevist', challengerH: 'Officiel mod challenger', official: 'Officiel CN', challenger: 'Challenger A', shadow: 'SHADOW_ONLY',
@@ -569,6 +682,89 @@ test('formatting helpers', () => {
   assert.equal(daWeek('2026-W48'), 'uge 48, 2026');
   assert.equal(new Date(isoMonday('2026-W48')).toISOString(), '2026-11-23T00:00:00.000Z');
   assert.equal(new Date(isoMonday('2027-W01')).toISOString(), '2027-01-04T00:00:00.000Z');
+});
+
+/* ----- the hook in build-public.mjs: the proof page can never abort the canonical build ----- */
+
+/** The hook lines exactly as build-public.mjs has them, between its begin and end markers. */
+function proofHook(builder) {
+  const begin = builder.indexOf('// CN proof page hook (begin)'), end = builder.indexOf('// CN proof page hook (end)');
+  assert.ok(begin > 0 && end > begin, 'hook markers present');
+  return builder.slice(begin, end);
+}
+
+/**
+ * Runs the real hook lines in a throwaway site directory whose proof/build-proof.mjs is replaced by `builder`,
+ * then a stand-in for the rest of the canonical build. Returns the exit status, the output and the files written.
+ */
+async function runHook(builderSource, {extra = {}, fallback = true} = {}) {
+  const hook = proofHook(await readFile(resolve(here, '../build-public.mjs'), 'utf8'));
+  const site = await mkdtemp(join(tmpdir(), 'cn-proof-hook-'));
+  await mkdir(join(site, 'proof'), {recursive: true});
+  await mkdir(join(site, 'dist/data'), {recursive: true});
+  await writeFile(join(site, 'dist/data/proof.json'), '{"stale":true}');
+  await writeFile(join(site, 'proof/build-proof.mjs'), builderSource);
+  for (const [name, text] of Object.entries(extra)) await writeFile(join(site, 'proof', name), text);
+  if (fallback) await writeFile(join(site, 'proof/unavailable.html'), await readFile(join(here, 'unavailable.html')));
+  await writeFile(join(site, 'proof/proof.css'), await readFile(join(here, 'proof.css')));
+  // The same bindings build-public.mjs gives the hook (the wiring test checks that it imports them).
+  await writeFile(join(site, 'build.mjs'), ['import {mkdir, rm, copyFile} from "node:fs/promises";', 'import {dirname, resolve} from "node:path";',
+    'import {fileURLToPath} from "node:url";', 'const siteDir=dirname(fileURLToPath(import.meta.url)); const repoRoot=resolve(siteDir,"../.."); const outputDir=resolve(siteDir,"dist");',
+    hook, 'console.log("CANONICAL_BUILD_CONTINUES");', ''].join('\n'));
+  const run = spawnSync(process.execPath, [join(site, 'build.mjs')], {encoding: 'utf8', timeout: 30000});
+  const read = async rel => { try { return await readFile(join(site, 'dist', rel), 'utf8'); } catch { return null; } };
+  const out = {status: run.status, stdout: run.stdout, stderr: run.stderr, index: await read('proof/index.html'), css: await read('proof/proof.css'), data: await read('data/proof.json')};
+  await rm(site, {recursive: true, force: true});
+  return out;
+}
+
+test('build-public hook: a proof module that fails to load, link or run is named in a warning; the canonical build continues', async () => {
+  const fallbackPage = await readFile(join(here, 'unavailable.html'), 'utf8');
+  const css = await readFile(join(here, 'proof.css'), 'utf8');
+  const faults = [
+    // Node gives a module syntax error no file location when it is caught, so the warning names the module tree loaded.
+    ['syntax error', 'export const broken = ;\n', {}, /SyntaxError: Unexpected token ';' \(loading or running proof\/build-proof\.mjs and its imports;/],
+    ['renamed export in a dependency', "import {validateChallengerPublic} from './dep.mjs';\nexport async function buildProofPage() {}\n",
+      {'dep.mjs': 'export function renamedValidator() {}\n'}, /SyntaxError: .*does not provide an export named 'validateChallengerPublic'/],
+    ['throw at module load', "throw new Error('top-level failure');\n", {}, /Error: top-level failure at proof\/build-proof\.mjs:1/],
+    ['throw at run time', "export async function buildProofPage() { throw new Error('run-time failure'); }\n", {}, /Error: run-time failure at proof\/build-proof\.mjs:1/],
+    ['builder export missing', 'export const other = 1;\n', {}, /TypeError: .*buildProofPage is not a function/],
+  ];
+  for (const [name, source, extra, cause] of faults) {
+    const r = await runHook(source, {extra});
+    assert.equal(r.status, 0, name + ': ' + r.stderr);
+    assert.match(r.stdout, /CANONICAL_BUILD_CONTINUES/, name);
+    assert.match(r.stderr, /::warning::CN_PROOF_PAGE_BUILDER_FAILED: /, name);
+    assert.match(r.stderr, cause, name + ': ' + r.stderr);
+    assert.match(r.stderr, /publishing proof\/unavailable\.html/, name);
+    assert.equal(r.index, fallbackPage, name + ': the static unavailable page is published, so the root link is not a 404');
+    assert.equal(r.css, css, name);
+    assert.equal(r.data, null, name + ': no stale or partial data file is left behind');
+  }
+  // A working builder: no warning, its own page, the fallback is not used.
+  const ok = await runHook("import {mkdir, writeFile} from 'node:fs/promises';\nexport async function buildProofPage({outputDir}) { await mkdir(outputDir + '/proof', {recursive: true}); await writeFile(outputDir + '/proof/index.html', 'REAL'); }\n");
+  assert.deepEqual([ok.status, ok.index, ok.stderr], [0, 'REAL', '']);
+  // Even the fallback missing is a named warning, never a failed canonical build.
+  const none = await runHook('export const broken = ;\n', {fallback: false});
+  assert.equal(none.status, 0);
+  assert.match(none.stdout, /CANONICAL_BUILD_CONTINUES/);
+  assert.match(none.stderr, /::warning::CN_PROOF_PAGE_NOT_WRITTEN: Error: ENOENT/);
+});
+
+test('the static unavailable page: Danish, no figure, no date, no data link, no private string, same stylesheet', async () => {
+  const page = await readFile(join(here, 'unavailable.html'), 'utf8');
+  assert.match(page, /^<!doctype html>\n<html lang="da">/);
+  assert.equal((page.match(/<h1[ >]/g) || []).length, 1);
+  assert.match(page, new RegExp('<h1>' + NAVIGATOR_COPY.title.replace('?', '\\?') + '</h1>'));
+  assert.match(page, /<link rel="stylesheet" href="\.\/proof\.css">/);
+  assert.match(visible(page), /Ikke tilgængelig: hele siden\..*Mangler er ikke nul/);
+  assert.doesNotMatch(page, /data-figure=|<script|<time|proof\.json|https?:|%|træfrate|træfsikkerhed/i);
+  assert.equal(FORBIDDEN_IN_DATA.test(page), false);
+  assert.doesNotMatch(visible(page), /\d/, 'no number of any kind');
+  const hrefs = [...page.matchAll(/href="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(hrefs)].sort(), ['#indhold', '../', '../favicon.svg', './proof.css']);
+  const levels = [...page.matchAll(/<h([1-4])[ >]/g)].map(m => Number(m[1]));
+  levels.forEach((level, i) => assert.ok(i === 0 || level <= levels[i - 1] + 1, 'heading level skipped at ' + i));
 });
 
 /* ----- build step ----- */
@@ -630,12 +826,18 @@ test('the real public artifacts of this repository read without a mismatch', asy
 
 test('wiring: the public bundle builds the page, the root links to it once, and these tests run with the site tests', async () => {
   const builder = await readFile(resolve(here, '../build-public.mjs'), 'utf8');
-  assert.equal(builder.split('await (await import("./proof/build-proof.mjs")).buildProofPage({repoRoot,outputDir});').length - 1, 1);
+  assert.equal(builder.split('import("./proof/build-proof.mjs")').length - 1, 1, 'the proof builder is loaded in one place only');
+  // Dynamic import inside try: a load or link failure of proof/*.mjs is caught instead of aborting the canonical build.
+  assert.match(proofHook(builder), /^try\{await \(await import\("\.\/proof\/build-proof\.mjs"\)\)\.buildProofPage\(\{repoRoot,outputDir\}\);\}$/m);
+  assert.doesNotMatch(builder, /^import[^\n]*proof\//m, 'no static import of proof/*: it would fail before any try could catch it');
   assert.ok(builder.indexOf('buildProofPage(') > builder.indexOf('resolve(challengerDirectory,"latest.json")'), 'after the Challenger snapshot is written');
   assert.ok(builder.indexOf('buildProofPage(') > builder.indexOf('resolve(dataDir,"latest.json")'), 'after data/latest.json is written');
   const tabs = await readFile(resolve(here, '../premium-v2/premium-tabs.mjs'), 'utf8');
   assert.equal(tabs.split("link.href = '/Investering-Framework-Archive-v1/proof/';").length - 1, 1);
   assert.equal(tabs.split("link.id = 'cn-proof-page-link';").length - 1, 1);
+  // The hook harness above gives the hook these bindings; build-public.mjs must have the same ones.
+  assert.match(builder, /^import \{[^}]*\bmkdir\b[^}]*\brm\b[^}]*\bcopyFile\b[^}]*\} from "node:fs\/promises";$/m);
+  assert.match(builder, /\bconst siteDir=dirname\(fileURLToPath\(import\.meta\.url\)\);.*\bconst outputDir=resolve\(siteDir,"dist"\)/);
   const pkg = JSON.parse(await readFile(resolve(here, '../premium-v2/package.json'), 'utf8'));
   assert.equal(pkg.scripts.pretest, 'node --test ../proof/proof.test.mjs');
 });

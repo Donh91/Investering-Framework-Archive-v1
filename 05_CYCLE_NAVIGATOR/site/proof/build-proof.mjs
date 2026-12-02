@@ -15,6 +15,9 @@
  * This step never throws and never blocks the canonical site: a block whose source is
  * missing or malformed is published as "Ikke tilgængelig", and if the whole builder fails the
  * page is still published with every block unavailable (so the root's link is never a 404).
+ * If this module cannot even load (a syntax or import error here or in a module it imports),
+ * the hook in build-public.mjs catches that, names the cause in a warning and publishes the
+ * static ./unavailable.html instead. The import there stays dynamic for that reason.
  * Presentation only: authority=false, no score is computed, no market data is fetched.
  */
 import {copyFile, mkdir, writeFile} from 'node:fs/promises';

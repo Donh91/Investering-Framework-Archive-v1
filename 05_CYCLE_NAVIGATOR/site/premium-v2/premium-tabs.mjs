@@ -240,7 +240,7 @@ if (nav && nodes.every(x => x.link && x.panel)) {
   link.href = '/Investering-Framework-Archive-v1/proof/';
   const paint = () => {
     const words = (document.documentElement.lang || 'da').startsWith('en')
-      ? 'Track record: completed weeks (in Danish) →' : 'Træfsikkerhed: afsluttede uger →';
+      ? 'Track record: completed weeks (in Danish) →' : 'Offentligt regnskab: afsluttede uger →';
     if (link.textContent !== words) link.textContent = words;
   };
   paint();

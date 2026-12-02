@@ -180,7 +180,9 @@ export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
   if (!obj(series) || series.contract !== SERIES_CONTRACT || !obj(current) || !int(current.public_issue_number) || !week(current.forecast_week) ||
     !obj(settled) || !int(settled.public_issue_number) || !week(settled.forecast_week))
     return {block: unavailable('SERIES_INDEX_INVALID'), open: null, hashes: new Map()};
-  const open = {public_issue_number: current.public_issue_number, forecast_week: current.forecast_week};
+  // week_ended: the open week is over on the build clock but not yet scored (a stalled pipeline). It is still excluded.
+  const open = {public_issue_number: current.public_issue_number, forecast_week: current.forecast_week,
+    week_ended: isoMonday(current.forecast_week) + 7 * DAY <= now};
   const lineage = Array.isArray(series.recent_lineage) ? series.recent_lineage : [];
   let files;
   try { files = await listScorecards(repoRoot); } catch { return {block: unavailable('SCORECARDS_MISSING'), open, hashes: new Map()}; }

@@ -34,7 +34,8 @@ export const NAVIGATOR_COPY = Object.freeze({
   frozen: 'Frosne påstande',
   frozenN: 'score {s} · {n} af {t} parametre scoret',
   frozenNoTotal: 'score {s} · {n} parametre scoret',
-  pullbackH: 'Pullback-træfrate pr. horisont',
+  // Counts only, so the heading says counts. Navigator still says "Pullback-træfrate pr. horisont" (review F3, PR #2436).
+  pullbackH: 'Pullback-advarsler pr. horisont (antal)',
   pullbackLead: 'Modne advarsler fordelt på træf og falske alarmer. Søjlerne er antal, ikke en rate.',
   hits: 'Træf',
   falseAlarms: 'Falske alarmer',
@@ -62,7 +63,7 @@ export const NAVIGATOR_COPY = Object.freeze({
   challengerInvalid: 'Challenger-filen blev afvist ({r}). Der vises ingen tal fra den.',
   unavailable: 'Kilden kunne ikke læses',
   rulesH: 'Sådan læses siden',
-  rulePriceRange: 'Price Range-præcision er en formelscore fra 0 til 100, ikke en sandsynlighed. Der vises ingen procent uden kalibreringskvittering.',
+  rulePriceRange: 'Price Range-præcision er en formelscore fra 0 til 100, ikke en sandsynlighed. Der vises ingen procent som sandsynlighed eller træfrate.',
   ruleStructure: 'Markedsstruktur er analyse fra CN #27 og frem og har ingen nøjagtighedsscore.',
   ruleChallenger: 'Challenger A er altid mærket SHADOW_ONLY og kan ikke give en handling.',
 });
@@ -159,8 +160,15 @@ function weekOverview(weeks) {
     '<th scope="col" class="num">Score</th><th scope="col" class="num wide-only">BTC</th><th scope="col" class="num wide-only">ETH</th></tr></thead><tbody>' + body + '</tbody></table>';
 }
 
+/** Window scores when the source has no per-row ranges (older weeks): shown on their own, like Navigator does. */
+function windowScores(w) {
+  if (!w.windows.length) return '';
+  return '<h4>' + esc(C.windowsH) + '</h4><dl class="facts" data-windows-only>' + w.windows.map(x => '<div><dt>' + esc(C.windows[x.id] || x.id) +
+    '</dt><dd>vinduets score ' + daNumber(x.score) + '</dd></div>').join('') + '</dl>';
+}
+
 function weekRows(w) {
-  if (!w.rows.length) return '';
+  if (!w.rows.length) return windowScores(w);
   const groups = [...new Set(w.rows.map(r => r.window))];
   const range = (low, high, asset) => (low === null ? '–' : money(low, asset) + '–<wbr>' + money(high, asset));
   const body = groups.map(id => {
@@ -177,7 +185,7 @@ function weekRows(w) {
 function weekDetail(w, open) {
   const facts = [
     [C.priceRange, daNumber(w.price_range_score) + ' · BTC ' + daNumber(w.btc_score) + ' · ETH ' + daNumber(w.eth_score)],
-    [C.rows, fill(C.rowsN, {n: w.rows.length})],
+    [C.rows, w.rows.length ? fill(C.rowsN, {n: w.rows.length}) : 'Ingen rækker i kilden'],
     [C.coverage, w.hourly_coverage !== null ? fill(C.coverageN, {n: w.hourly_coverage}) : '–'],
     [C.validFrom, w.scoring_valid_from_utc ? time(w.scoring_valid_from_utc, daDateTime(w.scoring_valid_from_utc)) : '–', true],
     [C.formula, w.formula ? '<code>' + esc(w.formula) + '</code>' : '–', true],
@@ -203,7 +211,9 @@ function weekDetail(w, open) {
 function completedWeeks(block, open) {
   const head = '<section class="card" id="uger" aria-labelledby="uger-h"><div class="card-head"><h2 id="uger-h">Afsluttede uger</h2>' +
     uncalibrated('En formelscore, ikke en kalibreret sandsynlighed') + '</div>';
-  const openNote = open ? '<p class="muted">Den åbne uge, CN #' + open.public_issue_number + ' · ' + esc(daWeek(open.forecast_week)) + ', er ikke med: den er ikke afsluttet og ikke scoret.</p>' : '';
+  // If the weekly pipeline stalls, the open week can end before it is scored: say so instead of "not finished".
+  const openNote = !open ? '' : '<p class="muted" data-open-week="' + (open.week_ended ? 'ended-unscored' : 'running') + '">Den åbne uge, CN #' + open.public_issue_number + ' · ' + esc(daWeek(open.forecast_week)) +
+    (open.week_ended ? ', er afsluttet, men endnu ikke scoret, og er ikke med.</p>' : ', er ikke med: den er ikke afsluttet og ikke scoret.</p>');
   if (block.state === 'EMPTY') return head + '<p class="unavailable" role="note" data-state="empty"><strong>Ingen afsluttede uger med Price Range-score endnu.</strong> Der vises ingen tal, før en uge er afsluttet og scoret.</p>' + openNote + '</section>';
   if (block.state !== 'OK') return head + unavailable(block, 'afsluttede uger') + '</section>';
   const weeks = block.weeks, issues = weeks.map(w => w.public_issue_number).sort((a, b) => a - b);
@@ -269,7 +279,9 @@ function challenger(block) {
     uncalibrated('En intervalscore for én uge, ingen sandsynlighed') + '</div><p class="lead">' + esc(C.challengerLead) + '</p>';
   const shadowBadge = '<span class="chip chip-shadow" data-shadow="SHADOW_ONLY"><span aria-hidden="true">○</span> ' + esc(C.shadow) + '</span>';
   const comparison = block.state === 'OK' ? block.comparison : null;
-  const missing = block.state === 'OK' ? C.noComparison : block.state === 'INVALID' ? fill(C.challengerInvalid, {r: block.reason}) : C.challengerMissing;
+  // A file whose week has not ended is not rejected; it is simply not a completed week yet.
+  const missing = block.state === 'OK' ? C.noComparison : block.reason === 'WEEK_NOT_COMPLETE' ? 'Challenger-ugen er ikke afsluttet endnu. Der vises ingen tal fra den.'
+    : block.state === 'INVALID' ? fill(C.challengerInvalid, {r: block.reason}) : C.challengerMissing;
   const compLine = comparison ? '<p class="muted">' + esc(fill(C.compN, {w: daWeek(comparison.week), n: comparison.n, d: daDateTime(comparison.scored_utc)})) + '</p>' : '';
   const official = '<article class="pair-card" aria-labelledby="pair-official-h" data-pair="official"><div class="pair-head"><h3 id="pair-official-h">' + esc(C.official) + '</h3></div>' +
     (comparison ? '<p class="big" data-figure="cn-interval">' + sig4(comparison.scores.CN) + '</p><p>' + esc(C.intervalScore) + '</p>' + compLine +
@@ -349,14 +361,14 @@ export function renderProofHtml(data) {
   const updated = time(data.generated_at_utc, daDateTime(data.generated_at_utc));
   return '<!doctype html>\n<html lang="da">\n<head>\n<meta charset="utf-8">\n' +
     '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n' +
-    '<title>Cycle Navigator · Træfsikkerhed</title>\n' +
+    '<title>Cycle Navigator · Offentligt regnskab</title>\n' +
     '<meta name="description" content="Cycle Navigators offentlige regnskab: afsluttede uger, pullback-træf med antal, Challenger A som skyggespor og det offentlige scorearkiv.">\n' +
     '<link rel="icon" href="../favicon.svg" type="image/svg+xml">\n<link rel="stylesheet" href="./proof.css">\n</head>\n<body>\n' +
     '<a class="skip" href="#indhold">Spring til indhold</a>\n' +
-    '<header class="top"><div class="shell topbar"><a class="brand" href="../"><span class="logo" aria-hidden="true">CN<span class="logo-dot">.</span></span><span><strong>CYCLE NAVIGATOR</strong><small>TRÆFSIKKERHED</small></span></a>' +
+    '<header class="top"><div class="shell topbar"><a class="brand" href="../"><span class="logo" aria-hidden="true">CN<span class="logo-dot">.</span></span><span><strong>CYCLE NAVIGATOR</strong><small>OFFENTLIGT REGNSKAB</small></span></a>' +
     '<a class="back" href="../">← Til forsiden</a></div></header>\n' +
-    '<main id="indhold" class="shell">\n<header class="page-head"><p class="eyebrow">Cycle Navigator · Træfsikkerhed</p><h1>' + esc(C.title) + '</h1>' +
-    '<p class="intro">Cycle Navigators eget regnskab: hvad de afsluttede prognoser ramte, og hvad de ikke ramte. Hvert tal står med sin uge og sin kilde. Der er ingen samlet score og ingen procent uden kalibreringskvittering.</p>' +
+    '<main id="indhold" class="shell">\n<header class="page-head"><p class="eyebrow">Cycle Navigator · Offentligt regnskab</p><h1>' + esc(C.title) + '</h1>' +
+    '<p class="intro">Cycle Navigators eget regnskab: hvad de afsluttede prognoser ramte, og hvad de ikke ramte. Hvert tal står med sin uge og sin kilde. Der er ingen samlet score og ingen procent som sandsynlighed eller træfrate.</p>' +
     '<p class="updated" data-updated>Sidst opdateret ' + updated + ' · kun afsluttede uger</p>' +
     '<nav class="toc" aria-label="På denne side"><a href="#uger">Afsluttede uger</a><a href="#pullback">Pullback-træf</a><a href="#challenger">Challenger A</a><a href="#arkiv">Scorearkiv</a><a href="#laes">Kilder</a></nav></header>\n' +
     completedWeeks(data.completed_weeks, data.open_issue) + '\n' + pullback(data.pullback) + '\n' + challenger(data.challenger_a) + '\n' + scoresRepository(data.scores_repository) + '\n' +
