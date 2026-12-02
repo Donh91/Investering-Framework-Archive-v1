@@ -328,6 +328,72 @@ def tokens(gh):
             for method, url, data in gh.writes]
 
 
+class NativeObserverWrites(unittest.TestCase):
+    """WO-02: no new scheduler/identity or merge rights; the native clock has its own token."""
+    MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
+
+    def observer(self, *, candidate=False, mode="LIVE", protected=True, live=None):
+        def mutate(w):
+            w["switch"]["live_scope"] = "MERGE_LOW_NORMAL_REVIEWED"
+            w["switch"]["pins"][self.MANIFEST] = "e" * 40
+            w["pins_actual"][self.MANIFEST] = "e" * 40
+            w["main_protected"] = protected
+            if not candidate:
+                w["pulls"] = []
+        run, gh, native, body, d = setup(mutate=mutate, mode=mode, live=live)
+        run.files["manifest"] = {"contract": "S1_GITHUB_METHOD_LOCATOR_v1", "chat_task": "OBSERVER"}
+        return run, gh, native, body, d
+
+    def test_scoped_live_blocked_lane_emits_only_native_heartbeat(self):
+        run, gh, _, body, d = self.observer()
+        self.assertEqual(d["action"], "NOOP")
+        out = run.execute(body)
+        self.assertEqual(tokens(gh), ["S1_NATIVE_HEARTBEAT_v1"], out)
+        text = gh.writes[0][2]["body"]
+        self.assertIn("lane: BLOCKED(C8:main_protected)", text)
+        self.assertIn("executor_watch: NOT_OK(", text)
+        self.assertNotIn("S1_HEARTBEAT_v1", text)
+        self.assertTrue(B.heartbeat_due(gh.w["issue_comments"], NOW + timedelta(minutes=5)))
+
+    def test_fresh_ledger_suppresses_duplicate(self):
+        duplicate = TB.comment(88, "S1_NATIVE_HEARTBEAT_v1 main=aaaaaaaa contract=44444444 run=12 mode=LIVE", TB.BOT, 1)
+        for late in (False, True):
+            with self.subTest(late=late):
+                def change(w, gh, native):
+                    (gh.late if late else w["issue_comments"]).append(duplicate)
+                run, gh, _, body, _ = self.observer(live=change)
+                run.execute(body)
+                self.assertEqual(tokens(gh), [])
+
+    def test_shadow_and_owner_hold_write_nothing(self):
+        for mode, hold in (("SHADOW", ""), ("LIVE", "STOP")):
+            with self.subTest(mode=mode, hold=hold):
+                run, gh, _, body, _ = self.observer(mode=mode)
+                run.env[E.HOLD_VARIABLE] = hold
+                run.execute(body)
+                self.assertEqual(tokens(gh), [])
+
+    def test_no_native_heartbeat_in_merge_run(self):
+        run, gh, _, body, d = self.observer(candidate=True, protected=False)
+        self.assertEqual(d["action"], "MERGE")
+        run.execute(body)
+        self.assertEqual(tokens(gh), ["S1_LANE_MERGE_INTENT_v1", "MERGE", "S1_LANE_MERGE_v1"])
+
+    def test_history_signal_counts_consecutive_distinct_decisions(self):
+        rows = [{"d": str(i), "a": "NOOP", "r": "NOTHING_ACTIONABLE(skipped=lane:C8:ruleset_active)"} for i in range(24)]
+        self.assertEqual(D.lane_block_streak(rows), ("C8:ruleset_active", 24))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [dict(rows[-1], a="MERGE")]), (None, 0))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [rows[-2]]), ("C8:ruleset_active", 23))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [dict(rows[-1], r="NOTHING_ACTIONABLE(skipped=7:C8:ruleset_active)")]), (None, 0))
+
+    def test_arbitrary_native_post_is_refused(self):
+        run, gh, _, body, d = self.observer()
+        run.brief, run.decision, run.mode = B.parse_body(body), d, "LIVE"
+        with self.assertRaises(E.Stop):
+            run.write("comment", body="S1_NATIVE_HEARTBEAT_v1 fabricated")
+        self.assertEqual(tokens(gh), [])
+
+
 class LiveMerge(unittest.TestCase):
     def test_intent_then_exact_head_merge_then_readback_then_receipt(self):
         out, gh, native, d = execute()
