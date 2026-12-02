@@ -1,13 +1,26 @@
-// Build-time labels for the two public pointers that look current but are not.
-// Presentation metadata only: no values change, nothing is scored or reconstructed.
+// Build-time handling of the public pointers that look current but are not.
+// Presentation metadata only: nothing is scored, reconstructed or recomputed.
 //  - public_series.latest_published is the last user-confirmed X post (an optional
 //    downstream channel), not the current issue. The site freeze is the source of record.
-//  - range_score comes from LATEST_RANGE_SCORE.json, a separately maintained pointer that
-//    can lag the canonical completed scorecard (latest_completed_score).
+//  - range_score comes from LATEST_RANGE_SCORE.json. Its only writer
+//    (scripts/cycle_navigator/reconcile_published_ranges.py) is a one-off script that no
+//    workflow runs, so the pointer has stayed at W39 while the canonical completed
+//    scorecard (latest_completed_score) moved on.
+//  - prospective_range is the consumer readback of LATEST_PROSPECTIVE_RANGE.json, a W39
+//    continuity bridge. The weekly issue's own forecast freeze has carried the ranges since.
+// Retirement rule: a superseded pointer is published as a tombstone. The key stays, because
+// consumers still read it (see below), but it carries no value that could read as current.
+//  - range_score readers: navigator-app src/data/proof.ts (pointerMismatches) and the
+//    unshipped legacy site/weekly-score.js. Both skip a pointer without a week or a score.
+//  - prospective_range readers: the legacy site/app.js (renderRanges; falls back to the
+//    forecast freeze) and the validate-v2.mjs source check for that reader.
 // Consumers should read latest_completed_forecast / latest_completed_score for the last
-// completed week and current_public_projection / latest_site_freeze for the current one.
+// completed week, current_public_projection / latest_site_freeze for the current one, and
+// package.forecast_freeze for the current ranges.
 const WEEK=/^\d{4}-W\d{2}$/;
 const pick=(obj,keys)=>Object.fromEntries(keys.filter(k=>Object.prototype.hasOwnProperty.call(obj||{},k)).map(k=>[k,obj[k]]));
+const text=v=>typeof v==='string'&&v.length>0&&v.length<=120;
+const price=v=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 
 export function labelPublishedPointer(series,raw){
  if(!series)return series;
@@ -25,16 +38,50 @@ export function labelPublishedPointer(series,raw){
  return out;
 }
 
+/**
+ * range_score: values are published only while the pointer names the completed week.
+ * A superseded pointer becomes a tombstone that names its last week under last_pointer
+ * (never as a top-level forecast_week) and says where the current score is.
+ * A pointer that cannot be compared is withheld as UNVERIFIED rather than assumed current.
+ */
 export function labelRangeScorePointer(rangeScore,raw){
  if(!rangeScore||typeof rangeScore!=='object')return rangeScore;
  const done=raw?.latest_completed_score,week=rangeScore.forecast_week;
- let status='UNVERIFIED',supersededBy=null;
- if(WEEK.test(String(week))&&WEEK.test(String(done?.forecast_week))){
-  if(week<done.forecast_week){
-   status='STALE_SUPERSEDED';
-   supersededBy=pick(done,['public_issue_number','forecast_week','price_range_score','status']);
-  }else if(week===done.forecast_week)status='CURRENT';
+ const comparable=WEEK.test(String(week))&&WEEK.test(String(done?.forecast_week));
+ if(comparable&&week===done.forecast_week)return {...rangeScore,pointer_status:'CURRENT'};
+ const base=text(rangeScore.contract)?{contract:rangeScore.contract}:{};
+ if(comparable&&week<done.forecast_week){
+  return {...base,pointer_status:'RETIRED_SUPERSEDED',retired:true,values_withheld:true,
+   semantics:'RETIRED_POINTER_NO_CURRENT_VALUES_READ_LATEST_COMPLETED_FORECAST',
+   last_pointer:{forecast_week:week,...(Number.isInteger(rangeScore.issue_scored)?{issue_scored:rangeScore.issue_scored}:{})},
+   superseded_by:{...pick(done,['public_issue_number','forecast_week','price_range_score','status']),
+    read_from:'latest_completed_forecast'}};
  }
- return {...rangeScore,pointer_status:status,
-  ...(supersededBy?{superseded_by:{...supersededBy,read_from:'latest_completed_forecast'}}:{})};
+ return {...base,pointer_status:'UNVERIFIED',retired:false,values_withheld:true,
+  semantics:'POINTER_NOT_COMPARABLE_WITH_COMPLETED_WEEK_VALUES_WITHHELD'};
+}
+
+/**
+ * prospective_range: an admitted bridge passes through unchanged apart from its label.
+ * A readback that is not admitted never carried values; it is reduced to public fields
+ * (no repository path or content hash) and marked retired when the bridge's own target
+ * week is behind the week that was asked for.
+ */
+export function labelProspectiveRangePointer(readback,raw,pkg){
+ if(!readback||typeof readback!=='object')return readback;
+ if(readback.consumer_receipt?.range_values_admitted===true)return {...readback,pointer_status:'CURRENT'};
+ const asked=readback.target_week,observed=readback.observed_target_week;
+ const behind=WEEK.test(String(asked))&&WEEK.test(String(observed))&&observed<asked;
+ const out={...pick(readback,['contract','producer','status']),
+  reason_codes:Array.isArray(readback.reason_codes)?readback.reason_codes.filter(text):[],
+  range_values_admitted:false,scientific_admission:false,portfolio_authority:false,
+  pointer_status:behind?'RETIRED_SUPERSEDED':'UNAVAILABLE',retired:behind,
+  semantics:behind?'RETIRED_BRIDGE_NO_VALUES_READ_PACKAGE_FORECAST_FREEZE':'BRIDGE_READBACK_NOT_ADMITTED_NO_VALUES',
+  ...(WEEK.test(String(asked))?{requested_week:asked}:{}),
+  ...(WEEK.test(String(observed))?{last_bridge_target_week:observed}:{})};
+ const freeze=pkg?.forecast_freeze,current=raw?.current_public_projection;
+ // Name the replacement only when the current weekly freeze really carries both ranges.
+ if(behind&&current?.forecast_week===asked&&['btc_range_low','btc_range_high','eth_range_low','eth_range_high'].every(k=>price(freeze?.[k])))
+  out.superseded_by={...pick(current,['public_issue_number','forecast_week']),read_from:'package.forecast_freeze'};
+ return out;
 }

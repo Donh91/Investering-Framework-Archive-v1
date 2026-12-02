@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { preserveLegacyShell, releasePremiumShell } from "./premium-release.mjs";
-import { labelPublishedPointer, labelRangeScorePointer } from "./public-pointer-status.mjs";
+import { labelProspectiveRangePointer, labelPublishedPointer, labelRangeScorePointer } from "./public-pointer-status.mjs";
 import { prospectiveRangeReadback } from "./prospective-range-readback.mjs";
 import { originalSourceAgeAtIssue } from "./source-age-readback.mjs";
 import { hourlyFloorReadback, inheritedProtectionOrigin, kompasTruthReadback } from "./kompas-truth-banner.mjs";
@@ -641,7 +641,7 @@ function publicTranslations(source){
   const digits=t=>JSON.stringify(t.match(/[+−-]?\d+(?:[.,]\d+)*(?:%)?/g)||[]);
   return (Array.isArray(source?.public_translations)?source.public_translations:[]).filter(x=>x&&typeof x.en==='string'&&typeof x.da==='string'&&x.en.length>15&&x.en.length<=3000&&x.da.length<=4000&&x.da.trim()&&allowed.has(x.en)&&digits(x.en)===digits(x.da)).map(x=>({en:x.en,da:x.da})).slice(0,160);
 }
-const snapshot={schema:"CN_PUBLIC_SNAPSHOT_V2",generated_at:new Date().toISOString(),authority:false,presentation_translations:publicTranslations(pkg),pointer:sanitizePointer(pointer),package:sanitizePackage(pkg),public_series:publicSeries,public_scorecard:publicScorecard,range_score:labelRangeScorePointer(rangeScore,publicSeriesRaw),prospective_range:prospectiveRange,public_market_structure_analysis:publicStructureAnalysis(standaloneFreeze),public_bull_bear_scale:standaloneFreeze?.bull_bear_scale||null,since_last_cn:sinceLastCN,latest_completed_forecast:latestCompletedForecast};
+const snapshot={schema:"CN_PUBLIC_SNAPSHOT_V2",generated_at:new Date().toISOString(),authority:false,presentation_translations:publicTranslations(pkg),pointer:sanitizePointer(pointer),package:sanitizePackage(pkg),public_series:publicSeries,public_scorecard:publicScorecard,range_score:labelRangeScorePointer(rangeScore,publicSeriesRaw),prospective_range:labelProspectiveRangePointer(prospectiveRange,publicSeriesRaw,pkg),public_market_structure_analysis:publicStructureAnalysis(standaloneFreeze),public_bull_bear_scale:standaloneFreeze?.bull_bear_scale||null,since_last_cn:sinceLastCN,latest_completed_forecast:latestCompletedForecast};
 const compass=await buildCompassSnapshot(pointer);
 compass.full_stack=await buildFullStackReadback(compass,pointer,pkg,publicSeriesRaw);
 const compassEvent=await buildCompassEventSnapshot();
