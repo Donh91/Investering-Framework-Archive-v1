@@ -388,9 +388,18 @@ test('pullback: missing, stale or malformed research report hides the block', as
   const ok = {contract: 'CN_PUBLIC_PULLBACK_RESEARCH_READBACK_v1', horizons: Object.fromEntries(['12h', '24h', '72h'].map(h =>
     [h, {events: 5, matured: 3, hits: 2, false_alarms: 1, pending: 1, unknown: 1}]))};
   assert.equal(readPullbackReadback(ok).state, 'OK');
+  // A readback that does not state its edge status is read as not proven, never as proven.
+  assert.equal(readPullbackReadback(ok).edge, 'NOT_PROVEN');
   assert.equal(readPullbackReadback({...ok, horizons: {...ok.horizons, '24h': {events: 5, matured: 3, hits: 3, false_alarms: 1, pending: 1, unknown: 1}}}).state, 'UNAVAILABLE');
   assert.equal(readPullbackReadback({...ok, contract: 'X'}).state, 'UNAVAILABLE');
   assert.equal(readPullbackReadback({contract: ok.contract, horizons: null, reason: 'STALE'}).reason, 'STALE');
+});
+
+test('pullback: only today’s Copenhagen report or one up to two days old is read', async () => {
+  // The fixture report is dated 2 Dec. Four days later it is outside the lookback, so no report is found at all
+  // (a longer lookback would find it and only then call it stale).
+  const later = await build({weeks: THREE}, {now: Date.parse('2026-12-06T12:00:00Z')});
+  assert.deepEqual(later.data.pullback, {state: 'UNAVAILABLE', reason: 'AWAITING_FIRST_QUALIFIED_RESEARCH_REPORT'});
 });
 
 test('pullback: a definition that does not read as the producer writes it is withheld, the counts stay', async () => {
@@ -583,6 +592,10 @@ test('no percentage or probability: a per cent sign appears only inside the sour
   assert.doesNotMatch(own, /%/);
   assert.doesNotMatch(own, /sandsynlighed for|chance for|vinderrate|win rate|alpha/i);
   assert.match(own, /ikke en sandsynlighed/);
+  // The rule says what is not shown (a percentage as a probability or hit rate), not "no percentage at all",
+  // because thresholds (1,5 %) and the source's own sentences do carry a per cent sign.
+  assert.match(own, /Der vises ingen procent som sandsynlighed eller træfrate\./);
+  assert.doesNotMatch(own, /ingen procent uden kalibreringskvittering/);
   assert.equal((html.match(/>Ukalibreret</g) || []).length, 3);
   // No cross-week aggregate is computed or stored: no mean, no total, no rate.
   assert.equal(/average|mean|gennemsnit|hit_rate|aggregate"|"rate"/i.test(JSON.stringify({...data, rules: null})), false);
