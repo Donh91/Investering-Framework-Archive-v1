@@ -27,7 +27,7 @@ class MutationProof(unittest.TestCase):
             (B.GitHub, "protection_get", "return self._protection.get(path, params)",
              "try:\n        return self._protection.get(path, params)\n    except urllib.error.HTTPError:\n        return self.get(path, params)",
              "test_absent_secret_blocks_without_fallback_and_is_rollback"),
-            (B, "effective_main_rules", "if latest != branch:", "if False:", "test_enabled_and_drift_still_block"),
+            (B, "effective_main_rules", "if not isinstance(latest, dict) or protection_view(latest) != protection_view(branch):", "if False:", "test_enabled_and_drift_still_block"),
             (B, "effective_main_rules", 'if not isinstance(branch.get("protection"), dict) or branch["protection"].get("enabled") is not False:',
              "if False:", "test_enabled_and_drift_still_block"),
         ]
