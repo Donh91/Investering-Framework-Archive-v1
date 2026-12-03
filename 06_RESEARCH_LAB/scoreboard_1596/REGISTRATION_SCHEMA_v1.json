@@ -1,0 +1,231 @@
+{
+  "$id": "SCOREBOARD_1596_REGISTRATION_SCHEMA_v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "alpha": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "authority": {
+      "properties": {
+        "automatic_promotion": {
+          "const": false
+        },
+        "dispatch": {
+          "const": false
+        },
+        "official_forecast": {
+          "const": false
+        },
+        "paid_call": {
+          "const": false
+        },
+        "research_only": {
+          "const": true
+        },
+        "trading": {
+          "const": false
+        }
+      },
+      "required": [
+        "research_only",
+        "official_forecast",
+        "trading",
+        "paid_call",
+        "dispatch",
+        "automatic_promotion"
+      ],
+      "type": "object"
+    },
+    "comparators": {
+      "items": {
+        "properties": {
+          "definition": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "definition"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "contract": {
+      "const": "SCOREBOARD_1596_REGISTRATION_v1"
+    },
+    "decision_rule": {
+      "minProperties": 1,
+      "type": "object"
+    },
+    "family": {
+      "enum": [
+        "F-INT",
+        "F-EVT",
+        "F-PRB"
+      ]
+    },
+    "first_week": {
+      "pattern": "^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$",
+      "type": "string"
+    },
+    "id": {
+      "pattern": "^[A-Z0-9_]+_v[0-9]+$",
+      "type": "string"
+    },
+    "kill_rule": {
+      "type": [
+        "object",
+        "string",
+        "null"
+      ]
+    },
+    "lock_deadline_utc": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "type": "string"
+    },
+    "lock_effective": {
+      "const": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB"
+    },
+    "locked_at_utc": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "type": "string"
+    },
+    "looks": {
+      "items": {
+        "properties": {
+          "final": {
+            "type": "boolean"
+          },
+          "look": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "min_wins": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "valid_weeks": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "look"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "max_calendar_weeks": {
+      "maximum": 104,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "max_weeks": {
+      "maximum": 104,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "metric": {
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "notes": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "point_in_time_rule": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "prereg_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "source": {
+      "required": [
+        "spec_artifact_id",
+        "owner_issue"
+      ],
+      "type": "object"
+    },
+    "status": {
+      "const": "LOCKED_PREREGISTRATION"
+    },
+    "subject": {
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "tie_epsilon": {
+      "minimum": 0,
+      "type": "number"
+    },
+    "untestable_rule": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "week_validity": {
+      "minProperties": 1,
+      "type": "object"
+    }
+  },
+  "required": [
+    "contract",
+    "id",
+    "family",
+    "status",
+    "prereg_sha256",
+    "locked_at_utc",
+    "lock_deadline_utc",
+    "lock_effective",
+    "first_week",
+    "subject",
+    "comparators",
+    "metric",
+    "alpha",
+    "week_validity",
+    "looks",
+    "decision_rule",
+    "kill_rule",
+    "max_weeks",
+    "authority",
+    "source",
+    "notes",
+    "untestable_rule",
+    "point_in_time_rule"
+  ],
+  "title": "Scoreboard #1596 locked registration (common to F-INT, F-EVT, F-PRB)",
+  "type": "object"
+}

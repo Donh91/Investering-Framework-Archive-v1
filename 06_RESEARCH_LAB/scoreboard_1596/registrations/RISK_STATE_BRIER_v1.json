@@ -1,0 +1,150 @@
+{
+  "alpha": null,
+  "authority": {
+    "automatic_promotion": false,
+    "dispatch": false,
+    "official_forecast": false,
+    "paid_call": false,
+    "research_only": true,
+    "trading": false,
+    "verdict_is_record_not_action": true
+  },
+  "change_rule": "Never edited after lock. A change is a new id; scored weeks are never re-registered or re-scored and thresholds are never retuned on the same weeks.",
+  "comparators": [
+    {
+      "definition": "the state ELEVATED every day, mapped through state_probability_map",
+      "id": "CONSTANT_ELEVATED",
+      "probability": 0.35
+    },
+    {
+      "definition": "a fixed pre-lock base rate: 15 of 107 daily anchors touched the barrier",
+      "derivation": "committed hourly tape at Archive main b91acc0d28647544b7d3b2a26d08f9678b741956; anchors = close of the bar opening 06:00Z on each day 2026-08-09..2026-11-23; touched if any low of the next 168 bars <= 0.90 * anchor close; 107 testable anchors, 15 touched (0.1402), rounded to 0.14; no scored week is used",
+      "id": "CLIMATOLOGY",
+      "probability": 0.14
+    }
+  ],
+  "conditional_comparators": [
+    {
+      "enters": "from the first week after a RISK_VDR_v1 registration is locked on main and a VDR file exists for the week; earlier weeks are not paired for it",
+      "id": "VDR_v1",
+      "use": "renewal kill only (see kill_rule)"
+    }
+  ],
+  "contract": "SCOREBOARD_1596_REGISTRATION_v1",
+  "decision_rule": {
+    "INCONCLUSIVE": "between L1 and L2",
+    "INSUFFICIENT_EVIDENCE": "L2 not reached within max_calendar_weeks calendar weeks from first_week",
+    "NOT_SUPPORTED": "L2 reached with neither PASS nor REVERSED",
+    "PASS": "at a look, the subject wins at least min_wins against EACH comparator",
+    "REVERSED": "at a look, any comparator wins at least min_wins against the subject",
+    "RUNNING": "before L1",
+    "precedence": "REVERSED is checked before PASS",
+    "sign_test": {
+      "kind": "ONE_SIDED_EXACT_BINOMIAL_SIGN_TEST",
+      "null_p": 0.5,
+      "p_12_of_16": 0.0384063720703125,
+      "p_7_of_8": 0.03515625
+    }
+  },
+  "family": "F-PRB",
+  "first_week": "2026-W50",
+  "id": "RISK_STATE_BRIER_v1",
+  "kill_rule": {
+    "action": "the verdict is a record; disabling the paid lane is a governed change",
+    "applies_to": "the paid weekly risk renewal (WO-CN2-09)",
+    "echo": "KILLED when the Monday state equals the previous Monday's state in at least 7 of those 8 renewal weeks",
+    "echo_min_weeks": 7,
+    "no_gain": "KILLED when, over those 8 renewal weeks, the subject's mean Brier is not lower (by more than tie_epsilon) than CONSTANT_ELEVATED, OR not lower than VDR_v1 (or CLIMATOLOGY when VDR_v1 has fewer than 8 paired renewal weeks)",
+    "scope": "the first 8 valid weeks whose Monday state_basis is RENEWED_BY_WEEKLY_RISK_ASSESSMENT ('renewal weeks'); NOT_EVALUABLE until 8 such weeks exist"
+  },
+  "late_lock_rule": "If the first main commit holding this exact blob is at or after lock_deadline_utc, the registration is INVALID_REGISTRATION for first_week; a later lock needs a new id whose first_week is the ISO week after that commit.",
+  "lock_deadline_utc": "2026-12-07T00:00:00Z",
+  "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
+  "locked_at_utc": "2026-12-03T22:30:00Z",
+  "looks": [
+    {
+      "look": "L1",
+      "min_wins": 7,
+      "valid_weeks": 8
+    },
+    {
+      "final": true,
+      "look": "L2",
+      "min_wins": 12,
+      "valid_weeks": 16
+    }
+  ],
+  "map_rule": "fixed and shared by every F-PRB subject and comparator; a state outside the map (including UNKNOWN or missing) makes the row UNTESTABLE",
+  "max_calendar_weeks": 32,
+  "max_weeks": 16,
+  "metric": {
+    "formula": "(p - o)^2 with o in {0, 1}",
+    "name": "BRIER",
+    "week_statistic": "mean Brier over the week's testable rows; reliability counts per state"
+  },
+  "notes": [
+    "ADDED: CLIMATOLOGY is a fixed pre-lock constant (0.14) because the report names climatology without defining it; derivation recorded above, no scored week used.",
+    "STRICTER CHOICE: week validity needs 6 of 7 testable days (the report gives no minimum).",
+    "STRICTER CHOICE: the renewal must beat BOTH the constant and VDR (no gain against EITHER kills).",
+    "RESOLVED: the echo and no-gain kill are scored only on renewal weeks. Scoring them on the inherited pre-renewal weeks would kill the renewal before it ever ran (the inherited ELEVATED is an echo by construction).",
+    "A tie against either comparator skips the week for both (same rule as E1); while the official state is the inherited ELEVATED every week ties with CONSTANT_ELEVATED and is skipped."
+  ],
+  "outcome": {
+    "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS (scripts/learning/m6_warning_event_outcomes.py)",
+    "event": "M6 BTC -10% adverse barrier touched within 168 h of the freeze knowledge time",
+    "horizon_hours": 168,
+    "level_pct": -10.0,
+    "missing": "a missing hour in the 168 h window with no observed touch makes the row UNTESTABLE",
+    "start_price": "freeze market_reference.btc_usdt"
+  },
+  "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
+  "prereg_sha256": "0982be7e07e8189f72713c2ff2344395b22e95519a9360caeb49946686b8917d",
+  "question": "Does the official risk state carry information about a BTC -10% barrier within 7 days, beyond a constant and climatology?",
+  "source": {
+    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_issue": 1596,
+    "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
+    "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",
+    "spec_sections": [
+      "3",
+      "3.1",
+      "4.4",
+      "5 WO-CN2-01"
+    ],
+    "spec_sha256": "1892eb4a1aab9cbd43187131119c96333d5ece06a800b959178ae9d4ace4b3ea",
+    "supersedes": [
+      "KOM-01 (whole)",
+      "registration halves of KOM-08 and CN-03"
+    ]
+  },
+  "state_probability_map": {
+    "BUILDING": 0.2,
+    "CONFIRMED": 0.7,
+    "ELEVATED": 0.35,
+    "HIGH": 0.55,
+    "NORMAL": 0.1
+  },
+  "status": "LOCKED_PREREGISTRATION",
+  "subject": {
+    "id": "OFFICIAL_RISK_STATE",
+    "source": "04_MARKET_LEARNING/handlekompas/official/daily/**/CMP-*.json protection_tracker.pullback_risk_state of the FIRST Official Daily Compass (contract OFFICIAL_DAILY_COMPASS_v1) issued in each UTC day",
+    "state_basis": "recorded per row (for example NOT_RENEWED, RENEWED_BY_DETERMINISTIC_RULE, RENEWED_BY_WEEKLY_RISK_ASSESSMENT)"
+  },
+  "tie_epsilon": 1e-09,
+  "unit": {
+    "asset": "BTC",
+    "forecast_clock": "issued_at_utc of that day's first Official Daily Compass with data_status OK; a day without one is UNTESTABLE",
+    "row": "UTC day"
+  },
+  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet.",
+  "week_validity": {
+    "min_rows": 6,
+    "rule": "a week is valid when at least 6 of its 7 days have a testable, matured row for the subject and every comparator"
+  },
+  "win_rule": {
+    "decisive_week": "a valid week enters the look sequence only when it is decisive against EVERY comparator",
+    "loss": "comparator week mean Brier < subject week mean Brier - tie_epsilon",
+    "tie_or_invalid": "skipped; the next valid week is used",
+    "win": "subject week mean Brier < comparator week mean Brier - tie_epsilon"
+  }
+}
