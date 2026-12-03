@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import importlib
 import json
 import re
 import sys
@@ -64,10 +63,24 @@ def _read_json(path: Path) -> Any:
 
 
 def _module(name: str) -> Any:
+    """Static imports only (no dynamic load), so the S1 closure derivation resolves every edge.
+    An unimportable producer emits no label."""
     try:
-        return importlib.import_module(name)
-    except Exception:  # an unimportable producer emits no label
+        if name == "strategic":
+            from scripts.learning import strategic_compass_outcomes as mod
+        elif name == "v2_edge":
+            from scripts.cycle_navigator import build_v2_edge_forecast_freeze as mod
+        elif name == "mm_context":
+            from scripts.api_agent import build_weekly_calibration_context as mod
+        elif name == "autocal":
+            from scripts.research import cycle_navigator_calibration_controller as mod
+        elif name == "precision":
+            from scripts.cycle_navigator import build_internal_precision as mod
+        else:
+            return None
+    except Exception:
         return None
+    return mod
 
 
 def _hook(module: str, attr: str) -> Callable[..., Any] | None:
@@ -124,7 +137,7 @@ def check_strategic(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
     required = REQUIRED_LABEL[STRATEGIC] if flagged and set(constant or ()) <= ABSTAIN_DIRECTIONS else ("CONSTANT_FORECAST_INPUT" if flagged else None)
     producer = None
     if flagged:
-        mod = _module("scripts.learning.strategic_compass_outcomes")
+        mod = _module("strategic")
         label_fn = getattr(mod, "abstention_label", None) if mod else None
         score_fn = getattr(mod, "asset_direction_scores", None) if mod else None
         if callable(label_fn) and callable(score_fn):
@@ -165,7 +178,7 @@ def check_v2_edge(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
         v and v["claims"] > 0 and v["eligible"] == 0 for v in per_week.values())
     producer = None
     if flagged:
-        fn = _hook("scripts.cycle_navigator.build_v2_edge_forecast_freeze", "week_claim_label")
+        fn = _hook("v2_edge", "week_claim_label")
         if fn:
             labels = {(fn(c) or {}).get("label") for c in claim_sets}
             producer = labels.pop() if len(labels) == 1 else None
@@ -226,7 +239,7 @@ def check_baseline(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
     since = identical_since(repo, weeks[-1]) if flagged else None
     producer = None
     if flagged:
-        fn = _hook("scripts.api_agent.build_weekly_calibration_context", "load_deterministic_range_learning")
+        fn = _hook("mm_context", "load_deterministic_range_learning")
         if fn:
             y, w = weeks[-1]
             out = fn(repo, y, w, 0)
@@ -259,7 +272,7 @@ def check_autocal(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
     flagged = state_n == 0 and bool(rows) and all(str(n).strip() == "0" for n in ledger_n)
     producer = None
     if flagged:
-        fn = _hook("scripts.research.cycle_navigator_calibration_controller", "archive_status")
+        fn = _hook("autocal", "archive_status")
         if fn:
             got = fn(repo / AUTOCAL)
             producer = got.get("status") if isinstance(got, dict) else None
@@ -293,7 +306,7 @@ def check_coverage(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
         and c["scored_parameter_count"] < c["accounted_parameter_count"] for c in cards)
     producer = None
     if flagged:
-        fn = _hook("scripts.cycle_navigator.build_internal_precision", "build_box")
+        fn = _hook("precision", "build_box")
         if fn:
             ok = True
             for card in cards:

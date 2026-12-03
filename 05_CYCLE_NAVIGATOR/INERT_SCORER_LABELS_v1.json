@@ -1,0 +1,76 @@
+{
+  "authority": "LABEL_ONLY_NO_SCORE_OR_FORECAST_CHANGE",
+  "contract": "CN_INERT_SCORER_LABELS_v1",
+  "how_to_read": "Historical artifacts keep their bytes. Where an artifact predates its producer label, read it with the label below. New artifacts carry the label themselves.",
+  "labelled_at_utc": "2026-12-03T14:00:00Z",
+  "main_sha_at_labelling": "348f83fae1c962a120802b57426ab69c54734a8e",
+  "routes": [
+    "#1596",
+    "#1516"
+  ],
+  "scorers": {
+    "cn_autonomous_calibration_loop": {
+      "historical_artifacts": "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/**: nothing deleted or rewritten.",
+      "label": "ARCHIVED_INERT",
+      "producer": "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/ARCHIVED.json; scripts/research/cycle_navigator_calibration_controller.py stamps STATE.json status ARCHIVED_INERT on its next run.",
+      "score_or_forecast_change": false,
+      "since": "2026-08-24",
+      "why": "0 scientifically eligible rows in every run since 2026-08-24; see the archive marker."
+    },
+    "cn_internal_precision_coverage_label": {
+      "historical_artifacts": "05_CYCLE_NAVIGATOR/weekly/*/W*/CYCLE_NAVIGATOR_INTERNAL_PRECISION_BOX.md and CYCLE_NAVIGATOR_INTERNAL.md keep the old line; read \"Mature coverage\" there as accounted, not scored.",
+      "label": "SCORED_COVERAGE_SHOWN",
+      "producer": "scripts/cycle_navigator/build_internal_precision.py build_box prints \"Accounted 12/12 (100%) | Scored 2/12 (16.7%)\".",
+      "score_or_forecast_change": false,
+      "weeks": [
+        "2026-W46",
+        "2026-W47",
+        "2026-W48",
+        "2026-W49"
+      ],
+      "why": "The box line \"Mature coverage 12/12 (100%)\" counted 10 NOT_EVALUABLE parameters as covered; 2 of 12 (16.67%) were scored. The scorecard fields mature_coverage_pct and scored_coverage_pct were always correct."
+    },
+    "cn_v2_edge_freeze": {
+      "historical_artifacts": "05_CYCLE_NAVIGATOR/weekly/*/W*/CYCLE_NAVIGATOR_V2_EDGE_FREEZE.json keep their bytes.",
+      "label": "ALL_ABSTAIN_NO_SCORABLE_CLAIM",
+      "producer": "scripts/cycle_navigator/build_v2_edge_forecast_freeze.py adds week_claim_label to each new freeze.",
+      "score_or_forecast_change": false,
+      "weeks": [
+        "2026-W42",
+        "2026-W43",
+        "2026-W44",
+        "2026-W45",
+        "2026-W46",
+        "2026-W47",
+        "2026-W48",
+        "2026-W49"
+      ],
+      "why": "10 of 10 claims are ABSTAIN in every v2 week since the first one (W42): the 9 qualitative claims are ABSTAIN by design, and PB24H abstains while the Compass risk state is BUILDING or ELEVATED (W42 BUILDING, W43-W49 ELEVATED)."
+    },
+    "deterministic_baseline_vs_cn_weekly_range": {
+      "historical_artifacts": "05_CYCLE_NAVIGATOR/range_baselines/** keep their bytes.",
+      "identical_since_iso_week": "2026-W46",
+      "label": "DEGENERATE_IDENTICAL",
+      "producer": "scripts/api_agent/build_weekly_calibration_context.py adds cn_comparison_status to each Master Monday range-learning row.",
+      "score_or_forecast_change": false,
+      "why": "Since W46 the offline CN issuer copies the deterministic baseline band, rounded to cents, as the Official weekly range. A CN-vs-baseline comparison on these weeks compares a forecast with itself."
+    },
+    "strategic_compass_21_30d_outcomes": {
+      "applies_to_anchors": [
+        "SC-20261109-1e86e732812d",
+        "SC-20261109-9ebca5ac05e4",
+        "SC-20261116-976d10814106",
+        "SC-20261123-bbd9fcc8634f",
+        "SC-20261130-8a42f751f7ba"
+      ],
+      "historical_artifacts": "04_MARKET_LEARNING/handlekompas/strategic/outcomes/**: matured files keep result ABSTAINED byte for byte.",
+      "label": "ABSTAIN_BY_CONSTANT_ISSUER_RULE",
+      "producer": "scripts/learning/strategic_compass_outcomes.py adds abstention_label to each new matured outcome.",
+      "score_or_forecast_change": false,
+      "since_iso_week": "2026-W46",
+      "why": "Since W46 the offline CN issuer hard-codes the 21-30d direction, and BTC, ETH and ETH/BTC directions, to NO_EDGE; the Strategic Compass copies them. Every 21-30d outcome of these anchors is ABSTAINED by construction. Anchors W41-W45 were API-issued and did score directions (23 CORRECT, 1 INCORRECT)."
+    }
+  },
+  "source": "Bridge CN-CALIBRATION-LOOP-AUDIT-20261203, sections 5, 6 and 7 item 6 (Reform 3)",
+  "validator": "scripts/cycle_navigator/inert_scorer_validator.py"
+}

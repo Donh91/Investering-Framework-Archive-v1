@@ -270,6 +270,21 @@ class BaselineComparisonLabelTests(unittest.TestCase):
         self.assertEqual(status[45], "DISTINCT")
         self.assertTrue(any("DEGENERATE_IDENTICAL" in rule for rule in out["rules"]))
 
+    def test_master_monday_strategic_rows_carry_the_abstention_label_when_present(self):
+        from datetime import datetime, timezone
+        mod = importlib.import_module("scripts.api_agent.build_weekly_calibration_context")
+        base = {"contract": "STRATEGIC_COMPASS_OUTCOME_v1", "anchor_id": "SC-x", "lane": "21_30d", "checkpoint": "7d",
+                "target_at_utc": "2026-11-23T08:35:53Z", "direction_accuracy": {}}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            put(root, "04_MARKET_LEARNING/handlekompas/strategic/outcomes/2026/11/16/SC-x_7d.json",
+                {**base, "abstention_label": {"label": "ABSTAIN_BY_CONSTANT_ISSUER_RULE"}})
+            put(root, "04_MARKET_LEARNING/handlekompas/strategic/outcomes/2026/11/16/SC-y_7d.json", {**base, "anchor_id": "SC-y"})
+            out = mod.load_compass_learning(root, datetime(2026, 11, 16, tzinfo=timezone.utc), datetime(2026, 11, 30, tzinfo=timezone.utc))
+            rows = {r["anchor_id"]: r for r in out["strategic_outcomes"]}
+            self.assertEqual(rows["SC-x"]["abstention_label"]["label"], "ABSTAIN_BY_CONSTANT_ISSUER_RULE")
+            self.assertNotIn("abstention_label", rows["SC-y"])
+
     def test_missing_cn_freeze_is_unavailable_not_identical(self):
         mod = importlib.import_module("scripts.api_agent.build_weekly_calibration_context")
         with tempfile.TemporaryDirectory() as d:
@@ -289,7 +304,8 @@ class CalibrationLoopArchiveTests(unittest.TestCase):
             saved = (mod.BASE, mod.STATE_PATH, mod.ACTION_LEDGER, mod.ACTION_DIR)
             mod.BASE, mod.STATE_PATH, mod.ACTION_LEDGER, mod.ACTION_DIR = base, base / "STATE.json", base / "ACTION_LEDGER.csv", base / "research_actions"
             try:
-                decision = mod.evaluate_rows({}, [])
+                policy = json.loads((ROOT / v.AUTOCAL / "POLICY.json").read_text())
+                decision = mod.evaluate_rows(policy, [])
                 mod._persist(decision)
                 self.assertEqual(json.loads((base / "STATE.json").read_text())["status"], "ACTIVE")
                 shutil.copy(ROOT / v.AUTOCAL / "ARCHIVED.json", base / "ARCHIVED.json")

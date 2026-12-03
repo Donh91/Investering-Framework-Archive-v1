@@ -103,6 +103,46 @@ def asset_direction_scores(
     }
 
 
+# CN issuer methods whose 21-30d directions are a hard-coded NO_EDGE (weekly_offline_issuer.py
+# since c4412693, 2026-11-09). An abstention under them is a constant rule, not a forecast
+# decision (Bridge CN-CALIBRATION-LOOP-AUDIT-20261203 section 7 item 6). Label only: the
+# result stays ABSTAINED and nothing is rescored.
+CONSTANT_RULE_ISSUER_METHODS = frozenset({"CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"})
+ABSTAIN_BY_CONSTANT_ISSUER_RULE = "ABSTAIN_BY_CONSTANT_ISSUER_RULE"
+
+
+def cn_issuer_method(repo: Path, anchor: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The issuer method recorded in the source manifest next to the anchor's bound CN package."""
+    rel = ((anchor.get("source_bindings") or {}).get("cycle_navigator") or {}).get("path")
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel or ".." in Path(rel).parts:
+        return None, None
+    manifest_rel = str(Path(rel).parent / "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json")
+    try:
+        manifest = json.loads((repo / manifest_rel).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, manifest_rel
+    method = manifest.get("issuer_method") if isinstance(manifest, dict) else None
+    return (method if isinstance(method, str) else None), manifest_rel
+
+
+def abstention_label(repo: Path, anchor: dict[str, Any], lane: str, direction_accuracy: dict[str, Any]) -> dict[str, Any] | None:
+    """Label a 21-30d outcome whose every asset abstained because the CN issuer hard-codes NO_EDGE."""
+    if lane != "21_30d" or not direction_accuracy:
+        return None
+    if any(not isinstance(x, dict) or x.get("result") != "ABSTAINED" for x in direction_accuracy.values()):
+        return None
+    method, manifest_rel = cn_issuer_method(repo, anchor)
+    if method not in CONSTANT_RULE_ISSUER_METHODS:
+        return None
+    return {
+        "label": ABSTAIN_BY_CONSTANT_ISSUER_RULE,
+        "cn_issuer_method": method,
+        "cn_source_manifest_path": manifest_rel,
+        "meaning": "The frozen 21-30d directions are NO_EDGE because the CN issuer hard-codes them. "
+                   "The abstention carries no forecast information; read it as an inert scorer, not as abstention skill.",
+    }
+
+
 def checkpoint_role(lane: str, label: str) -> str:
     if (lane, label) in {("21_30d", "30d"), ("4_8w", "56d")}:
         return "FINAL_MATURITY"
@@ -169,6 +209,9 @@ def mature(repo: Path, anchor_path: Path, lane: str, label: str, days: int, now:
         },
         "authority": {"portfolio_execution": False, "forecast_rewrite": False, "purpose": "POST_MATURITY_ACCOUNTABILITY_ONLY"},
     }
+    label = abstention_label(repo, anchor, lane, direction_accuracy)
+    if label:
+        value["abstention_label"] = label
     value["outcome_sha256"] = hashlib.sha256(canon(value)).hexdigest()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(canon(value))
