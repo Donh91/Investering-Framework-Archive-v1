@@ -1,0 +1,29 @@
+name: Vault recovery attest
+on:
+  issue_comment: {types: [created]}
+  workflow_dispatch:
+permissions: {}
+concurrency: {group: vault-recovery-attest, cancel-in-progress: false}
+jobs:
+  attest:
+    if: >-
+      github.repository == 'Donh91/Investering-Framework-Archive-v1' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' && github.event.issue.number == 1593 &&
+        github.event.comment.user.login == 'framework-vault-receipts[bot]' &&
+        github.event.comment.user.type == 'Bot' &&
+        github.event.comment.performed_via_github_app.id == 5759401 &&
+        startsWith(github.event.comment.body, '<!-- VAULT_FINAL_REF_RECEIPT_v1:')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: vault-attest
+    permissions: {contents: read, issues: write}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - name: 'GET-only attest, one comment on #1593'
+        env:
+          VAULT_ATTEST_READ_TOKEN: ${{ secrets.VAULT_ATTEST_READ_TOKEN_SECRET }}
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_COMMENT_ID: ${{ github.event.comment.id }}
+        run: python3 -I -B scripts/governance/vault_recovery_attest_run_v1.py
