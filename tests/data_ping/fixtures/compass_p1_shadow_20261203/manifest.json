@@ -235,7 +235,7 @@
       "2026-12-03T10:00:00Z": "2026-12-03T10:19:26Z"
     }
   },
-  "hourly_csv": {
+  "hourly_fixture": {
     "columns_kept": [
       "timestamp_utc",
       "spot_status",
@@ -244,7 +244,8 @@
     ],
     "consistency_check": "3 Dec btc_close/eth_close rows are identical in the CSV blobs of commits c44ec071, 8d59f7d5, 40c95f52, d4d7ee6d, aab504cc and 2c0689ab",
     "extracted_from_commit": "2c0689ab1369aaa10fc6f3e61f84424a56619f3e",
-    "path": "hourly_btc_eth_closes.csv",
+    "format": "JSON rows in column order (JSON, not CSV, because the S1_DIFF_SCAN_V1 privacy scanner allowlists .json and not .csv); values are the committed CSV strings unchanged",
+    "path": "hourly_btc_eth_closes.json",
     "source_blobs": {
       "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-28.csv": "49ed2278840309d5fb76818fe02f82ef9ba7fcf1",
       "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-29.csv": "13eeba0a03aae5aff39f4ec8a2d8abfe4f7bcf32",

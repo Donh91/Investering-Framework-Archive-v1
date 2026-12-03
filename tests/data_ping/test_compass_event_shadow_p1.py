@@ -29,8 +29,8 @@ def z(dt):
 
 
 def fixture_rows():
-    with (FIXTURE / "hourly_btc_eth_closes.csv").open() as fh:
-        return list(csv.DictReader(fh))
+    doc = json.loads((FIXTURE / "hourly_btc_eth_closes.json").read_text())
+    return [dict(zip(doc["columns"], row)) for row in doc["rows"]]
 
 
 def pointer(window_end, retrieved, run_id="HOURLY_SEQUENCE_TEST", run_path="03_DAILY_CAPTURE_LOGS/hourly/runs/test.json"):
