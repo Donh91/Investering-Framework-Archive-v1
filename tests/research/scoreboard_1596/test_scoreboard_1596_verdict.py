@@ -1,0 +1,203 @@
+"""Verdict logic, sign test and registration validation tests (WO-CN2-02)."""
+import copy
+import hashlib
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from scripts.research.scoreboard_1596 import schema, verdict  # noqa: E402
+from tests.research.scoreboard_1596 import scoreboard_support as sup  # noqa: E402
+
+IDS = ("E1_CN_DAILY_CLOSE_BAND_v1", "P1_GATE_4W_v1", "P1_KILL_8W_v1", "RISK_STATE_BRIER_v1")
+
+
+class SignTestTests(unittest.TestCase):
+    def test_exact_one_sided_tail(self):
+        self.assertEqual(verdict.sign_test_p(7, 1), 0.03515625)
+        self.assertEqual(verdict.sign_test_p(12, 4), 0.0384063720703125)
+        self.assertEqual(verdict.sign_test_p(8, 0), 1 / 256)
+        self.assertEqual(verdict.sign_test_p(0, 0), 1.0)
+
+    def test_registered_p_values_agree(self):
+        for rid in ("E1_CN_DAILY_CLOSE_BAND_v1", "RISK_STATE_BRIER_v1"):
+            sign = sup.registration(rid)[0]["decision_rule"]["sign_test"]
+            self.assertEqual(sign["p_7_of_8"], verdict.sign_test_p(7, 1))
+            self.assertEqual(sign["p_12_of_16"], verdict.sign_test_p(12, 4))
+
+
+def weeks(results, first="2026-W50"):
+    """results: one dict {comparator: W|L|T} or None (invalid) per consecutive week."""
+    keys = schema.weeks_from(first, len(results))
+    out = []
+    for week, res in zip(keys, results):
+        decisive = res is not None and all(v in ("W", "L") for v in res.values())
+        out.append({"week": week, "decisive": decisive, "results": res or {}})
+    return out
+
+
+BOTH = ("CONSTANT_ELEVATED", "CLIMATOLOGY")
+
+
+def res(a, b=None):
+    return {BOTH[0]: a, BOTH[1]: a if b is None else b}
+
+
+class LookTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = sup.registration("RISK_STATE_BRIER_v1")[0]
+        self.late = sup.utc("2027-12-01T00:00:00Z")
+
+    def decide(self, ws, now=None, **kw):
+        return verdict.decide_looks(ws, self.reg, now or self.late, **kw)
+
+    def test_running_before_l1(self):
+        out = self.decide(weeks([res("W")] * 7), now=sup.utc("2027-01-26T00:00:00Z"))
+        self.assertEqual(out["verdict"], schema.RUNNING)
+
+    def test_pass_at_l1_with_seven_of_eight(self):
+        out = self.decide(weeks([res("W")] * 7 + [res("L")]))
+        self.assertEqual(out["verdict"], schema.PASS)
+        self.assertEqual(out["looks"][0]["sign_test_p"][BOTH[0]], 0.03515625)
+
+    def test_inconclusive_then_not_supported(self):
+        six = [res("W")] * 6 + [res("L")] * 2
+        self.assertEqual(self.decide(weeks(six), now=sup.utc("2027-02-01T00:00:00Z"))["verdict"], schema.INCONCLUSIVE)
+        out = self.decide(weeks(six + [res("W")] * 5 + [res("L")] * 3))
+        self.assertEqual([lk["look"] for lk in out["looks"]], ["L1", "L2"])
+        self.assertEqual(out["looks"][1]["wins"][BOTH[0]], 11)
+        self.assertEqual(out["verdict"], schema.NOT_SUPPORTED)
+
+    def test_pass_at_l2_with_twelve_of_sixteen(self):
+        out = self.decide(weeks([res("W")] * 6 + [res("L")] * 2 + [res("W")] * 6 + [res("L")] * 2))
+        self.assertEqual(out["verdict"], schema.PASS)
+        self.assertEqual(out["looks"][1]["sign_test_p"][BOTH[1]], 0.0384063720703125)
+
+    def test_reversed_is_checked_before_pass(self):
+        out = self.decide(weeks([res("W", "L")] * 7 + [res("W", "W")]))
+        self.assertEqual(out["looks"][0]["wins"][BOTH[0]], 8)
+        self.assertEqual(out["looks"][0]["reversed_by"], [BOTH[1]])
+        self.assertEqual(out["verdict"], schema.REVERSED)
+
+    def test_ties_and_invalid_weeks_are_skipped(self):
+        ws = weeks([res("T", "W"), None] + [res("W")] * 8)
+        out = self.decide(ws)
+        self.assertEqual(out["looks"][0]["weeks"], [w["week"] for w in ws[2:]])
+        self.assertEqual(out["verdict"], schema.PASS)
+
+    def test_incomplete_weeks_and_weeks_outside_the_calendar_do_not_count(self):
+        ws = weeks([res("W")] * 8, first="2026-W49")
+        out = self.decide(ws, now=sup.utc("2027-02-08T00:00:00Z"))
+        self.assertEqual(out["decisive_weeks"], [w["week"] for w in ws[1:]])  # W49 precedes first_week
+        self.assertEqual(out["verdict"], schema.RUNNING)
+        out = self.decide(weeks([res("W")] * 8), now=sup.utc("2027-01-31T23:59:59Z"))
+        self.assertEqual(out["complete_weeks"], 7)
+
+    def test_insufficient_evidence_at_the_calendar_cap(self):
+        out = self.decide(weeks([res("W")] * 6 + [None] * 26))
+        self.assertEqual(out["verdict"], schema.INSUFFICIENT_EVIDENCE)
+        out = self.decide(weeks([res("W")] * 6 + [res("L")] * 2 + [None] * 24))
+        self.assertEqual(out["verdict"], schema.INSUFFICIENT_EVIDENCE)  # between L1 and L2 at the cap
+
+    def test_method_change_ends_the_registration(self):
+        out = self.decide(weeks([res("W")] * 8), method_changed=True)
+        self.assertEqual(out["verdict"], schema.ENDED_METHOD_CHANGED)
+
+
+class CoverageLookTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = sup.registration("E1_CN_DAILY_CLOSE_BAND_v1")[0]
+        self.now = sup.utc("2027-02-01T00:00:00Z")
+
+    def decide(self, covered):
+        ws = []
+        for i, week in enumerate(schema.weeks_from("2026-W50", 8)):
+            ws.append({"week": week, "decisive": True, "results": {"B_EQW": "W", "B_RW": "W"}, "paired_rows": 10,
+                       "covered_count": {"CN_OFFICIAL_DAILY_BAND": covered[i]}})
+        return verdict.decide_looks(ws, self.reg, self.now, subject="CN_OFFICIAL_DAILY_BAND")
+
+    def test_pooled_coverage_bounds_are_inclusive(self):
+        for covered, want in (([7] * 8, schema.PASS),          # 56/80 = 0.70
+                              ([9] * 8, schema.PASS),          # 72/80 = 0.90
+                              ([7] * 7 + [6], schema.INCONCLUSIVE),   # 55/80
+                              ([9] * 7 + [10], schema.INCONCLUSIVE)):  # 73/80
+            with self.subTest(covered=sum(covered)):
+                out = self.decide(covered)
+                self.assertEqual(out["looks"][0]["pooled_coverage"], sum(covered) / 80)
+                self.assertEqual(out["verdict"], want)
+
+    def test_l1_waits_for_its_earliest_time(self):
+        reg = copy.deepcopy(self.reg)
+        reg["looks"][0]["earliest_utc"] = "2027-02-02T00:00:00Z"
+        ws = [{"week": w, "decisive": True, "results": {"B_EQW": "W", "B_RW": "W"}, "paired_rows": 10,
+               "covered_count": {"CN_OFFICIAL_DAILY_BAND": 8}} for w in schema.weeks_from("2026-W50", 8)]
+        out = verdict.decide_looks(ws, reg, self.now, subject="CN_OFFICIAL_DAILY_BAND")
+        self.assertEqual(out["verdict"], schema.RUNNING)
+
+
+class RegistrationValidationTests(unittest.TestCase):
+    def test_the_locked_registrations_are_valid_and_indexed(self):
+        index = json.loads((sup.REGISTRATIONS / "REGISTRY_INDEX.json").read_text())
+        by_path = {e["path"]: e for e in index["entries"]}
+        for rid in IDS:
+            with self.subTest(rid=rid):
+                reg, digest = sup.registration(rid)
+                self.assertEqual(schema.validate_registration(reg, lock_commit_utc=sup.LOCK), [])
+                entry = by_path[f"06_RESEARCH_LAB/scoreboard_1596/registrations/{rid}.json"]
+                self.assertEqual(entry["sha256"], digest)
+                self.assertEqual(entry["prereg_sha256"], schema.prereg_digest(reg))
+
+    def test_invalid_registrations(self):
+        reg, _ = sup.registration("E1_CN_DAILY_CLOSE_BAND_v1")
+
+        def resealed(doc):
+            doc = copy.deepcopy(doc)
+            doc["prereg_sha256"] = schema.prereg_digest(doc)
+            return doc
+
+        cases = {
+            "tampered": ({**reg, "alpha": 0.1}, ["PREREG_SHA256_MISMATCH"]),
+            "wrong_contract": (resealed({**reg, "contract": "X"}), ["WRONG_CONTRACT"]),
+            "authority": (resealed({**reg, "authority": {**reg["authority"], "dispatch": True}}),
+                          ["AUTHORITY_NOT_RESEARCH_ONLY"]),
+            "automatic_promotion": (resealed({**reg, "promotion_rule": {**reg["promotion_rule"],
+                                                                         "promotion_allowed": True}}),
+                                    ["PROMOTION_RULE_NOT_OWNER_D2"]),
+            "one_week_upgrade": (resealed({**reg, "promotion_rule": {
+                **reg["promotion_rule"], "non_e1_upgrade_calibration": {
+                    **reg["promotion_rule"]["non_e1_upgrade_calibration"], "minor_min_valid_scored_weeks": 1}}}),
+                ["PROMOTION_RULE_NOT_OWNER_D2"]),
+            "missing_field": ({k: v for k, v in reg.items() if k != "kill_rule"}, ["MISSING_FIELD:kill_rule"]),
+        }
+        for label, (doc, errors) in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(schema.validate_registration(doc, lock_commit_utc=sup.LOCK), errors)
+        self.assertEqual(schema.validate_registration(reg, lock_commit_utc=None), ["LOCK_COMMIT_UNKNOWN"])
+        self.assertEqual(schema.validate_registration(reg, lock_commit_utc=sup.utc("2026-12-07T00:00:00Z")),
+                         ["LOCKED_TOO_LATE"])
+        self.assertEqual(schema.validate_registration(reg, lock_commit_utc=sup.utc("2026-12-06T23:59:59Z")), [])
+        self.assertEqual(schema.validate_registration([], lock_commit_utc=sup.LOCK), ["REGISTRATION_NOT_AN_OBJECT"])
+
+    def test_render_is_canonical(self):
+        doc = {"b": 1, "a": [1.5, None], "c": "æ"}
+        raw = schema.render(doc)
+        self.assertEqual(raw, '{\n  "a": [\n    1.5,\n    null\n  ],\n  "b": 1,\n  "c": "æ"\n}\n'.encode())
+        self.assertEqual(schema.sha256_bytes(raw), hashlib.sha256(raw).hexdigest())
+        with self.assertRaises(ValueError):
+            schema.render({"x": float("nan")})
+
+
+class ClockTests(unittest.TestCase):
+    def test_iso_weeks_and_bars(self):
+        self.assertEqual(schema.weeks_from("2026-W52", 3), ["2026-W52", "2026-W53", "2027-W01"])
+        bars = schema.week_bars("2026-W50")
+        self.assertEqual((len(bars), schema.iso(bars[0]), schema.iso(bars[-1])),
+                         (168, "2026-12-07T00:00:00Z", "2026-12-13T23:00:00Z"))
+        self.assertIsNone(schema.parse_utc("2026-12-07T00:00:00"))  # naive time fails closed
+        self.assertIsNone(schema.parse_utc(None))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,292 @@
+"""F-INT scorer and E1 runner tests (WO-CN2-02).
+
+The Challenger A reproduction uses committed Archive files only: the W47/W48
+fixture holds the scorer inputs, and each test checks them against the
+committed issuance, freeze, hourly tape and scored records.
+"""
+import copy
+import datetime as dt
+import hashlib
+import json
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from scripts.research import task2_challenger_a_sqrt_t_vol_band_v1 as challenger_a  # noqa: E402
+from scripts.research.scoreboard_1596 import interval_family, runner, schema, verdict  # noqa: E402
+from tests.research.scoreboard_1596 import scoreboard_support as sup  # noqa: E402
+
+FIXTURE = json.loads((sup.FIXTURES / "challenger_a_w47_w48.json").read_text())
+E1 = "E1_CN_DAILY_CLOSE_BAND_v1"
+SUBJECT, RW = "CN_OFFICIAL_DAILY_BAND", "B_RW"
+
+
+def challenger_rows(week):
+    rows = []
+    for row in FIXTURE["weeks"][week]["rows"]:
+        row = copy.deepcopy(row)
+        row["forecasts"]["EQW_PRIOR"] = interval_family.eqw_band(row["prior_week_close"], row["forecasts"]["CN"])
+        rows.append(row)
+    return rows
+
+
+class ChallengerAReproductionTests(unittest.TestCase):
+    """W47 A 0.171928 / CN 0.311269 and W48 A 0.15665 / CN 0.069263, exactly."""
+
+    def score(self, week):
+        reg, _ = sup.registration(E1)
+        alpha = interval_family.family_params(reg)["alpha"]
+        scored, excluded = interval_family.score_rows(challenger_rows(week), ["A", "CN", "EQW_PRIOR"], alpha,
+                                                      sup.utc("2026-12-03T00:00:00Z"))
+        return scored, excluded
+
+    def test_every_row_reproduces_the_committed_score_exactly(self):
+        for week in ("2026-W47", "2026-W48"):
+            scored, excluded = self.score(week)
+            self.assertEqual(sum(excluded.values()), 0)
+            self.assertEqual(len(scored), 14)
+            expected = {(r["asset"], r["day"]): r["expected_committed_row"] for r in FIXTURE["weeks"][week]["rows"]}
+            for row in scored:
+                want = expected[(row["asset"], row["day"])]
+                for fid in ("A", "CN", "EQW_PRIOR"):
+                    self.assertEqual(row["forecasts"][fid]["interval_score"], want[f"{fid}_interval_score"],
+                                     (week, row["asset"], row["day"], fid))
+                self.assertEqual(row["forecasts"]["A"]["covered"], want["A_close_0.8_covered"])
+                self.assertEqual(row["forecasts"]["CN"]["covered"], want["CN_close_covered"])
+                self.assertEqual(row["forecasts"]["EQW_PRIOR"]["covered"], want["EQW_PRIOR_close_covered"])
+
+    def test_week_means_reproduce_the_committed_aggregates(self):
+        published = {"2026-W47": {"A": 0.171928, "CN": 0.311269, "winner": "A"},
+                     "2026-W48": {"A": 0.15665, "CN": 0.069263, "winner": "CN"}}
+        for week, want in published.items():
+            scored, _ = self.score(week)
+            [table] = interval_family.week_table(scored, "A", ["CN", "EQW_PRIOR"], 8, 0.0)
+            means6 = table["mean_interval_score_6"]
+            self.assertEqual(means6["A"], want["A"])
+            self.assertEqual(means6["CN"], want["CN"])
+            agg = FIXTURE["weeks"][week]["expected_aggregate_mean_6"]
+            self.assertEqual(means6, {"A": agg["A_interval_score"], "CN": agg["CN_interval_score"],
+                                      "EQW_PRIOR": agg["EQW_PRIOR_interval_score"]})
+            self.assertTrue(table["valid"])
+            winner = "A" if table["results"]["CN"] == interval_family.WIN else "CN"
+            self.assertEqual(winner, want["winner"])
+            self.assertEqual(winner, FIXTURE["weeks"][week]["expected_week_winner"])
+
+    def test_fixture_inputs_are_the_committed_sources(self):
+        for week, info in FIXTURE["weeks"].items():
+            for rel, digest in info["sources"].items():
+                self.assertEqual(hashlib.sha256((sup.REPO_ROOT / rel).read_bytes()).hexdigest(), digest, rel)
+            year, wk = week.split("-W")
+            issuance = json.loads((sup.REPO_ROOT / f"06_RESEARCH_LAB/task2_challenger_a/issued/{year}/W{wk}/"
+                                   "CHALLENGER_A_FROZEN_ISSUANCE.json").read_text())
+            freeze = json.loads((sup.REPO_ROOT / f"05_CYCLE_NAVIGATOR/weekly/{year}/W{wk}/"
+                                 "CYCLE_NAVIGATOR_FORECAST_FREEZE.json").read_text())
+            scored = json.loads((sup.REPO_ROOT / f"06_RESEARCH_LAB/task2_challenger_a/scored/{year}/W{wk}/"
+                                 "CHALLENGER_A_FIRST_MATURE_SCORE.json").read_text())
+            self.assertEqual(info["hourly_bars_commit_sha"], scored["hourly_bars_commit_sha"])
+            for row in info["rows"]:
+                asset = issuance["assets"][row["asset"]]
+                day = next(d for d in asset["days"] if d["day"] == row["day"])
+                self.assertEqual(row["forecasts"]["A"], day["band"]["close"]["0.8"])
+                self.assertEqual(tuple(row["forecasts"]["CN"]), challenger_a.cn_bands(freeze, row["asset"])[row["day"]])
+                self.assertEqual(row["p0"], asset["P0"])
+                self.assertEqual(row["prior_week_close"], asset["prior_week_close"])
+                self.assertEqual(row["source_sha256"], info["sources"][
+                    f"06_RESEARCH_LAB/task2_challenger_a/scored/{year}/W{wk}/CHALLENGER_A_FIRST_MATURE_SCORE.json"])
+
+    def test_outcome_is_the_last_hourly_close_of_each_day_on_the_committed_tape(self):
+        for week, info in FIXTURE["weeks"].items():
+            year, wk = week.split("-W")
+            issuance = json.loads((sup.REPO_ROOT / f"06_RESEARCH_LAB/task2_challenger_a/issued/{year}/W{wk}/"
+                                   "CHALLENGER_A_FROZEN_ISSUANCE.json").read_text())
+            monday = challenger_a.week_monday(int(year), int(wk))
+            bars = challenger_a.load_hourly(sup.REPO_ROOT, monday, monday + dt.timedelta(days=7))
+            for row in info["rows"]:
+                day = next(d for d in issuance["assets"][row["asset"]]["days"] if d["day"] == row["day"])
+                realized = challenger_a.realized(bars, row["asset"], challenger_a.utc(day["scored_from_utc"]),
+                                                 challenger_a.utc(day["end_utc"]))
+                self.assertIsNotNone(realized, (week, row["asset"], row["day"]))
+                self.assertEqual(realized["close"], row["y"])
+                self.assertEqual(realized["bars"], row["y_bars"])
+
+    def test_the_interval_score_is_the_shared_challenger_a_formula(self):
+        self.assertEqual(interval_family.interval_score(99.0, 101.0, 100.0, 0.2), 2.0)
+        self.assertAlmostEqual(interval_family.interval_score(99.0, 101.0, 102.0, 0.2), 2.0 + 10.0)
+        self.assertAlmostEqual(interval_family.interval_score(99.0, 101.0, 98.5, 0.2), 2.0 + 5.0)
+        with self.assertRaises(ValueError):
+            interval_family.interval_score(101.0, 99.0, 100.0, 0.2)
+
+
+# --------------------------------------------------------------------------- synthetic E1 rows
+def e1_rows(week, *, cn=(99.5, 101.5), rw=(96.0, 104.0), ys=None):
+    """14 asset-days. Default: CN covers 12/14 and beats both baselines."""
+    ys = ys if ys is not None else [101.2] * 12 + [102.0] * 2
+    start = schema.week_start(week)
+    rows = []
+    for i, (asset, day) in enumerate((a, d) for a in ("BTC", "ETH") for d in range(1, 8)):
+        y_bar = start + dt.timedelta(days=day - 1, hours=23)
+        clock = sup.z(start - dt.timedelta(hours=16))
+        rows.append({
+            "week": week, "asset": asset, "day": day, "y": ys[i], "y_bar_open_utc": sup.z(y_bar), "p0": 100.0,
+            "forecasts": {SUBJECT: list(cn), RW: list(rw)},
+            "issue_clocks": {SUBJECT: clock, RW: clock},
+            "source_commit": sup.COMMIT, "source_sha256": "d" * 64,
+            # committed 10 minutes after the 23:00Z bar closes, so day 7 lands in the next ISO week
+            "committed_at_utc": sup.z(y_bar + dt.timedelta(hours=1, minutes=10)),
+        })
+    return rows
+
+
+def run_e1(rows, now, **kw):
+    reg, digest = sup.registration(E1)
+    return runner.run(reg, {"rows": rows, **kw}, sup.utc(now), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+
+
+WEEKS8 = schema.weeks_from("2026-W50", 8)
+
+
+class E1RunnerTests(unittest.TestCase):
+    def test_pass_at_l1_after_eight_decisive_weeks(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        doc = run_e1(rows, "2027-02-01T02:00:00Z")
+        self.assertEqual(doc["verdict"], schema.PASS, doc["looks"])
+        [look] = doc["looks"]
+        self.assertEqual(look["look"], "L1")
+        self.assertEqual(look["wins"], {"B_EQW": 8, "B_RW": 8})
+        self.assertEqual(look["sign_test_p"]["B_RW"], 1 / 256)
+        self.assertEqual(look["pooled_covered"], 96)
+        self.assertEqual(look["pooled_paired"], 112)
+        self.assertEqual(doc["parameters"]["alpha"], 0.2)
+        self.assertEqual(doc["weeks"][0]["mean_interval_score_6"],
+                         {SUBJECT: round((12 * 0.02 + 2 * 0.07) / 14, 6),
+                          "B_EQW": round((12 * 0.04 + 2 * 0.12) / 14, 6), RW: 0.08})
+
+    def test_the_last_day_committed_after_the_week_end_is_not_read_early(self):
+        doc = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T00:00:00Z")
+        self.assertEqual(doc["excluded"][schema.EXCLUDED_LATE], 2)  # BTC and ETH day 7
+        self.assertEqual(doc["weeks"][0]["paired_rows"], 12)
+
+    def test_running_until_the_eighth_week_is_complete(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        doc = run_e1(rows, "2027-01-31T23:59:59Z")
+        self.assertEqual(doc["verdict"], schema.RUNNING)
+        self.assertEqual(doc["decisive_weeks"], WEEKS8[:7])
+
+    def test_coverage_outside_the_band_blocks_pass(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w, ys=[101.2] * 14)]  # CN covers 14/14 = 1.0
+        doc = run_e1(rows, "2027-02-01T02:00:00Z")
+        self.assertEqual(doc["looks"][0]["pooled_coverage"], 1.0)
+        self.assertFalse(doc["looks"][0]["coverage_ok"])
+        self.assertEqual(doc["verdict"], schema.INCONCLUSIVE)
+
+    def test_reversed_when_the_random_walk_band_wins_seven(self):
+        bad = dict(cn=(99.5, 101.5), rw=(100.0, 102.0), ys=[101.0] * 12 + [103.0] * 2)
+        rows = [r for w in WEEKS8[:7] for r in e1_rows(w, **bad)] + e1_rows(WEEKS8[7])
+        doc = run_e1(rows, "2027-02-01T02:00:00Z")
+        self.assertEqual(doc["looks"][0]["losses"]["B_RW"], 7)
+        self.assertEqual(doc["looks"][0]["reversed_by"], ["B_RW"])
+        self.assertEqual(doc["verdict"], schema.REVERSED)
+
+    def test_a_tied_week_is_skipped_for_every_comparator(self):
+        tie = e1_rows(WEEKS8[0], cn=(96.0, 104.0), rw=(96.0, 104.0))
+        doc = run_e1(tie + e1_rows(WEEKS8[1]), "2026-12-21T02:00:00Z")
+        self.assertEqual(doc["weeks"][0]["results"]["B_RW"], interval_family.TIE)
+        self.assertFalse(doc["weeks"][0]["decisive"])
+        self.assertEqual(doc["decisive_weeks"], [WEEKS8[1]])
+
+    def test_week_validity_needs_eight_paired_asset_days(self):
+        for observed, valid in ((7, False), (8, True)):
+            ys = [101.2] * observed + [None] * (14 - observed)
+            doc = run_e1(e1_rows(WEEKS8[0], ys=ys), "2026-12-14T02:00:00Z")
+            week = doc["weeks"][0]
+            self.assertEqual((week["paired_rows"], week["untestable_rows"]), (observed, 14 - observed))
+            self.assertEqual(week["valid"], valid, observed)
+
+    def test_a_missing_close_candle_is_untestable_never_a_pass(self):
+        ys = [None] + [101.2] * 13
+        doc = run_e1(e1_rows(WEEKS8[0], ys=ys), "2026-12-14T02:00:00Z")
+        bad = [r for r in doc["rows"] if r["status"] == schema.UNTESTABLE]
+        self.assertEqual([(r["asset"], r["day"], r["reason"]) for r in bad], [("BTC", 1, "OUTCOME_MISSING")])
+
+    def test_a_row_committed_after_the_evaluation_is_excluded(self):
+        rows = e1_rows(WEEKS8[0])
+        rows[0]["committed_at_utc"] = "2026-12-14T02:00:01Z"
+        doc = run_e1(rows, "2026-12-14T02:00:00Z")
+        self.assertEqual(doc["excluded"][schema.EXCLUDED_LATE], 1)
+        self.assertEqual(len(doc["rows"]), 13)
+        del rows[1]["source_sha256"]
+        doc = run_e1(rows, "2026-12-14T02:00:00Z")
+        self.assertEqual(doc["excluded"][schema.EXCLUDED_PROVENANCE], 1)
+
+    def test_a_forecast_issued_after_the_outcome_bar_is_untestable(self):
+        rows = e1_rows(WEEKS8[0])
+        rows[0]["issue_clocks"][RW] = rows[0]["y_bar_open_utc"]
+        rows[1]["issue_clocks"].pop(SUBJECT)
+        doc = run_e1(rows, "2026-12-14T02:00:00Z")
+        reasons = {(r["asset"], r["day"]): r["reason"] for r in doc["rows"] if r["status"] == schema.UNTESTABLE}
+        self.assertEqual(reasons, {("BTC", 1): "ISSUED_AFTER_OUTCOME_BAR", ("BTC", 2): "ISSUE_CLOCK_UNKNOWN"})
+
+    def test_every_output_row_cites_its_commit_and_sha256(self):
+        doc = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T02:00:00Z")
+        for row in doc["rows"]:
+            self.assertEqual(row["provenance"]["source_commit"], sup.COMMIT)
+            self.assertEqual(len(row["provenance"]["source_sha256"]), 64)
+            self.assertIsNotNone(schema.parse_utc(row["provenance"]["committed_at_utc"]))
+
+    def test_rerun_is_byte_identical_and_input_order_free(self):
+        rows = [r for w in WEEKS8[:3] for r in e1_rows(w)]
+        first = runner.render(run_e1(rows, "2027-01-01T00:00:00Z"))
+        self.assertEqual(first, runner.render(run_e1(copy.deepcopy(rows), "2027-01-01T00:00:00Z")))
+        shuffled = copy.deepcopy(rows)
+        random.Random(1596).shuffle(shuffled)
+        self.assertEqual(first, runner.render(run_e1(shuffled, "2027-01-01T00:00:00Z")))
+
+    def test_cli_prints_the_same_bytes_and_requires_now(self):
+        rows = [r for w in WEEKS8[:2] for r in e1_rows(w)]
+        expected = runner.render(run_e1(rows, "2026-12-28T00:00:00Z"))
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp) / "inputs.json"
+            inputs.write_text(json.dumps({"rows": rows}))
+            base = [sys.executable, "-m", "scripts.research.scoreboard_1596.runner",
+                    "--registration", str(sup.REGISTRATIONS / f"{E1}.json"), "--inputs", str(inputs),
+                    "--lock-commit-utc", sup.z(sup.LOCK)]
+            out = subprocess.run(base + ["--now", "2026-12-28T00:00:00Z"], cwd=sup.REPO_ROOT, capture_output=True,
+                                 check=True).stdout
+            self.assertEqual(out, expected)
+            missing = subprocess.run(base, cwd=sup.REPO_ROOT, capture_output=True)
+            self.assertNotEqual(missing.returncode, 0)
+
+
+class IntervalPrimitiveTests(unittest.TestCase):
+    def test_registration_parameters(self):
+        reg, _ = sup.registration(E1)
+        p = interval_family.family_params(reg)
+        self.assertEqual((p["alpha"], p["tie_epsilon"], p["min_rows"]), (0.2, 1e-9, 8))
+        self.assertEqual((p["subject"], p["comparators"]), (SUBJECT, ["B_EQW", RW]))
+
+    def test_tie_epsilon_from_the_registration(self):
+        reg, _ = sup.registration(E1)
+        eps = interval_family.family_params(reg)["tie_epsilon"]
+        self.assertEqual(interval_family.compare(0.1, 0.1 + 5e-10, eps), interval_family.TIE)
+        self.assertEqual(interval_family.compare(0.1 + 5e-10, 0.1, eps), interval_family.TIE)
+        self.assertEqual(interval_family.compare(0.1, 0.1 + 2e-9, eps), interval_family.WIN)
+        self.assertEqual(interval_family.compare(0.1 + 2e-9, 0.1, eps), interval_family.LOSS)
+
+    def test_coverage_is_inclusive_at_both_edges(self):
+        self.assertTrue(interval_family.covered((99.0, 101.0), 99.0))
+        self.assertTrue(interval_family.covered((99.0, 101.0), 101.0))
+        self.assertFalse(interval_family.covered((99.0, 101.0), 98.99))
+
+    def test_eqw_band_uses_the_reference_width(self):
+        self.assertEqual(interval_family.eqw_band(100.0, [99.5, 101.5]), (99.0, 101.0))
+        self.assertIsNone(interval_family.eqw_band(None, [99.5, 101.5]))
+        self.assertIsNone(interval_family.eqw_band(100.0, [101.5, 99.5]))
+
+
+if __name__ == "__main__":
+    unittest.main()
