@@ -1,5 +1,13 @@
 {
   "alpha": null,
+  "arrival_rule": {
+    "early_resolution": "a confirmation or barrier touch observed in data committed at or before the cutoff counts as soon as it is committed; it is final",
+    "family_application": "a row's barrier window closes at knowledge time + 168 h; the row is PENDING until that close + grace_hours unless a touch is already observed in bars committed at or before the cutoff; bars first committed after the cutoff are ignored for the row, and an hour still missing then makes it UNTESTABLE. A bar counts as observed only with a finite close > 0 and, for full post-knowledge bars, a finite low > 0. The week is scored at week end + grace_hours.",
+    "grace_hours": 6,
+    "justification": "the hourly tape and the decision ledger normally reach main 10-25 minutes after a bar closes; 6 h tolerates six missed or delayed hourly refresh runs while a verdict lags the data by at most 6 h",
+    "principle": "an outcome window (a P1 confirmation window, an asset-day, a Brier horizon or a scored week) is PENDING until its close plus grace_hours (the cutoff). Data first committed to main after the cutoff is ignored for that window, so a late or backfilled bar never changes a verdict after the fact. Only after the cutoff may a still-missing hour make a row UNTESTABLE (and, where a rule says so, count as unconfirmed).",
+    "week_rule": "a week is scored only after its end (the next Monday 00:00Z) plus grace_hours; a week holding a PENDING row is not scored"
+  },
   "authority": {
     "automatic_promotion": false,
     "dispatch": false,
@@ -61,7 +69,8 @@
   "late_lock_rule": "If the first main commit holding this exact blob is at or after lock_deadline_utc, the registration is INVALID_REGISTRATION for first_week; a later lock needs a new id whose first_week is the ISO week after that commit.",
   "lock_deadline_utc": "2026-12-07T00:00:00Z",
   "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
-  "locked_at_utc": "2026-12-03T22:30:00Z",
+  "lock_time_rule": "locked_at_utc is null by design. The lock time is the committer time of the first commit on main whose tree holds this exact blob (lock_effective); it cannot be known inside the hashed body before that commit exists. The scorer reads it from git and checks it against lock_deadline_utc (late_lock_rule).",
+  "locked_at_utc": null,
   "looks": [
     {
       "look": "L1",
@@ -97,7 +106,7 @@
     "event": "M6 BTC -10% adverse barrier touched within 168 h of the freeze knowledge time",
     "horizon_hours": 168,
     "level_pct": -10.0,
-    "missing": "a missing hour in the 168 h window with no observed touch makes the row UNTESTABLE",
+    "missing": "an hour in the 168 h window still missing at the arrival cutoff, with no observed touch, makes the row UNTESTABLE; a bar without a finite positive close (and, for full post-knowledge bars, a finite positive low) is missing",
     "start_price": "freeze market_reference.btc_usdt"
   },
   "paid_budget_rule": {
@@ -108,7 +117,7 @@
     "source": "owner 2026-12-03 D4"
   },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "6d57fa18cb7379b14f94d87fdd9429f97b1f89f6abcd90fdf0436108d3f52306",
+  "prereg_sha256": "67eda4908540d92d721193f2bc63a3e8bd54fe144cc6dc46d1aaeeada0c6159c",
   "promotion_rule": {
     "adjudication": {
       "adjudicated_by": [
@@ -118,6 +127,7 @@
       "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
       "owner": "informed"
     },
+    "evidence_rule": "shadow evidence counts only when the shared scorer (scripts/research/scoreboard_1596) scores it from committed rows under a locked registration; hand counts, chat claims and unscored shadow output never support a promotion or an adjudication",
     "non_e1_upgrade_calibration": {
       "minor_min_valid_scored_weeks": 2,
       "never_on_weeks": 1,
@@ -157,7 +167,7 @@
     "source": "owner 2026-12-03 D1"
   },
   "source": {
-    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (its own items: 4 completed ISO weeks, every week scored, no fail-open; full CN mandate). Its item numbers are not the D1-D4 below.",
     "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
@@ -191,9 +201,11 @@
   "unit": {
     "asset": "BTC",
     "forecast_clock": "issued_at_utc of that day's first Official Daily Compass with data_status OK; a day without one is UNTESTABLE",
+    "knowledge_max_commit_lag_minutes": 60,
+    "knowledge_rule": "a row whose forecast was first committed to main more than knowledge_max_commit_lag_minutes after its forecast_clock_utc is excluded as UNTESTABLE (reason LATE_FORECAST_COMMIT), so no row is scored with its outcome partly known",
     "row": "UTC day"
   },
-  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet.",
+  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet. Two rows for one key (asset-day, day or receipt key) make every row of that key UNTESTABLE (reason DUPLICATE_ROW) for interval and probability rows; duplicate receipts are G4 violations.",
   "week_validity": {
     "min_rows": 6,
     "rule": "a week is valid when at least 6 of its 7 days have a testable, matured row for the subject and every comparator"

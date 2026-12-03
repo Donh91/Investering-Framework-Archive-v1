@@ -2,43 +2,44 @@
   "contract": "SCOREBOARD_1596_REGISTRY_INDEX_v1",
   "entries": [
     {
-      "bytes": 5803,
+      "bytes": 8552,
       "id": "SCOREBOARD_1596_REGISTRATION_SCHEMA_v1",
       "path": "06_RESEARCH_LAB/scoreboard_1596/REGISTRATION_SCHEMA_v1.json",
       "prereg_sha256": null,
-      "sha256": "fc7b4fcb56553f77642cc316f234101949938d561a2fd92d10f2e4e8a753a85d"
+      "sha256": "9f21e41c721d9c36f70ac19b9fba6d5f706584149699a341843d624aee2d56c0"
     },
     {
-      "bytes": 9893,
+      "bytes": 12222,
       "id": "E1_CN_DAILY_CLOSE_BAND_v1",
       "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/E1_CN_DAILY_CLOSE_BAND_v1.json",
-      "prereg_sha256": "384ef0fe68031d80ca60ce1d89db6d221d3e36e4c9a138ac47546644e84802f3",
-      "sha256": "0886ef76ea0fe099b9218278fe47c55c33a4098c5b1ff04fb4a644c7f114b04c"
+      "prereg_sha256": "d04366a577ed09a86cd093ab6a1a298cd165fc10b31a1828b4b01cf5a2516a23",
+      "sha256": "5ebf16b097d59bf860df433a8299fb9def5918c8db5e1851e8e7d87f36441e6c"
     },
     {
-      "bytes": 12932,
+      "bytes": 16307,
       "id": "P1_GATE_4W_v1",
       "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/P1_GATE_4W_v1.json",
-      "prereg_sha256": "1f470823a40ef46c6968b762bb423ad2af33a930a475a34ca331f0e0c714a917",
-      "sha256": "9be10a2a24c99cca8e7b256df8b71472a44b5e09d0c0f2225795e0a48c28419d"
+      "prereg_sha256": "b5c70b88e9fa7070e184503b4579244a247fbda3c5e2513873ab95ee1cf61cbc",
+      "sha256": "0ae019fe8c59e570f4e505930e50f764cf17e498edcf672c91c545b741e1dd2c"
     },
     {
-      "bytes": 9795,
+      "bytes": 12831,
       "id": "P1_KILL_8W_v1",
       "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/P1_KILL_8W_v1.json",
-      "prereg_sha256": "a9cff03e962e0ad70e433e84ee7e1a2e53e9ce12a70cfa5ea3a6c62ef23babab",
-      "sha256": "d8b0410c1a98c63373c97f797b9c176e09108e245cf7f20a36d8f1b5c4910ee8"
+      "prereg_sha256": "365c56ccdab793c4a4adde988012f79e5d1aac66ad222ba3e77a2c3c024ff2c3",
+      "sha256": "5661cd22ca0f288b3d66540b809a1494f2006bb16e4a55bbc9ebf161a5f5a71e"
     },
     {
-      "bytes": 10654,
+      "bytes": 13382,
       "id": "RISK_STATE_BRIER_v1",
       "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/RISK_STATE_BRIER_v1.json",
-      "prereg_sha256": "6d57fa18cb7379b14f94d87fdd9429f97b1f89f6abcd90fdf0436108d3f52306",
-      "sha256": "14a2ae4df2a526ee83d823a0a0a3624bf310dc532cdd89dbcddc59607d9c2b94"
+      "prereg_sha256": "67eda4908540d92d721193f2bc63a3e8bd54fe144cc6dc46d1aaeeada0c6159c",
+      "sha256": "61aca6d780cc003da843baad9bfa52a1a8cfde56dc323da01171a20bdb37ce61"
     }
   ],
   "hash_rule": "sha256 of the exact file bytes; prereg_sha256 is the sha256 of the canonical JSON (sort_keys, separators ',' ':', UTF-8) of the registration without its prereg_sha256 field",
   "lock_deadline_utc": "2026-12-07T00:00:00Z",
   "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
+  "lock_time_rule": "locked_at_utc is null in every registration; the lock time is the first main commit holding the exact blob, checked against lock_deadline_utc",
   "owner_issue": 1596
 }

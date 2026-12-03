@@ -1,6 +1,43 @@
 {
   "$id": "SCOREBOARD_1596_REGISTRATION_SCHEMA_v1",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "family": {
+            "const": "F-INT"
+          }
+        },
+        "required": [
+          "family"
+        ]
+      },
+      "then": {
+        "properties": {
+          "promotion_rule": {
+            "properties": {
+              "this_registration": {
+                "properties": {
+                  "min_valid_scored_weeks": {
+                    "minimum": 8,
+                    "type": "integer"
+                  },
+                  "no_switching_between_looks": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "min_valid_scored_weeks",
+                  "no_switching_between_looks"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "properties": {
     "alpha": {
       "exclusiveMaximum": 1,
@@ -9,6 +46,32 @@
         "number",
         "null"
       ]
+    },
+    "arrival_rule": {
+      "properties": {
+        "family_application": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "grace_hours": {
+          "maximum": 24,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "justification": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "grace_hours",
+        "justification",
+        "principle",
+        "early_resolution",
+        "week_rule",
+        "family_application"
+      ],
+      "type": "object"
     },
     "authority": {
       "properties": {
@@ -44,6 +107,12 @@
     "comparators": {
       "items": {
         "properties": {
+          "construction": {
+            "enum": [
+              "EQUAL_WIDTH_AROUND_ROW_P0_WITH_SUBJECT_WIDTH",
+              "FROZEN_FORECAST_BAND"
+            ]
+          },
           "definition": {
             "minLength": 1,
             "type": "string"
@@ -98,9 +167,12 @@
     "lock_effective": {
       "const": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB"
     },
-    "locked_at_utc": {
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+    "lock_time_rule": {
+      "minLength": 1,
       "type": "string"
+    },
+    "locked_at_utc": {
+      "type": "null"
     },
     "looks": {
       "items": {
@@ -176,11 +248,29 @@
     "promotion_rule": {
       "properties": {
         "adjudication": {
+          "properties": {
+            "adjudicated_by": {
+              "const": [
+                "DOT (ChatGPT chief of staff)",
+                "supervisor"
+              ]
+            },
+            "kind": {
+              "const": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS"
+            },
+            "owner": {
+              "const": "informed"
+            }
+          },
           "required": [
+            "kind",
             "adjudicated_by",
             "owner"
           ],
           "type": "object"
+        },
+        "evidence_rule": {
+          "const": "shadow evidence counts only when the shared scorer (scripts/research/scoreboard_1596) scores it from committed rows under a locked registration; hand counts, chat claims and unscored shadow output never support a promotion or an adjudication"
         },
         "non_e1_upgrade_calibration": {
           "properties": {
@@ -206,13 +296,31 @@
         },
         "source": {
           "const": "owner 2026-12-03 D2 amendment"
+        },
+        "this_registration": {
+          "properties": {
+            "automatic_promotion": {
+              "const": false
+            },
+            "min_valid_scored_weeks": {
+              "minimum": 8,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "automatic_promotion",
+            "when"
+          ],
+          "type": "object"
         }
       },
       "required": [
         "source",
         "promotion_allowed",
         "adjudication",
-        "non_e1_upgrade_calibration"
+        "non_e1_upgrade_calibration",
+        "evidence_rule",
+        "this_registration"
       ],
       "type": "object"
     },
@@ -275,7 +383,9 @@
     "notes",
     "untestable_rule",
     "point_in_time_rule",
-    "promotion_rule"
+    "promotion_rule",
+    "lock_time_rule",
+    "arrival_rule"
   ],
   "title": "Scoreboard #1596 locked registration (common to F-INT, F-EVT, F-PRB)",
   "type": "object"

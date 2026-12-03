@@ -1,5 +1,13 @@
 {
   "alpha": 0.2,
+  "arrival_rule": {
+    "early_resolution": "a confirmation or barrier touch observed in data committed at or before the cutoff counts as soon as it is committed; it is final",
+    "family_application": "an asset-day closes at the close of its 23:00Z candle (next day 00:00Z); it is PENDING until that close + grace_hours; a y bar first committed after that cutoff is ignored and the asset-day is UNTESTABLE. The P0 bar and every forecast are bound by their own clocks (eligible_day, point_in_time_rule). The week is scored at week end + grace_hours.",
+    "grace_hours": 6,
+    "justification": "the hourly tape and the decision ledger normally reach main 10-25 minutes after a bar closes; 6 h tolerates six missed or delayed hourly refresh runs while a verdict lags the data by at most 6 h",
+    "principle": "an outcome window (a P1 confirmation window, an asset-day, a Brier horizon or a scored week) is PENDING until its close plus grace_hours (the cutoff). Data first committed to main after the cutoff is ignored for that window, so a late or backfilled bar never changes a verdict after the fact. Only after the cutoff may a still-missing hour make a row UNTESTABLE (and, where a rule says so, count as unconfirmed).",
+    "week_rule": "a week is scored only after its end (the next Monday 00:00Z) plus grace_hours; a week holding a PENDING row is not scored"
+  },
   "authority": {
     "automatic_promotion": false,
     "dispatch": false,
@@ -12,11 +20,13 @@
   "change_rule": "Never edited after lock. A change is a new id; scored weeks are never re-registered or re-scored and thresholds are never retuned on the same weeks.",
   "comparators": [
     {
+      "construction": "EQUAL_WIDTH_AROUND_ROW_P0_WITH_SUBJECT_WIDTH",
       "definition": "P0 - w/2 .. P0 + w/2 with w = CN's own daily width (high - low) for that asset-day; tests centre and path only",
       "id": "B_EQW",
       "name": "EQW_PRIOR"
     },
     {
+      "construction": "FROZEN_FORECAST_BAND",
       "definition": "the frozen Challenger A (formula A1) issuance for the same week, close family, primary quantile 0.8; calibrated random walk, tests the whole forecast including width",
       "id": "B_RW",
       "name": "CHALLENGER_A_A1_Q80",
@@ -52,7 +62,8 @@
   "late_lock_rule": "If the first main commit holding this exact blob is at or after lock_deadline_utc, the registration is INVALID_REGISTRATION for first_week; a later lock needs a new id whose first_week is the ISO week after that commit.",
   "lock_deadline_utc": "2026-12-07T00:00:00Z",
   "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
-  "locked_at_utc": "2026-12-03T22:30:00Z",
+  "lock_time_rule": "locked_at_utc is null by design. The lock time is the committer time of the first commit on main whose tree holds this exact blob (lock_effective); it cannot be known inside the hashed body before that commit exists. The scorer reads it from git and checks it against lock_deadline_utc (late_lock_rule).",
+  "locked_at_utc": null,
   "looks": [
     {
       "earliest_utc": "2027-02-01T00:00:00Z",
@@ -89,11 +100,11 @@
     "OWNER D2 AMENDMENT (2026-12-03, binding): no automatic promotion; replacement only at a registered look after retrospective adjudication by DOT and the supervisor, owner informed; no switching between looks. See promotion_rule."
   ],
   "outcome": {
-    "missing": "a missing 23:00Z candle makes the asset-day UNTESTABLE",
+    "missing": "a 23:00Z candle still missing at the arrival cutoff makes the asset-day UNTESTABLE",
     "y": "close of the 23:00Z hourly candle of the day (cn_band_status convention)"
   },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "384ef0fe68031d80ca60ce1d89db6d221d3e36e4c9a138ac47546644e84802f3",
+  "prereg_sha256": "d04366a577ed09a86cd093ab6a1a298cd165fc10b31a1828b4b01cf5a2516a23",
   "promotion_rule": {
     "adjudication": {
       "adjudicated_by": [
@@ -103,6 +114,7 @@
       "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
       "owner": "informed"
     },
+    "evidence_rule": "shadow evidence counts only when the shared scorer (scripts/research/scoreboard_1596) scores it from committed rows under a locked registration; hand counts, chat claims and unscored shadow output never support a promotion or an adjudication",
     "non_e1_upgrade_calibration": {
       "minor_min_valid_scored_weeks": 2,
       "never_on_weeks": 1,
@@ -130,7 +142,7 @@
     "3 December 2026 stays a development fixture."
   ],
   "source": {
-    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (its own items: 4 completed ISO weeks, every week scored, no fail-open; full CN mandate). Its item numbers are not the D1-D4 below.",
     "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
@@ -164,7 +176,7 @@
     "row": "asset-day",
     "tape": "point-in-time hourly tape, spot_status PASS"
   },
-  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet.",
+  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet. Two rows for one key (asset-day, day or receipt key) make every row of that key UNTESTABLE (reason DUPLICATE_ROW) for interval and probability rows; duplicate receipts are G4 violations.",
   "week_validity": {
     "cluster": "ISO week (UTC)",
     "min_rows": 8,
