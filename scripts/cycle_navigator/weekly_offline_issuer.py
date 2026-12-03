@@ -200,6 +200,11 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
               "Daily uncertainty bands and expected close are separate original day-level hypotheses.",
               "## Day-window summary"] + [k+": "+v for k,v in freeze["intraday_map"].items()]
     lines += ["","## 2–3 weeks",medium,"","## 4–8 weeks",long]
+    # CN repair item 2 (CN_PUBLIC_SELF_CALIBRATION_v1): the publisher supplies the scored prior week from
+    # W49 on; it is text only and changes no forecast, band, score of record or protection field.
+    if "prior_week_self_calibration" in context:
+        from scripts.cycle_navigator.weekly_self_calibration import render_prior_week_section
+        lines += render_prior_week_section(context["prior_week_self_calibration"])
     return {
         "status":"DEGRADED","status_reason_codes":["CONTINUITY_FALLBACK","COVERAGE_LIMITATION"],
         "issue_number":issue,"previous_issue_number":int(previous["issue_number"]),
