@@ -93,6 +93,10 @@ class NativeRulesRead(unittest.TestCase):
             return copy.deepcopy(self.branch)
         raise AssertionError(path)
 
+    def pages(self, path, params=None, max_pages=30):
+        assert path == "rulesets" and params == {"includes_parents": "true"} and max_pages == 2
+        return [copy.deepcopy(self.row)], True
+
     def protection_get(self, path, params=None):
         return self.get(path, params)  # explicit offline proof fixture
 

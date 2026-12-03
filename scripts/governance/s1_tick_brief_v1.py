@@ -1035,7 +1035,16 @@ def effective_main_rules(gh, branch, read1, read2, complete):
                 except (ValueError, AttributeError, OSError):
                     pass
         latest = gh.get("branches/main")
-        if latest != branch:
+        # A normal data commit moves main but does not change effective protection.
+        # Compare only protection fields, with JSON type fidelity (False != 0).
+        def protection_view(b):
+            return json.dumps({key: b.get(key) for key in ("name", "protected", "protection")},
+                              sort_keys=True, separators=(",", ":"))
+        if not isinstance(latest, dict) or protection_view(latest) != protection_view(branch):
+            return dict(out, stable=False)
+        # Re-read the complete census after the detail and classic proof reads.
+        r3, c3 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
+        if ruleset_census(read1, r3, complete and c3).get("stable") is not True:
             return dict(out, stable=False)
         return out
     except StopReading:
