@@ -170,6 +170,9 @@ def before_observer_cutover():
     lane_path, contract_path = CHAINED[0].replace("RUNTIME_CONTRACT", "REVIEWED_MERGE_LANE"), CHAINED[0]
     lane = json.loads(out[lane_path])
     del lane["pins"]["00_FMOS/S1/OPERATING_MANIFEST.json"]
+    # WO-VA1 adds a direct attester workflow blob pin after the observer cutover.
+    # Undo exactly that later addition before proving the historical #173 rollback.
+    del lane["pins"][".github/workflows/vault-recovery-attest.yml"]
     lane["pins"]["AGENTS.md"] = git_blob(out["AGENTS.md"].encode())
     lane["pins"]["scripts/governance"] = "8dde36d3214582766e99a948a85099871fcc1948"
     # Restore the pre-WO-C8P workflow and isolation pins; still authenticate the original bytes below.
