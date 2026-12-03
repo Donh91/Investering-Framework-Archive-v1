@@ -1,7 +1,10 @@
 """C8 main-move regression: protection stability is not commit stability."""
 import copy
 import io
+import inspect
+import textwrap
 import unittest
+from unittest.mock import patch
 import urllib.error
 
 from scripts.governance import s1_tick_brief_v1 as B
@@ -57,7 +60,8 @@ class MainMoveRace(unittest.TestCase):
 
     def test_protection_drift_blocks(self):
         for field, value in (("protection", {"enabled": True}), ("protected", False),
-                             ("name", "other"), ("protection", None)):
+                             ("name", "other"), ("protection", None),
+                             ("protected", 1), ("protection", {"enabled": 0})):
             with self.subTest(field=field, value=value):
                 gh = Fixture()
                 gh.latest[field] = value
@@ -71,6 +75,35 @@ class MainMoveRace(unittest.TestCase):
                 gh = Fixture()
                 gh.rows, gh.complete = rows, complete
                 self.assertIs(gh.effective()["stable"], False)
+
+
+class MainMoveMutations(unittest.TestCase):
+    def assert_killed(self, old, new, case):
+        function = B.effective_main_rules
+        source = textwrap.dedent(inspect.getsource(function))
+        self.assertEqual(source.count(old), 1)
+        scope = dict(function.__globals__)
+        exec(compile(source.replace(old, new, 1), "<c8-main-move-mutant>", "exec"), scope)
+        baseline = unittest.TestResult()
+        MainMoveRace(case).run(baseline)
+        self.assertTrue(baseline.wasSuccessful(), baseline.failures + baseline.errors)
+        with patch.object(B, "effective_main_rules", scope[function.__name__]):
+            result = unittest.TestResult()
+            MainMoveRace(case).run(result)
+        self.assertFalse(result.errors, result.errors)
+        self.assertTrue(result.failures, "mutant survived")
+
+    def test_protection_projection_mutant_killed(self):
+        self.assert_killed('("name", "protected", "protection")',
+                           '("name", "protected")', "test_protection_drift_blocks")
+
+    def test_final_census_mutant_killed(self):
+        self.assert_killed('if ruleset_census(read1, r3, complete and c3).get("stable") is not True:',
+                           'if False:', "test_final_census_drift_or_incomplete_blocks")
+
+    def test_rollback_restores_reproduced_failure(self):
+        self.assert_killed('if not isinstance(latest, dict) or protection_view(latest) != protection_view(branch):',
+                           'if latest != branch:', "test_commit_only_move_preserves_c8")
 
 
 if __name__ == "__main__":
