@@ -31,6 +31,8 @@ class Fake:
         self.census_drift = False
     def remaining(self):
         return self.budget - len(self.calls)
+    def protection_get(self, path, params=None):
+        return self.get(path, params)  # explicit offline proof fixture
     def get(self, path, params=None):
         self.calls.append((path, params))
         if path == "rulesets":

@@ -1737,6 +1737,7 @@ def resolve_brief_main(env):
 
 
 def main(argv):
+    protection_token = os.environ.pop("S1_PROTECTION_READ_TOKEN", "")
     if len(argv) == 2 and argv[1] == "resolve-brief-main":
         # trigger round: never a health line from this step (the execute job's log must hold exactly the ONE health line
         # of execute-published, which the watchdog and the next run's one-evaluation check read)
@@ -1756,7 +1757,7 @@ def main(argv):
             raise SystemExit(f"REFUSED: repository is not {B.REPO}")
         root = B.CHECKOUT_ROOT
         B.GIT_ENV = B.token_git_env(token)
-        run = Run(B.GitHub(token, budget=EXECUTE_API_CALLS), Native(root), dict(os.environ), read_files(root))
+        run = Run(B.GitHub(token, budget=EXECUTE_API_CALLS, protection_token=protection_token), Native(root), dict(os.environ), read_files(root))
         out = run.execute_published() if argv[1] == "execute-published" else run.execute(Path(argv[2]).read_text(encoding="utf-8"))
     except BaseException as exc:                                 # noqa: BLE001  (fix round 4, #8: one health line per run, whatever fails)
         line = "S1_EXECUTOR_HEALTH " + json.dumps({"v": 1, "state": "DEGRADED", "run": os.environ.get("GITHUB_RUN_ID"),

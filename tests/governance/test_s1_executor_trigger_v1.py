@@ -10,6 +10,7 @@ import datetime as dt
 import io
 import json
 import sys
+import re
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
@@ -416,7 +417,7 @@ class ShadowNeverWrites(unittest.TestCase):
         self.assertNotIn("schedule", EXEC_WORKFLOW[True])
         text = (ROOT / B.EXECUTOR_WORKFLOW_PATH).read_text(encoding="utf-8")
         self.assertNotIn("pull_request_target", text)
-        self.assertNotIn("secrets.", text)
+        self.assertEqual(re.findall(r"secrets\.([A-Za-z0-9_]+)", text), ["S1_PROTECTION_READ_TOKEN"])
         self.assertEqual(EXEC_WORKFLOW["jobs"]["execute"]["concurrency"], {"group": "s1-executor", "cancel-in-progress": False})
         for step in EXEC_WORKFLOW["jobs"]["execute"]["steps"]:
             self.assertNotIn("${{", step.get("run", ""), step.get("name"))
