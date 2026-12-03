@@ -4,12 +4,13 @@ The Challenger A reproduction uses committed Archive files only: the W47/W48
 fixture holds the scorer inputs, and each test checks them against the
 committed issuance, freeze, hourly tape and scored records.
 """
+import contextlib
 import copy
 import datetime as dt
 import hashlib
+import io
 import json
 import random
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -252,14 +253,17 @@ class E1RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             inputs = Path(tmp) / "inputs.json"
             inputs.write_text(json.dumps({"rows": rows}))
-            base = [sys.executable, "-m", "scripts.research.scoreboard_1596.runner",
-                    "--registration", str(sup.REGISTRATIONS / f"{E1}.json"), "--inputs", str(inputs),
+            base = ["--registration", str(sup.REGISTRATIONS / f"{E1}.json"), "--inputs", str(inputs),
                     "--lock-commit-utc", sup.z(sup.LOCK)]
-            out = subprocess.run(base + ["--now", "2026-12-28T00:00:00Z"], cwd=sup.REPO_ROOT, capture_output=True,
-                                 check=True).stdout
-            self.assertEqual(out, expected)
-            missing = subprocess.run(base, cwd=sup.REPO_ROOT, capture_output=True)
-            self.assertNotEqual(missing.returncode, 0)
+            sink = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with contextlib.redirect_stdout(sink):
+                self.assertEqual(runner.main(base + ["--now", "2026-12-28T00:00:00Z"]), 0)
+            sink.flush()
+            self.assertEqual(sink.buffer.getvalue(), expected)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                runner.main(base)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                runner.main(base + ["--now", "2026-12-28T00:00:00"])  # no offset
 
 
 class IntervalPrimitiveTests(unittest.TestCase):
