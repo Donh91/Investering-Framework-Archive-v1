@@ -104,8 +104,13 @@ DISPATCH_ALLOWLIST = {HOURLY["workflow"], RECOVERY["workflow"], CLOSE_WORKFLOW, 
 # Consumers prove exact-slot persistence before any later reviewed activation.
 W49_SHADOW_DISPATCH_ALLOWLIST = frozenset({
     "rich-breadth-checkpoint.yml", "daily-compass.yml", "compass-outcomes.yml",
-    "pullback-learning-ledger.yml", "shadow-compass-v2.yml",
+    "pullback-learning-ledger.yml",
 })
+# Held by WORKFLOW FILE, whatever catalogue label names it: shadow-compass-v2.yml reads a paid API key.
+W49_SHADOW_HELD_WORKFLOWS = frozenset({"shadow-compass-v2.yml"})
+# One run per local calendar day (run_reason names the day's morning/evening), so a slot of an
+# earlier local day is never claimed for them; they only report it.
+W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS = frozenset({"daily-compass.yml", "shadow-compass-v2.yml"})
 W49_SHADOW_TARGETS = (
     ("RICH_BREADTH", "rich-breadth-checkpoint.yml", (2, 6, 10, 14, 18, 22), 18, {}),
     ("COMPASS_MORNING", "daily-compass.yml", (8,), 17, {"run_reason": "SCHEDULED_MORNING"}),
@@ -116,33 +121,60 @@ W49_SHADOW_TARGETS = (
 )
 
 
+def w49_latest_slot(now: dt.datetime, hours: Iterable[int], minute: int) -> dt.datetime | None:
+    """Latest Europe/Copenhagen wall-clock slot that has passed, as an aware UTC datetime, or None.
+
+    All comparisons are in UTC. A wall time that does not exist (the spring-forward hour) does not
+    survive a round trip through UTC and is dropped; a repeated wall time (the fall-back hour) is
+    read with fold=0 and fold=1. The previous local day is included so that just after local
+    midnight the latest slot is still found. A slot later than now is never returned.
+    """
+    now_utc = now.astimezone(dt.timezone.utc)
+    today = now_utc.astimezone(CPH).date()
+    best = None
+    for day in (today - dt.timedelta(days=1), today):
+        for hour in hours:
+            for fold in (0, 1):
+                wall = dt.datetime(day.year, day.month, day.day, hour, minute, tzinfo=CPH, fold=fold)
+                slot = wall.astimezone(dt.timezone.utc)
+                if slot.astimezone(CPH).replace(tzinfo=None) != wall.replace(tzinfo=None):
+                    continue  # nonexistent local time
+                if slot <= now_utc and (best is None or slot > best):
+                    best = slot
+    return best
+
+
 def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_at: dt.datetime | None) -> dict:
     """Pure advisory plan; deliberately no production I/O or dispatch authority.
 
     GitHub created_at is evidence of an attempt, not a receipt for a producer
     slot. Active runs and same-slot attempts suppress retry; before activation
     each existing producer must bind to actual receipt and dedup semantics.
+    A malformed census or breadth clock reads as UNKNOWN; only a naive or
+    non-datetime `now` (a caller bug) raises.
     """
-    if now.utcoffset() is None:
+    if not isinstance(now, dt.datetime) or now.utcoffset() is None:
         raise ValueError("NOW_MUST_BE_AWARE")
+    now = now.astimezone(dt.timezone.utc)
     local = now.astimezone(CPH)
+    census_ok = isinstance(run_census, dict)
+    breadth_ok = (isinstance(breadth_observed_at, dt.datetime) and breadth_observed_at.utcoffset() is not None
+                  and breadth_observed_at <= now)
     targets, would = {}, []
     for key, workflow, hours, minute, inputs in W49_SHADOW_TARGETS:
-        slots = [local.replace(hour=h, minute=minute, second=0, microsecond=0) for h in hours]
-        eligible = [slot for slot in slots if slot <= local]
-        slot = max(eligible) if eligible else None
+        slot = w49_latest_slot(now, hours, minute)
         row = targets[key] = {"workflow": workflow, "slot_utc": iso(slot) if slot else None}
-        raw = run_census.get(workflow)
-        if key == "SHADOW_V2":
+        raw = run_census.get(workflow) if census_ok else None
+        if workflow in W49_SHADOW_HELD_WORKFLOWS:
             reason = "PAID_EXECUTION_HOLD"
         elif not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
             reason = "RUN_CENSUS_UNKNOWN"
         elif any_active(production_runs(raw)):
             reason = "TARGET_ACTIVE"
-        elif slot is None or (key == "COMPASS_MORNING" and local.hour >= 20):
+        elif (slot is None or (key == "COMPASS_MORNING" and local.hour >= 20)
+              or (workflow in W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS and slot.astimezone(CPH).date() != local.date())):
             reason = "OUTSIDE_EXISTING_SLOT"
-        elif key == "RICH_BREADTH" and (breadth_observed_at is None or breadth_observed_at.utcoffset() is None
-                                         or breadth_observed_at > now):
+        elif key == "RICH_BREADTH" and not breadth_ok:
             reason = "BREADTH_CLOCK_UNKNOWN"
         elif key == "RICH_BREADTH" and now - breadth_observed_at < dt.timedelta(hours=4):
             reason = "BREADTH_FRESH"
@@ -158,9 +190,14 @@ def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_a
                 reason = "ALREADY_ATTEMPTED_SLOT" if any(t >= slot for t in stamps) else "WOULD_DISPATCH"
             except (KeyError, ValueError, TypeError, AttributeError):
                 reason = "RUN_CENSUS_UNKNOWN"
+        # Explicit final gate (not an assert, so it survives python -O): only a shadow-allowlisted,
+        # unheld workflow with a passed slot can appear in would_dispatch.
+        if reason == "WOULD_DISPATCH" and (workflow not in W49_SHADOW_DISPATCH_ALLOWLIST
+                                           or workflow in W49_SHADOW_HELD_WORKFLOWS
+                                           or workflow in DISPATCH_ALLOWLIST or slot is None or slot > now):
+            reason = "SHADOW_GATE_REFUSED"
         row["status"] = reason
         if reason == "WOULD_DISPATCH":
-            assert workflow in W49_SHADOW_DISPATCH_ALLOWLIST
             would.append({"workflow": workflow, "inputs": dict(inputs), "slot_utc": row["slot_utc"]})
     return {"contract": "W49_METRONOME_ADVISORY_SHADOW_v1", "targets": targets,
             "would_dispatch": would, "dispatch": []}
