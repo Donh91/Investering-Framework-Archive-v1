@@ -99,6 +99,110 @@ DISPATCH_ALLOWLIST = {HOURLY["workflow"], RECOVERY["workflow"], CLOSE_WORKFLOW, 
                       S1EXEC["workflow"], SELF_WORKFLOW}
 
 
+
+# Owner-directed W49 shadow catalogue. Not added to the active POST allowlist.
+# Consumers prove exact-slot persistence before any later reviewed activation.
+W49_SHADOW_DISPATCH_ALLOWLIST = frozenset({
+    "rich-breadth-checkpoint.yml", "daily-compass.yml", "compass-outcomes.yml",
+    "pullback-learning-ledger.yml",
+})
+# Held by WORKFLOW FILE, whatever catalogue label names it: shadow-compass-v2.yml reads a paid API key.
+W49_SHADOW_HELD_WORKFLOWS = frozenset({"shadow-compass-v2.yml"})
+# One run per local calendar day (run_reason names the day's morning/evening), so a slot of an
+# earlier local day is never claimed for them; they only report it.
+W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS = frozenset({"daily-compass.yml", "shadow-compass-v2.yml"})
+W49_SHADOW_TARGETS = (
+    ("RICH_BREADTH", "rich-breadth-checkpoint.yml", (2, 6, 10, 14, 18, 22), 18, {}),
+    ("COMPASS_MORNING", "daily-compass.yml", (8,), 17, {"run_reason": "SCHEDULED_MORNING"}),
+    ("COMPASS_EVENING", "daily-compass.yml", (20,), 17, {"run_reason": "SCHEDULED_EVENING"}),
+    ("OUTCOMES", "compass-outcomes.yml", tuple(range(24)), 27, {}),
+    ("PULLBACK_LEARNING", "pullback-learning-ledger.yml", tuple(range(24)), 55, {}),
+    ("SHADOW_V2", "shadow-compass-v2.yml", (8, 20), 25, {}),
+)
+
+
+def w49_latest_slot(now: dt.datetime, hours: Iterable[int], minute: int) -> dt.datetime | None:
+    """Latest Europe/Copenhagen wall-clock slot that has passed, as an aware UTC datetime, or None.
+
+    All comparisons are in UTC. A wall time that does not exist (the spring-forward hour) does not
+    survive a round trip through UTC and is dropped; a repeated wall time (the fall-back hour) is
+    read with fold=0 and fold=1. The previous local day is included so that just after local
+    midnight the latest slot is still found. A slot later than now is never returned.
+    """
+    now_utc = now.astimezone(dt.timezone.utc)
+    today = now_utc.astimezone(CPH).date()
+    best = None
+    for day in (today - dt.timedelta(days=1), today):
+        for hour in hours:
+            for fold in (0, 1):
+                wall = dt.datetime(day.year, day.month, day.day, hour, minute, tzinfo=CPH, fold=fold)
+                slot = wall.astimezone(dt.timezone.utc)
+                if slot.astimezone(CPH).replace(tzinfo=None) != wall.replace(tzinfo=None):
+                    continue  # nonexistent local time
+                if slot <= now_utc and (best is None or slot > best):
+                    best = slot
+    return best
+
+
+def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_at: dt.datetime | None) -> dict:
+    """Pure advisory plan; deliberately no production I/O or dispatch authority.
+
+    GitHub created_at is evidence of an attempt, not a receipt for a producer
+    slot. Active runs and same-slot attempts suppress retry; before activation
+    each existing producer must bind to actual receipt and dedup semantics.
+    A malformed census or breadth clock reads as UNKNOWN; only a naive or
+    non-datetime `now` (a caller bug) raises.
+    """
+    if not isinstance(now, dt.datetime) or now.utcoffset() is None:
+        raise ValueError("NOW_MUST_BE_AWARE")
+    now = now.astimezone(dt.timezone.utc)
+    local = now.astimezone(CPH)
+    census_ok = isinstance(run_census, dict)
+    breadth_ok = (isinstance(breadth_observed_at, dt.datetime) and breadth_observed_at.utcoffset() is not None
+                  and breadth_observed_at <= now)
+    targets, would = {}, []
+    for key, workflow, hours, minute, inputs in W49_SHADOW_TARGETS:
+        slot = w49_latest_slot(now, hours, minute)
+        row = targets[key] = {"workflow": workflow, "slot_utc": iso(slot) if slot else None}
+        raw = run_census.get(workflow) if census_ok else None
+        if workflow in W49_SHADOW_HELD_WORKFLOWS:
+            reason = "PAID_EXECUTION_HOLD"
+        elif not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+            reason = "RUN_CENSUS_UNKNOWN"
+        elif any_active(production_runs(raw)):
+            reason = "TARGET_ACTIVE"
+        elif (slot is None or (key == "COMPASS_MORNING" and local.hour >= 20)
+              or (workflow in W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS and slot.astimezone(CPH).date() != local.date())):
+            reason = "OUTSIDE_EXISTING_SLOT"
+        elif key == "RICH_BREADTH" and not breadth_ok:
+            reason = "BREADTH_CLOCK_UNKNOWN"
+        elif key == "RICH_BREADTH" and now - breadth_observed_at < dt.timedelta(hours=4):
+            reason = "BREADTH_FRESH"
+        else:
+            try:
+                comparable = production_runs(raw)
+                stamps = []
+                for item in comparable:
+                    stamp = dt.datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                    if stamp.utcoffset() is None or stamp > now or item.get("status") != "completed":
+                        raise ValueError("RUN_EVIDENCE_INVALID")
+                    stamps.append(stamp)
+                reason = "ALREADY_ATTEMPTED_SLOT" if any(t >= slot for t in stamps) else "WOULD_DISPATCH"
+            except (KeyError, ValueError, TypeError, AttributeError):
+                reason = "RUN_CENSUS_UNKNOWN"
+        # Explicit final gate (not an assert, so it survives python -O): only a shadow-allowlisted,
+        # unheld workflow with a passed slot can appear in would_dispatch.
+        if reason == "WOULD_DISPATCH" and (workflow not in W49_SHADOW_DISPATCH_ALLOWLIST
+                                           or workflow in W49_SHADOW_HELD_WORKFLOWS
+                                           or workflow in DISPATCH_ALLOWLIST or slot is None or slot > now):
+            reason = "SHADOW_GATE_REFUSED"
+        row["status"] = reason
+        if reason == "WOULD_DISPATCH":
+            would.append({"workflow": workflow, "inputs": dict(inputs), "slot_utc": row["slot_utc"]})
+    return {"contract": "W49_METRONOME_ADVISORY_SHADOW_v1", "targets": targets,
+            "would_dispatch": would, "dispatch": []}
+
+
 def utc(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).astimezone(dt.timezone.utc)
 
@@ -172,7 +276,7 @@ def s1brief_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
 S1EXEC_PUBLICATION_READS = 3          # fresh successful brief runs inspected for the ACTUAL publication (2 reads each)
 S1EXEC_ATTEMPT_READS = 6              # executor run attempts classified for that publication (2 reads each)
 EXECUTE_STEP = "Execute the one decided action (re-verified natively; writes only when the switch on main is LIVE)"
-HEALTH_LINE = re.compile(r"S1_EXECUTOR_HEALTH (\{[^\n]*\})")
+HEALTH_LINE = re.compile(r"(?m)^(?:\S+ )?S1_EXECUTOR_HEALTH (\{[^\n]*\})")   # R5: same anchoring as the brief's
 EVALUATED, NOT_EVALUATED, UNKNOWN, ACTIVE = "EVALUATED", "PROVEN_NOT_EVALUATED", "UNKNOWN", "ACTIVE"
 
 
@@ -237,7 +341,12 @@ def attempt_state(reader: Any, run: dict, n: int, brief: dict) -> str:
             or not isinstance(line.get("result"), str):
         return UNKNOWN
     result, brief_run, brief_attempt = line["result"], line.get("brief_run"), line.get("brief_attempt")
-    if str(brief_run) == str(brief["id"]) and brief_attempt in (None, "", str(brief.get("run_attempt", 1))):
+    # R5 compatibility rule, the same as the executor's evaluated_before: a brief_run or brief_attempt that is present but
+    # not a positive number is UNKNOWN (no retry), never "about another brief"; an absent, null or empty brief_attempt
+    # next to this brief run matches every attempt of it (legacy lines before 2026-11-27T10:56Z: suppress only)
+    if any(v not in (None, "") and (isinstance(v, bool) or not re.fullmatch(r"[1-9][0-9]*", str(v))) for v in (brief_run, brief_attempt)):
+        return UNKNOWN
+    if str(brief_run) == str(brief["id"]) and (brief_attempt in (None, "") or str(brief_attempt) == str(brief.get("run_attempt", 1))):
         if not result.startswith("NO_DECISION(") or result.startswith("NO_DECISION(already_evaluated="):
             return EVALUATED
         return UNKNOWN                                           # the executor refused this publication: no blind retry

@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py",
+    "scripts/cycle_navigator/daily_price_journey.py",
+    "scripts/cycle_navigator/weekly_offline_issuer.py",
+    "scripts/data_ping/native_handlekompas.py",
+    "tests/cycle_navigator/test_cn_risk_clock_truth.py",
+    "tests/data_ping/test_compass_risk_freshness_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-7a35a01f3d16b5fa",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "CN repair item 1 (Bridge CN-CALIBRATION-LOOP-AUDIT-20261203, claude/log 5f1f6119, section 7 item 1). Label-only: no band, price, path, risk state or forecast number changes. - Shared origin walk (daily_price_journey.py, imported by both the weekly offline issuer and native_handlekompas): walks each package's immediate hash-bound predecessor instead of jumping along a declared inherited_from_issue_number. W49 now reports [37,36,35,34,33], issues_carried 4 (was [37,35,34,33], 3). - Weekly offline issuer: a prior issued by the offline METHOD counts as carried even without state_basis (W46/W47). T",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py": "155eba190b617fa845972649f004a8a68ca16b3a",
+    "scripts/cycle_navigator/daily_price_journey.py": "f0ac7bb1bbf607d28c4bfc4c4f253f635e82dbf4",
+    "scripts/cycle_navigator/weekly_offline_issuer.py": "71877206a47d9fbfc33db11dd511a7f8a194ed9c",
+    "scripts/data_ping/native_handlekompas.py": "0e0d9eb16210830250d8fece8113a64db7047ec3",
+    "tests/cycle_navigator/test_cn_risk_clock_truth.py": "d147cab7e7095539cc7505d1958ee2538fa341ea",
+    "tests/data_ping/test_compass_risk_freshness_v1.py": "f7544aac4a4dc06d286d8e290955bbb706b349f0"
+  },
+  "source_commit_sha": "7a35a01f3d16b5fa52d7eb58509426eb07ea536b",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T15:30:20Z",
+  "task_class": "MARKET_STATE",
+  "task_summary": "CN risk-clock truth: true origin, age and NOT_RENEWED label (label-only) (#2448)"
+}

@@ -142,7 +142,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 216,
+      "matured_outcome_count": 234,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -174,7 +174,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 88,
+      "matured_outcome_count": 106,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -190,7 +190,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 80,
+      "matured_outcome_count": 98,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -206,7 +206,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 174,
+      "matured_outcome_count": 202,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -236,7 +236,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 242,
+      "matured_outcome_count": 264,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -321,7 +321,7 @@
       "candidate_id": "EC-050a5080a53790da15e4",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
-      "lifecycle_state": "INCUBATING",
+      "lifecycle_state": "WAITING_FOR_MATURITY",
       "matured_outcome_count": 0,
       "portfolio_execution": false,
       "reason": "insufficient mature prospective evidence for lifecycle escalation",
@@ -550,7 +550,7 @@
       "candidate_id": "EC-09589f8b3e0386e02920",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
-      "lifecycle_state": "INCUBATING",
+      "lifecycle_state": "WAITING_FOR_MATURITY",
       "matured_outcome_count": 0,
       "portfolio_execution": false,
       "reason": "insufficient mature prospective evidence for lifecycle escalation",
@@ -654,7 +654,7 @@
       "candidate_id": "EC-0b925f2963ad3d2b1963",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
-      "lifecycle_state": "INCUBATING",
+      "lifecycle_state": "WAITING_FOR_MATURITY",
       "matured_outcome_count": 0,
       "portfolio_execution": false,
       "reason": "insufficient mature prospective evidence for lifecycle escalation",
@@ -745,7 +745,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 160,
+      "matured_outcome_count": 161,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -853,7 +853,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 60,
+      "matured_outcome_count": 61,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -951,6 +951,20 @@
       "title": "Prospective latest_capture.market_metrics.derivatives.BTC-USDT-SWAP.mark_price.mark_price UP"
     },
     {
+      "candidate_id": "EC-118c5f9460bf12a3d630",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-118d1899944b6f40424e",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -969,7 +983,7 @@
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
       "lifecycle_state": "MATURED_INCONCLUSIVE",
-      "matured_outcome_count": 4,
+      "matured_outcome_count": 5,
       "portfolio_execution": false,
       "reason": "matured evidence is inconclusive",
       "replication_receipts": [
@@ -1505,6 +1519,22 @@
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
     },
     {
+      "candidate_id": "EC-1adaf893a97a8ece2bae",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "insufficient mature prospective evidence for lifecycle escalation",
+      "replication_receipts": [
+        "REPLICATION_UNVERIFIED"
+      ],
+      "scientific_admission_status": "QUALIFIED_FOR_FORWARD_TEST",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+    },
+    {
       "candidate_id": "EC-1b4e74a79ad3e90d490a",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -1695,6 +1725,20 @@
       "scientific_score_eligible_outcome_count": 0,
       "selected_action": "ARCHIVE_ONLY_DUPLICATE",
       "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
+      "candidate_id": "EC-1fc12eb7be36f69f5a9e",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
       "candidate_id": "EC-208093dfc622687fcd50",
@@ -2588,6 +2632,20 @@
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
+      "candidate_id": "EC-32f098f97c8effa842be",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-33047c1e6994c4375096",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -2691,6 +2749,20 @@
       "scientific_score_eligible_outcome_count": 0,
       "selected_action": "ARCHIVE_ONLY_DUPLICATE",
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
+      "candidate_id": "EC-352750f75c8a5e6b0154",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
       "candidate_id": "EC-354bac5f793b29047102",
@@ -3459,6 +3531,20 @@
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
+      "candidate_id": "EC-44873f6dd5b801959475",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-44b526f9a70868f92540",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -4166,6 +4252,22 @@
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
     },
     {
+      "candidate_id": "EC-51ee446e17f888d0e8ca",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "insufficient mature prospective evidence for lifecycle escalation",
+      "replication_receipts": [
+        "REPLICATION_UNVERIFIED"
+      ],
+      "scientific_admission_status": "QUALIFIED_FOR_FORWARD_TEST",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
+    },
+    {
       "candidate_id": "EC-5202fc909834d748a159",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -4327,6 +4429,20 @@
       "scientific_score_eligible_outcome_count": 0,
       "selected_action": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE",
       "title": "Prospective api_intelligence_v2.ethbtc_0_0300_persistence.latest_close DOWN"
+    },
+    {
+      "candidate_id": "EC-56411ed89300e3ff96bd",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
       "candidate_id": "EC-568ecef93c2f4a476a37",
@@ -7596,6 +7712,34 @@
       "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
+      "candidate_id": "EC-9664145db1e0566e0002",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
+      "candidate_id": "EC-967d7252b50fce9ccbaa",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-96876e100440ba14024a",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -8358,6 +8502,20 @@
       "title": "Prospective latest_capture.market_metrics.derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
+      "candidate_id": "EC-a34bba53e441096d2a77",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-a3ac01c4521bce719c15",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -8474,6 +8632,20 @@
       "scientific_score_eligible_outcome_count": 0,
       "selected_action": "ARCHIVE_ONLY_DUPLICATE",
       "title": "Prospective api_intelligence_v2.ethbtc_0_0300_persistence.latest_close UP"
+    },
+    {
+      "candidate_id": "EC-a6f0f996f0c7a3c82be6",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
       "candidate_id": "EC-a76c62f90bb1bb940716",
@@ -8718,6 +8890,20 @@
       "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
+      "candidate_id": "EC-ae4ce9622cac3c6b8fa6",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
+    },
+    {
       "candidate_id": "EC-ae837186a7f68eb6c175",
       "canonical_effect": false,
       "kind": "FORECAST_TEST",
@@ -8866,6 +9052,20 @@
       "scientific_score_eligible_outcome_count": 0,
       "selected_action": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE",
       "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+    },
+    {
+      "candidate_id": "EC-b31cf92b9f72cd7ba1cd",
+      "canonical_effect": false,
+      "kind": "FORECAST_TEST",
+      "lifecycle_state": "INCUBATING",
+      "matured_outcome_count": 0,
+      "portfolio_execution": false,
+      "reason": "semantic duplicate, preserve history but do not spend new prospective execution",
+      "replication_receipts": [],
+      "scientific_admission_status": "SEMANTIC_DUPLICATE_KEEP_SHADOW",
+      "scientific_score_eligible_outcome_count": 0,
+      "selected_action": "ARCHIVE_ONLY_DUPLICATE",
+      "title": "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
     },
     {
       "candidate_id": "EC-b321d886dd669ce69dbb",
@@ -12540,7 +12740,7 @@
   "contract": "UNIFIED_EXPERIMENTAL_LIFECYCLE_ADJUDICATION_v1",
   "decision_rule": "Qualification and lifecycle escalation are separate. Supportive outcomes trigger incremental-value and adversarial review, not automatic promotion. Negative outcomes trigger failure/retirement review, not age-based deletion.",
   "escalation_queue": [],
-  "generated_at_utc": "2026-11-23T19:58:28Z",
+  "generated_at_utc": "2026-11-30T20:58:54Z",
   "inputs": {
     "experiment_lifecycle_contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
     "scientific_admission_contract": "EXPERIMENT_SCIENTIFIC_ADMISSION_REGISTRY_v1",
@@ -12557,7 +12757,7 @@
       "sensor_count": 9,
       "source_missing_count": 0
     },
-    "week": "2026-W47"
+    "week": "2026-W48"
   },
   "shared_row_tournament_snapshot": {
     "relevance_state": null,
@@ -12565,13 +12765,13 @@
   },
   "summary": {
     "action_counts": {
-      "ARCHIVE_ONLY_DUPLICATE": 450,
+      "ARCHIVE_ONLY_DUPLICATE": 462,
       "KEEP_QUARANTINED": 8,
       "KEEP_SHADOW_INCONCLUSIVE": 28,
       "WAIT_FOR_MAPPING": 1,
-      "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE": 343
+      "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE": 345
     },
-    "candidate_count": 830,
+    "candidate_count": 844,
     "escalation_review_count": 0,
     "shadow_registry_available": true,
     "shared_row_tournament_available": true

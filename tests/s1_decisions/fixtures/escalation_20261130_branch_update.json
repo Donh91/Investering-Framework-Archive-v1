@@ -1,0 +1,49 @@
+{
+  "contract": "S1_ESCALATION_v1",
+  "now_utc": "2026-11-30T13:45:00Z",
+  "action": "BRANCH_UPDATE",
+  "targets": [
+    {
+      "pr": 2161,
+      "head": "829e1650f1932c45b2f27c484192753dc9ec9128",
+      "state": "open",
+      "draft": false,
+      "labels": [],
+      "risk_class": "LOW",
+      "ahead": 1,
+      "behind": 3799,
+      "files": [
+        {"path": "04_MARKET_LEARNING/macro_shadow/2026-11-15__tolks-cross-asset-macro-regime-challenger__shadow.md", "status": "added"}
+      ]
+    },
+    {
+      "pr": 2331,
+      "head": "95645f245203b8cb4d136b5511be648f8bf8c24f",
+      "state": "open",
+      "draft": false,
+      "labels": [],
+      "risk_class": "LOW",
+      "ahead": 1,
+      "behind": 1374,
+      "files": [
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/ACCEPTANCE.json", "status": "added"},
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/MISSION.md", "status": "added"},
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/PRODUCT_AND_SOURCES.md", "status": "added"},
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/README.md", "status": "added"},
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/RESEARCH_DESIGN.md", "status": "added"},
+        {"path": "06_RESEARCH_LAB/agent_intelligence_context_learning_audit_v1/frontier/precision/WORK_ORDER.md", "status": "added"}
+      ]
+    }
+  ],
+  "gates": {
+    "research_freeze": true,
+    "budget_state": "NORMAL"
+  },
+  "s1_recommendation": "PARK:RESEARCH_FREEZE_HOLD",
+  "s1_evidence": [
+    "#2161: 1 research-only file under 04_MARKET_LEARNING/macro_shadow/, 3799 commits behind main",
+    "#2331: 6 research-only files under 06_RESEARCH_LAB/, 1374 commits behind main",
+    "research freeze active: no new research while it holds"
+  ],
+  "cost_of_waiting": "Ingen: forskningsfrysning er aktiv, og grenene kan opdateres når den ophæves."
+}

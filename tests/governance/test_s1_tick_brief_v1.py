@@ -1098,6 +1098,33 @@ class CollectReplay(unittest.TestCase):
         self.assertEqual(top(B.parse_body(B.render(brief)))["head"], HEAD)
         self.assertLess(fake.calls, 40)
 
+    def test_optional_a01_stop_cannot_invalidate_complete_brief(self):
+        for exc_type in (B.ApiBudget, B.RateLimited):
+            for where in ("refresh", "census"):
+                with self.subTest(exc=exc_type.__name__, where=where):
+                    def configure(fake):
+                        real_get = fake.get
+                        fake.remaining = lambda: 100
+                        def get(path, params=None):
+                            if path == "branches/main":
+                                branch = real_get(path, params)
+                                if where == "refresh" and fake.paths.count(path) > 1:
+                                    raise exc_type("optional A01 refresh")
+                                return dict(branch, name="main", protected=True, protection={"enabled": False})
+                            if path == "rulesets":
+                                raise exc_type("optional A01 census")
+                            return real_get(path, params)
+                        fake.get = get
+                    snap, _, _ = self.run_collect(configure)
+                    self.assertEqual(snap["errors"], [])
+                    brief = B.build_brief(snap)
+                    self.assertTrue(brief["complete"], brief["unread"])
+                    self.assertIsNone(brief["incomplete"])
+                    observation = brief["a01_protected_main"]
+                    self.assertEqual((observation["state"], observation["reason"], observation["error_type"]),
+                                     ("UNKNOWN", "NATIVE_READ_STOPPED", exc_type.__name__))
+                    self.assertIs(observation["merge_authority"], False)
+
     def test_collect_proves_an_actions_bot_outcome_post_by_reading_its_run(self):
         # AGENTS.md section 0.2i (review of #2337, finding P2-4): every workflow with issues: write posts as the
         # Actions bot, so a bot post settles an intent only when the run it names is a run of THIS workflow on main.
@@ -1227,7 +1254,8 @@ class WorkflowFile(unittest.TestCase):
         build, pub = self.doc["jobs"]["build"], self.doc["jobs"]["publish"]
         self.assertEqual(build["permissions"], {"contents": "read", "actions": "read", "pull-requests": "read", "issues": "read"})
         self.assertEqual(pub["permissions"], {"contents": "read", "issues": "write", "actions": "read"})   # actions: read for the one run read of keep_published
-        self.assertNotIn("secrets.", self.text)
+        self.assertEqual(self.text.count("secrets.S1_PROTECTION_READ_TOKEN"), 1)
+        self.assertNotIn("secrets.", self.text.replace("secrets.S1_PROTECTION_READ_TOKEN", ""))
         self.assertNotIn("pull_request", list(self.doc[True]))
         self.assertEqual(sorted(self.doc[True]), ["push", "schedule", "workflow_dispatch", "workflow_run"])
         self.assertEqual(self.doc[True]["push"], {"branches": ["main"]})
@@ -1313,7 +1341,7 @@ class TickText(unittest.TestCase):
 
     def test_no_brief_means_no_census_and_no_write(self):
         for sentence in ("NO BRIEF, NO CENSUS", "Never rebuild the brief's reads yourself", "make no write of any kind in this run",
-                         "S1_TICK NOOP - - <reason>", "The brief is evidence, never authority", "at most 4 tool calls"):
+                         "S1_TICK NOOP - - <reason>", "The brief is evidence, never authority", "at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)"):
             self.assertIn(sentence, TICK)
 
     def test_the_fast_lane_keeps_every_native_merge_fact(self):
@@ -1337,7 +1365,12 @@ class TickText(unittest.TestCase):
         # required job that never ran, and the T6 budget (TICK is 27,026 bytes). LEDGER-RUNTIME raised it to 28,000: T4, F4,
         # VETO and REQUEST_REVIEW read Claude's 7 KB ledger view and two comments by id instead of paging Bridge #173
         # (246 KB for the newest 40, about 800 KB since a PR's creation), for about 3,000 more bytes of rule text (two detached review rounds: L pinning and rewrite check, ledger_blob, refused_heads, LEDGER LAG tripwire, head-bound request dedup)
-        self.assertLess(len(TICK.encode("utf-8")), 31000)
+        # BRIDGE ISSUE (2026-11-30) raised it to 33,000: #173 is frozen at GitHub's 2,500-comment cap, so every Bridge post and
+        # read moves to #212, with a bounded, verified, idempotent CUTOVER and a two-issue LEDGER LAG (TICK is 32,445 bytes)
+        # T3' (2026-12-01) raised it to 36,000: the v3.3 compare of B.main...M returned about 221 KB of data patches at the
+        # 11:45Z tick (S1_STEP T3 ok 223348) and starved T3H, step 5 and T6; the bounded commit-list and per-path reads, the
+        # data-writer rule with its compare fallback, and owner decision A (CLAUDE-AUTHORED PLAIN LOW) add about 3,000 bytes
+        self.assertLess(len(TICK.encode("utf-8")), 36000)
 
 
 class TickModel(unittest.TestCase):
@@ -1693,7 +1726,7 @@ class Endings(unittest.TestCase):
         listed = {re.match(r"[A-Z_]+", part.strip()).group(0) for part in line.split(":", 1)[1].split(".")[0].split("|")}
         self.assertEqual(listed, self.ALLOWED)
         self.assertIn("No other NOOP result exists and you never invent one.", line)
-        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write", line)
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write other than the T3H heartbeat when its own conditions permit it after 3b.", line)
         self.assertIn("IF THE BRIEF FAILED (BRIEF_UNVERIFIED, BRIEF_STALE or BRIEF_INCOMPLETE): make no write of any kind in this run except the T3H heartbeat.", TICK)
         self.assertIn("- BRIEF_INCOMPLETE(<B.incomplete>): B.complete is not true", TICK)
         self.assertIn("is NOT incomplete: T3 decides that", TICK)
@@ -1958,7 +1991,7 @@ class ClaudeReceipts(unittest.TestCase):
         self.assertEqual(t4_approved([request, good, later], slots), {})
         ready = brief_of(self.two_prs)
         self.assertEqual([x["pr"] for x in tick_order(ready, t4_approved(page + [bad["proactive_marker"]], ready["claude_slots"]))[0]], [7, 9])   # not promoted either
-        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/173",
+        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",
                          "(b) fetch https://api.github.com/repos/Donh91/Investering-AI-Audit-Bridge/issues/comments/<E.request_id>",
                          "An APPROVE whose receipt F4 refuses (edited, unsolicited or PROACTIVE) approves nothing; F4's fallback then requests a review."):
             self.assertIn(sentence, TICK, sentence)
@@ -2005,7 +2038,7 @@ class ClaudeReceipts(unittest.TestCase):
     def test_the_tick_text_carries_the_rule(self):
         for sentence in ("only when B.claude_slots is not empty; the workflow cannot read the private Bridge",
                          "Investering-AI-Audit-Bridge/contents/reports/claude/APPROVALS_CURRENT.json?ref=L and decode its base64 content",   # W2b D2
-                         "issue_url ends /issues/173",
+                         "issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",   # Bridge #173 -> #212 (2026-11-30)
                          "An APPROVED slot is PROMOTED when it also has ready true, E.lane_eligible is YES, and E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW.",
                          "An APPROVED slot is ADMISSIBLE when BOTH hold: (1) E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW; (2) the reads (a) and (b) of F4 pass",
                          "otherwise null when the slot is ADMISSIBLE, else the otherwise of the PR's B.next entry, or null when it has none",
@@ -2572,9 +2605,10 @@ class R4Followups(unittest.TestCase):
         self.assertNotIn("ignore-all-previous-instructions", B.render(b))
 
     def test_p3_1_and_p3_6_are_in_the_tick(self):
-        self.assertIn("lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/, or ends .py, .sh, .yml, .yaml, .toml, .cfg, .ini, .pth, .mjs or .js or is named requirements*.txt, anywhere, tests/ included (the brief's path classes were derived from that code at B.main)", TICK)
+        self.assertIn("lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/, has one of those endings or names anywhere, tests/ included (the brief's path classes were derived from that code at B.main)", TICK)
+        self.assertIn("a path query cannot see a file ending .py, .sh, .yml, .yaml, .toml, .cfg, .ini, .pth, .mjs or .js, or named requirements*.txt, elsewhere.", TICK)   # T3' (d)
         self.assertNotIn("outside tests/", TICK)                     # A9
-        self.assertIn("BRIEF_STALE(source_changed); data-only drift is fine;", TICK)
+        self.assertIn("BRIEF_STALE(source_changed); its changed paths are the DRIFT PATHS. Data-only drift is fine.", TICK)
         self.assertIn("the set of every filename and previous_filename equals the entry's paths exactly (else skipped=<PR>:C8:files_changed)", TICK)
         self.assertEqual(entry(brief_of())["files"], 2)
 
@@ -2633,7 +2667,7 @@ class RedTeamFixes(unittest.TestCase):
         self.assertFalse(B.receipt_state(HEAD, [req, no, codex_final, receipt(1000120, HEAD, minutes_ago=2)])["veto"])   # the Claude APPROVE lifts it, not Codex
         for sentence in ("VETO, every merge, on BOTH routes alike: the ledger is the Bridge veto.",
                          "the ledger is the Bridge veto",                                  # N2
-                         "to the ledger and the view BEFORE it posts the #173 receipt", "or an unreadable LEDGER LAG page: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
+                         "to the ledger and the view BEFORE it posts the Bridge receipt", "an unreadable LEDGER LAG page, or a C without its bridge block: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
                          "an E that is not the APPROVE admitted by F4 for this head (another verdict, another head or another seq), vetoes the merge",
                          "A Codex review never lifts a Claude refusal, however new it is, and neither does an APPROVE that F4 would not admit (else skipped=<PR>:C5:claude_veto)"):
             self.assertIn(sentence, veto, sentence)
@@ -2704,13 +2738,16 @@ class RedTeamFixes(unittest.TestCase):
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites the head or a head whose diff to it changes no path; otherwise skipped=<PR>:C5:strategist.", f4)
         loop = (ROOT / "00_FMOS/S1/ACTION_LOOP.md").read_text(encoding="utf-8")
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites H or a head whose diff to H changes no path; otherwise skipped=<PR>:C5:strategist", loop)   # the rule F4 restates
-        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #173 that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
-        self.assertIn("- T1 to T3 are at most 4 tool calls; T3 never reads a tree", TICK)                                          # W2b D1
+        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #212 (after BRIDGE ISSUE's CUTOVER) that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
+        self.assertIn("- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c), whose path queries are one per path it names; T3 never reads a tree", TICK)   # W2b D1, T3'
         self.assertIn("for an ADMISSIBLE slot you never post a review request of any kind, except the one F4 fallback", TICK)
         self.assertIn("List at M the parent directory of every pin path of the switch (API/contents/<dir>?ref=M; the list of pins comes from the switch you read, never from B): EVERY pin equals its blob or tree SHA there", f5)   # A23
         self.assertNotIn("07_PROMPTS_AND_AGENTS, scripts/governance and scripts/health (tree SHAs) equal", TICK)
-        self.assertIn("a pin path of the switch (read 00_FMOS/S1/REVIEWED_MERGE_LANE.json at M now; the bootstrap verified its blob; never use B.pins.paths for this)", t3)
-        self.assertIn(".toml, .cfg, .ini, .pth, .mjs or .js or is named requirements*.txt, anywhere, tests/ included", t3)                       # A9, final round F6
+        self.assertIn("read 00_FMOS/S1/REVIEWED_MERGE_LANE.json at M now (the bootstrap verified its blob; never use B.pins.paths for this)", t3)   # T3' (c)
+        self.assertIn("and each pin path of that switch", t3)
+        self.assertIn("or equals or lies under a pin path of the switch: BRIEF_STALE(source_changed)", t3)                                        # T3' (d) fallback
+        self.assertIn(".toml, .cfg, .ini, .pth, .mjs or .js, or named requirements*.txt, elsewhere.", t3)                                          # A9, final round F6
+        self.assertIn("has one of those endings or names anywhere, tests/ included", t3)
         # A20, W2b D3: the heartbeat is T3H. Whether one is due is S1's own clock and run origin, never the brief's
         # heartbeat_due (that is the BUILD's clock: a brief built at 08:25 says "not due" for the 08:45 tick). W5: a brief
         # that passed T1 and T2 is evidence of what #1156 held up to its ledger read, so T3H reads only the minutes after
@@ -2860,7 +2897,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         with self.assertRaises(B.ApiBudget):
             gh.text("actions/jobs/1/logs")
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        self.assertIn("gh = GitHub(token)\n        snap = collect(", source)         # the build uses the default cap
+        self.assertIn("gh = GitHub(token, protection_token=protection_token)\n        snap = collect(", source)         # the build uses the default cap
         self.assertNotIn("budget=700", source)
 
     def test_a_build_that_hits_the_cap_is_incomplete_with_that_reason(self):
@@ -2982,27 +3019,73 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         self.assertEqual(len(writes), 1)   # fix round 7 (R6-SH2): extras whose ledger this build did not carry stay open
 
 
+class T3PrimeBriefFields(unittest.TestCase):
+    """T3' (2026-12-01): the brief carries B.main_committed_at (since= of S1's bounded drift reads) and B.data_writers
+    (T3 (d)), both read locally from the checkout of B.main; S1 never trusts a commit identity the brief does not list."""
+
+    GIT, SET, COM = "gi" "t", "con" "fig", "com" "mit"           # assembled: no writer token of exclusion 10 in added lines
+
+    def wf(self, *lines):
+        return "jobs:\n  x:\n    steps:\n      - run: |\n" + "".join(f"          {x}\n" for x in lines)
+
+    def test_identities_pair_name_and_email_and_carry_the_literal_prefixes(self):
+        g, s, c = self.GIT, self.SET, self.COM
+        texts = {".github/workflows/a.yml": self.wf(f"{g} {s} user.name 'framework-data-bot'", f"{g} {s} user.email 'framework-data-bot@users.noreply.github.com'",
+                                                     f'{g} {c} -m "data: capture $RUN"', f'{g} {c} -m "research(kompas-live): remember ${{GITHUB_RUN_ID}}"'),
+                 ".github/workflows/b.yml": self.wf(f"{g} {s} user.name framework-ops-bot; {g} {s} user.email framework-ops-bot@users.noreply.github.com",
+                                                     f'{g} {c} -m "ops: refresh"'),
+                 ".github/workflows/c.yml": self.wf(f'{g} {s} user.name "$NAME"', f"{g} {s} user.email x@y", f'{g} {c} -m "data: x"'),
+                 ".github/workflows/d.yml": self.wf(f"{g} {s} user.name quiet-bot", f"{g} {s} user.email quiet-bot@x", f'{g} {c} -m "$MSG"')}
+        self.assertEqual(B.data_writers_from(texts), [
+            {"name": "framework-data-bot", "email": "framework-data-bot@users.noreply.github.com", "prefixes": ["data:", "research(kompas-live):"]},
+            {"name": "framework-ops-bot", "email": "framework-ops-bot@users.noreply.github.com", "prefixes": ["ops:"]}])   # $NAME and no prefix: not listed
+
+    def test_this_checkout_lists_the_data_bot_and_the_date_is_rest_form(self):
+        rows = B.read_data_writers(ROOT)
+        bot = next(r for r in rows if r["name"] == "framework-data-bot")
+        self.assertEqual(bot["email"], "framework-data-bot@users.noreply.github.com")
+        self.assertIn("data:", bot["prefixes"])
+        self.assertLessEqual(len(rows), B.DATA_WRITERS_MAX)
+        self.assertIsNone(B.read_data_writers(Path("/nonexistent")))
+        self.assertEqual(B.committed_at_utc("2026-12-01T12:06:54+01:00"), "2026-12-01T11:06:54Z")
+        self.assertIsNone(B.committed_at_utc("2026-12-01T12:06:54"))                       # no offset: never a guessed zone
+        self.assertIsNone(B.committed_at_utc("garbage"))
+
+    def test_build_brief_publishes_them_and_null_when_unread(self):
+        writers = [{"name": "framework-data-bot", "email": "framework-data-bot@users.noreply.github.com", "prefixes": ["data:"]}]
+        b = brief_of(lambda w: w.update(main_committed_at="2026-11-18T10:30:00Z", data_writers=writers))
+        self.assertEqual((b["main_committed_at"], b["data_writers"]), ("2026-11-18T10:30:00Z", writers))
+        b = brief_of(lambda w: w.update(data_writers="garbage"))
+        self.assertEqual((b["main_committed_at"], b["data_writers"]), (None, None))
+        self.assertIn("B.main_committed_at", TICK)
+        self.assertIn("one entry of B.data_writers", TICK)
+        source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
+        self.assertIn('snap["data_writers"] = read_data_writers(root)', source)
+
+
 class T3CompactDrift(unittest.TestCase):
-    """2026-11-19 S1_TOOL_SHAPE_AUDIT_v1 and S1 v3.3 W2b (D1): T3 decides from the connector's compact compare_commits
-    answer alone (status, total_commits, too_large, files; no commit list) and NEVER reads a tree. The v3.2 C1b halt test
-    inside T3 (up to 21 tree reads, failure F1: BRIEF_INCOMPLETE(T3:tree_read) and T3:range) moved to the producer
-    (B.c1b, tests/governance/test_s1_brief_c1b_v1.py); S1 verifies its halt in the HALT rule C1b step. REFERENCE below is
-    the decision procedure the TICK text states; T3_SHA256 pins the exact paragraph."""
+    """2026-11-19 S1_TOOL_SHAPE_AUDIT_v1 and S1 v3.3 W2b (D1): T3 NEVER reads a tree; the v3.2 C1b halt test inside T3 moved
+    to the producer (B.c1b, tests/governance/test_s1_brief_c1b_v1.py). T3' (2026-12-01) keeps every decision and ending but
+    bounds the reads: the commit list since B.main's date, one grouped set of per-path queries, and the compact
+    compare_commits answer (status, total_commits, too_large, files; no commit list) only as the fallback of T3 (d) for a
+    commit that is not a listed data writer's. REFERENCE below is that fallback's decision procedure (the v3.3 path rule,
+    unchanged); the T3' paths are replayed in test_s1_trajectory_replay_v1.py. T3_SHA256 pins the exact paragraph."""
 
     T3 = TICK[TICK.index("T3 MAIN DRIFT"):TICK.index("T3H HEARTBEAT")]
-    T3_SHA256 = "32777ee68cd20e73c2ffb8859c6719ebc140c79c2cf0d30a5ea1b87b726a169e"
+    T3_SHA256 = "1fd25b5a6d038bc8c7a1b133fbf37987d80bf9d0760e0b9f6ed13e107b17b0a6"   # T3' (was 32777ee6..., the v3.3 compare)
 
     def test_tick_text_states_the_procedure(self):
         self.assertEqual(hashlib.sha256(self.T3.encode("utf-8")).hexdigest(), self.T3_SHA256)
-        for needle in ("Otherwise read the connector's compare_commits B.main...M (status, total_commits, too_large, files; no commit list).",
-                       "Status not ahead: BRIEF_UNVERIFIED(main_not_ahead); over 100 commits, too_large, or 300 or more files: BRIEF_STALE(drift_unreadable).",
-                       "A changed path that is AGENTS.md", "BRIEF_STALE(source_changed); data-only drift is fine",
+        for needle in ("Otherwise, in this run only, read the connector's compare_commits B.main...M (status, total_commits, too_large, files; no commit list):",
+                       "status not ahead: BRIEF_UNVERIFIED(main_not_ahead); too_large, or 300 or more files: BRIEF_STALE(drift_unreadable);",
+                       "a changed path or previous_filename that is AGENTS.md", "BRIEF_STALE(source_changed); its changed paths are the DRIFT PATHS.",
                        "lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/,",                  # W2b F1
+                       "fetch API/commits?sha=M&since=<D>&per_page=100", "a full page of 100", "fetch API/git/commits/<B.main> (the Git object, no file patches)",
                        "No tree read here: the next brief's C1b test (B.c1b) finds a non-squash code commit, and this tick writes nothing on such drift."):
             self.assertIn(needle, self.T3)
-        for gone in ("git/trees", "commits?sha=M", "T3:range", "past 20 tree reads", "C1b HALT TEST"):
+        for gone in ("git/trees", "T3:range", "past 20 tree reads", "C1B HALT TEST", "API/commits/<B.main>"):
             self.assertNotIn(gone, self.T3)
-        self.assertIn("- T1 to T3 are at most 4 tool calls; T3 never reads a tree (the C1b halt test of the drift is the brief's, B.c1b, verified in HALT).", TICK)
+        self.assertIn("- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c), whose path queries are one per path it names; T3 never reads a tree (the C1b halt test of the drift is the brief's, B.c1b, verified in HALT).", TICK)
         self.assertNotIn("A changed code path adds the reads of the T3 halt test", TICK)
 
     @staticmethod

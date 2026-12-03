@@ -17,6 +17,9 @@ ACTION_LEDGER = BASE / "ACTION_LEDGER.csv"
 ACTION_DIR = BASE / "research_actions"
 FORWARD_LEDGER = ROOT / "05_CYCLE_NAVIGATOR/forward_range_ledger/CN_FORWARD_RANGE_LEDGER_v2.jsonl"
 PROMOTION_PACKET = BASE / "PROMOTION_CANDIDATE.json"
+ARCHIVE_MARKER_NAME = "ARCHIVED.json"
+ARCHIVE_CONTRACT = "CYCLE_NAVIGATOR_AUTONOMOUS_CALIBRATION_ARCHIVE_v1"
+ARCHIVED_INERT = "ARCHIVED_INERT"
 
 
 def _truthy(value: Any) -> bool:
@@ -230,13 +233,28 @@ def _existing_action_ids() -> set:
         return {r.get("action_id", "") for r in csv.DictReader(f)}
 
 
+def archive_status(base: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """The archive marker, when it is valid (CN repair item 6). A label only: nothing is deleted."""
+    marker = (base or BASE) / ARCHIVE_MARKER_NAME
+    try:
+        value = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or value.get("contract") != ARCHIVE_CONTRACT or value.get("status") != ARCHIVED_INERT:
+        return None
+    return value
+
+
 def _persist(decision: Dict[str, Any]) -> str:
     BASE.mkdir(parents=True, exist_ok=True)
     ACTION_DIR.mkdir(parents=True, exist_ok=True)
     action_id = hashlib.sha256((decision["selected_action"] + "|" + decision["evidence_fingerprint"]).encode()).hexdigest()[:20]
     state = dict(decision)
     state["contract"] = "CYCLE_NAVIGATOR_AUTONOMOUS_CALIBRATION_STATE_v1"
-    state["status"] = "ACTIVE"
+    archived = archive_status(BASE)
+    state["status"] = ARCHIVED_INERT if archived else "ACTIVE"
+    if archived:
+        state["archive_marker"] = "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/" + ARCHIVE_MARKER_NAME
     state["action_id"] = action_id
 
     old_state = _load_json(STATE_PATH, {})
@@ -287,7 +305,7 @@ def main() -> int:
         [decision["evidence_fingerprint"], decision["retained_outcome_join"]],
         sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
     if args.dry_run:
-        print(json.dumps(decision, indent=2, sort_keys=True))
+        print(json.dumps({"lifecycle_status": ARCHIVED_INERT if archive_status(BASE) else "ACTIVE", **decision}, indent=2, sort_keys=True))
         return 0
     action_id = _persist(decision)
     print(json.dumps({"action_id": action_id, **decision}, indent=2, sort_keys=True))

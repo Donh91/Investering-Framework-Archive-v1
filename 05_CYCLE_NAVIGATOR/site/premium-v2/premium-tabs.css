@@ -1051,3 +1051,12 @@ body.premium-next.cn-tabbed-ui #compass-pro #cn-live-forecast{grid-area:live;mar
 @media (min-width:760px){
  body.premium-next.cn-tabbed-ui #compass-pro .product-first{grid-template-areas:"action action risk" "strip strip strip" "gate gate gate" "live live live" "rot rot btc" "swing swing swing" "explain explain explain"!important}
 }
+/* CN site finish-1 (presentation only).
+ * F1 · Tab state: the pre-tab overview nav rules use :has(#compass-pro), which is ID-level
+ * specificity, so they outranked [aria-selected] and "Kompas" stayed highlighted on every tab
+ * while the selected tab stayed grey. Selected state now wins.
+ * F2 · Phase pill: white-space:nowrap with max-width:160px made the label spill past its border. */
+body.cn-tabbed-ui:has(#compass-pro) .premium-entry-navigation a[role="tab"][href]{color:#52657a;font-weight:620}
+body.cn-tabbed-ui:has(#compass-pro) .premium-entry-navigation a[role="tab"][href][aria-selected="true"]{color:#0b335b;font-weight:760}
+body.premium-next.cn-tabbed-ui #official-path-view .path-evidence-label{max-width:none}
+@media (hover:hover){body.cn-tabbed-ui:has(#compass-pro) .premium-entry-navigation a[role="tab"][href]:not([aria-selected="true"]):hover{color:#0c3767}}

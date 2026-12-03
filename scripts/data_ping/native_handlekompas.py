@@ -23,6 +23,7 @@ from typing import Any, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.cycle_navigator.daily_price_journey import validated_public_copy
+from scripts.cycle_navigator import daily_price_journey as cn_origin
 
 CONTRACT = "NATIVE_HANDLEKOMPAS_v1"
 POINTER = "NATIVE_HANDLEKOMPAS_LATEST_POINTER_v1"
@@ -194,32 +195,19 @@ def load_prior_compass(repo_root: Path, pointer_path: Path) -> Mapping[str, Any]
     return compass
 
 
-CN_OFFLINE_ISSUER_METHOD = "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"
+CN_OFFLINE_ISSUER_METHOD = cn_origin.OFFLINE_ISSUER_METHOD
 
 
 def cn_issuer_method(cn_package: Mapping[str, Any] | None) -> str:
-    """K10 (2026-11-19): which issuer produced the weekly CN. W46/W47 predate the explicit field and state the
-    method only in their readable text; those immutable packages are classified from that text, never rewritten."""
-    if not isinstance(cn_package, Mapping):
-        return "UNAVAILABLE"
-    explicit = cn_package.get("issuer_method")
-    if isinstance(explicit, str) and explicit:
-        return explicit
-    text = cn_package.get("readable_markdown")
-    if isinstance(text, str) and ("Method: " + CN_OFFLINE_ISSUER_METHOD) in text:
-        return CN_OFFLINE_ISSUER_METHOD
-    return "UNSTATED"
+    """K10 (2026-11-19): which issuer produced the weekly CN. Shared with the weekly issuer
+    (scripts/cycle_navigator/daily_price_journey.py)."""
+    return cn_origin.issuer_method(cn_package)
 
 
 def cn_protection_state_basis(cn_package: Mapping[str, Any] | None) -> str:
-    """K11: an offline-issued protection state is carried forward, not re-evaluated."""
-    if not isinstance(cn_package, Mapping):
-        return "UNAVAILABLE"
-    protection = _cn_decision_projection(cn_package).get("protection") if isinstance(_cn_decision_projection(cn_package), Mapping) else None
-    basis = protection.get("state_basis") if isinstance(protection, Mapping) else None
-    if isinstance(basis, str) and basis:
-        return basis
-    return "INHERITED_FROM_PRIOR_ISSUE" if cn_issuer_method(cn_package) == CN_OFFLINE_ISSUER_METHOD else "UNSTATED"
+    """K11: an offline-issued protection state is carried forward, not re-evaluated. Contract-bound projection
+    only, as before; shared with the weekly issuer."""
+    return cn_origin.protection_state_basis(cn_package)
 
 
 def load_cn_context(repo_root: Path, pointer_path: Path = DEFAULT_CN_POINTER) -> tuple[Mapping[str, Any] | None, dict[str, Any]]:
@@ -1592,8 +1580,8 @@ COMPLETED_CANDLE_SEMANTICS = "COMPLETED_1H_CANDLE_CLOSE_VALUE_ON_CANDLE_OPEN_LAB
 # The Sunday 23:00-24:00 UTC candle completes the forecast week; it can only be observed in the next ISO week.
 # The frozen week stays comparable for this bounded window after the week ends, never longer.
 SUNDAY_CLOSE_WINDOW = timedelta(hours=24)
-INHERITANCE_WALK_MAX_WEEKS = 12
-INHERITED_BASIS = "INHERITED_FROM_PRIOR_ISSUE"
+INHERITANCE_WALK_MAX_WEEKS = cn_origin.INHERITANCE_WALK_MAX_WEEKS
+INHERITED_BASIS = cn_origin.INHERITED_BASIS
 FLOOR_ASSETS = ("BTC", "ETH")
 
 
@@ -1940,35 +1928,6 @@ def _cn_protection_inherited(cn_package: Mapping[str, Any]) -> bool:
     return cn_protection_state_basis(cn_package) == INHERITED_BASIS
 
 
-def _same_protection_state(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
-    a = nested(left, "decision_projection", "protection")
-    b = nested(right, "decision_projection", "protection")
-    return bool(isinstance(a, Mapping) and isinstance(b, Mapping) and all(
-        isinstance(a.get(key), str) and a.get(key) == b.get(key)
-        for key in ("pullback_risk_state", "pullback_class", "distribution_risk")
-    ))
-
-
-def _read_bound_weekly_issue(repo_root: Path, week_start: datetime) -> tuple[Mapping[str, Any], str, str] | None:
-    """One weekly machine package, accepted only through its own hash-binding delivery pointer."""
-    iso = week_start.isocalendar()
-    week_dir = Path(f"05_CYCLE_NAVIGATOR/weekly/{iso[0]:04d}/W{iso[1]:02d}")
-    try:
-        pointer = read_json(repo_root / week_dir / "CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
-        raw = (repo_root / week_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").read_bytes()
-        package = json.loads(raw)
-    except (OSError, ValueError):
-        return None
-    sha = digest(raw)
-    if (not isinstance(pointer, Mapping) or not isinstance(package, Mapping)
-            or pointer.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
-            or pointer.get("week_dir") != week_dir.as_posix()
-            or pointer.get("machine_package_sha256") != sha
-            or pointer.get("issue_number") != package.get("issue_number")):
-        return None
-    return package, sha, f"{iso[0]:04d}-W{iso[1]:02d}"
-
-
 def cn_protection_origin(
     cn_package: Mapping[str, Any] | None,
     cn_binding: Mapping[str, Any] | None,
@@ -1976,61 +1935,20 @@ def cn_protection_origin(
 ) -> dict[str, Any]:
     """The last weekly issue that EVALUATED the protection state the bound issue carries.
 
-    The offline issuer copies the state forward. Immutable packages from before its explicit state_basis field
-    truncate the declared chain (W48 declares issue 35 although 35 and 34 were carried too), so the chain is
-    walked issue by issue through hash-bound packages until one that was not carried. An unresolved chain is
-    reported as UNRESOLVED; it is never guessed.
+    The walk lives in scripts/cycle_navigator/daily_price_journey.py and is shared with the weekly issuer. It goes
+    issue by issue through each package's immediate predecessor (hash-bound), so W49 reports the chain
+    [37, 36, 35, 34, 33] with issues_carried 4; it no longer jumps along a declared inherited_from_issue_number,
+    which skipped issue 36. An unresolved chain is reported as UNRESOLVED; it is never guessed.
     """
-    def unresolved(reason: str, chain: list[int]) -> dict[str, Any]:
-        return {"status": "UNRESOLVED", "reason": reason, "chain_issue_numbers": chain}
-
     if not isinstance(cn_package, Mapping) or not isinstance(cn_binding, Mapping):
-        return unresolved("CN_UNAVAILABLE", [])
-    iso_year, iso_week = cn_binding.get("iso_year"), cn_binding.get("iso_week")
-    cursor = _iso_week_start(iso_year, iso_week) if type(iso_year) is int and type(iso_week) is int else None
-    issue_number = cn_package.get("issue_number")
-    if cursor is None or type(issue_number) is not int or issue_number <= 0:
-        return unresolved("CN_WEEK_OR_ISSUE_UNAVAILABLE", [])
-    package: Mapping[str, Any] = cn_package
-    sha = nested(cn_binding, "machine_package", "content_sha256")
-    week = f"{iso_year:04d}-W{iso_week:02d}"
-    chain = [issue_number]
-    weeks_left = INHERITANCE_WALK_MAX_WEEKS
-    while _cn_protection_inherited(package):
-        declared = nested(package, "decision_projection", "protection", "inherited_from_issue_number")
-        prior = declared if declared is not None else package.get("previous_issue_number")
-        current = package.get("issue_number")
-        if type(prior) is not int or type(current) is not int or not 0 < prior < current:
-            return unresolved("PRIOR_ISSUE_NUMBER_INVALID", chain)
-        found = None
-        while weeks_left > 0 and found is None:
-            weeks_left -= 1
-            cursor = cursor - timedelta(days=7)
-            candidate = _read_bound_weekly_issue(repo_root, cursor)
-            if candidate is not None and candidate[0].get("issue_number") == prior:
-                found = candidate
-        if found is None:
-            return unresolved("PRIOR_ISSUE_NOT_FOUND_HASH_BOUND", chain)
-        earlier = _cn_issue_time(found[0])
-        later = _cn_issue_time(package)
-        if earlier is None or later is None or earlier >= later or not _same_protection_state(package, found[0]):
-            return unresolved("PRIOR_ISSUE_STATE_OR_CLOCK_MISMATCH", chain)
-        package, sha, week = found
-        chain.append(prior)
-    issued = _cn_issue_time(package)
-    if issued is None:
-        return unresolved("ORIGIN_ISSUE_CLOCK_UNAVAILABLE", chain)
-    return {
-        "status": "RESOLVED",
-        "issue_number": package.get("issue_number"),
-        "public_issue_number": package.get("public_issue_number"),
-        "forecast_week": week,
-        "evaluated_at_utc": _stamp(issued),
-        "machine_package_sha256": sha,
-        "issuer_method": cn_issuer_method(package),
-        "chain_issue_numbers": chain,
-        "issues_carried": len(chain) - 1,
-    }
+        return {"status": "UNRESOLVED", "reason": "CN_UNAVAILABLE", "chain_issue_numbers": []}
+    return cn_origin.walk_protection_origin(
+        cn_package,
+        iso_year=cn_binding.get("iso_year"),
+        iso_week=cn_binding.get("iso_week"),
+        package_sha256=nested(cn_binding, "machine_package", "content_sha256"),
+        repo_root=repo_root,
+    )
 
 
 def risk_freshness(
@@ -2138,10 +2056,21 @@ def risk_freshness(
             "public_issue_number": origin["public_issue_number"],
             "forecast_week": origin["forecast_week"],
         }
+    # CN repair item 1 (risk-clock truth), descriptive only: when the displayed state was last evaluated, its age
+    # in whole days at this issuance, and whether a weekly risk assessment renewed it. A carried state is always
+    # NOT_RENEWED; nothing here can relabel it as fresh or change a status, risk state or action.
+    last_evaluated = origin.get("evaluated_at_utc") if origin.get("status") == "RESOLVED" else None
+    renewal = None
+    if cn_eligible:
+        renewal = ({"status": "NOT_RENEWED", "reason": cn_origin.renewal_reason(cn_package)}
+                   if inherited else {"status": "RENEWED", "reason": None})
     return {
         "contract": RISK_FRESHNESS_CONTRACT,
         "status": status,
         "since": since,
+        "risk_last_evaluated_at_utc": last_evaluated,
+        "risk_age_days": cn_origin.risk_age_days(last_evaluated, as_of),
+        "renewal": renewal,
         "basis": basis,
         "displayed_pullback_risk_state": risk_state,
         "inheritance": {

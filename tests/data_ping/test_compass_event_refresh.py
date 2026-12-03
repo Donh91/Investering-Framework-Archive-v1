@@ -769,9 +769,13 @@ def load_tests(loader, standard_tests, pattern):
     tests on the current PR HEAD, not merely collect-only.
     """
     from tests.data_ping import test_compass_source_continuity_standing as standing
+    # P1 shadow acceptance tests (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1)
+    # run in the same native job, without a new workflow.
+    from tests.data_ping import test_compass_event_shadow_p1 as shadow_p1
     combined = unittest.TestSuite()
     combined.addTests(standard_tests)
     combined.addTests(loader.loadTestsFromModule(standing))
+    combined.addTests(loader.loadTestsFromModule(shadow_p1))
     return combined
 
 

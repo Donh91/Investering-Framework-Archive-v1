@@ -20,10 +20,14 @@ const HOME_ALIAS='canonical-homepage';
 const canonicalFiles=[
   HOME_ALIAS,
   'index.html',
+  // One canonical site: the retired versions are redirect stubs to the root.
+  // Their exact bytes are checked on the CDN (HTTP 200, never a 404 or the
+  // old page); the retired /next/ pages are covered by the dynamic next/ tree.
   'vnext/index.html',
-  'vnext/premium.css',
-  'vnext/premium-experience.css',
-  'vnext/app.mjs',
+  'legacy/index.html',
+  'kompas-pro-test/index.html',
+  'kompas-pro-test/graf.html',
+  'kompas-pro-test/alternativer/index.html',
   'frozen-week-chart.js',
   'frozen-week-chart.css',
   'data/latest.json',
@@ -236,7 +240,13 @@ if(process.argv.includes('--self-test')){
     assert.throws(()=>publicUrl('../secrets/password',allowed),/PUBLIC_ASSET_PATH_INVALID/);
     assert.throws(()=>publicUrl('next/not-built.js',allowed),/NOT_AN_ALLOWLISTED_PUBLIC_ASSET/);
     assert.equal(new Set(files).size,files.length);
-    assert.ok(files.includes('vnext/premium-experience.css')&&files.includes('next/index.html'));
+    assert.ok(files.includes('next/index.html'));
+    // Every retired entry page is on the allowlist; no retired asset is.
+    for(const stub of ['vnext/index.html','legacy/index.html','kompas-pro-test/index.html',
+      'kompas-pro-test/graf.html','kompas-pro-test/alternativer/index.html'])
+      assert.ok(files.includes(stub),'RETIRED_STUB_NOT_ON_PARITY_ALLOWLIST:'+stub);
+    assert.ok(!files.some(path=>/^(?:vnext|legacy|kompas-pro-test)\//.test(path)&&!path.endsWith('.html')));
+    assert.throws(()=>publicUrl('vnext/app.mjs',allowed),/NOT_AN_ALLOWLISTED_PUBLIC_ASSET/);
     const bytes=Buffer.from('release bytes');
     const readAsset=async()=>bytes;
     const fetchAsset=async()=>new Response(bytes);

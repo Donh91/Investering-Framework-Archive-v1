@@ -4,13 +4,18 @@
  */
 import {sourceOnlyPriceRangeProof} from './price-range-proof.mjs';
 import {sourceReadbackProofRows} from './public-source-links.mjs';
+import {renderCompletedForecast} from './completed-forecast.mjs';
+import {renderHistoryStrip} from './history-strip.mjs';
 import {SYSTEM_CUTOVER_UTC,cohortLabel,currentNewScoreCount} from '../system-cutover.mjs';
 const $=id=>document.getElementById(id);
 const HOME='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/';
 const latest=new URL('../../data/latest.json',import.meta.url);
+// Same-origin public scoreboard next to /data/. Resolved from the latest.json URL at runtime so
+// the bundler does not copy the source file into /next/assets as a second, unverified copy.
+const scoreboardUrl=new URL('../history-scoreboard.json',latest);
 const INDEX=HOME+'v2/scorebook-index.json';
 const RECEIPT=HOME+'v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json';
-let view=null,sourceSnapshot=null,expiryTimer=null,links=[],step='freeze',requestGeneration=0;
+let view=null,sourceSnapshot=null,scoreboard=null,expiryTimer=null,links=[],step='freeze',requestGeneration=0;
 const SOURCE_RECHECK_MS=5*60*1000;
 const label={
  freeze:['Oprindelig udstedelse og fastlåste intervaller.','Original freeze and unchanged source ranges.'],
@@ -151,6 +156,10 @@ function display(){
   button.setAttribute('aria-pressed',String(button.dataset.proofStep===step));
  });
  renderWindows();focus();renderSources();
+ // Last completed week (final score) beside the provisional current week.
+ renderCompletedForecast(document,sourceSnapshot,document.documentElement.lang);
+ // Earlier completed weeks from the public scoreboard; hidden when the data is missing or disagrees.
+ renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
 }
 async function refreshLatest(){
  const request=++requestGeneration;
@@ -167,11 +176,15 @@ async function refreshLatest(){
 }
 async function initialize(){
  await refreshLatest();
+ // Static per deploy, so read once, beside the source links: neither read waits for the other.
+ // A failed read leaves the strip hidden and nothing else changes.
+ const strip=json(scoreboardUrl).then(x=>{scoreboard=x},()=>{scoreboard=null}).then(display);
  try{
   const [index,receipt]=await Promise.all([json(INDEX),json(RECEIPT)]);
   links=sourceReadbackProofRows(index,receipt);
  }catch{links=[];}
  display();
+ await strip;
 }
 document.querySelectorAll('[data-proof-step]').forEach(button=>
  button.addEventListener('click',()=>{step=button.dataset.proofStep;display()}));

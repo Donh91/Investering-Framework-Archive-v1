@@ -16,7 +16,7 @@ from typing import Any, Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.api_agent.api_gateway import estimate_cost
 from scripts.cycle_navigator.prospective_range_bridge import load_bridge
-from scripts.cycle_navigator.daily_price_journey import daily_path_schema, public_copy_schema, validate_daily_path, validated_public_copy, daily_path_issue_summary, daily_product_acceptance, daily_range_plan_schema, validate_daily_range_plan
+from scripts.cycle_navigator.daily_price_journey import daily_path_schema, public_copy_schema, validate_daily_path, validated_public_copy, daily_path_issue_summary, daily_product_acceptance, daily_range_plan_schema, validate_daily_range_plan, origin_for_week_dir, parse_utc
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
@@ -744,6 +744,7 @@ def main() -> None:
         raise SystemExit("final_master_monday_missing:" + ",".join(missing))
 
     prev_issue, prev_text, prev_machine = latest_previous_cn(repo)
+    prior_pointer = None
     if prev_machine is not None and existing_pointer_path.exists():
         prior_pointer = read_json(existing_pointer_path)
         prior_week_dir = repo / str(prior_pointer.get("week_dir", ""))
@@ -793,6 +794,14 @@ def main() -> None:
             prior_range_score_path.write_bytes(prior_score_payload)
             prior_range_score_persistence = "CREATED"
 
+    # CN repair item 2 (backward step, CN_PUBLIC_SELF_CALIBRATION_v1): score the frozen prior issue against the
+    # completed week's committed hourly archive, point in time at the publication slot, before issuance. From
+    # 2026-W49 on only; earlier weeks return (None, None) and leave every replay byte-identical. Fail-soft.
+    from scripts.cycle_navigator.weekly_self_calibration import publish_for_issue as publish_self_calibration
+    self_calibration, self_calibration_entry = publish_self_calibration(
+        repo, prior_package=prev_machine, completed_year=completed_year, completed_week=completed_week,
+        as_of_utc=slot)
+
     context = {
         "contract": "CYCLE_NAVIGATOR_WEEKLY_INPUT_v1",
         "publication_contract": "WEEKLY_CYCLE_NAVIGATOR_PUBLICATION_CONTRACT_v1_1",
@@ -814,6 +823,8 @@ def main() -> None:
         "prospective_range_bridge": load_bridge(repo, target_year=target_year, target_week=target_week, freeze_at=datetime.now(timezone.utc)),
         "range_continuity_rule": "READY 168h hourly capture makes BTC/ETH weekly and intraday ranges mandatory."
     }
+    if self_calibration_entry is not None:
+        context["prior_week_self_calibration"] = self_calibration
     # Supply an immutable pre-model observation of the actual retained spot
     # pair/quote and weekly source bytes. This is a DATA-QUALITY HINT, not
     # independent attestation of the LLM-generated weekly price envelope.
@@ -862,8 +873,15 @@ def main() -> None:
     # belongs upstream in Master Monday/Research and never gates the seven
     # immutable day-by-day forecast points or the published report.
     # This single owner-approved prospective issue records its TRUE clock.
+    # CN repair item 1 (risk-clock truth, label-only): the origin of the carried protection state is resolved
+    # from the hash-bound prior issues in the repository, the same walk the daily Compass uses, and its age is
+    # measured at the publication slot clock so a local replay is byte-identical.
+    protection_origin = (origin_for_week_dir(repo, prior_pointer.get("week_dir"), prev_issue)
+                         if prev_machine is not None and prior_pointer is not None
+                         else {"status": "UNRESOLVED", "reason": "PRIOR_POINTER_UNAVAILABLE", "chain_issue_numbers": []})
     value = build_offline_value(context, range_forecast, prev_machine,
-                                target_year, target_week, issue, public_issue)
+                                target_year, target_week, issue, public_issue,
+                                protection_origin=protection_origin, as_of=parse_utc(slot))
     raw = {"id": None, "usage": {"input_tokens": 0, "output_tokens": 0},
            "status": "completed", "issuer_method": OFFLINE_ISSUER_METHOD,
            "api_request_performed": False}
@@ -877,6 +895,9 @@ def main() -> None:
         raise SystemExit("previous_issue_number_mismatch")
     if not str(value.get("base_case_4_8_weeks") or "").strip():
         raise SystemExit("base_case_4_8_weeks_missing")
+    if self_calibration_entry is not None and any(
+            "## Prior week, scored (" not in str(value.get(key) or "") for key in ("readable_markdown", "x_ready_markdown")):
+        raise SystemExit("self_calibration_section_missing")
 
     evaluation = value.get("evaluation") or {}
     expected_ids = context.get("previous_score_parameter_ids") or []
@@ -1069,6 +1090,8 @@ def main() -> None:
                                          generated_unix=generated_unix, completed_capture=weekly_capture,
                                          range_forecast=range_forecast)
     source_manifest["range_benchmark_freeze"] = benchmark_snapshot
+    if self_calibration_entry is not None:
+        source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
     scoring_valid_from_utc = datetime.fromtimestamp(scoring_valid_from_unix, tz=timezone.utc).isoformat().replace("+00:00", "Z")
     package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1", "generated_unix": generated_unix, "public_issue_number": public_issue, "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY", "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED", "source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest)), **value}

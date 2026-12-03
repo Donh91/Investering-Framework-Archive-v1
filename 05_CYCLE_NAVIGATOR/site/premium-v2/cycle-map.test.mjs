@@ -56,10 +56,10 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
  assert.equal(map.dataset.rotation,'UNAVAILABLE');
  assert.match(rotation.textContent,/Capital rotation unconfirmed/);
  assert.equal(leader.textContent,'ETH leads.');
- assert.equal(breadth.hidden,true);
+ // Breadth is always a visible summary row now; mixed majority is stated, never hidden.
+ assert.match(breadth.textContent,/more than half are advancing/);
  for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].advancing='MINORITY';
  render('2026-11-25T11:00:00Z');
- assert.equal(breadth.hidden,false);
  assert.match(breadth.textContent,/fewer than half/);
  readback.relative_leader='TIED';
  for(const key of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])readback.buckets[key].outperforming_eth='MAJORITY';
@@ -67,8 +67,7 @@ test('the ten rungs show only source-bound participation and clear it on expiry'
  assert.equal(leader.textContent,'BTC and ETH are tied.');
  render('2026-11-25T18:00:00Z');
  assert.equal(leader.textContent,'Observation unavailable.');
- assert.equal(breadth.hidden,true);
- assert.equal(breadth.textContent,'');
+ assert.equal(breadth.textContent,'Unavailable');
  assert.equal(textAt(2,1),'No participation observation');
  readback.rotation_confirmed=true;
  render('2026-11-25T11:00:00Z');
@@ -87,6 +86,7 @@ test('native observed momentum reaches actual cycle map independently of weekly 
  const model=cycleMapModel({view:v,latest:x.latest});assert.equal(model.observation.direction,'BEARISH');assert.equal(model.phase,null);assert.equal(model.rotation,null);
  const e={textContent:'',hidden:true};const doc={getElementById:id=>id==='cn-cycle-map'?{dataset:{}}:id==='cn-map-live-observation'?e:null};
  renderCycleMap(doc,{view:v,latest:x.latest,lang:'en'});assert.equal(e.hidden,false);assert.match(e.textContent,/Observed momentum: falling/);assert.match(e.textContent,/Not a cycle phase or forecast/);
+ assert.match(e.textContent,/Observation hour: \d{1,2} [A-Z][a-z]{2}, \d\d:\d\d UTC/);assert.doesNotMatch(e.textContent,/T\d\d:\d\d:\d\dZ/);
  x.compass.market_now.directional_state='BULLISH';x.compass.market_now.eth_relative_state='WEAKENING';const changed=inspect(x);
  renderCycleMap(doc,{view:changed,latest:x.latest,lang:'en'});assert.match(e.textContent,/Observed momentum: rising/);assert.match(e.textContent,/ETH\/BTC weakening/);assert.equal(changed.compass.action_now,'UNAVAILABLE');
 });

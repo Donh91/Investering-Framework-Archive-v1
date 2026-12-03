@@ -14,7 +14,8 @@ name: S1 executor
 # at most canary K per UTC day, and its records). Before LIVE v1 it held a READ-ONLY token; going LIVE gave this ONE
 # job contents: write, pull-requests: write and issues: write and sets the switch.
 # Only event fields (a run id, an attempt number, a commit SHA, an event name) are used, and only through env: and
-# the checkout ref; no text of the triggering run, of an issue or of a PR reaches a run: line. No secrets anywhere.
+# the checkout ref; no text of the triggering run, of an issue or of a PR reaches a run: line.
+# WO-C8P: only the execute step receives the separate read-only protection proof token.
 # Trigger round (2026-11-26): GitHub creates no workflow_run event for a brief run started with the workflow token, and
 # the metronome dispatches the brief with it, so those briefs never reached this workflow. The metronome now also
 # dispatches THIS workflow (workflow_dispatch, no inputs). Such a run has no triggering run: its S1_BRIEF_* are empty,
@@ -101,6 +102,7 @@ jobs:
         timeout-minutes: 8
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          S1_PROTECTION_READ_TOKEN: ${{ hashFiles('scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}
           S1_BRIEF_RUN_ID: ${{ github.event.workflow_run.id }}
           S1_BRIEF_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           S1_BRIEF_MAIN: ${{ github.event.workflow_run.head_sha }}

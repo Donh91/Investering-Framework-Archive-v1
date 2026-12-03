@@ -9,17 +9,17 @@
   "automatic_escalation_required": false,
   "candidate_revalidation_count": 3,
   "compatibility_counts": {
-    "DRIFTED": 707,
-    "EXACT": 669,
-    "PARTIAL": 3350,
+    "DRIFTED": 793,
+    "EXACT": 659,
+    "PARTIAL": 3361,
     "REMOVED": 12,
     "UNKNOWN": 140
   },
   "contract": "OPERATIONAL_MEMORY_POST_PRODUCTION_AUDIT_v1",
-  "episode_count": 4878,
+  "episode_count": 4965,
   "failures": [],
-  "generated_at_utc": "2026-11-29T13:51:09.095560Z",
-  "materialized_candidate_count": 34,
+  "generated_at_utc": "2026-12-03T18:35:29.254038Z",
+  "materialized_candidate_count": 35,
   "measurement": {
     "failed_task_rate": "BASELINE_ACCUMULATING",
     "no_savings_claim_without_measurement": true,
@@ -29,14 +29,23 @@
     "useful_retrieval_precision": 1.0
   },
   "memory_reuse_allowed": true,
-  "new_episode_count": 15,
-  "procedural_candidate_count": 34,
+  "new_episode_count": 162,
+  "procedural_candidate_count": 35,
   "recommended_action": "CONTINUE_SHADOW_AND_ACCUMULATE_BASELINE",
   "retrieval_probe": {
     "probe_count": 12,
     "results": [
       {
-        "episode_id": "OE-853b836ff0ebc2f9",
+        "episode_id": "OE-d6e9ae54975f7faf",
+        "expected_task_class": "AUTOMATION_REMEDIATION",
+        "reusable_count": 5,
+        "revalidation_count": 0,
+        "selected_count": 5,
+        "top_class_match": true,
+        "top_task_class": "AUTOMATION_REMEDIATION"
+      },
+      {
+        "episode_id": "OE-c694bcc499de5e9f",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -45,7 +54,7 @@
         "top_task_class": "GENERAL_FRAMEWORK"
       },
       {
-        "episode_id": "OE-158007f104b1fd11",
+        "episode_id": "OE-ed5dbb6b2ba1d81d",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -54,7 +63,16 @@
         "top_task_class": "GENERAL_FRAMEWORK"
       },
       {
-        "episode_id": "OE-e420f0ab7dca71a4",
+        "episode_id": "OE-2e2bfbf50c76055f",
+        "expected_task_class": "CYCLE_NAVIGATOR",
+        "reusable_count": 5,
+        "revalidation_count": 0,
+        "selected_count": 5,
+        "top_class_match": true,
+        "top_task_class": "CYCLE_NAVIGATOR"
+      },
+      {
+        "episode_id": "OE-4afdfb109e44dc78",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -63,7 +81,7 @@
         "top_task_class": "GENERAL_FRAMEWORK"
       },
       {
-        "episode_id": "OE-d54fd484d1699a15",
+        "episode_id": "OE-9ff8dc7af0437d71",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -72,7 +90,16 @@
         "top_task_class": "GENERAL_FRAMEWORK"
       },
       {
-        "episode_id": "OE-d2f5423ea7fed358",
+        "episode_id": "OE-da81266386fc1499",
+        "expected_task_class": "GENERAL_FRAMEWORK",
+        "reusable_count": 5,
+        "revalidation_count": 0,
+        "selected_count": 5,
+        "top_class_match": true,
+        "top_task_class": "GENERAL_FRAMEWORK"
+      },
+      {
+        "episode_id": "OE-b14c6956c12f5ca5",
         "expected_task_class": "MARKET_STATE",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -81,7 +108,7 @@
         "top_task_class": "MARKET_STATE"
       },
       {
-        "episode_id": "OE-47fd8e09e379f70e",
+        "episode_id": "OE-c19ad1070e2f7783",
         "expected_task_class": "MARKET_STATE",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -90,7 +117,7 @@
         "top_task_class": "MARKET_STATE"
       },
       {
-        "episode_id": "OE-1ff93f4eddab2f09",
+        "episode_id": "OE-4eee2d757d5fed6c",
         "expected_task_class": "MARKET_STATE",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -99,7 +126,7 @@
         "top_task_class": "MARKET_STATE"
       },
       {
-        "episode_id": "OE-fb6c666f641056a1",
+        "episode_id": "OE-adcc08a7ceca15f0",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 5,
         "revalidation_count": 0,
@@ -108,34 +135,7 @@
         "top_task_class": "GENERAL_FRAMEWORK"
       },
       {
-        "episode_id": "OE-84b133af88415f87",
-        "expected_task_class": "GENERAL_FRAMEWORK",
-        "reusable_count": 5,
-        "revalidation_count": 0,
-        "selected_count": 5,
-        "top_class_match": true,
-        "top_task_class": "GENERAL_FRAMEWORK"
-      },
-      {
-        "episode_id": "OE-6314abb649afebd3",
-        "expected_task_class": "GENERAL_FRAMEWORK",
-        "reusable_count": 5,
-        "revalidation_count": 0,
-        "selected_count": 5,
-        "top_class_match": true,
-        "top_task_class": "GENERAL_FRAMEWORK"
-      },
-      {
-        "episode_id": "OE-ecb79f57415de746",
-        "expected_task_class": "MARKET_STATE",
-        "reusable_count": 5,
-        "revalidation_count": 0,
-        "selected_count": 5,
-        "top_class_match": true,
-        "top_task_class": "MARKET_STATE"
-      },
-      {
-        "episode_id": "OE-fd58d2ae242c1206",
+        "episode_id": "OE-7919ec2bec17ad4c",
         "expected_task_class": "GENERAL_FRAMEWORK",
         "reusable_count": 1,
         "revalidation_count": 4,
@@ -148,8 +148,8 @@
     "top_task_class_hits": 12,
     "top_task_class_precision": 1.0
   },
-  "source_head_sha": "fd58d2ae242c1206e1f4e559827d0cc09032f904",
-  "stale_share": 0.1474,
+  "source_head_sha": "7919ec2bec17ad4c28654289c5c0703bd012265d",
+  "stale_share": 0.1621,
   "status": "WARN",
   "warnings": [
     "candidate_requires_revalidation:3"

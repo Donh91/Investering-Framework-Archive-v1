@@ -21,6 +21,11 @@ const SCORE_CONTRACT = 'CN_PUBLIC_WEEKLY_SCORECARD_v1';
 const PUBLIC_SERIES_CONTRACT = 'CN_PUBLIC_SERIES_INDEX_v1';
 const VALID_WEEKLY_HEALTH = new Set(['OK', 'PASS', 'DEGRADED']);
 const HOUR_MS = 3600000;
+const DAY_MS = 24 * HOUR_MS;
+// Mirrors the producer's SUNDAY_CLOSE_WINDOW (scripts/data_ping/native_handlekompas.py):
+// the Sunday 23:00-24:00 UTC candle completes the forecast week and is only seen in
+// the next ISO week, so a frozen week stays comparable for 24h after it ends, never longer.
+const FORECAST_WEEK_LIVE_SPAN_MS = 7 * DAY_MS + 24 * HOUR_MS;
 
 function finite(value) {
   return typeof value === 'number' && Number.isFinite(value);
@@ -39,6 +44,18 @@ function normalizeAge(value, nowEpochMs, maxHours) {
   if (diff < -5 * 60000) return 'FUTURE_TIMESTAMP';
   if (diff > maxHours * HOUR_MS) return 'STALE';
   return 'FRESH';
+}
+
+// Monday 00:00Z of an ISO-8601 week, or null when that week does not exist
+// (for example W53 in a 52-week ISO year).
+function isoWeekStartUtcMs(isoYear, isoWeek) {
+  if (!Number.isInteger(isoYear) || !Number.isInteger(isoWeek) || isoWeek < 1 || isoWeek > 53) return null;
+  const week1Monday = (year) => {
+    const jan4 = Date.UTC(year, 0, 4);
+    return jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY_MS;
+  };
+  const start = week1Monday(isoYear) + (isoWeek - 1) * 7 * DAY_MS;
+  return start < week1Monday(isoYear + 1) ? start : null;
 }
 
 function sourceRange(low, high) {
@@ -181,7 +198,14 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
       authority: 'PRESENTATION_ONLY'
     };
   }
-  const actionable = cOK && cnJoined && ownerCurrent;
+  // The owner deadline above is source-data freshness, not week validity. If a
+  // weekly publication fails, an hourly Compass can stay data_status OK while
+  // still joined to the previous week. Close it once that week's Sunday-close
+  // window ends (Tuesday 00:00Z). The frozen weekly forecast is not changed.
+  const forecastWeekStart = isoWeekStartUtcMs(isoYear, isoWeek);
+  const forecastWeekLive = forecastWeekStart !== null &&
+    nowEpochMs < forecastWeekStart + FORECAST_WEEK_LIVE_SPAN_MS;
+  const actionable = cOK && cnJoined && ownerCurrent && forecastWeekLive;
   result.compass = {
     state: actionable ? 'FRESH' : compassAge === 'STALE' ? 'STALE' : 'UNAVAILABLE',
     compass_id: typeof compass.compass_id === 'string' ? compass.compass_id : null,

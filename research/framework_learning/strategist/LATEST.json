@@ -11,7 +11,7 @@
   },
   "contract": "FRAMEWORK_STRATEGIST_BRIEF_v1",
   "covered_source_count": 8,
-  "generated_at_utc": "2026-11-29T13:45:31.269863Z",
+  "generated_at_utc": "2026-12-03T18:26:16.495646Z",
   "goal_alignment": [
     {
       "evidence_requirement": "Independent production readback and accepted safety/integrity receipts",
@@ -59,37 +59,28 @@
       "automatic_code_write": false,
       "automatic_grok_call": false,
       "automatic_market_change": false,
-      "code": "OPERATIONAL_INTEGRITY_ATTENTION",
+      "code": "UNRESOLVED_WEEKLY_RESEARCH_BLOCKERS",
       "dispatch_allowed": false,
       "evidence_bindings": [
         {
-          "contract": "AUTOMATION_PRODUCTION_HEALTH_v2_1",
-          "name": "health",
-          "path": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
-          "sha256": "98787c183aa618016f61624522988135354a157df07bc5e3531277f251613bd6",
-          "source_generated_at_utc": "2026-11-29T13:38:49.803437Z",
-          "status": "CURRENT"
-        },
-        {
-          "contract": "SELF_IMPROVEMENT_ADVISORY_v1",
-          "name": "self_improvement",
-          "path": "research/framework_learning/LATEST_SELF_IMPROVEMENT_V1.json",
-          "sha256": "b8cb364cdcb57ea5536b355bac92f3d91d214346a347b0a6b54c5dc21caca6f9",
-          "source_generated_at_utc": "2026-11-29T13:45:31.110346Z",
+          "contract": "WEEKLY_FORENSICS_PACK_v1",
+          "name": "weekly_forensics",
+          "path": "research/framework_learning/weekly_forensics/LATEST.json",
+          "sha256": "2da6efc8a59e2c61a8f7ecab4b0efc18a94610be69529d259eaa35903aa492d8",
+          "source_generated_at_utc": "2026-11-30T14:20:08.521729Z",
           "status": "CURRENT"
         }
       ],
-      "evidence_fingerprint": "6ecd2c118371f92b4838a10b",
+      "evidence_fingerprint": "62c4b8c93ccec511bb296121",
       "evidence_sources": [
-        "health",
-        "self_improvement"
+        "weekly_forensics"
       ],
-      "goal_id": "RELIABILITY",
+      "goal_id": "RESEARCH_RIGOR",
       "grok_bridge_state": "NOT_REQUESTED",
-      "id": "3b1feeed0d1f54dd1c4cc29e",
-      "interpretation": "Operational degradation is observed; not proof of any fixed root cause.",
-      "owner": "#1156",
-      "question": "Ask existing #1156 to check root-cause and production evidence before declaring recovery.",
+      "id": "63d77247986e26df4fae60ad",
+      "interpretation": "2 historical weekly findings; may already be resolved since the source timestamp.",
+      "owner": "Weekly Forensics / existing domain owners",
+      "question": "Ask source owners to verify whether these existing high-severity weekly blockers remain open.",
       "routing": "SUPERVISOR_ATTENTION",
       "scientific_status": "NOT_ASSESSED",
       "severity": "HIGH"
@@ -99,31 +90,40 @@
       "automatic_code_write": false,
       "automatic_grok_call": false,
       "automatic_market_change": false,
-      "code": "UNRESOLVED_WEEKLY_RESEARCH_BLOCKERS",
+      "code": "OPERATIONAL_WARNING_REVIEW",
       "dispatch_allowed": false,
       "evidence_bindings": [
         {
-          "contract": "WEEKLY_FORENSICS_PACK_v1",
-          "name": "weekly_forensics",
-          "path": "research/framework_learning/weekly_forensics/LATEST.json",
-          "sha256": "4ed6a64ef21feff6b0ac3776cfa8a308f00a6aada07db8da5407301491c23e50",
-          "source_generated_at_utc": "2026-11-23T13:34:25.183394Z",
+          "contract": "AUTOMATION_PRODUCTION_HEALTH_v2_1",
+          "name": "health",
+          "path": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
+          "sha256": "eb649583841e1513fc059136375c9aaa01f0e7dd4f06d07cbee1d5802d2c5a30",
+          "source_generated_at_utc": "2026-12-03T18:20:39.429475Z",
+          "status": "CURRENT"
+        },
+        {
+          "contract": "SELF_IMPROVEMENT_ADVISORY_v1",
+          "name": "self_improvement",
+          "path": "research/framework_learning/LATEST_SELF_IMPROVEMENT_V1.json",
+          "sha256": "3c9c645b292aa4c76962ac5736786f081325808f15ae85b3225bfe4c9df3edc8",
+          "source_generated_at_utc": "2026-12-03T18:26:16.380216Z",
           "status": "CURRENT"
         }
       ],
-      "evidence_fingerprint": "de74a11d4a07b8dc6abe80ea",
+      "evidence_fingerprint": "d6588ddbd1f9b74254f9da19",
       "evidence_sources": [
-        "weekly_forensics"
+        "health",
+        "self_improvement"
       ],
-      "goal_id": "RESEARCH_RIGOR",
+      "goal_id": "RELIABILITY",
       "grok_bridge_state": "NOT_REQUESTED",
-      "id": "63d77247986e26df4fae60ad",
-      "interpretation": "1 historical weekly findings; may already be resolved since the source timestamp.",
-      "owner": "Weekly Forensics / existing domain owners",
-      "question": "Ask source owners to verify whether these existing high-severity weekly blockers remain open.",
+      "id": "8ec45d13e62a3cc4ef4afeb2",
+      "interpretation": "A cautionary operations state is not automatically a critical incident.",
+      "owner": "#1156",
+      "question": "Which current AMBER findings are substantive, and which are expected controls?",
       "routing": "SUPERVISOR_ATTENTION",
       "scientific_status": "NOT_ASSESSED",
-      "severity": "HIGH"
+      "severity": "MEDIUM"
     },
     {
       "authority": "PROPOSAL_ONLY",
@@ -137,12 +137,12 @@
           "contract": "SELF_IMPROVEMENT_ADVISORY_v1",
           "name": "self_improvement",
           "path": "research/framework_learning/LATEST_SELF_IMPROVEMENT_V1.json",
-          "sha256": "b8cb364cdcb57ea5536b355bac92f3d91d214346a347b0a6b54c5dc21caca6f9",
-          "source_generated_at_utc": "2026-11-29T13:45:31.110346Z",
+          "sha256": "3c9c645b292aa4c76962ac5736786f081325808f15ae85b3225bfe4c9df3edc8",
+          "source_generated_at_utc": "2026-12-03T18:26:16.380216Z",
           "status": "CURRENT"
         }
       ],
-      "evidence_fingerprint": "5c1a5ccbb0eb888796b7bb81",
+      "evidence_fingerprint": "8bc320c1c441c8ace7ff492e",
       "evidence_sources": [
         "self_improvement"
       ],
@@ -161,36 +161,36 @@
     "health": {
       "contract": "AUTOMATION_PRODUCTION_HEALTH_v2_1",
       "path": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
-      "sha256": "98787c183aa618016f61624522988135354a157df07bc5e3531277f251613bd6",
-      "source_generated_at_utc": "2026-11-29T13:38:49.803437Z",
+      "sha256": "eb649583841e1513fc059136375c9aaa01f0e7dd4f06d07cbee1d5802d2c5a30",
+      "source_generated_at_utc": "2026-12-03T18:20:39.429475Z",
       "status": "CURRENT"
     },
     "learning_memory": {
       "contract": "FRAMEWORK_LEARNING_MEMORY_v1",
       "path": "research/framework_learning/LATEST_LEARNING_MEMORY.json",
-      "sha256": "62a34dc7576babc91b52dfbc66df392d10990f8856cb069e28b59c8fdc7e8654",
-      "source_generated_at_utc": "2026-11-29T13:45:29.203451Z",
+      "sha256": "32e2127e1d1db4807a87676554cf471f26ab96a498eced747f13628c72e555a9",
+      "source_generated_at_utc": "2026-12-03T18:26:14.465256Z",
       "status": "CURRENT"
     },
     "resource_budget": {
       "contract": "FRAMEWORK_RESOURCE_BUDGET_ADVISORY_v1",
       "path": "research/framework_learning/resource_budget/LATEST.json",
-      "sha256": "6ae5abac7798885372c453fc5373a14fd56f815b19783380ca6a5f9aed52f63f",
-      "source_generated_at_utc": "2026-11-29T13:45:31.232839Z",
+      "sha256": "f225fe61eaa3adcd2037537a53b2ce37e1a728888bca050909da44a477c79b66",
+      "source_generated_at_utc": "2026-12-03T18:26:16.455576Z",
       "status": "CURRENT"
     },
     "self_improvement": {
       "contract": "SELF_IMPROVEMENT_ADVISORY_v1",
       "path": "research/framework_learning/LATEST_SELF_IMPROVEMENT_V1.json",
-      "sha256": "b8cb364cdcb57ea5536b355bac92f3d91d214346a347b0a6b54c5dc21caca6f9",
-      "source_generated_at_utc": "2026-11-29T13:45:31.110346Z",
+      "sha256": "3c9c645b292aa4c76962ac5736786f081325808f15ae85b3225bfe4c9df3edc8",
+      "source_generated_at_utc": "2026-12-03T18:26:16.380216Z",
       "status": "CURRENT"
     },
     "staleness": {
       "contract": "METHOD_STALENESS_REGISTER_v1",
       "path": "research/framework_learning/LATEST_METHOD_STALENESS_REGISTER.json",
-      "sha256": "8833f25d45274488b6fde63fcfe3d467f5a21d120750d5ed0ebc8e6955310182",
-      "source_generated_at_utc": "2026-11-29T13:45:29.203451Z",
+      "sha256": "178ea97acac3eb0bb3555597977fcbcc46b55b774e033500e1f4b02c69eecee1",
+      "source_generated_at_utc": "2026-12-03T18:26:14.465256Z",
       "status": "CURRENT"
     },
     "strategic_intent": {
@@ -203,22 +203,22 @@
     "unconsumed": {
       "contract": "UNCONSUMED_INFORMATION_REGISTER_v1",
       "path": "research/framework_learning/LATEST_UNCONSUMED_INFORMATION.json",
-      "sha256": "b196b0e241f06732a58140fc3da714844ca5e950be6123bd501a5e45f56ed445",
-      "source_generated_at_utc": "2026-11-29T13:45:29.203451Z",
+      "sha256": "46decd3447a400d326ba1a26a2aa7abce971504f8b472df6410e659a4de2738f",
+      "source_generated_at_utc": "2026-12-03T18:26:14.465256Z",
       "status": "CURRENT"
     },
     "weekly_delta": {
       "contract": "WEEKLY_LEARNING_DELTA_v1",
       "path": "research/framework_learning/LATEST_WEEKLY_LEARNING_DELTA.json",
-      "sha256": "0c79e55c81c175c41b853215b1067c700b405b9cb5e9caf9a12359a72f80a752",
-      "source_generated_at_utc": "2026-11-29T13:45:29.203451Z",
+      "sha256": "e2007a888e35af1dd7ada65015dec125ae5a6237cd7e4e87c9ab13bd30249c9e",
+      "source_generated_at_utc": "2026-12-03T18:26:14.465256Z",
       "status": "CURRENT"
     },
     "weekly_forensics": {
       "contract": "WEEKLY_FORENSICS_PACK_v1",
       "path": "research/framework_learning/weekly_forensics/LATEST.json",
-      "sha256": "4ed6a64ef21feff6b0ac3776cfa8a308f00a6aada07db8da5407301491c23e50",
-      "source_generated_at_utc": "2026-11-23T13:34:25.183394Z",
+      "sha256": "2da6efc8a59e2c61a8f7ecab4b0efc18a94610be69529d259eaa35903aa492d8",
+      "source_generated_at_utc": "2026-11-30T14:20:08.521729Z",
       "status": "CURRENT"
     }
   },
