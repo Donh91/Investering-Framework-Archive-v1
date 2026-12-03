@@ -31,6 +31,23 @@
 .proof-window[data-status=live]{border-color:#c5d7ed;background:#f7fbff}
 .proof-window[data-status=complete]{background:#fbfcfe}
 .proof-completed{margin:0 0 14px}
+/* Completed weeks strip: one row on desktop, 4 x 2 at phone width, never a horizontal scroll. */
+.proof-history{margin:0 0 14px;padding:15px;border:1px solid #e0e7ef;border-radius:11px;background:#fbfcfe;min-width:0}
+.proof-history[hidden]{display:none}
+.proof-history .proof-kicker{display:block;margin:0;font-size:10px;letter-spacing:.08em;color:#4f6379;font-weight:760}
+.proof-history-weeks{list-style:none;margin:12px 0 0;padding:0;display:grid;
+ grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+.proof-history-week{min-width:0;display:grid;gap:4px;align-content:start}
+.proof-history-label{display:flex;flex-wrap:wrap;gap:0 6px;align-items:baseline;font-size:11px;
+ line-height:1.35;color:#4f6379;font-variant-numeric:tabular-nums}
+.proof-history-label abbr{text-decoration:none;font-weight:760;color:#07172f}
+.proof-history-issue{font-size:10px;white-space:nowrap}
+.proof-history-score{font-size:15px;font-weight:720;letter-spacing:-.02em;color:#07172f;
+ font-variant-numeric:tabular-nums;white-space:nowrap}
+.proof-history-track{display:block;height:4px;border-radius:2px;background:#e3eaf2;overflow:hidden}
+.proof-history-track i{display:block;height:100%;border-radius:2px;background:#2f6fda}
+.proof-history-week[data-latest=true] .proof-history-track i{background:#0a2546}
+.proof-history-note{margin:12px 0 0;font-size:11px;line-height:1.55;color:#55697f;max-width:74ch}
 .proof-method{border-top:1px solid #e2e9f2;padding:14px 0;margin:0;
  color:#7c8da2;font-size:11px;line-height:1.6}
 #proof-freshness{overflow-wrap:anywhere;color:#42617d}
@@ -57,6 +74,9 @@
 .proof-steps{gap:4px}.proof-steps button{font-size:10px;min-height:48px;
  flex-direction:column;align-items:flex-start;gap:3px;padding:9px}
 .proof-windows{grid-template-columns:1fr}.proof-window{padding:12px 14px}
+.proof-history{padding:12px 14px}.proof-history-weeks{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 8px}
 .proof-window strong{font-size:23px}.proof-head h2{font-size:25px}}
+/* 320 px (iPhone SE, 400 % zoom proxy): two columns so no score is clipped. */
+@media(max-width:365px){.proof-history-weeks{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){.proof-explorer *, .proof-explorer *::before,
 .proof-explorer *::after{animation:none!important;transition:none!important}}

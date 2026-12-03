@@ -40,3 +40,26 @@ Historical descriptive hit rate is NOT a calibrated probability or certified eco
 ## Grok Bridge #113 independent adversarial P1 disposition
 
 Grok reproduced 72 apparent NEW_WARNING triggers across six days of alternating NORMAL/ELEVATED for one later BTC drop, plus 40 repeated HIGH/ELEVATED escalation candidates. These synthetic cases proved the original 33/33 test run did not establish proper episode-level deduplication. The researcher now retains a monotonic per-72h episode peak, suppresses within-window retriggers, and tests the exact negative permutations, a genuine higher-severity escalation, expiry and a truly new later episode. This repair changes only research outcome accounting, not the original risk classifier or any trading instruction. A green test still does not establish prospective, actionable edge.
+
+## Addendum, 2 December 2026: STORMWATCH SW1 (admission repair and shadow PROTECT REVIEW band)
+
+Owners unchanged: #1553, #1596, #1827. The price comparator belongs to the existing M6 warning-event outcomes (`scripts/learning/m6_warning_event_outcomes.py`). Research only. No new cron, classifier, threshold, alert display, sell rule or trade authority. The original text above is not edited.
+
+**Admission repair.** The rule above says "Degraded or missing status breaks transition proof". The evaluator checked the tracker's `data_quality` but not the freeze's own top-level `data_status`. It now requires `data_status == "OK"`, the same rule M6 `eligible_freezes` already uses. On the published 2 December rolling report (window 18 November to 2 December, 224 issuances) this moves 13 ELEVATED issuances that the producer had marked DEGRADED from admitted to unqualified (unqualified 7 to 20). No new warning existed before or after; old published reports are not rewritten.
+
+**Shadow PROTECT REVIEW band.** A human-facing action band laid over the unchanged canonical risk state, written to the same research output under `protect_review_action_band_shadow`. It spans ELEVATED to HIGH and ends before CONFIRMED:
+
+| Canonical state at issue | Band state |
+|---|---|
+| NORMAL, BUILDING | NOT_IN_BAND, whatever the price did |
+| ELEVATED, price not 5% below the prior 24h peak | IN_BAND_WATCH |
+| ELEVATED, price context unknown or not collected by issuance | ABSTAIN_EVIDENCE_GAP |
+| ELEVATED, price at least 5% below the prior 24h peak | PROTECT_REVIEW |
+| HIGH | PROTECT_REVIEW |
+| CONFIRMED | PAST_BAND_CONFIRMED (the Protection Tracker's re-entry lane, never a buy signal) |
+
+The only numeric rule is the existing M6 price-only 5% comparator in its bounded prior-24h form, with the collector clock not later than issuance. One review episode lasts the existing 72 hours; repeats inside it are counted, not re-scored, and do not move the reassessment time. An escalation from ELEVATED to HIGH inside an open review is shown as its own correlated row and does not move the time either. A canonical downgrade does not close or re-arm an episode (flapping earns nothing); only the 72 hours do.
+
+**What is frozen and what is not.** Every PROTECT_REVIEW issuance gets an id derived from that one issuance's at-issue inputs: its freeze and the closes collected by its clock. Later prices can fill in the outcome block but cannot change the decision or its id, and the id is the same in every report that contains the issuance. Which issuance opens an episode is not frozen in the same way: it depends on the rows a report covers, so a rolling 14-day report can group the same issuances differently from the report three days later. Each report labels its grouping as its own, lists the ids of the repeats under each row, and the full-history output (scope `all`) is the reference grouping for any episode count. The decision mirrors the SELL Assessment state (currently UNAVAILABLE: no governed sell owner is bound) and the Protection Tracker re-entry state. It names no size, price or instruction: it is a prompt for a manual review.
+
+**Evidence status.** This band was defined after reading the 18 November to 2 December window, so that window is DEVELOPMENT, not a holdout. On it (first admitted issuance per fixed UTC 12h slot, 28 slots): 12h matured 27, downside 11, band flagged 3 (2 followed by downside, 1 not), 9 downsides not flagged; 24h matured 26, downside 11, flagged 3 (3, 0), 8 not flagged; 72h matured 22, downside 10, flagged 3 (1, 2), 9 not flagged. Every flag came from the price rule on an inherited ELEVATED state, so on this window the band equals the price-only baseline and shows no added skill. Slots overlap and are not independent events. Forward evaluation starts with the first issuance after this change is on main, counts episodes from the full-history output, and joins reports by decision id. Promotion to any displayed or acted-on signal needs a separate reviewed owner decision, an executable cost model and comparison with always-HOLD and the price-only baseline on untouched forward episodes.

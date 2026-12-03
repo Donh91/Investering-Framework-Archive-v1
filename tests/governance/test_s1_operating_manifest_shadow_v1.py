@@ -18,7 +18,7 @@ MANIFEST_PATH = "00_FMOS/S1/OPERATING_MANIFEST.json"
 SHADOW_ID = "6ae5fd466b48819187abc224ec0f1c5f"
 KEYS = {
     "contract", "status", "method_version", "owner_issue", "task_id",
-    "entrypoint", "mission_path", "references",
+    "entrypoint", "mission_path", "references", "chat_task",
 }
 REFERENCES = (
     "AGENTS.md",
@@ -32,6 +32,7 @@ REFERENCES = (
 EXPECTED = {
     "contract": "S1_GITHUB_METHOD_LOCATOR_v1",
     "status": "SHADOW_CANDIDATE",
+    "chat_task": "OBSERVER",
     "method_version": "1.0.0-shadow",
     "owner_issue": 1156,
     "task_id": SHADOW_ID,
@@ -100,6 +101,8 @@ class TestS1ShadowOperatingManifest(unittest.TestCase):
 
     def test_original_manifest_is_shadow_only(self):
         self.assertEqual(self.candidate["status"], "SHADOW_CANDIDATE")
+        self.assertEqual(self.candidate["chat_task"], "OBSERVER")
+        self.mutate("chat_task", "WRITER")
         self.assertEqual(self.candidate["task_id"], SHADOW_ID)
         self.assertEqual(self.candidate["owner_issue"], 1156)
 

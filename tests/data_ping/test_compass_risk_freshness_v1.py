@@ -816,6 +816,66 @@ class InheritanceOriginTest(unittest.TestCase):
             self.assertEqual(risk["basis"], ["INHERITED_FROM_PRIOR_ISSUE", "INHERITANCE_ORIGIN_UNRESOLVED:PRIOR_ISSUE_NOT_FOUND_HASH_BOUND"])
 
 
+class RiskClockTruthTest(unittest.TestCase):
+    """CN repair item 1 (risk-clock truth): when the displayed state was last evaluated, its age and whether it
+    was renewed. Descriptive only; additive fields inside risk_freshness, schema 5 unchanged."""
+
+    W45_EVALUATED = datetime(2026, 11, 2, 8, 19, 8, tzinfo=UTC)
+
+    def test_inherited_state_names_its_last_evaluation_age_and_not_renewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, bar=at(5), override=SAFE)
+            risk = case.build()["risk_freshness"]
+            self.assertEqual(risk["status"], "INHERITED")
+            self.assertEqual(risk["risk_last_evaluated_at_utc"], "2026-11-02T08:19:08Z")
+            self.assertEqual(risk["risk_age_days"], (case.as_of - self.W45_EVALUATED) // timedelta(days=1))
+            self.assertGreaterEqual(risk["risk_age_days"], 7)
+            self.assertEqual(risk["renewal"], {"status": "NOT_RENEWED", "reason": "NO_WEEKLY_RISK_ASSESSOR"})
+            self.assertEqual(risk["basis"], ["INHERITED_FROM_PRIOR_ISSUE"])
+
+    def test_real_w49_chain_includes_issue_36_and_counts_four_carried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            box = Sandbox(tmp)
+            box.add_weeks(("W44", "W45", "W46", "W47", "W48", "W49"))
+            cn, binding = binding_for(box, "W49", 37, 49)
+            self.assertEqual(cn["decision_projection"]["protection"]["inherited_from_issue_number"], 35)
+            origin = nh.cn_protection_origin(cn, binding, box.root)
+            self.assertEqual((origin["status"], origin["issue_number"]), ("RESOLVED", 33))
+            self.assertEqual(origin["evaluated_at_utc"], "2026-11-02T08:19:08Z")
+            self.assertEqual(origin["chain_issue_numbers"], [37, 36, 35, 34, 33])
+            self.assertEqual(origin["issues_carried"], 4)
+
+    def test_evaluated_state_is_renewed_and_aged_from_its_own_issue(self):
+        def evaluated(package):
+            package["issuer_method"] = "CN_WEEKLY_MODEL_FIXTURE"
+            package["decision_projection"]["issuer_method"] = "CN_WEEKLY_MODEL_FIXTURE"
+            package["readable_markdown"] = "# Cycle Navigator 2026-W47"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Case(tmp, bar=at(5), override=SAFE, week_edit={"W47": evaluated})
+            risk = case.build()["risk_freshness"]
+            issued = datetime.fromtimestamp(case.cn["generated_unix"], UTC)
+            self.assertEqual(risk["status"], "FRESH")
+            self.assertEqual(risk["risk_last_evaluated_at_utc"], stamp(issued))
+            self.assertEqual(risk["risk_age_days"], (case.as_of - issued) // timedelta(days=1))
+            self.assertEqual(risk["renewal"], {"status": "RENEWED", "reason": None})
+
+    def test_unresolved_origin_has_no_clock_and_stays_not_renewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            risk = Case(tmp, bar=at(5), override=SAFE, weeks=("W45", "W47")).build()["risk_freshness"]
+            self.assertEqual(risk["status"], "INHERITED")
+            self.assertIsNone(risk["risk_last_evaluated_at_utc"])
+            self.assertIsNone(risk["risk_age_days"])
+            self.assertEqual(risk["renewal"]["status"], "NOT_RENEWED")
+
+    def test_without_a_bound_cn_there_is_no_renewal_claim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            risk = Case(tmp, bar=at(5), override=SAFE).build(binding={"status": "UNAVAILABLE"})["risk_freshness"]
+            self.assertEqual(risk["status"], "DEGRADED")
+            self.assertIsNone(risk["renewal"])
+            self.assertIsNone(risk["risk_age_days"])
+
+
 class SchemaAndConsumerTest(unittest.TestCase):
     def test_schema_is_5_and_feeds_the_compass_id(self):
         self.assertEqual(nh.OFFICIAL_COMPASS_SCHEMA_VERSION, 5)

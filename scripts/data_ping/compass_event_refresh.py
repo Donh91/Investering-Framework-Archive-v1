@@ -17,11 +17,20 @@ changes are not suppressed by the heat episode. Same-source dispatches are
 deduplicated. If required owner freshness is stale, this watcher requests a
 fresh Hourly Sequence first and defers Compass materiality until the canonical
 owner chain has rebuilt from fresh evidence.
+
+A separate P1 SHADOW block (see the constants below) records would-trigger
+receipts and a per-bar decision ledger under shadow_p1/. It has no authority
+and never changes the live decision.
 """
 from __future__ import annotations
 
 import argparse
+import csv
+import hashlib
+import io
 import json
+import math
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -68,6 +77,60 @@ ACTION_RANK = {
     "GRADUATED_TOPUP_ACTIVE": 4,
 }
 LADDER_RANK = {"UNAVAILABLE": -1, "HARD_WAIT": 0, "WAIT": 1, "HOLD": 2, "PREPARE": 3, "DEPLOY": 4}
+
+# ---------------------------------------------------------------------------
+# P1 SHADOW: react faster to an observed fall (shadow-first, free).
+# Source: Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS section 3 P1 (Bridge
+# 166bf3f7) and the DOT offline replay (INPUT-DOT-W49). Owners #1553 / #1827.
+#
+# SHADOW ONLY. Everything below writes "would-trigger" receipts and a decision
+# ledger under <output_root>/shadow_p1/ and nothing else. It never changes the
+# live decision returned by evaluate(), STATE.json, LATEST.json, runs/ or
+# PUBLIC_STATUS.json; never dispatches; never notifies a user; never makes a
+# paid call; never changes a published Compass state. Thresholds are the
+# existing registered heat magnitudes; nothing here is tuned to 3 December.
+#
+# KILL RULE (pre-registered in SYNTHESIS P1; evaluated over 8 forward weeks
+# from the first shadow receipt, by the owner, never automatically):
+#   kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if EITHER
+#   (a) it fires more than 2 times in any week without a further BTC fall of
+#       at least 1.5 % within 12 h of the firing, OR
+#   (b) in at least 80 % of joint firings (this cause and the existing heat
+#       gate both fire in the same episode) it leads the existing heat gate by
+#       less than 30 minutes.
+#   The decision ledger (R2) records the live gate next to the shadow on every
+#   new bar so (a) and (b) can be scored from committed rows.
+# Rollback: revert the PR that added this block; the shadow files are inert.
+# ---------------------------------------------------------------------------
+HOURLY_ROOT = Path("03_DAILY_CAPTURE_LOGS/hourly")
+BREADTH_LATEST = Path("03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json")
+SHADOW_P1_DIR = "shadow_p1"
+SHADOW_STATE_CONTRACT = "COMPASS_EVENT_SHADOW_P1_STATE_v1"
+SHADOW_RECEIPT_CONTRACT = "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1"
+DECISION_LEDGER_CONTRACT = "COMPASS_EVENT_REFRESH_DECISION_LEDGER_ROW_v1"
+P1_CAUSE = "PRICE_ONLY_PRIOR24H_PEAK_5PCT"
+HEAT_ENTERED_CAUSE = "SHADOW_HEAT_DOWNSIDE_ENTERED"
+HEAT_ESCALATION_CAUSE = "SHADOW_HEAT_DOWNSIDE_ESCALATION"
+# M6 Lane C price-only comparator (06_RESEARCH_LAB/m6_protocols/
+# 2026-10-06__M6_EVENT_OUTCOME_CONTRACT_v1.md): "first hourly close >=5 %
+# below running peak", with the running peak taken over the prior 24 completed
+# hourly closes (as in the Bridge base-rate census). BTC only, as replayed.
+# Re-arm: "first" close means one firing per excursion; the cause re-arms only
+# after an OBSERVED close back above the line (missing/unknown never re-arms),
+# the same observed-false rule as the heat episode in this file.
+P1_DRAWDOWN_PCT = -5.0
+P1_PEAK_WINDOW_HOURS = 24
+# Existing registered heat magnitudes, reused symmetrically (see heat_state).
+HEAT_BTC_DOWNSIDE_PCT = -8.0
+HEAT_ETH_DOWNSIDE_PCT = -12.0
+HEAT_MEDIAN_DOWNSIDE_PCT = -4.0
+# Pre-registered heat-input freshness limit for the Top-100 breadth median
+# (Bridge track C suggestion of about 65 min). A NEW, SEPARATE rule: it is not
+# the 10,800 s recovery/owner TTL and not the 5 h breadth watchdog. The median
+# is usable only when its own source age is strictly below this limit; at or
+# above it the leg reads HEAT_INPUT_STALE (UNKNOWN, never NORMAL); a missing
+# value or clock reads UNKNOWN.
+HEAT_INPUT_FRESHNESS_MAX_AGE_SECONDS = 65 * 60
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -618,7 +681,419 @@ def evaluate(
     }
 
 
-def run(repo_root: Path, output_root: Path, now: datetime | None = None) -> dict[str, Any]:
+SHADOW_AUTHORITY = {
+    "user_notification": False,
+    "paid_call": False,
+    "compass_dispatch": False,
+    "official_compass_change": False,
+    "published_state_change": False,
+    "portfolio_execution": False,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+}
+SHADOW_KILL_RULE = (
+    "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week "
+    "without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads "
+    "the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1)."
+)
+SHADOW_HEAT_LEGS = ("btc_24h_tape", "eth_24h_tape", "median_24h")
+
+
+def _z(value: datetime | None) -> str | None:
+    return value.isoformat().replace("+00:00", "Z") if value is not None else None
+
+
+def _read_json_optional(path: Path) -> Any:
+    """Plain read for shadow-only inputs: missing or malformed is None (fail closed)."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _positive_float(value: Any) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if math.isfinite(out) and out > 0 else None
+
+
+def load_hourly_tape(repo_root: Path, latest_open: datetime) -> tuple[dict[datetime, dict[str, float | None]], list[dict[str, str]]]:
+    """BTC/ETH hourly closes keyed by bar OPEN from the committed hourly tape.
+
+    Reads only bars opened in [latest_open - 24h, latest_open], so a tape file
+    that already holds later bars can never leak them into this evaluation.
+    `timestamp_utc` is the bar open (the bar closes one hour later);
+    `source_window_end_utc` is not used because it is not a reliable bar clock.
+    Conflicting duplicate rows for one bar remove that bar (fail closed).
+    """
+    first = latest_open - timedelta(hours=P1_PEAK_WINDOW_HOURS)
+    rows: dict[datetime, dict[str, float | None]] = {}
+    conflicts: set[datetime] = set()
+    bindings: list[dict[str, str]] = []
+    day = first.date()
+    while day <= latest_open.date():
+        rel = HOURLY_ROOT / f"{day:%Y}" / f"{day:%m}" / f"{day:%Y-%m-%d}.csv"
+        path = repo_root / rel
+        if path.exists():
+            raw = path.read_bytes()
+            bindings.append({"path": rel.as_posix(), "sha256": hashlib.sha256(raw).hexdigest()})
+            for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+                if row.get("spot_status") != "PASS":
+                    continue
+                opened = parse_utc(row.get("timestamp_utc"))
+                if opened is None or opened.minute or opened.second or opened.microsecond:
+                    continue
+                if not first <= opened <= latest_open:
+                    continue
+                value = {"btc": _positive_float(row.get("btc_close")), "eth": _positive_float(row.get("eth_close"))}
+                if opened in rows and rows[opened] != value:
+                    conflicts.add(opened)
+                rows[opened] = value
+        day += timedelta(days=1)
+    for opened in conflicts:
+        rows.pop(opened, None)
+    return rows, bindings
+
+
+def _p1_observation(rows: Mapping[datetime, Mapping[str, Any]], latest_open: datetime) -> dict[str, Any]:
+    """M6 Lane C comparator on BTC: latest close vs the max of the prior 24 closes."""
+    current = (rows.get(latest_open) or {}).get("btc")
+    prior = [latest_open - timedelta(hours=k) for k in range(P1_PEAK_WINDOW_HOURS, 0, -1)]
+    closes = [(t, (rows.get(t) or {}).get("btc")) for t in prior]
+    if current is None or any(c is None for _, c in closes):
+        return {"status": "UNKNOWN", "reason": "HOURLY_TAPE_INCOMPLETE", "threshold_pct": P1_DRAWDOWN_PCT}
+    peak_at, peak = max(closes, key=lambda item: item[1])
+    drawdown = (current / peak - 1.0) * 100.0
+    return {
+        "status": "USABLE",
+        "asset": "BTC",
+        "bar_open_utc": _z(latest_open),
+        "bar_close_utc": _z(latest_open + timedelta(hours=1)),
+        "close": current,
+        "prior24h_peak_close": peak,
+        "prior24h_peak_bar_open_utc": _z(peak_at),
+        "drawdown_from_prior24h_peak_pct": round(drawdown, 6),
+        "threshold_pct": P1_DRAWDOWN_PCT,
+        "below_line": drawdown <= P1_DRAWDOWN_PCT,
+    }
+
+
+def _tape_leg(rows: Mapping[datetime, Mapping[str, Any]], latest_open: datetime, asset: str, threshold: float) -> dict[str, Any]:
+    """24h return from the hourly tape: latest close vs the close exactly 24 bars earlier."""
+    reference_open = latest_open - timedelta(hours=24)
+    current = (rows.get(latest_open) or {}).get(asset)
+    reference = (rows.get(reference_open) or {}).get(asset)
+    if current is None or reference is None:
+        return {"status": "UNKNOWN", "reason": "HOURLY_TAPE_INCOMPLETE", "threshold_pct": threshold, "crossed": False}
+    value = (current / reference - 1.0) * 100.0
+    return {
+        "status": "USABLE",
+        "value_pct": round(value, 6),
+        "threshold_pct": threshold,
+        "crossed": value <= threshold,
+        "bar_open_utc": _z(latest_open),
+        "close": current,
+        "reference_bar_open_utc": _z(reference_open),
+        "reference_close": reference,
+        "source": "HOURLY_TAPE",
+    }
+
+
+def breadth_median_leg(breadth: Any, binding: Mapping[str, Any] | None, now: datetime) -> dict[str, Any]:
+    """Top-100 median 24h leg with its OWN source clock and age.
+
+    Clock order mirrors rich-breadth-checkpoint: retrieved_at_utc,
+    retrieval_timestamp, observation.retrieval_timestamp_utc. Usable only when
+    age < HEAT_INPUT_FRESHNESS_MAX_AGE_SECONDS; at or above it the leg is
+    HEAT_INPUT_STALE; a missing value or clock, or a future clock, is UNKNOWN.
+    """
+    base = {"threshold_pct": HEAT_MEDIAN_DOWNSIDE_PCT, "crossed": False,
+            "max_age_seconds": HEAT_INPUT_FRESHNESS_MAX_AGE_SECONDS,
+            "source_path": BREADTH_LATEST.as_posix(),
+            "source_sha256": (binding or {}).get("sha256")}
+    if not isinstance(breadth, Mapping):
+        return {**base, "status": "UNKNOWN", "reason": "BREADTH_LATEST_MISSING"}
+    agg = breadth.get("aggregate") if isinstance(breadth.get("aggregate"), Mapping) else breadth
+    value = finite(agg.get("median_return_24h_pct"))
+    observation = breadth.get("observation") if isinstance(breadth.get("observation"), Mapping) else {}
+    observed = parse_utc(
+        breadth.get("retrieved_at_utc")
+        or breadth.get("retrieval_timestamp")
+        or observation.get("retrieval_timestamp_utc")
+    )
+    base.update({"value_pct": value, "source_observed_at_utc": _z(observed), "contract": breadth.get("contract")})
+    if value is None:
+        return {**base, "status": "UNKNOWN", "reason": "MEDIAN_MISSING"}
+    if observed is None:
+        return {**base, "status": "UNKNOWN", "reason": "SOURCE_CLOCK_MISSING"}
+    if observed > now:
+        return {**base, "status": "UNKNOWN", "reason": "SOURCE_CLOCK_IN_FUTURE"}
+    age = round((now - observed).total_seconds(), 3)
+    if age >= HEAT_INPUT_FRESHNESS_MAX_AGE_SECONDS:
+        return {**base, "status": "HEAT_INPUT_STALE", "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT", "age_seconds": age}
+    return {**base, "status": "USABLE", "age_seconds": age, "crossed": value <= HEAT_MEDIAN_DOWNSIDE_PCT}
+
+
+def shadow_heat_state(legs: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """HOT if any usable leg crosses; NORMAL only if every leg is usable; else UNKNOWN."""
+    crossed = [name for name in SHADOW_HEAT_LEGS if legs[name]["status"] == "USABLE" and legs[name]["crossed"]]
+    if crossed:
+        return {"state": "HOT_DOWNSIDE_REASSESSMENT", "reason": "USABLE_LEG_CROSSED", "crossed_legs": crossed}
+    if all(legs[name]["status"] == "USABLE" for name in SHADOW_HEAT_LEGS):
+        return {"state": "NORMAL", "reason": "ALL_LEGS_USABLE_NONE_CROSSED", "crossed_legs": []}
+    stale = any(legs[name]["status"] == "HEAT_INPUT_STALE" for name in SHADOW_HEAT_LEGS)
+    return {"state": "UNKNOWN", "reason": "HEAT_INPUT_STALE" if stale else "HEAT_INPUT_MISSING", "crossed_legs": []}
+
+
+def _write_receipt_once(path: Path, receipt: Mapping[str, Any]) -> bool:
+    """Immutable receipt: never rewritten, never duplicated."""
+    if path.exists():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
+    return True
+
+
+def run_shadow_p1(
+    repo_root: Path,
+    output_root: Path,
+    now: datetime,
+    *,
+    decision: Mapping[str, Any],
+    prior_live_heat_state: str,
+    source_commit: str | None = None,
+    source_commit_basis: str = "UNKNOWN",
+) -> dict[str, Any]:
+    """Shadow P1 evaluation of the newest completed hourly bar. Writes only under shadow_p1/."""
+    root = repo_root / output_root / SHADOW_P1_DIR
+    state_path = root / "STATE.json"
+    prior = _read_json_optional(state_path)
+    prior = prior if isinstance(prior, Mapping) and prior.get("contract") == SHADOW_STATE_CONTRACT else {}
+    result: dict[str, Any] = {
+        "contract": "COMPASS_EVENT_SHADOW_P1_EVALUATION_v1",
+        "shadow": True,
+        "evaluated_at_utc": _z(now),
+        "receipt_ids": [],
+        "p1": {"status": "NOT_EVALUATED"},
+        "heat": {"state": "UNKNOWN", "reason": "NOT_EVALUATED", "legs": {}},
+    }
+
+    hourly_pointer = _read_json_optional(repo_root / HOURLY_POINTER)
+    liveness = hourly_source_liveness(hourly_pointer if isinstance(hourly_pointer, Mapping) else None, now)
+    window_end = parse_utc((hourly_pointer or {}).get("window_end_utc")) if isinstance(hourly_pointer, Mapping) else None
+    if liveness["status"] != "PASS" or window_end is None or window_end.minute or window_end.second:
+        # A stale or unverified pointer consumes nothing: the bar is evaluated when fresh.
+        result.update({"status": "HOURLY_SOURCE_STALE", "hourly_source_reason": liveness.get("reason")})
+        return result
+    latest_open = window_end - timedelta(hours=1)
+    result["bar_open_utc"] = _z(latest_open)
+    last_open = parse_utc(prior.get("last_evaluated_bar_open_utc"))
+    if last_open is not None and latest_open <= last_open:
+        result["status"] = "BAR_ALREADY_EVALUATED"
+        return result
+
+    tape, tape_bindings = load_hourly_tape(repo_root, latest_open)
+    if latest_open not in tape:
+        result["status"] = "HOURLY_TAPE_INCOMPLETE"
+        return result
+
+    breadth_path = repo_root / BREADTH_LATEST
+    breadth_binding = None
+    if breadth_path.exists():
+        breadth_binding = {"path": BREADTH_LATEST.as_posix(), "sha256": hashlib.sha256(breadth_path.read_bytes()).hexdigest()}
+    p1 = _p1_observation(tape, latest_open)
+    legs = {
+        "btc_24h_tape": _tape_leg(tape, latest_open, "btc", HEAT_BTC_DOWNSIDE_PCT),
+        "eth_24h_tape": _tape_leg(tape, latest_open, "eth", HEAT_ETH_DOWNSIDE_PCT),
+        "median_24h": breadth_median_leg(_read_json_optional(breadth_path), breadth_binding, now),
+    }
+    heat = {**shadow_heat_state(legs), "legs": legs}
+
+    # P1 armed/fired: fire once when armed; re-arm only on an observed close above the line.
+    p1_armed_before = prior.get("p1_armed", True) is not False
+    p1_fires = p1["status"] == "USABLE" and p1["below_line"] and p1_armed_before
+    if p1["status"] == "USABLE":
+        p1_armed_after = not p1["below_line"]
+    else:
+        p1_armed_after = p1_armed_before
+    p1 = {**p1, "armed_before": p1_armed_before, "fired": p1_fires}
+
+    # Heat legs: each fires once while armed and re-arms when observed usable and not crossed.
+    fired_before = prior.get("heat_legs_fired") if isinstance(prior.get("heat_legs_fired"), Mapping) else {}
+    fired_after: dict[str, bool] = {}
+    newly_fired: list[str] = []
+    for name in SHADOW_HEAT_LEGS:
+        was = fired_before.get(name) is True
+        leg = legs[name]
+        if leg["status"] == "USABLE" and leg["crossed"]:
+            fired_after[name] = True
+            if not was:
+                newly_fired.append(name)
+        elif leg["status"] == "USABLE":
+            fired_after[name] = False
+        else:
+            fired_after[name] = was  # stale or unknown never re-arms
+    already_hot: list[str] = []
+    if str(prior_live_heat_state or "") == "HOT_DOWNSIDE_REASSESSMENT":
+        already_hot.append("LIVE_HEAT_ALREADY_HOT_DOWNSIDE")
+    already_hot.extend(f"SHADOW_LEG_ALREADY_FIRED:{name}" for name in SHADOW_HEAT_LEGS
+                       if fired_after[name] and name not in newly_fired)
+
+    source = {
+        "hourly_window_end_utc": _z(window_end),
+        "hourly_retrieved_at_utc": hourly_pointer.get("retrieved_at_utc"),
+        "hourly_run_id": hourly_pointer.get("run_id"),
+        "hourly_run_path": hourly_pointer.get("run_path"),
+        "tape_bindings": tape_bindings,
+        "source_commit": source_commit,
+        "source_commit_basis": source_commit_basis if source_commit else "UNKNOWN",
+    }
+    live = {
+        "dispatch": bool(decision.get("dispatch")),
+        "reason": decision.get("reason"),
+        "cause_codes": list(decision.get("cause_codes") or []),
+        "heat_state": decision.get("heat_state"),
+        "prior_heat_state": prior_live_heat_state,
+        "heat_inputs": decision.get("heat_detail"),
+    }
+    preregistration = {
+        "p1_drawdown_pct": P1_DRAWDOWN_PCT,
+        "p1_peak_window_hours": P1_PEAK_WINDOW_HOURS,
+        "heat_btc_downside_pct": HEAT_BTC_DOWNSIDE_PCT,
+        "heat_eth_downside_pct": HEAT_ETH_DOWNSIDE_PCT,
+        "heat_median_downside_pct": HEAT_MEDIAN_DOWNSIDE_PCT,
+        "heat_input_freshness_max_age_seconds": HEAT_INPUT_FRESHNESS_MAX_AGE_SECONDS,
+    }
+
+    def receipt(kind: str, cause: str, observation: dict[str, Any], extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        rid = "SP1-" + hashlib.sha256(f"{cause}|{_z(latest_open)}".encode()).hexdigest()[:16]
+        out = {
+            "contract": SHADOW_RECEIPT_CONTRACT,
+            "receipt_id": rid,
+            "kind": kind,
+            "cause_code": cause,
+            "shadow": True,
+            "evaluated_at_utc": _z(now),
+            "bar_open_utc": _z(latest_open),
+            "bar_close_utc": _z(window_end),
+            "triggering_observation": observation,
+            "live_comparator": live,
+            "authority": dict(SHADOW_AUTHORITY),
+            "kill_rule": SHADOW_KILL_RULE,
+            "preregistration": preregistration,
+            "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+        }
+        out.update(extra or {})
+        return out
+
+    pending: list[tuple[str, dict[str, Any]]] = []
+    if p1_fires:
+        observation = {k: p1[k] for k in ("asset", "bar_open_utc", "bar_close_utc", "close", "prior24h_peak_close",
+                                          "prior24h_peak_bar_open_utc", "drawdown_from_prior24h_peak_pct", "threshold_pct")}
+        observation["source"] = source
+        pending.append((P1_CAUSE, receipt("WOULD_TRIGGER", P1_CAUSE, observation, {"heat": heat})))
+    if newly_fired:
+        escalation = bool(already_hot)
+        cause = HEAT_ESCALATION_CAUSE if escalation else HEAT_ENTERED_CAUSE
+        observation = {"legs_fired": newly_fired, "legs": legs,
+                       "source": {**source, "breadth_binding": breadth_binding}}
+        pending.append((cause, receipt("ESCALATION" if escalation else "WOULD_TRIGGER", cause, observation,
+                                       {"heat_already_hot_because": already_hot, "heat": heat, "p1": p1})))
+    for cause, body in pending:
+        path = root / "receipts" / f"{latest_open:%Y}" / f"{latest_open:%m}" / f"{latest_open:%d}" / f"{latest_open:%H%M}Z_{cause}.json"
+        if _write_receipt_once(path, body):
+            result["receipt_ids"].append(body["receipt_id"])
+
+    new_state = {
+        "contract": SHADOW_STATE_CONTRACT,
+        "last_evaluated_bar_open_utc": _z(latest_open),
+        "p1_armed": p1_armed_after,
+        "heat_legs_fired": fired_after,
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(new_state, sort_keys=True, indent=2) + "\n")
+    result.update({"status": "EVALUATED", "p1": p1, "heat": heat, "heat_already_hot_because": already_hot})
+    return result
+
+
+def persist_decision_ledger(
+    repo_root: Path,
+    output_root: Path,
+    decision: Mapping[str, Any],
+    market: Mapping[str, Any] | None,
+    shadow: Mapping[str, Any] | None,
+    now: datetime,
+) -> bool:
+    """R2: append every decision with new_price_observation=true, once per bar open.
+
+    Includes NO_MATERIAL_CHANGE and suppressed decisions, which the live path
+    never commits. Append-only daily JSONL; an existing row is never rewritten.
+    """
+    if not isinstance(market, Mapping) or market.get("new_price_observation") is not True:
+        return False
+    bar_open = parse_utc(market.get("market_observation_open_utc"))
+    if bar_open is None:
+        return False
+    bar_key = _z(bar_open)
+    path = (repo_root / output_root / SHADOW_P1_DIR / "decisions" / f"{bar_open:%Y}" / f"{bar_open:%m}"
+            / f"{bar_open:%Y-%m-%d}.jsonl")
+    if path.exists():
+        for line in path.read_text().splitlines():
+            try:
+                if json.loads(line).get("market_observation_open_utc") == bar_key:
+                    return False
+            except (ValueError, AttributeError):
+                continue
+    shadow = shadow if isinstance(shadow, Mapping) else {}
+    heat = shadow.get("heat") if isinstance(shadow.get("heat"), Mapping) else {}
+    p1 = shadow.get("p1") if isinstance(shadow.get("p1"), Mapping) else {}
+    row = {
+        "contract": DECISION_LEDGER_CONTRACT,
+        "evaluated_at_utc": decision.get("evaluated_at_utc") or _z(now),
+        "market_observation_open_utc": bar_key,
+        "predecessor_market_observation_open_utc": market.get("predecessor_market_observation_open_utc"),
+        "directional_state": market.get("directional_state"),
+        "new_price_observation": True,
+        "dispatch": bool(decision.get("dispatch")),
+        "reason": decision.get("reason"),
+        "cause_codes": list(decision.get("cause_codes") or []),
+        "suppressed_cause_codes": list(decision.get("suppressed_cause_codes") or []),
+        "protective_bypass": decision.get("protective_bypass"),
+        "upstream_refresh_required": decision.get("upstream_refresh_required"),
+        "heat_state": decision.get("heat_state"),
+        "heat_detail": decision.get("heat_detail"),
+        "source_packet_sha256": decision.get("source_packet_sha256"),
+        "latest_compass_source_packet_sha256": decision.get("latest_compass_source_packet_sha256"),
+        "shadow_p1": {
+            "status": shadow.get("status"),
+            "bar_open_utc": shadow.get("bar_open_utc"),
+            "p1_status": p1.get("status"),
+            "p1_drawdown_from_prior24h_peak_pct": p1.get("drawdown_from_prior24h_peak_pct"),
+            "p1_fired": p1.get("fired"),
+            "heat_state": heat.get("state"),
+            "heat_reason": heat.get("reason"),
+            "heat_crossed_legs": heat.get("crossed_legs"),
+            "median_status": ((heat.get("legs") or {}).get("median_24h") or {}).get("status"),
+            "median_age_seconds": ((heat.get("legs") or {}).get("median_24h") or {}).get("age_seconds"),
+            "receipt_ids": list(shadow.get("receipt_ids") or []),
+        },
+        "authority": {"shadow_record_only": True, **SHADOW_AUTHORITY},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as fh:
+        fh.write(json.dumps(row, sort_keys=True) + "\n")
+    return True
+
+
+def run(
+    repo_root: Path,
+    output_root: Path,
+    now: datetime | None = None,
+    *,
+    source_commit: str | None = None,
+    source_commit_basis: str = "UNKNOWN",
+) -> dict[str, Any]:
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(microsecond=0)
     auto_pointer = read_json(repo_root / AUTO_POINTER)
     auto_state = read_json(repo_root / Path(str(auto_pointer["packet_path"])))
@@ -632,6 +1107,7 @@ def run(repo_root: Path, output_root: Path, now: datetime | None = None) -> dict
     except (OSError, ValueError, TypeError):
         hourly_pointer = {}  # Missing or malformed source must fail closed.
 
+    prior_live_heat = str((prior_state or {}).get("last_heat_state") or "NORMAL")
     decision = evaluate(
         auto_state=auto_state,
         auto_pointer=auto_pointer,
@@ -693,6 +1169,26 @@ def run(repo_root: Path, output_root: Path, now: datetime | None = None) -> dict
         }
         (root / "PUBLIC_STATUS.json").write_text(json.dumps(public, sort_keys=True, indent=2) + "\n")
 
+    # P1 SHADOW (see the constants block). Runs after every live write above,
+    # reads its own inputs and writes only under shadow_p1/. A shadow failure
+    # is reported on stderr and never changes the returned live decision.
+    shadow: dict[str, Any] | None = None
+    try:
+        shadow = run_shadow_p1(
+            repo_root, output_root, now, decision=decision,
+            prior_live_heat_state=prior_live_heat,
+            source_commit=source_commit, source_commit_basis=source_commit_basis,
+        )
+    except Exception as exc:  # noqa: BLE001 - shadow must never break the live watcher
+        print(f"COMPASS_EVENT_SHADOW_P1_ERROR {type(exc).__name__}: {exc}", file=sys.stderr)
+    try:
+        market = decision.get("current_market_state")
+        if not isinstance(market, Mapping):
+            market = nh.derive_market_now(auto_state, nh.action_context(auto_state, as_of=now), as_of=now)
+        persist_decision_ledger(repo_root, output_root, decision, market, shadow, now)
+    except Exception as exc:  # noqa: BLE001 - the ledger is a record, never a gate
+        print(f"COMPASS_EVENT_DECISION_LEDGER_ERROR {type(exc).__name__}: {exc}", file=sys.stderr)
+
     return decision
 
 
@@ -701,7 +1197,11 @@ def main() -> None:
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     parser.add_argument("--output-root", type=Path, default=DEFAULT_ROOT)
     args = parser.parse_args()
-    decision = run(args.repo_root, args.output_root)
+    # GITHUB_SHA names the commit of the evaluating run (a provenance label for
+    # shadow receipts only); it is not proof of when a bar was first committed.
+    commit = os.environ.get("GITHUB_SHA") or None
+    decision = run(args.repo_root, args.output_root, source_commit=commit,
+                   source_commit_basis="GITHUB_SHA_OF_EVALUATING_RUN" if commit else "UNKNOWN")
     print(json.dumps(decision, sort_keys=True))
 
 

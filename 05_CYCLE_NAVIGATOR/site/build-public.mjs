@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { preserveLegacyShell, releasePremiumShell } from "./premium-release.mjs";
-import { labelPublishedPointer, labelRangeScorePointer } from "./public-pointer-status.mjs";
+import { labelProspectiveRangePointer, labelPublishedPointer, labelRangeScorePointer } from "./public-pointer-status.mjs";
 import { prospectiveRangeReadback } from "./prospective-range-readback.mjs";
 import { originalSourceAgeAtIssue } from "./source-age-readback.mjs";
 import { hourlyFloorReadback, inheritedProtectionOrigin, kompasTruthReadback } from "./kompas-truth-banner.mjs";
@@ -641,7 +641,7 @@ function publicTranslations(source){
   const digits=t=>JSON.stringify(t.match(/[+−-]?\d+(?:[.,]\d+)*(?:%)?/g)||[]);
   return (Array.isArray(source?.public_translations)?source.public_translations:[]).filter(x=>x&&typeof x.en==='string'&&typeof x.da==='string'&&x.en.length>15&&x.en.length<=3000&&x.da.length<=4000&&x.da.trim()&&allowed.has(x.en)&&digits(x.en)===digits(x.da)).map(x=>({en:x.en,da:x.da})).slice(0,160);
 }
-const snapshot={schema:"CN_PUBLIC_SNAPSHOT_V2",generated_at:new Date().toISOString(),authority:false,presentation_translations:publicTranslations(pkg),pointer:sanitizePointer(pointer),package:sanitizePackage(pkg),public_series:publicSeries,public_scorecard:publicScorecard,range_score:labelRangeScorePointer(rangeScore,publicSeriesRaw),prospective_range:prospectiveRange,public_market_structure_analysis:publicStructureAnalysis(standaloneFreeze),public_bull_bear_scale:standaloneFreeze?.bull_bear_scale||null,since_last_cn:sinceLastCN,latest_completed_forecast:latestCompletedForecast};
+const snapshot={schema:"CN_PUBLIC_SNAPSHOT_V2",generated_at:new Date().toISOString(),authority:false,presentation_translations:publicTranslations(pkg),pointer:sanitizePointer(pointer),package:sanitizePackage(pkg),public_series:publicSeries,public_scorecard:publicScorecard,range_score:labelRangeScorePointer(rangeScore,publicSeriesRaw),prospective_range:labelProspectiveRangePointer(prospectiveRange,publicSeriesRaw,pkg),public_market_structure_analysis:publicStructureAnalysis(standaloneFreeze),public_bull_bear_scale:standaloneFreeze?.bull_bear_scale||null,since_last_cn:sinceLastCN,latest_completed_forecast:latestCompletedForecast};
 const compass=await buildCompassSnapshot(pointer);
 compass.full_stack=await buildFullStackReadback(compass,pointer,pkg,publicSeriesRaw);
 const compassEvent=await buildCompassEventSnapshot();
@@ -657,6 +657,18 @@ const challengerSnapshot=execFileSync("python3",
   [resolve(siteDir,"public-challenger-score.py"),repoRoot],
   {encoding:"utf8",timeout:60000});
 await writeFile(resolve(challengerDirectory,"latest.json"),challengerSnapshot);
+// CN proof page hook (begin). /proof/ is optional; the canonical build is not. A load, link or run failure of
+// proof/*.mjs, or any builder status other than a published page, is named in a warning; then data/proof.json and
+// the page files are removed first and the static proof/unavailable.html is published, so the root link never 404s.
+const proofCause=e=>{const at=(String(e&&e.stack).match(/[\w.-]+\/[\w.-]+\.m?js:\d+/)||[])[0];return String(e&&e.name||"Error")+": "+String(e&&e.message||e).split("\n")[0].slice(0,160)+(at?" at "+at:"");};
+try{const proofSummary=await (await import("./proof/build-proof.mjs")).buildProofPage({repoRoot,outputDir});
+  if(!["PUBLISHED","UNAVAILABLE_PAGE_PUBLISHED"].includes(proofSummary&&proofSummary.status))throw new Error("builder status "+String(proofSummary&&proofSummary.status)+": "+String(proofSummary&&proofSummary.failure));}
+catch(proofError){console.warn("::warning::CN_PROOF_PAGE_BUILDER_FAILED: "+proofCause(proofError)+" (loading or running proof/build-proof.mjs and its imports; publishing proof/unavailable.html)");
+  try{for(const own of ["data/proof.json","proof/index.html","proof/proof.css"])await rm(resolve(outputDir,own),{recursive:true,force:true});
+    await mkdir(resolve(outputDir,"proof"),{recursive:true});
+    for(const[from,to]of[["unavailable.html","index.html"],["proof.css","proof.css"]])await copyFile(resolve(siteDir,"proof",from),resolve(outputDir,"proof",to));}
+  catch(fallbackError){console.warn("::warning::CN_PROOF_PAGE_NOT_WRITTEN: "+proofCause(fallbackError));}}
+// CN proof page hook (end)
 
 for(const file of PUBLIC_SITE_FILES){await copyFile(resolve(siteDir,file),resolve(outputDir,file));}
  // CN SITE v2: one source-owned, renderer-neutral graph adapter for future

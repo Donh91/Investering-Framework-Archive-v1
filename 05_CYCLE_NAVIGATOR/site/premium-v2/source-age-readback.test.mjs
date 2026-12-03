@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {originalSourceAgeAtIssue,originalSourceAgeLabel} from '../source-age-readback.mjs';
-import {completedDailyFloorLines,hourlyFloorBanner,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthBanner,kompasTruthReadback} from '../kompas-truth-banner.mjs';
+import {INHERITED_RISK_MAX_AGE_DAYS,completedDailyFloorLines,hourlyFloorBanner,hourlyFloorReadback,inheritedProtectionOrigin,inheritedRiskRenewal,kompasTruthBanner,kompasTruthReadback} from '../kompas-truth-banner.mjs';
 
 const issue='2026-10-13T14:14:43Z';
 const compass='CMP-EXACT-ORIGINAL';
@@ -215,6 +215,18 @@ test('only matching hash-bound carry displays the historical ordinal, even after
    pkg(32,carry.generated_unix,{...carry.decision_projection.protection,...changed}),
    ()=>({pkg:pkg(31,previous.generated_unix,changed),publicIssue:30}));
  assert.match(render(changedOrigin,{...feed,protection_tracker:{...tracker,...changed}}).text,/pullback-trin 4\/5/);
+ // Renewal age comes from the origin date itself: 8 days is a carried week, 30 days is stale.
+ assert.equal(render().renewal.state,'RECENT');assert.equal(render().renewal.age_days,8);
+ const old=render(origin,feed,{nowMs:Date.parse('2026-11-04T09:00:00Z')});
+ assert.equal(old.renewal.state,'STALE');assert.equal(old.renewal.age_days,30);
+ assert.equal(old.renewal.last_renewed_utc,'2026-10-05');
+ assert.match(old.text,/^Pullback-vurderingen er ikke opdateret siden 5\. okt\. 2026 \(udgave #30, 30 dage siden\)\. Trin dengang: 3\/5\. · Forældede data$/);
+ assert.doesNotMatch(old.text,/Tidligere pullback-trin|2026-10-05 UTC/);
+ assert.match(render(origin,feed,{lang:'en',nowMs:Date.parse('2026-11-04T09:00:00Z')}).text,
+   /^Pullback assessment not updated since 5 Oct 2026 \(issue #30, 30 days ago\)\. Stage at that time: 3\/5\. · Stale data$/);
+ // A stale origin whose stage cannot be verified still names the date, but never the stage.
+ const unverified=render(origin,{...feed,protection_tracker:{...tracker,...changed}},{nowMs:Date.parse('2026-11-04T09:00:00Z')});
+ assert.match(unverified.text,/ikke opdateret siden 5\. okt\. 2026/);assert.doesNotMatch(unverified.text,/[1-5]\/5/);
  for(const result of [
    render(null),render({...origin,issued_date_utc:'2026-10-14'}),
    render({...origin,issued_date_utc:'2026-09-31'}),
@@ -224,6 +236,30 @@ test('only matching hash-bound carry displays the historical ordinal, even after
    render(origin,{...feed,protection_tracker:{...tracker,...changed}}),
    render(origin,{...feed,protection_tracker:{...tracker,authority:{...tracker.authority,portfolio_execution:true}}})
  ]) assert.doesNotMatch(result.text,/pullback-trin [1-5]\/5/);
+});
+
+test('inherited risk renewal age: fresh carry, stale carry and missing origin',()=>{
+ const origin={public_issue_number:32,issued_date_utc:'2026-11-02'};
+ const at=iso=>Date.parse(iso);
+ assert.equal(INHERITED_RISK_MAX_AGE_DAYS,14);
+ // Fresh: the next weekly issue carries the assessment (7 to 13 whole days old).
+ assert.deepEqual(inheritedRiskRenewal(origin,at('2026-11-09T08:00:00Z')),
+  {state:'RECENT',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:7,max_age_days:14});
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-15T23:59:59Z')).state,'RECENT');
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-15T23:59:59Z')).age_days,13);
+ // Stale from day 14, when the second weekly renewal is due, and the live case of 2 December.
+ assert.deepEqual(inheritedRiskRenewal(origin,at('2026-11-16T00:00:00Z')),
+  {state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:14,max_age_days:14});
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-17T00:00:00Z')).state,'STALE');
+ assert.deepEqual(inheritedRiskRenewal(origin,at('2026-12-02T06:55:00Z')),
+  {state:'STALE',last_renewed_utc:'2026-11-02',public_issue_number:32,age_days:30,max_age_days:14});
+ // Missing or malformed: no age and no label, never a guessed date.
+ for(const bad of [null,undefined,{},{public_issue_number:32},{issued_date_utc:'2026-11-02'},
+   {...origin,issued_date_utc:'2026-11-31'},{...origin,issued_date_utc:'2026-11-02T00:00:00Z'},
+   {...origin,issued_date_utc:20261102},{...origin,public_issue_number:0},{...origin,public_issue_number:'32'}])
+  assert.equal(inheritedRiskRenewal(bad,at('2026-12-02T00:00:00Z')),null);
+ assert.equal(inheritedRiskRenewal(origin,at('2026-11-01T23:00:00Z')),null,'origin after now');
+ assert.equal(inheritedRiskRenewal(origin,NaN),null);assert.equal(inheritedRiskRenewal(origin,'2026-12-02'),null);
 });
 
 test('descriptive hourly close is shown only for fresh USDT prices strictly below the frozen weekly floor',()=>{
