@@ -107,7 +107,15 @@ def asset_direction_scores(
 # since c4412693, 2026-11-09). An abstention under them is a constant rule, not a forecast
 # decision (Bridge CN-CALIBRATION-LOOP-AUDIT-20261203 section 7 item 6). Label only: the
 # result stays ABSTAINED and nothing is rescored.
+#
+# CONTRACT: this set names the issuer METHOD, not the constant it emits. A change that makes the
+# offline issuer's 21-30d call data-driven (CN repair item 3) MUST bump its issuer_method, so the
+# new method is not in this set. As a second guard, abstention_label also requires the frozen call
+# to equal CONSTANT_RULE_21_30D, so a data-driven call published under the old name is not
+# labelled unless it happens to be all NO_EDGE. Pinned by
+# tests/cycle_navigator/test_inert_scorer_labels.py::test_constant_rule_contract_names_the_method_and_the_constant.
 CONSTANT_RULE_ISSUER_METHODS = frozenset({"CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"})
+CONSTANT_RULE_21_30D = {"direction": "NO_EDGE", "btc_direction": "NO_EDGE", "eth_direction": "NO_EDGE", "ethbtc_direction": "NO_EDGE"}
 ABSTAIN_BY_CONSTANT_ISSUER_RULE = "ABSTAIN_BY_CONSTANT_ISSUER_RULE"
 
 
@@ -130,6 +138,9 @@ def abstention_label(repo: Path, anchor: dict[str, Any], lane: str, direction_ac
     if lane != "21_30d" or not direction_accuracy:
         return None
     if any(not isinstance(x, dict) or x.get("result") != "ABSTAINED" for x in direction_accuracy.values()):
+        return None
+    frozen = anchor.get("strategic_21_30d") or {}
+    if any(frozen.get(k) != value for k, value in CONSTANT_RULE_21_30D.items()):
         return None
     method, manifest_rel = cn_issuer_method(repo, anchor)
     if method not in CONSTANT_RULE_ISSUER_METHODS:
@@ -209,9 +220,10 @@ def mature(repo: Path, anchor_path: Path, lane: str, label: str, days: int, now:
         },
         "authority": {"portfolio_execution": False, "forecast_rewrite": False, "purpose": "POST_MATURITY_ACCOUNTABILITY_ONLY"},
     }
-    label = abstention_label(repo, anchor, lane, direction_accuracy)
-    if label:
-        value["abstention_label"] = label
+    # Not `label`: that is the checkpoint argument, returned in the run receipt below.
+    constant_rule = abstention_label(repo, anchor, lane, direction_accuracy)
+    if constant_rule:
+        value["abstention_label"] = constant_rule
     value["outcome_sha256"] = hashlib.sha256(canon(value)).hexdigest()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(canon(value))

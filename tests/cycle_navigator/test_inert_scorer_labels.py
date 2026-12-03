@@ -12,7 +12,10 @@ import json
 import shutil
 import tempfile
 import unittest
+import warnings
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 from scripts.cycle_navigator import inert_scorer_validator as v
 
@@ -79,9 +82,35 @@ class ValidatorOnRepositoryTests(unittest.TestCase):
         self.assertEqual(out["unlabelled"], [], json.dumps(out, indent=1, default=str))
         self.assertEqual(out["status"], "PASS")
 
-    def test_current_window_has_no_unlabelled_scorer(self):
+    def test_current_window_audit_runs_but_does_not_gate(self):
+        """Non-gating: the live window moves with every new issue, so its label state must not turn
+        the required full-suite job red. The pinned W46-W49 test above is the gate."""
         out = v.audit(ROOT, 4)
-        self.assertEqual(out["unlabelled"], [], json.dumps(out, indent=1, default=str))
+        self.assertEqual(out["contract"], v.CONTRACT)
+        self.assertEqual(len(out["issues_audited"]), 4)
+        self.assertIn(out["status"], {"PASS", "FAIL"})
+        self.assertIsInstance(out["warnings"], list)
+        if out["status"] != "PASS":
+            warnings.warn("live inert-scorer window is not PASS (non-gating): " + json.dumps(out["unlabelled"]))
+
+    def test_real_api_windows_pass_with_a_warning(self):
+        """Reviewer reproduction: W44-W45 and W42-W43 are API-issued with constant (non-rule) inputs."""
+        for until in ((2026, 45), (2026, 43)):
+            out = v.audit(ROOT, 2, until=until)
+            self.assertEqual(out["status"], "PASS", json.dumps(out, indent=1, default=str))
+            s = {x["scorer_id"]: x for x in out["scorers"]}[v.STRATEGIC]
+            self.assertTrue(s["flagged"])
+            self.assertIsNone(s["required_label"])
+            self.assertEqual(s["status"], v.FLAGGED_WARNING)
+            self.assertEqual(set(s["evidence"]["issuer_methods"].values()), {None})
+            self.assertIn(v.STRATEGIC, [w["scorer_id"] for w in out["warnings"]])
+
+    def test_every_historical_window_passes(self):
+        weeks = v.last_issue_weeks(ROOT, 10_000, (2026, 49))
+        for until in (k for k in weeks if k >= (2026, 41)):
+            for n in (2, 3, 4):
+                out = v.audit(ROOT, n, until=until)
+                self.assertEqual(out["status"], "PASS", (until, n, out["unlabelled"]))
 
     def test_w45_issued_by_the_api_is_not_identical_to_the_baseline(self):
         out = v.audit(ROOT, 4, until=(2026, 45))
@@ -114,11 +143,13 @@ class ValidatorOnRepositoryTests(unittest.TestCase):
 
 
 class ValidatorSyntheticTests(unittest.TestCase):
-    def fixture(self, root: Path, *, eligible_week=None, distinct_band_week=None, direction_week=None):
+    def fixture(self, root: Path, *, eligible_week=None, distinct_band_week=None, direction_week=None, method=OFFLINE):
         put(root, "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", {"iso_year": 2026, "iso_week": 4})
         for w in range(1, 5):
             wd = f"05_CYCLE_NAVIGATOR/weekly/2026/W{w:02d}"
             put(root, f"{wd}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json", {"issue_number": w})
+            if method is not None:
+                put(root, f"{wd}/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json", {"issuer_method": method})
             claims = [{"declared_state": "ABSTAIN"}, {"declared_state": "ELIGIBLE" if w == eligible_week else "ABSTAIN"}]
             put(root, f"{wd}/CYCLE_NAVIGATOR_V2_EDGE_FREEZE.json", {"claims": claims})
             low = 100.0 + w + (1 if w == distinct_band_week else 0)
@@ -156,18 +187,144 @@ class ValidatorSyntheticTests(unittest.TestCase):
     def test_one_distinct_direction_unflags_the_strategic_outcomes(self):
         self.assertFalse(self.run_audit(direction_week=4)[v.STRATEGIC]["flagged"])
 
-    def test_constant_non_abstaining_input_needs_a_different_label(self):
+    def _constant(self, root: Path, value: str) -> None:
+        for p in (root / "04_MARKET_LEARNING/handlekompas/strategic/anchors").rglob("SC-*.json"):
+            a = json.loads(p.read_text())
+            a["strategic_21_30d"] = {k: value for k in ("direction", "btc_direction", "eth_direction", "ethbtc_direction")}
+            p.write_text(json.dumps(a))
+
+    def test_constant_non_rule_input_is_a_warning_not_a_failure(self):
+        """A constant call that is not the issuer's hard-coded NO_EDGE (here DOWN under the offline
+        method name, i.e. a data-driven call that did not bump issuer_method) is reported, never failed."""
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             self.fixture(root)
-            for p in (root / "04_MARKET_LEARNING/handlekompas/strategic/anchors").rglob("SC-*.json"):
-                a = json.loads(p.read_text())
-                a["strategic_21_30d"] = {k: "DOWN" for k in ("direction", "btc_direction", "eth_direction", "ethbtc_direction")}
-                p.write_text(json.dumps(a))
+            self._constant(root, "DOWN")
+            out = v.audit(root, 4)
+            s = {x["scorer_id"]: x for x in out["scorers"]}[v.STRATEGIC]
+            self.assertTrue(s["flagged"])
+            self.assertIsNone(s["required_label"])
+            self.assertEqual(s["status"], v.FLAGGED_WARNING)
+            self.assertNotIn(v.STRATEGIC, out["unlabelled"])
+            self.assertIn(v.STRATEGIC, [w["scorer_id"] for w in out["warnings"]])
+
+    def test_constant_rule_label_requires_every_anchor_to_use_a_constant_rule_method(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            self.fixture(root)
+            (root / "05_CYCLE_NAVIGATOR/weekly/2026/W02/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json").unlink()
             s = {x["scorer_id"]: x for x in v.audit(root, 4)["scorers"]}[v.STRATEGIC]
             self.assertTrue(s["flagged"])
-            self.assertEqual(s["required_label"], "CONSTANT_FORECAST_INPUT")
-            self.assertEqual(s["status"], "UNLABELLED")
+            self.assertIsNone(s["required_label"])
+            self.assertEqual(s["status"], v.FLAGGED_WARNING)
+            self.assertIsNone(s["evidence"]["issuer_methods"]["SC-2"])
+
+    def test_api_issued_constant_abstention_is_a_warning(self):
+        got = self.run_audit(method=None)
+        self.assertTrue(got[v.STRATEGIC]["flagged"])
+        self.assertEqual(got[v.STRATEGIC]["status"], v.FLAGGED_WARNING)
+
+
+class ProducerLabelCheckTests(unittest.TestCase):
+    """Killing tests for the validator's producer-label check: a correct register is not enough."""
+
+    def test_missing_producer_labels_fail_even_with_a_correct_register(self):
+        with mock.patch.object(v, "_module", return_value=None):
+            out = v.audit(ROOT, 4, until=(2026, 49))
+        self.assertEqual(out["status"], "FAIL")
+        required = [s for s in out["scorers"] if s["flagged"] and s["required_label"]]
+        self.assertEqual({s["scorer_id"] for s in required}, set(ALL_FIVE))
+        for s in required:
+            self.assertEqual(s["problems"], ["PRODUCER_LABEL_MISSING_OR_WRONG"], s["scorer_id"])
+        self.assertEqual(set(out["unlabelled"]), set(ALL_FIVE))
+
+    def test_a_wrong_producer_label_fails(self):
+        mod = importlib.import_module("scripts.learning.strategic_compass_outcomes")
+        with mock.patch.object(mod, "abstention_label", return_value={"label": "SOMETHING_ELSE"}):
+            out = v.audit(ROOT, 4, until=(2026, 49))
+        s = {x["scorer_id"]: x for x in out["scorers"]}[v.STRATEGIC]
+        self.assertEqual(s["producer_label"], "SOMETHING_ELSE")
+        self.assertEqual(s["problems"], ["PRODUCER_LABEL_MISSING_OR_WRONG"])
+        self.assertEqual(out["unlabelled"], [v.STRATEGIC])
+
+
+class OverlayScenarioTests(unittest.TestCase):
+    """Reviewer scenarios S0-S4: future weeks overlaid on a copy of the committed W46-W49 data.
+    None may turn the validator red; S1-S4 surface a warning instead."""
+
+    API_METHOD = "CN_HYPOTHETICAL_API_WEEKLY_ISSUER_v2"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        for rel in ("05_CYCLE_NAVIGATOR/weekly/2026", "05_CYCLE_NAVIGATOR/range_baselines",
+                    "05_CYCLE_NAVIGATOR/autonomous_calibration_v1", "04_MARKET_LEARNING/handlekompas/strategic/anchors"):
+            shutil.copytree(ROOT / rel, self.root / rel)
+        for rel in ("05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", v.REGISTER_PATH):
+            shutil.copy(ROOT / rel, self.root / rel)
+        put(self.root, "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", {"iso_year": 2026, "iso_week": 49})
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def add_week(self, week: int, directions: tuple[str, str, str, str], method: str | None) -> None:
+        wd = f"05_CYCLE_NAVIGATOR/weekly/2026/W{week:02d}"
+        put(self.root, f"{wd}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json", {"issue_number": week - 12})
+        if method is not None:
+            put(self.root, f"{wd}/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json", {"issuer_method": method})
+        put(self.root, f"04_MARKET_LEARNING/handlekompas/strategic/anchors/2026/12/W{week}/SC-overlay-W{week}.json", {
+            "anchor_id": f"SC-overlay-W{week}",
+            "source_bindings": {"cycle_navigator": {"path": f"{wd}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"}},
+            "strategic_21_30d": dict(zip(v.STRATEGIC_INPUT_FIELDS, directions)),
+        })
+        put(self.root, "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", {"iso_year": 2026, "iso_week": week})
+
+    def audit(self):
+        out = v.audit(self.root, 4)
+        self.assertEqual(out["status"], "PASS", json.dumps(out, indent=1, default=str))
+        self.assertEqual(out["unlabelled"], [])
+        return out, {s["scorer_id"]: s for s in out["scorers"]}[v.STRATEGIC]
+
+    def assert_strategic_warning(self, out, s, status):
+        self.assertEqual(s["status"], status)
+        self.assertIn(v.STRATEGIC, [w["scorer_id"] for w in out["warnings"]])
+
+    def test_s0_committed_window_passes_labelled(self):
+        out, s = self.audit()
+        self.assertEqual(out["issues_audited"], ["2026-W46", "2026-W47", "2026-W48", "2026-W49"])
+        self.assertEqual(s["status"], "LABELLED")
+        self.assertEqual(s["required_label"], "ABSTAIN_BY_CONSTANT_ISSUER_RULE")
+
+    def test_s1_api_issuer_returns_with_a_directional_call(self):
+        self.add_week(50, ("MIXED", "DOWN", "DOWN", "DOWN"), None)
+        out, s = self.audit()
+        self.assertFalse(s["flagged"])
+        self.assert_strategic_warning(out, s, "STALE_LABEL")
+
+    def test_s2_api_issuer_returns_but_abstains_no_edge(self):
+        self.add_week(50, ("NO_EDGE",) * 4, None)
+        out, s = self.audit()
+        self.assertTrue(s["flagged"])
+        self.assertIsNone(s["required_label"])
+        self.assertEqual(s["evidence"]["issuer_methods"]["SC-overlay-W50"], None)
+        self.assert_strategic_warning(out, s, v.FLAGGED_WARNING)
+
+    def test_s3_api_issuer_abstains_like_w41_for_four_weeks(self):
+        for week in range(50, 54):
+            self.add_week(week, ("MIXED", "MIXED", "MIXED", "NO_EDGE"), self.API_METHOD)
+        out, s = self.audit()
+        self.assertEqual(out["issues_audited"], ["2026-W50", "2026-W51", "2026-W52", "2026-W53"])
+        self.assertTrue(s["flagged"])
+        self.assertIsNone(s["required_label"])
+        self.assert_strategic_warning(out, s, v.FLAGGED_WARNING)
+
+    def test_s4_api_issuer_calls_down_for_four_weeks(self):
+        for week in range(50, 54):
+            self.add_week(week, ("DOWN",) * 4, None)
+        out, s = self.audit()
+        self.assertTrue(s["flagged"])
+        self.assertIsNone(s["required_label"])
+        self.assert_strategic_warning(out, s, v.FLAGGED_WARNING)
 
 
 class StrategicOutcomeLabelTests(unittest.TestCase):
@@ -215,20 +372,79 @@ class StrategicOutcomeLabelTests(unittest.TestCase):
             a = self.anchor(Path(d), OFFLINE, path="../outside/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json")
             self.assertIsNone(self.label(Path(d), a))
 
+    def test_escaping_binding_paths_are_not_followed_even_when_the_target_exists(self):
+        """Killing test for the path-escape guard: an offline manifest really exists at each escaped
+        target, so dropping any part of the guard would read it and label the outcome."""
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            repo = base / "repo"
+            repo.mkdir()
+            put(base, "outside/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json", {"issuer_method": OFFLINE})
+            put(repo, "weird\\dir/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json", {"issuer_method": OFFLINE})
+            pkg = "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+            for path in ("../outside/" + pkg, str(base / "outside" / pkg), "weird\\dir/" + pkg):
+                a = self.anchor(repo, None, path=path)
+                self.assertEqual(self.mod.cn_issuer_method(repo, a), (None, None), path)
+                self.assertIsNone(self.label(repo, a), path)
+            # Control: the same manifest at a safe path is read and labelled.
+            put(repo, "safe/CYCLE_NAVIGATOR_SOURCE_MANIFEST.json", {"issuer_method": OFFLINE})
+            self.assertEqual(self.label(repo, self.anchor(repo, None, path="safe/" + pkg))["label"],
+                             "ABSTAIN_BY_CONSTANT_ISSUER_RULE")
+
+    def test_offline_method_with_a_call_that_is_not_the_constant_is_not_labelled(self):
+        """The label needs both the method name AND the frozen call equal to the hard-coded constant,
+        so a data-driven 21-30d call published under the old method name is not labelled."""
+        with tempfile.TemporaryDirectory() as d:
+            a = self.anchor(Path(d), OFFLINE)
+            a["strategic_21_30d"].update({"direction": "MIXED", "btc_direction": "MIXED", "eth_direction": "MIXED"})
+            self.assertEqual({x["result"] for x in self.mod.asset_direction_scores(a["strategic_21_30d"], "21_30d", -1.0, -2.0, 0.5).values()},
+                             {"ABSTAINED"})
+            self.assertIsNone(self.label(Path(d), a))
+
+    def test_constant_rule_contract_names_the_method_and_the_constant(self):
+        """P3 tripwire. CONSTANT_RULE_ISSUER_METHODS names the issuer METHOD, not the constant. If the
+        offline issuer's 21-30d call becomes data-driven (CN repair item 3), it MUST bump issuer_method;
+        this test then fails here, pointing at the method set and the constant to update."""
+        issuer = importlib.import_module("scripts.cycle_navigator.weekly_offline_issuer")
+        self.assertIn(issuer.METHOD, self.mod.CONSTANT_RULE_ISSUER_METHODS)
+        self.assertEqual(self.mod.CONSTANT_RULE_21_30D, {k: "NO_EDGE" for k in ("direction", "btc_direction", "eth_direction", "ethbtc_direction")})
+        src = "".join(Path(issuer.__file__).read_text(encoding="utf-8").split())
+        self.assertIn('month.update({"direction":"NO_EDGE","btc_direction":"NO_EDGE","eth_direction":"NO_EDGE","ethbtc_direction":"NO_EDGE"', src)
+        # The validator keeps its own copy (it does not trust the producer); both must agree.
+        self.assertEqual(v.CONSTANT_RULE_ISSUER_METHODS, self.mod.CONSTANT_RULE_ISSUER_METHODS)
+        self.assertEqual(v.CONSTANT_RULE_INPUT, tuple(self.mod.CONSTANT_RULE_21_30D[k] for k in v.STRATEGIC_INPUT_FIELDS))
+
+    def _hourly(self, root: Path) -> None:
+        hourly = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/11"
+        hourly.mkdir(parents=True, exist_ok=True)
+        for day in range(16, 24):
+            with (hourly / f"2026-11-{day}.csv").open("w", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["timestamp_utc", "btc_close", "eth_close", "ethbtc_close"])
+                for h in range(24):
+                    w.writerow([f"2026-11-{day}T{h:02d}:00:00Z", 90.0, 9.0, 0.1])
+
+    def test_run_receipt_checkpoint_is_the_checkpoint_for_labelled_and_unlabelled_outcomes(self):
+        """P2: the label must not overwrite mature()'s checkpoint argument in the run receipt."""
+        for method, labelled in ((OFFLINE, True), (None, False)):
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                anchor = self.anchor(root, method)
+                ap = put(root, "04_MARKET_LEARNING/handlekompas/strategic/anchors/2026/11/16/SC-20261116-test.json", anchor)
+                self._hourly(root)
+                res = self.mod.mature(root, ap, "21_30d", "7d", 7, datetime(2026, 11, 24, tzinfo=timezone.utc))
+                self.assertEqual(res["status"], "MATURED")
+                self.assertEqual(res["checkpoint"], "7d", method)
+                out = json.loads((root / res["path"]).read_text())
+                self.assertEqual(out["checkpoint"], "7d")
+                self.assertEqual("abstention_label" in out, labelled)
+
     def test_matured_outcome_carries_the_label_and_keeps_its_score(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             anchor = self.anchor(root, OFFLINE)
             ap = put(root, "04_MARKET_LEARNING/handlekompas/strategic/anchors/2026/11/16/SC-20261116-test.json", anchor)
-            hourly = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/11"
-            hourly.mkdir(parents=True)
-            for day in range(16, 24):
-                with (hourly / f"2026-11-{day}.csv").open("w", newline="") as f:
-                    w = csv.writer(f)
-                    w.writerow(["timestamp_utc", "btc_close", "eth_close", "ethbtc_close"])
-                    for h in range(24):
-                        w.writerow([f"2026-11-{day}T{h:02d}:00:00Z", 90.0, 9.0, 0.1])
-            from datetime import datetime, timezone
+            self._hourly(root)
             res = self.mod.mature(root, ap, "21_30d", "7d", 7, datetime(2026, 11, 24, tzinfo=timezone.utc))
             self.assertEqual(res["status"], "MATURED")
             out = json.loads((root / res["path"]).read_text())
@@ -324,6 +540,23 @@ class CalibrationLoopArchiveTests(unittest.TestCase):
             self.assertIsNone(mod.archive_status(Path(d)))
             (Path(d) / "ARCHIVED.json").write_text("not json")
             self.assertIsNone(mod.archive_status(Path(d)))
+
+    def test_marker_without_the_archive_contract_is_not_archived(self):
+        """Killing test for the contract check: status alone must not archive the loop."""
+        mod = importlib.import_module("scripts.research.cycle_navigator_calibration_controller")
+        good = json.loads((ROOT / v.AUTOCAL / "ARCHIVED.json").read_text())
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d) / "ARCHIVED.json"
+            marker.write_text(json.dumps(good))
+            self.assertEqual(mod.archive_status(Path(d))["status"], "ARCHIVED_INERT")  # control
+            for contract in ("CYCLE_NAVIGATOR_AUTONOMOUS_CALIBRATION_STATE_v1", None):
+                bad = dict(good)
+                if contract is None:
+                    bad.pop("contract")
+                else:
+                    bad["contract"] = contract
+                marker.write_text(json.dumps(bad))
+                self.assertIsNone(mod.archive_status(Path(d)), contract)
 
 
 class CoverageLabelTests(unittest.TestCase):

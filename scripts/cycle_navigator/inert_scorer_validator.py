@@ -13,10 +13,14 @@ places:
 The validator computes each flag from the stored artifacts on its own; it does not trust
 the producer or the register for the flag. It only reads files: no write, no network,
 no score, band or forecast change. A label for a scorer that is no longer flagged is
-reported as STALE_LABEL, a warning, so fixing a scorer never breaks this check.
+reported as STALE_LABEL, a warning, so fixing a scorer never breaks this check. A flagged
+scorer that no label rule covers (for the Strategic Compass: a constant input that is not
+the hard-coded call of a constant-rule CN issuer method, e.g. an API-issued week) is
+reported as FLAGGED_NO_LABEL_RULE_WARNING, also a warning, so a legitimate future week
+never fails the check.
 
-CLI: inert_scorer_validator.py [--repo-root DIR] [--issues N]; exit 1 when a flagged
-scorer is unlabelled.
+CLI: inert_scorer_validator.py [--repo-root DIR] [--issues N] [--until YYYY-Www]; exit 1
+when a flagged scorer that needs a label is unlabelled.
 """
 from __future__ import annotations
 
@@ -38,13 +42,25 @@ REGISTER_CONTRACT = "CN_INERT_SCORER_LABELS_v1"
 WEEKLY = "05_CYCLE_NAVIGATOR/weekly"
 AUTOCAL = "05_CYCLE_NAVIGATOR/autonomous_calibration_v1"
 STRATEGIC_ANCHORS = "04_MARKET_LEARNING/handlekompas/strategic/anchors"
-ABSTAIN_DIRECTIONS = frozenset({"NO_EDGE", "MIXED", "UNAVAILABLE"})
 
 STRATEGIC = "strategic_compass_21_30d_outcomes"
 V2_EDGE = "cn_v2_edge_freeze"
 BASELINE = "deterministic_baseline_vs_cn_weekly_range"
 AUTOCAL_LOOP = "cn_autonomous_calibration_loop"
 COVERAGE = "cn_internal_precision_coverage_label"
+
+# The validator's own copy of the producer's constant-rule contract (it does not trust the
+# producer for the flag). A test pins both copies equal. The set names the CN issuer METHOD whose
+# 21-30d call is the hard-coded constant below; a data-driven call must use a new method name.
+CONSTANT_RULE_ISSUER_METHODS = frozenset({"CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"})
+STRATEGIC_INPUT_FIELDS = ("direction", "btc_direction", "eth_direction", "ethbtc_direction")
+CONSTANT_RULE_INPUT = ("NO_EDGE", "NO_EDGE", "NO_EDGE", "NO_EDGE")
+SOURCE_MANIFEST = "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json"
+
+# A flagged scorer that no label rule covers (e.g. an API-issued constant call): reported as a
+# warning so a legitimate future week never turns CI red, but never silently dropped.
+FLAGGED_WARNING = "FLAGGED_NO_LABEL_RULE_WARNING"
+WARNING_STATUSES = frozenset({FLAGGED_WARNING, "STALE_LABEL"})
 
 REQUIRED_LABEL = {
     STRATEGIC: "ABSTAIN_BY_CONSTANT_ISSUER_RULE",
@@ -115,8 +131,22 @@ def week_dir(year: int, week: int) -> str:
 
 
 # ---------------------------------------------------------------- scorer checks
+def issuer_method(repo: Path, year: int, week: int) -> str | None:
+    """The issuer method in the week's CN source manifest: the file the producer reads, next to the
+    bound machine package. API-issued weeks have no manifest and read None."""
+    manifest = _read_json(repo / week_dir(year, week) / SOURCE_MANIFEST)
+    method = manifest.get("issuer_method") if isinstance(manifest, dict) else None
+    return method if isinstance(method, str) else None
+
+
 def check_strategic(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
-    """Strategic Compass 21-30d outcomes score the frozen 21-30d directions of anchors bound to CN."""
+    """Strategic Compass 21-30d outcomes score the frozen 21-30d directions of anchors bound to CN.
+
+    Constant inputs over >= 2 issues are flagged. The ABSTAIN_BY_CONSTANT_ISSUER_RULE label is
+    required only when EVERY anchor in the window is bound to a constant-rule issuer method and the
+    constant is that rule's hard-coded call. Any other constant window (API-issued, or mixed
+    issuers) is a non-failing warning: no label rule covers it, and the producer labels by issuer.
+    """
     bound: dict[str, tuple[int, int]] = {f"{week_dir(y, w)}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json": (y, w) for y, w in weeks}
     anchors: list[tuple[tuple[int, int], dict[str, Any]]] = []
     for path in sorted((repo / STRATEGIC_ANCHORS).rglob("SC-*.json")):
@@ -127,16 +157,23 @@ def check_strategic(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
         if cn in bound:
             anchors.append((bound[cn], anchor))
     inputs = {}
+    methods = {}
     for key, anchor in anchors:
         f = anchor.get("strategic_21_30d") or {}
-        inputs[anchor.get("anchor_id")] = tuple(str(f.get(k) or "UNAVAILABLE") for k in ("direction", "btc_direction", "eth_direction", "ethbtc_direction"))
+        inputs[anchor.get("anchor_id")] = tuple(str(f.get(k) or "UNAVAILABLE") for k in STRATEGIC_INPUT_FIELDS)
+        methods[str(anchor.get("anchor_id"))] = issuer_method(repo, *key)
     covered = sorted({key for key, _ in anchors})
     distinct = set(inputs.values())
     flagged = len(covered) >= 2 and len(distinct) == 1
     constant = next(iter(distinct)) if len(distinct) == 1 else None
-    required = REQUIRED_LABEL[STRATEGIC] if flagged and set(constant or ()) <= ABSTAIN_DIRECTIONS else ("CONSTANT_FORECAST_INPUT" if flagged else None)
+    by_constant_rule = bool(methods) and all(m in CONSTANT_RULE_ISSUER_METHODS for m in methods.values())
+    required = REQUIRED_LABEL[STRATEGIC] if flagged and by_constant_rule and constant == CONSTANT_RULE_INPUT else None
+    warning = None
+    if flagged and required is None:
+        warning = ("CONSTANT_INPUT_NOT_FROM_A_CONSTANT_ISSUER_RULE: the frozen 21-30d inputs are constant, but not every "
+                   "anchor is bound to a constant-rule issuer method with its hard-coded call; review, no label required.")
     producer = None
-    if flagged:
+    if required:
         mod = _module("strategic")
         label_fn = getattr(mod, "abstention_label", None) if mod else None
         score_fn = getattr(mod, "asset_direction_scores", None) if mod else None
@@ -153,10 +190,12 @@ def check_strategic(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
         "flag": "CONSTANT_FORECAST_INPUT" if flagged else None,
         "required_label": required,
         "producer_label": producer,
+        "warning": warning,
         "evidence": {
             "issues_covered": [week_id(*k) for k in covered],
             "anchors": sorted(str(a) for a in inputs),
             "frozen_21_30d_inputs": sorted({"/".join(v) for v in distinct}),
+            "issuer_methods": dict(sorted(methods.items())),
         },
     }
 
@@ -342,7 +381,7 @@ def audit(repo: Path, n: int = 4, until: tuple[int, int] | None = None) -> dict[
         entry = labels.get(r["scorer_id"]) if isinstance(labels.get(r["scorer_id"]), dict) else {}
         r["register_label"] = entry.get("label")
         problems = []
-        if r["flagged"]:
+        if r["flagged"] and r["required_label"]:
             if r["register_label"] != r["required_label"]:
                 problems.append("REGISTER_LABEL_MISSING_OR_WRONG")
             if r["producer_label"] != r["required_label"]:
@@ -350,11 +389,16 @@ def audit(repo: Path, n: int = 4, until: tuple[int, int] | None = None) -> dict[
             if r["scorer_id"] == BASELINE and entry.get("identical_since_iso_week") != r.get("required_since"):
                 problems.append("REGISTER_SINCE_WEEK_WRONG")
             r["status"] = "UNLABELLED" if problems else "LABELLED"
+        elif r["flagged"]:
+            r["status"] = FLAGGED_WARNING
         else:
             r["status"] = "STALE_LABEL" if r["register_label"] else "NOT_FLAGGED"
         r["problems"] = problems
         results.append(r)
     unlabelled = [r["scorer_id"] for r in results if r["status"] == "UNLABELLED"]
+    warnings = [{"scorer_id": r["scorer_id"], "status": r["status"],
+                 "reason": r.get("warning") or "Labelled in the register but no longer flagged in this window."}
+                for r in results if r["status"] in WARNING_STATUSES]
     return {
         "contract": CONTRACT,
         "authority": "READ_ONLY_LABEL_AUDIT_NO_SCORE_OR_FORECAST_CHANGE",
@@ -363,6 +407,7 @@ def audit(repo: Path, n: int = 4, until: tuple[int, int] | None = None) -> dict[
         "status": "FAIL" if unlabelled else "PASS",
         "flagged": [r["scorer_id"] for r in results if r["flagged"]],
         "unlabelled": unlabelled,
+        "warnings": warnings,
         "scorers": results,
     }
 
