@@ -1110,7 +1110,7 @@ class ScoreboardRegistrationLockTests(unittest.TestCase):
             with self.subTest(rid=rid):
                 self.assertIn("shared scorer", doc["promotion_rule"]["evidence_rule"])
         broken_cases = (
-            ("adjudicated_by_owner_only", with_rule(gate, adjudication={**gate["promotion_rule"]["adjudication"],
+            ("adjudicated_by_the_owner_alone", with_rule(gate, adjudication={**gate["promotion_rule"]["adjudication"],
                                                                          "adjudicated_by": ["owner"]})),
             ("owner_decides", with_rule(gate, adjudication={**gate["promotion_rule"]["adjudication"],
                                                              "owner": "decides"})),
