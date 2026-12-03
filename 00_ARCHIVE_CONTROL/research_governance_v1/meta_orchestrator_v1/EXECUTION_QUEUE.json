@@ -2,18 +2,18 @@
   "active_heavy_workstreams": [
     {
       "canonical_effect": false,
-      "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
-      "evidence_fingerprint": "4c1b652a80e791aa2a4efc83aff2bdb347889a8d5359685af78117ae2c0dd36c",
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "evidence_fingerprint": "b513ebe728151009b0f5cbcecffd05f8dfbb6341e7dc5052141210a6d0eb9395",
       "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "MEDIUM",
-      "novelty_verdict": null,
+      "impact_tier": "HIGH",
+      "novelty_verdict": "NOVEL",
       "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
       "paid_data_authorized": false,
       "portfolio_execution": false,
-      "reason": "registered source material exists but exact evaluator recovery is still required",
-      "source": "SHADOW_REGISTRY",
-      "specialist_action": "RECOVER_EVALUATOR",
-      "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
+      "reason": "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing.",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
+      "target": "MLC-HYP-957a04507c21def3"
     }
   ],
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
@@ -21,7 +21,6 @@
   "canonical_effect": false,
   "contract": "RESEARCH_META_EXECUTION_QUEUE_v1",
   "execution_proof": {
-    "action_id": "13d1b85e8767f77d95a3",
     "canonical_effect": false,
     "contract": "RESEARCH_META_EXECUTION_PROOF_v1",
     "independent_review": null,
@@ -30,8 +29,6 @@
     "native_run_id": null,
     "original_owner_pr": null,
     "portfolio_execution": false,
-    "receipt_status": "ABSENT",
-    "receipt_verification": "NOT_VERIFIED",
     "required_next_proof": "ORIGINAL_OWNER_NATIVE_EXECUTION_AND_MATURATION_RECEIPT",
     "reserved_workstream_count": 1,
     "scientific_outcome": null,
@@ -39,6 +36,21 @@
     "status": "QUEUED_NOT_EXECUTED_HERE"
   },
   "queue": [
+    {
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "evidence_fingerprint": "b513ebe728151009b0f5cbcecffd05f8dfbb6341e7dc5052141210a6d0eb9395",
+      "execution_mode": "AUTO_LOCAL_RESEARCH",
+      "impact_tier": "HIGH",
+      "novelty_verdict": "NOVEL",
+      "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing.",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
+      "target": "MLC-HYP-957a04507c21def3"
+    },
     {
       "canonical_effect": false,
       "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
@@ -113,21 +125,6 @@
       "source": "CYCLE_NAVIGATOR",
       "specialist_action": "CONTINUE_CALIBRATION",
       "target": ""
-    },
-    {
-      "canonical_effect": false,
-      "decision_surface": "CALIBRATION_QUALITY",
-      "evidence_fingerprint": "f684afc1bf5a9db26ed3dc1f1de3ec0a7f9ecc7b0087b65f3caef44ce7ec7baf",
-      "execution_mode": "AUTO_OBSERVE",
-      "impact_tier": "LOW",
-      "novelty_verdict": null,
-      "orchestrator_action": "WAIT_FOR_EVIDENCE",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "No evidence-backed escalation or surviving AI research hypothesis justified a new bounded research item.",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "CONTINUE_OBSERVING",
-      "target": "MONTHLY_AI_LEARNING_COUNCIL"
     },
     {
       "canonical_effect": false,
