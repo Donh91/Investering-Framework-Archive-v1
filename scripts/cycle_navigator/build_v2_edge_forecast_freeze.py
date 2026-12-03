@@ -56,6 +56,20 @@ def path_bound(root: Path, rel: str) -> Path:
     return target
 
 
+ALL_ABSTAIN_LABEL="ALL_ABSTAIN_NO_SCORABLE_CLAIM"
+
+
+def week_claim_label(claims: list) -> dict:
+    """Label-only summary of a week's claim states (CN repair item 6). Changes no claim."""
+    eligible=sum(1 for c in claims if isinstance(c,dict) and c.get("declared_state")=="ELIGIBLE")
+    all_abstain=bool(claims) and eligible==0
+    return {"label":ALL_ABSTAIN_LABEL if all_abstain else "HAS_ELIGIBLE_CLAIM",
+            "eligible_claims":eligible,"abstained_claims":len(claims)-eligible,
+            "meaning":("Every claim of this week is ABSTAIN: the freeze holds no scorable claim, so its "
+                       "edge score carries no forecast information." if all_abstain else
+                       "At least one claim of this week is ELIGIBLE for scoring.")}
+
+
 def build(root: Path, now: datetime) -> tuple[dict,str] | None:
     """Returns (frozen bundle, repo-relative output) or None before CN29."""
     root=root.resolve()
@@ -216,6 +230,7 @@ def build(root: Path, now: datetime) -> tuple[dict,str] | None:
             "score_owner":"EXISTING_PUBLIC_PRICE_RANGE_MATERIALIZER",
         },
         "claims":claims,
+        "week_claim_label":week_claim_label(claims),
         "guardrails":{
             "price_formula_unchanged":True,
             "qualitative_unquantified_claims_are_abstentions":True,
