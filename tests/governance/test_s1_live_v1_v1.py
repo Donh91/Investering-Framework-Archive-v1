@@ -18,6 +18,7 @@ Real code only: the executor's Run with the fakes of test_s1_executor_v1 (the br
 import copy
 import json
 import sys
+import re
 import unittest
 import urllib.error
 from datetime import timedelta
@@ -452,7 +453,7 @@ class AsShipped(unittest.TestCase):
         for path in (B.EXECUTOR_WORKFLOW_PATH, B.WORKFLOW_PATH):
             text = (ROOT / path).read_text(encoding="utf-8")
             self.assertNotIn("pull_request_target", text)
-            self.assertNotIn("secrets.", text)
+            self.assertEqual(re.findall(r"secrets\.([A-Za-z0-9_]+)", text), ["S1_PROTECTION_READ_TOKEN"])
             self.assertIn("actions/checkout@11d5960a326750d5838078e36cf38b85af677262", text)   # v4.4.0 = the v4 tag (git ls-remote, 2026-11-27)
             self.assertIn("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065", text)   # v5.6.0 = the v5 tag
 

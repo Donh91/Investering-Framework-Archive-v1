@@ -1,0 +1,52 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/INERT_SCORER_LABELS_v1.json",
+    "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/ARCHIVED.json",
+    "05_CYCLE_NAVIGATOR/range_baselines/README.md",
+    "scripts/api_agent/build_weekly_calibration_context.py",
+    "scripts/cycle_navigator/build_internal_precision.py",
+    "scripts/cycle_navigator/build_v2_edge_forecast_freeze.py",
+    "scripts/cycle_navigator/inert_scorer_validator.py",
+    "scripts/learning/strategic_compass_outcomes.py",
+    "scripts/research/cycle_navigator_calibration_controller.py",
+    "tests/cycle_navigator/test_inert_scorer_labels.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-f6f4b3705ae0482b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(cn): red-first inert-scorer validator over the last 4 CN issues Adds a read-only validator that flags every scorer whose forecast input is constant or identical to its comparator over the last 4 Cycle Navigator issues, and requires a register label plus a producer label for each. On main 348f83fa it flags five scorers over W46-W49 and all five are UNLABELLED (validator exit 1; 18 of 26 new tests fail). The labels follow in the next commit. Source: Bridge CN-CALIBRATION-LOOP-AUDIT-20261203 section 7 item 6. Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com> Claude-Session: https://c",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/INERT_SCORER_LABELS_v1.json": "cbc6eb2fa267593c008ee3b14a298737f2bfe823",
+    "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/ARCHIVED.json": "759f9c556eeaf5a606c6f1f3275e1391da242b5c",
+    "05_CYCLE_NAVIGATOR/range_baselines/README.md": "d2023df26d16ad43926cb45697a8a420902a25d4",
+    "scripts/api_agent/build_weekly_calibration_context.py": "4fb7ac3fc5c3dba83f65410018b04d677a6a9305",
+    "scripts/cycle_navigator/build_internal_precision.py": "5146b56fc840a21c74b1f0f0716e9e88ed914d31",
+    "scripts/cycle_navigator/build_v2_edge_forecast_freeze.py": "d1ce38a1a3916ea7ed827d613423b9e23229f98d",
+    "scripts/cycle_navigator/inert_scorer_validator.py": "c32f8a8dda808576ef7212a3fdfaaf6ff5c993f3",
+    "scripts/learning/strategic_compass_outcomes.py": "a00d0e47680b1c576224675437fe51a722cca528",
+    "scripts/research/cycle_navigator_calibration_controller.py": "27a36fca11ccaeec1541aa21196c815fd6d4accd",
+    "tests/cycle_navigator/test_inert_scorer_labels.py": "560bf9a37a97849e1e35eb14f367c25f128ad3c8"
+  },
+  "source_commit_sha": "f6f4b3705ae0482bad59700d4778299e008fff1c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T17:04:04Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "CN item 6: inert-scorer labels (#2450)"
+}

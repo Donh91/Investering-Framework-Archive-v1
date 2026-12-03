@@ -8,7 +8,10 @@
   "clears_halt": null,
   "executor": "LIVE",
   "live_scope": "MERGE_LOW_NORMAL_REVIEWED",
-  "canary": {"max_merges_per_utc_day": 1, "decided": "LIVE v1 enable 2026-11-27: at most 1 executor merge per UTC day; lifting it after the first 48 hours is a reviewed switch change (no automatic expiry)"},
+  "canary": {
+    "max_merges_per_utc_day": 1,
+    "decided": "LIVE v1 enable 2026-11-27: at most 1 executor merge per UTC day; lifting it after the first 48 hours is a reviewed switch change (no automatic expiry)"
+  },
   "review_policy": "CODEX_CLAUDE_OR_OFFLINE_RECALL",
   "fallback_route": "OFF",
   "fallback_data_allowlist": {
@@ -36,15 +39,16 @@
     ]
   },
   "pins": {
-    "AGENTS.md": "be85be4051a74c5eabe99d23a43d7873f5139d09",
+    "AGENTS.md": "f10b7d643cdecc54d04a935deceaa24f3076112b",
     "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": "44aea7baa306a8058fed2d760f5154f5ee7f7fad",
-    ".github": "c2f13ac4bd5ab2790fd5b3642418cc84e355dfb2",
+    ".github": "afeb28d777c4861fd424ea8656ffed7cb1cc1aa5",
     ".agents": "e93392c3c78294c25d9073193c2405792fb3025c",
-    "scripts/governance": "8dde36d3214582766e99a948a85099871fcc1948",
+    "scripts/governance": "4de7721d8f1aaed8913a8472feb54ec1dcbe4a69",
     "scripts/health": "043efc7782c854d5c3414e7107bf92728fbc06e4",
     "07_PROMPTS_AND_AGENTS": "eb96a502d5a11847c40b821c5c18e76d417fe25b",
     "01_CORE_FRAMEWORK/governance": "b87a75cb93034089c381b607312667d87078a86a",
-    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json": "03986ee7a3a8fd10fd62f9eb6202b7b4b5fcea8c"
+    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json": "ec5f04ff1ab9e1d617b1e123cde67ebef7055dcc",
+    "00_FMOS/S1/OPERATING_MANIFEST.json": "004058ce24f5fd20166f93ee160112eb15c16338"
   },
   "review_dispatch": "SHADOW",
   "review_dispatch_probe": null

@@ -1254,7 +1254,8 @@ class WorkflowFile(unittest.TestCase):
         build, pub = self.doc["jobs"]["build"], self.doc["jobs"]["publish"]
         self.assertEqual(build["permissions"], {"contents": "read", "actions": "read", "pull-requests": "read", "issues": "read"})
         self.assertEqual(pub["permissions"], {"contents": "read", "issues": "write", "actions": "read"})   # actions: read for the one run read of keep_published
-        self.assertNotIn("secrets.", self.text)
+        self.assertEqual(self.text.count("secrets.S1_PROTECTION_READ_TOKEN"), 1)
+        self.assertNotIn("secrets.", self.text.replace("secrets.S1_PROTECTION_READ_TOKEN", ""))
         self.assertNotIn("pull_request", list(self.doc[True]))
         self.assertEqual(sorted(self.doc[True]), ["push", "schedule", "workflow_dispatch", "workflow_run"])
         self.assertEqual(self.doc[True]["push"], {"branches": ["main"]})
@@ -2896,7 +2897,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         with self.assertRaises(B.ApiBudget):
             gh.text("actions/jobs/1/logs")
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        self.assertIn("gh = GitHub(token)\n        snap = collect(", source)         # the build uses the default cap
+        self.assertIn("gh = GitHub(token, protection_token=protection_token)\n        snap = collect(", source)         # the build uses the default cap
         self.assertNotIn("budget=700", source)
 
     def test_a_build_that_hits_the_cap_is_incomplete_with_that_reason(self):

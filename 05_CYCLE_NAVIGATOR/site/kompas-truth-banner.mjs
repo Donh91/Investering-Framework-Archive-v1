@@ -4,6 +4,28 @@ const INHERITED='INHERITED_FROM_PRIOR_ISSUE';
 const OFFLINE_METHOD='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1';
 const CONTRACT='CN_KOMPAS_TRUTH_BANNER_v1';
 const positiveInt=n=>Number.isSafeInteger(n)&&n>0;
+// The risk assessment is issued weekly (Monday issues). An assessment carried by the next issue is
+// 7 to 13 whole days old during that carried week. On day 14 the second weekly renewal is due
+// and the state has been carried for more than one weekly issue, so from 14 whole days on the
+// page leads with "not updated since <date>".
+export const INHERITED_RISK_MAX_AGE_DAYS=14;
+const riskDateLabel=(day,en)=>new Intl.DateTimeFormat(en?'en-GB':'da-DK',
+  {timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}).format(new Date(day+'T00:00:00Z'));
+
+/**
+ * Age of an inherited risk assessment, measured from the origin issue's own date.
+ * Data-driven and fail-closed: a missing, malformed or future origin returns null.
+ */
+export function inheritedRiskRenewal(origin,nowMs=Date.now()){
+  const day=origin?.issued_date_utc;
+  if(!positiveInt(origin?.public_issue_number)||typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return null;
+  const start=Date.parse(day+'T00:00:00Z');
+  if(!Number.isFinite(start)||new Date(start).toISOString().slice(0,10)!==day||
+     typeof nowMs!=='number'||!Number.isFinite(nowMs)||start>nowMs)return null;
+  const ageDays=Math.floor((nowMs-start)/86400000);
+  return {state:ageDays>=INHERITED_RISK_MAX_AGE_DAYS?'STALE':'RECENT',last_renewed_utc:day,
+    public_issue_number:origin.public_issue_number,age_days:ageDays,max_age_days:INHERITED_RISK_MAX_AGE_DAYS};
+}
 
 function inheritsProtection(pkg){
   const basis=pkg?.decision_projection?.protection?.state_basis;
@@ -96,8 +118,18 @@ export function kompasTruthBanner(compass,{nowMs=Date.now(),lang='da',weeklyAlig
   // Structured copy of the same already-qualified prior stage, for compact
   // consumers that must show it as previous and not renewed.
   const prior=priorStage?{ordinal,public_issue_number:p.public_issue_number,issued_date_utc:p.issued_date_utc}:null;
-  return {state,inherited:true,prior,text:[priorStage,risk,
-    state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state]].filter(Boolean).join(' · ')};
+  const tail=state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state];
+  // Staleness comes from the origin's own date, not from the inherited flag alone.
+  const age=inheritedRiskRenewal(p,nowMs);
+  const renewal=age?{...age,since_label:riskDateLabel(age.last_renewed_utc,en)}:null;
+  if(renewal?.state==='STALE'){
+    // Lead with the date of the last renewal. The old stage is shown only as dated history.
+    const since=en?'Pullback assessment not updated since '+renewal.since_label+' (issue #'+p.public_issue_number+', '+renewal.age_days+' days ago).':
+      'Pullback-vurderingen er ikke opdateret siden '+renewal.since_label+' (udgave #'+p.public_issue_number+', '+renewal.age_days+' dage siden).';
+    const then=prior?(en?'Stage at that time: '+ordinal+'/5.':'Trin dengang: '+ordinal+'/5.'):null;
+    return {state,inherited:true,prior,renewal,text:[[since,then].filter(Boolean).join(' '),tail].join(' · ')};
+  }
+  return {state,inherited:true,prior,renewal,text:[priorStage,risk,tail].filter(Boolean).join(' · ')};
 }
 
 const HOUR_MS=3600000;

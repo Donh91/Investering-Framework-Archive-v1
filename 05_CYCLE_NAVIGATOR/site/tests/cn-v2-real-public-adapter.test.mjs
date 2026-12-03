@@ -9,6 +9,7 @@ import {runInNewContext} from 'node:vm';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {readOfficialGraphB,replayObservedUntil} from '../premium-v2/graph-b/official-source-adapter.mjs';
+import {publicPointerViolations} from '../public-pointer-status.mjs';
 
 const site=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const repo=resolve(site,'../..');
@@ -198,4 +199,10 @@ test('v2 prospective W47 rollover: no silent reuse of the original W46 forecast 
   assert.deepEqual(out.actual_segments,[]);
   assert.equal(out.is_current_quote,false);
  }
+});
+
+test('BUILT latest.json: range_score and prospective_range carry values only with pointer_status CURRENT',()=>{
+ // SITE_CONTRACT.md root page rule 3, checked on the published bytes rather than on the labellers:
+ // un-wiring either labeller in build-public.mjs must fail here, not ship a stale score or a path.
+ assert.deepEqual(publicPointerViolations(latest),[],'RETIRED_POINTER_PUBLISHED_WITH_VALUES');
 });

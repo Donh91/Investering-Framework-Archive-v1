@@ -1,16 +1,16 @@
 # BTC.D Validation Report
 
 - Validation status: `PASS`
-- Normalized rows: 1430
+- Normalized rows: 1431
 - First date: 2023-01-01
-- Last date: 2026-12-01
-- Required latest complete date: 2026-12-01
+- Last date: 2026-12-02
+- Required latest complete date: 2026-12-02
 - Future/current partial rows excluded: 0
 - Duplicate dates rejected: 0
 - Parse errors: 0
 - Genuine date-gap ranges: 1
-- Raw SHA-256: `8802e48741196274f3810caa529cc61b9af6b07bb46a0764b6bd16d5e4d0dbf7`
-- Normalized CSV SHA-256: `0b34fbe5ffd8bc37faaacd1ff40b0238a9dc9090b0256caa2f9906de7c962987`
+- Raw SHA-256: `e2027b597168d0bc556b7f8ab9eb62a968bdeb4e7f66b2cd26945b722c15e425`
+- Normalized CSV SHA-256: `3132eda502eae019ee325274175f8f847092d39fd5a73bc6d2ca036f55d103cd`
 
 ## Convention
 
@@ -26,18 +26,18 @@ This is not the TradingView top-125 convention.
 - 2024-01-27: 50.8585
 - 2024-06-05: 53.1495
 - 2024-10-13: 56.6981
-- 2025-02-19: 60.3199
-- 2025-06-29: 64.7124
-- 2025-11-06: 59.907
-- 2026-03-16: 58.826
-- 2026-07-24: 58.9473
-- 2026-12-01: 58.4
+- 2025-02-20: 60.118
+- 2025-06-30: 64.5198
+- 2025-11-07: 59.9145
+- 2026-03-17: 58.5796
+- 2026-07-25: 58.729
+- 2026-12-02: 58.4573
 
 ## Latest three complete dates
 
-- 2026-11-29: 58.5298
 - 2026-11-30: 58.7065
 - 2026-12-01: 58.4
+- 2026-12-02: 58.4573
 
 ## Genuine gap ranges
 

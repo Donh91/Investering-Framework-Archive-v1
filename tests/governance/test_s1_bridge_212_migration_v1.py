@@ -143,9 +143,57 @@ A3_LATER = (" A CLAUDE-AUTHORED PLAIN LOW head (TICK.md T4; owner decision A, 20
             "independence: DETACHED_CLAUDE_SELF_AUTHORED_REPO from a separately launched reviewer session that committed no commit of the PR (TICK.md F4 (d)).")
 
 
+def before_observer_cutover():
+    """Reverse only the later WO-01/02 change, and authenticate the exact pre-cutover bytes.
+    Historical Bridge migration rollback is then still exercised on the original input, not waived."""
+    out = {p: text(p) for p in (*PRE, *CHAINED)}
+    current = contract()
+    if current.get("chat_task") != "OBSERVER":
+        return out
+    for path in (T, A):
+        rows = out[path].splitlines(keepends=True)
+        matches = [i for i, line in enumerate(rows) if line.startswith("FABLE 6 OWNER-GATED OBSERVER CUTOVER:")]
+        assert len(matches) == 1 and rows[matches[0]-1] == "\n"
+        del rows[matches[0]-1:matches[0]+1]
+        out[path] = "".join(rows)
+    ag = out["AGENTS.md"]
+    # Reverse WO-C8P's two exact later sentence changes before the historical observer cutover.
+    # The WO-C8P paragraph itself is within the observer paragraph removed below.
+    c8p = (("only the build step receives the owner-approved, Archive-only Administration-read `S1_PROTECTION_READ_TOKEN` (WO-C8P); the due and publish steps receive no separate secret", "it uses no secret"),
+           ("only the execute step receives the same restricted WO-C8P read-only protection proof token", "it holds no secret"))
+    for later, earlier in c8p:
+        assert ag.count(later) == 1, later
+        ag = ag.replace(later, earlier)
+    line = next(x for x in ag.splitlines() if x.startswith("- **Fable 6 WO-01/02 observer cutover"))
+    assert ag.count("\n\n" + line) == 1
+    out["AGENTS.md"] = ag.replace("\n\n" + line, "")
+    lane_path, contract_path = CHAINED[0].replace("RUNTIME_CONTRACT", "REVIEWED_MERGE_LANE"), CHAINED[0]
+    lane = json.loads(out[lane_path])
+    del lane["pins"]["00_FMOS/S1/OPERATING_MANIFEST.json"]
+    lane["pins"]["AGENTS.md"] = git_blob(out["AGENTS.md"].encode())
+    lane["pins"]["scripts/governance"] = "8dde36d3214582766e99a948a85099871fcc1948"
+    # Restore the pre-WO-C8P workflow and isolation pins; still authenticate the original bytes below.
+    lane["pins"][".github"] = "c2f13ac4bd5ab2790fd5b3642418cc84e355dfb2"
+    lane["pins"]["00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"] = "03986ee7a3a8fd10fd62f9eb6202b7b4b5fcea8c"
+    out[lane_path] = re.sub(r'"canary": \{\n.*?\n  \},', '"canary": ' + json.dumps(lane["canary"]) + ",", json.dumps(lane, indent=2) + "\n", flags=re.S)
+    del current["chat_task"]
+    del current["legacy_bootstrap_blob"]
+    del current["rubric_blobs"]["00_FMOS/S1/OPERATING_MANIFEST.json"]
+    for key, path in (("tick_blob", T), ("action_loop_blob", A), ("lane_switch_blob", lane_path)):
+        current[key] = git_blob(out[path].encode())
+    out[contract_path] = re.sub(r'"bridge": \{\n.*?\n  \}', '"bridge": ' + json.dumps(current["bridge"]), json.dumps(current, indent=2) + "\n", flags=re.S)
+    expected = {T: "8505b1a793d560711f6d3cc543ab73cd77f1f13f", A: "6f605c9fadf6ad59a2affca664f6f544bc5ff8ec",
+                "AGENTS.md": "be85be4051a74c5eabe99d23a43d7873f5139d09", lane_path: "6871e9e1dadff4db6069e149fd1b997f93f63930",
+                contract_path: "536d48788f5406de7b88edca0c52bb163c58d5e5", CHAINED[1]: "cfae8f905c0509a1889b0fa94b909b4dee2b33d1"}
+    for path, want in expected.items():
+        assert git_blob(out[path].encode()) == want, path
+    return out
+
+
 def reverted() -> dict:
     """Every migrated file with MIGRATION undone and the pins it moved put back, as a revert of the migration would."""
-    out = {p: text(p) for p in (*PRE, *CHAINED)}
+    original = before_observer_cutover()
+    out = dict(original)
     for path, old, new in MIGRATION:
         out[path] = out[path].replace(new, old)
     # Restore the later A01 TICK clarification only for this historical migration rollback.
@@ -156,23 +204,24 @@ def reverted() -> dict:
     out["00_FMOS/S1/REVIEW_ADMISSION.md"] = out["00_FMOS/S1/REVIEW_ADMISSION.md"].replace(A3_LATER, "")
     lane, c = out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"], out["00_FMOS/S1/RUNTIME_CONTRACT.json"]
     # A01 changed only the later governance-tree pin; restore its historical value for this migration-only rollback.
-    out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"] = lane.replace(git_blob(text("AGENTS.md").encode()), PRE["AGENTS.md"]).replace(
+    out["00_FMOS/S1/REVIEWED_MERGE_LANE.json"] = lane.replace(git_blob(original["AGENTS.md"].encode()), PRE["AGENTS.md"]).replace(
         json.loads(lane)["pins"]["scripts/governance"], "7185e67c67a46868fde977bb547a2cc87fd802f8").replace(
         json.loads(lane)["pins"]["scripts/health"], "a0ea5e97be8129a796d35213a796f0f852941be0")   # T3' folds in #2429 (scripts/health)
     for path in (T, A, "00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/STEWARD_STATES.md",
                  "00_FMOS/S1/REVIEWED_MERGE_LANE.json"):
-        c = c.replace(git_blob(text(path).encode()), PRE[path])
+        c = c.replace(git_blob(original[path].encode()), PRE[path])
     out["00_FMOS/S1/RUNTIME_CONTRACT.json"] = c.replace(bridge_block_text(), "\n}\n")
     out["00_FMOS/S1/BOOTSTRAP.txt"] = out["00_FMOS/S1/BOOTSTRAP.txt"].replace(
-        git_blob(text("00_FMOS/S1/RUNTIME_CONTRACT.json").encode()), git_blob(out["00_FMOS/S1/RUNTIME_CONTRACT.json"].encode()))
+        git_blob(original["00_FMOS/S1/RUNTIME_CONTRACT.json"].encode()), git_blob(out["00_FMOS/S1/RUNTIME_CONTRACT.json"].encode()))
     return out
 
 
 class BridgeContract(unittest.TestCase):
     def test_the_contract_names_the_live_issue_and_pins_the_frozen_boundary(self):
         self.assertEqual(contract()["bridge"], FROZEN)
-        self.assertEqual(list(contract())[-1], "bridge")
-        self.assertTrue(text("00_FMOS/S1/RUNTIME_CONTRACT.json").endswith(bridge_block_text()))
+        original = before_observer_cutover()["00_FMOS/S1/RUNTIME_CONTRACT.json"]
+        self.assertEqual(list(json.loads(original))[-1], "bridge")
+        self.assertTrue(original.endswith(bridge_block_text()))
         b = contract()["bridge"]
         self.assertLess(b["previous_bridge_last_consumed_comment_id"], b["frozen_last_comment_id"])
         self.assertLess(b["previous_bridge_last_consumed_created_at"], b["frozen_last_created_at"])
@@ -249,7 +298,7 @@ class Rollback(unittest.TestCase):
             self.assertNotIn("#212", back[path])
             self.assertNotIn("BRIDGE ISSUE", back[path])
         self.assertIn("Then post one S1_REVIEW_REQUEST_v1 on Bridge #173 (repo,", back[T])
-        c, now = json.loads(back["00_FMOS/S1/RUNTIME_CONTRACT.json"]), contract()
+        c, now = json.loads(back["00_FMOS/S1/RUNTIME_CONTRACT.json"]), json.loads(before_observer_cutover()["00_FMOS/S1/RUNTIME_CONTRACT.json"])
         self.assertNotIn("bridge", c)
         self.assertEqual((c["tick_blob"], c["action_loop_blob"], c["lane_switch_blob"]), (PRE[T], PRE[A], PRE["00_FMOS/S1/REVIEWED_MERGE_LANE.json"]))
         for path in ("00_FMOS/S1/EVIDENCE_BINDINGS.md", "00_FMOS/S1/REVIEW_ADMISSION.md", "00_FMOS/S1/STEWARD_STATES.md"):
