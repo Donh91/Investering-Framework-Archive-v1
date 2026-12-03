@@ -194,6 +194,17 @@ class E1RunnerTests(unittest.TestCase):
         reasons = {(r["asset"], r["day"]): r["reason"] for r in doc["rows"] if r["status"] == schema.UNTESTABLE}
         self.assertEqual(reasons, {("BTC", 2): "OUTCOME_COMMITTED_AFTER_ARRIVAL_CUTOFF"})
 
+    def test_an_unknown_y_bar_is_untestable_under_each_guard(self):
+        # Round-2 review N38: each guard refuses a row whose y bar is unknown on its own.
+        base = e1_rows(WEEKS8[0])[0]
+        ids = list(base["forecasts"])
+        for bad in (None, "garbage", "2026-12-07T23:00:00"):
+            row = {**base, "y_bar_open_utc": bad}
+            for clocks, grace in ((True, None), (False, dt.timedelta(hours=6)), (True, dt.timedelta(hours=6))):
+                with self.subTest(y_bar=bad, issue_clocks=clocks, grace=grace):
+                    out = interval_family.score_row(row, ids, 0.2, require_issue_clocks=clocks, grace=grace)
+                    self.assertEqual((out["status"], out["reason"]), (schema.UNTESTABLE, "OUTCOME_BAR_UNKNOWN"))
+
     def test_duplicate_asset_days_are_untestable_never_extra_rows(self):
         # Probe P5: 4 asset-days, each twice, used to give paired_rows=8 and a valid week.
         rows = e1_rows(WEEKS8[0])[:4]
