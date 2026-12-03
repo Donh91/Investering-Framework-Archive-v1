@@ -1396,8 +1396,11 @@ class ShadowOnlyLedgerRowTests(unittest.TestCase):
             self.assertEqual(files, ["2026-12-03.jsonl"])
             # The bar's EVALUATED read already recorded under its own date is not recorded again
             # when a later run files a live row under the next day.
+            # The live row of the new bar carries no EVALUATED read, so only the 2026-12-03 file
+            # proves the shadow bar was already recorded.
             market = {"new_price_observation": True, "market_observation_open_utc": "2026-12-04T00:00:00Z"}
-            self.assertTrue(self.persist(tmp, market, self.shadow("2026-12-03T23:00:00Z"), at="2026-12-04T00:41:00Z"))
+            self.assertTrue(self.persist(tmp, market, self.shadow("2026-12-03T23:00:00Z", status="BAR_ALREADY_EVALUATED"),
+                                         at="2026-12-04T00:41:00Z"))
             self.assertFalse(self.persist(tmp, market, self.shadow("2026-12-03T23:00:00Z"), at="2026-12-04T00:51:00Z"))
             rows = _ledger_rows(tmp, self.OUT)
             self.assertEqual([r["market_observation_open_utc"] for r in rows], [None, "2026-12-04T00:00:00Z"])
