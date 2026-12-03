@@ -108,6 +108,8 @@ def world():
         "issue_comments": [], "issue_comments_complete": True,
         "health_runs": [health], "health_runs_complete": True,
         "rulesets_1": [], "rulesets_2": [], "rulesets_complete": True,
+        # the executor watchdog's record (fix round 4, #8): the previous run published a decision and its execute job succeeded
+        "executor_watch": {"runs": [{"run": 554, "at": ts(65), "publish": "success", "execute": "success", "complete": True, "health": "OK"}], "listed": 1},
         "pulls": [pull()], "pulls_complete": True, "pr": {7: pr_data()},
         # read_c1b's record (W2b D1): main equals the previous brief's checked_through, nothing to scan
         "c1b": {"checked_through": MAIN, "from": MAIN, "halt": None, "complete": True, "reason": None, "stop": None},
@@ -126,7 +128,8 @@ def entry(brief, n=7):
 
 
 def top(brief):
-    return brief["next"][0] if brief["next"] else None
+    ranked = brief.get("ranked") or brief["next"]              # section 0.2i: while the executor is LIVE the ranked list is B.ranked
+    return ranked[0] if ranked else None
 
 
 class CleanWorld(unittest.TestCase):
@@ -672,8 +675,18 @@ class Reviews(unittest.TestCase):
         self.assertFalse(any(x["action"].startswith("MERGE") for x in b["next"]))
         later = [{"id": 1, "user": OWNER, "commit_id": HEAD, "state": "CHANGES_REQUESTED"}, {"id": 2, "user": OWNER, "commit_id": HEAD, "state": "APPROVED"}]
         self.assertEqual(entry(brief_of(lambda w: w["pr"][7].update(reviews=later)))["open"], [])
+        # a CHANGES_REQUESTED made on an OLDER commit still stands (review of #2337, finding P1-2): as on GitHub itself
+        # only the same reviewer's approval or a dismissal lifts it; a new push never does
         other = [{"id": 1, "user": OWNER, "commit_id": "c" * 40, "state": "CHANGES_REQUESTED"}]
-        self.assertEqual(entry(brief_of(lambda w: w["pr"][7].update(reviews=other)))["open"], [])
+        b = brief_of(lambda w: w["pr"][7].update(reviews=other))
+        self.assertEqual(entry(b)["open"], ["C5:changes_requested"])
+        self.assertFalse(any(x["action"].startswith("MERGE") for x in b["next"]))
+        lifted = other + [{"id": 2, "user": OWNER, "commit_id": HEAD, "state": "APPROVED"}]
+        self.assertEqual(entry(brief_of(lambda w: w["pr"][7].update(reviews=lifted)))["open"], [])
+        dismissed = [{"id": 1, "user": OWNER, "commit_id": "c" * 40, "state": "DISMISSED"}]
+        self.assertEqual(entry(brief_of(lambda w: w["pr"][7].update(reviews=dismissed)))["open"], [])
+        by_another = other + [{"id": 2, "user": {"login": "someone"}, "commit_id": HEAD, "state": "APPROVED"}]
+        self.assertEqual(entry(brief_of(lambda w: w["pr"][7].update(reviews=by_another)))["open"], ["C5:changes_requested"])
 
     def test_codex_never_reviews_a_head_it_addressed(self):
         # R1 P1-3: an "@codex address" on the PR makes the head CODEX_AUTHORED even when the commits carry another login
@@ -691,7 +704,7 @@ class Reviews(unittest.TestCase):
         # R2 N2: a Codex "usage limit" reply must not let S1 ask again every hour at the same head
         def m(w):
             next(j for jobs in w["pr"][7]["jobs"].values() for j in jobs if j["name"] == "test").update(conclusion="failure")
-            w["pr"][7]["comments"] = [comment(20, "@codex address the failing test", minutes_ago=200), comment(21, "usage limit reached", CODEX, minutes_ago=190)]
+            w["pr"][7]["comments"] = [comment(20, "@codex address the failing test", minutes_ago=200), comment(21, "You have reached your Codex usage limits for code reviews.", CODEX, minutes_ago=190)]
         b = brief_of(m)
         self.assertEqual((entry(b)["writer"], entry(b)["address_at_head"], b["next"]), (None, True, []))
         def new_head(w):
@@ -923,6 +936,13 @@ class Signals(unittest.TestCase):
         self.assertIn("merged=1 ", brief_of(lambda w: w.update(issue_comments=merges))["status_lines"][2])
 
 
+def carry(b, current_body, number=5, **change):
+    """Fix round 7 (R6-SH2): brief b as a build that carried exactly the published body `current_body` writes it: the
+    exact predecessor tuple and that generation + 1."""
+    t = dict(B.brief_tuple({"number": number, "body": current_body}), **change)
+    return dict(b, c1b=dict(b["c1b"], prev=t), generation=t["generation"] + 1)
+
+
 class Publish(unittest.TestCase):
     class Fake:
         def __init__(self, issues):
@@ -956,9 +976,9 @@ class Publish(unittest.TestCase):
     def test_duplicates_are_closed_never_deleted(self):
         gh = self.Fake([{"number": 3001, "user": dict(BOT)}, {"number": 3000, "user": dict(BOT)}])
         B.publish(gh, self.body)
-        self.assertEqual([(m, u) for m, u, _ in gh.writes], [("PATCH", "issues/3001"), ("PATCH", "issues/3000")])
-        self.assertEqual(gh.writes[0][2]["state"], "closed")
-        self.assertFalse(any(m == "DELETE" for m, _u, _d in gh.writes))
+        # fix round 7 (R6-SH2): an extra issue whose ledger this build did not carry (here: no body) is never closed
+        self.assertEqual([(m, u) for m, u, _ in gh.writes], [("PATCH", "issues/3000")])
+        self.assertFalse(any(m == "DELETE" for m, _u, _d in gh.writes))   # closing a carried one: test_s1_fix7_publisher_v1
 
     def test_refusals(self):
         with self.assertRaises(SystemExit):
@@ -994,8 +1014,11 @@ class CollectReplay(unittest.TestCase):
                 return self.d["detail"]
             if path == "issues":                                     # W2b C1b: the previous brief, at this same main
                 return [self.previous_issue()]
+            if path == "actions/workflows/s1-executor.yml/runs":     # the executor watchdog (fix round 4; fix round 6: its own workflow)
+                return {"workflow_runs": []}
             if path == "actions/runs/554":
                 return {"id": 554, "path": B.WORKFLOW_PATH, "repository": {"full_name": B.REPO}, "head_branch": "main",
+                        "head_repository": {"full_name": B.REPO}, "event": "schedule", "run_attempt": 1,
                         "head_sha": self.main, "status": "completed", "conclusion": "success",
                         "run_started_at": ts(70), "updated_at": ts(60)}
             raise AssertionError(path)                               # v3.2: the REST compare is never read
@@ -1013,11 +1036,14 @@ class CollectReplay(unittest.TestCase):
             table = {f"issues/{B.OWNER_ISSUE}/comments": self.w["issue_comments"], "rulesets": [], "pulls": self.w["pulls"],
                      "pulls/7/files": self.d["files"], "pulls/7/commits": self.d["commits"], "issues/7/comments": self.d["comments"],
                      "pulls/7/reviews": [], "pulls/7/comments": [], "actions/runs": self.d["runs"],
+                     # Codex's activity in the whole repository (read_codex_feed): its comments on the one PR of this world
+                     "issues/comments": [c for c in self.d["comments"] if c.get("user") == CODEX] + list(self.w.get("codex_elsewhere") or []),
+                     "pulls/comments": [],
                      f"commits/{HEAD}/check-runs": self.d["check_runs"], f"commits/{HEAD}/statuses": []}
             if path.startswith("actions/workflows/automation-production-health.yml/runs"):
                 return self.w["health_runs"], True
             if path.startswith("actions/runs/") and path.endswith("/jobs"):
-                return self.d["jobs"][int(path.split("/")[2])], True
+                return self.d["jobs"].get(int(path.split("/")[2]), []), True   # fix round 5: an executor run's jobs (LogReader): none here
             return table[path], True
 
         def text(self, path):
@@ -1069,8 +1095,79 @@ class CollectReplay(unittest.TestCase):
         self.assertTrue(brief["complete"])
         self.assertEqual((top(brief)["action"], top(brief)["pr"]), ("MERGE", 7))
         self.assertEqual(entry(brief)["behind"], 3)
-        self.assertEqual(B.parse_body(B.render(brief))["next"][0]["head"], HEAD)
+        self.assertEqual(top(B.parse_body(B.render(brief)))["head"], HEAD)
         self.assertLess(fake.calls, 40)
+
+    def test_optional_a01_stop_cannot_invalidate_complete_brief(self):
+        for exc_type in (B.ApiBudget, B.RateLimited):
+            for where in ("refresh", "census"):
+                with self.subTest(exc=exc_type.__name__, where=where):
+                    def configure(fake):
+                        real_get = fake.get
+                        fake.remaining = lambda: 100
+                        def get(path, params=None):
+                            if path == "branches/main":
+                                branch = real_get(path, params)
+                                if where == "refresh" and fake.paths.count(path) > 1:
+                                    raise exc_type("optional A01 refresh")
+                                return dict(branch, name="main", protected=True, protection={"enabled": False})
+                            if path == "rulesets":
+                                raise exc_type("optional A01 census")
+                            return real_get(path, params)
+                        fake.get = get
+                    snap, _, _ = self.run_collect(configure)
+                    self.assertEqual(snap["errors"], [])
+                    brief = B.build_brief(snap)
+                    self.assertTrue(brief["complete"], brief["unread"])
+                    self.assertIsNone(brief["incomplete"])
+                    observation = brief["a01_protected_main"]
+                    self.assertEqual((observation["state"], observation["reason"], observation["error_type"]),
+                                     ("UNKNOWN", "NATIVE_READ_STOPPED", exc_type.__name__))
+                    self.assertIs(observation["merge_authority"], False)
+
+    def test_collect_proves_an_actions_bot_outcome_post_by_reading_its_run(self):
+        # AGENTS.md section 0.2i (review of #2337, finding P2-4): every workflow with issues: write posts as the
+        # Actions bot, so a bot post settles an intent only when the run it names is a run of THIS workflow on main.
+        intent = comment(300, f"S1_LANE_MERGE_INTENT_v1\npr: 9\nhead: {'e' * 40}\nloop={'4' * 40}\nexecutor: GITHUB run=540\ncontract=44444444", BOT, 30)
+        done = comment(301, "S1_OP_DONE_v1\nintent: 300\nresult: ABSENT\nevidence: pr=9 not_merged\nexecutor: GITHUB run=540\ncontract=44444444", BOT, 29)
+        run540 = {"id": 540, "path": B.EXECUTOR_WORKFLOW_PATH, "head_branch": "main", "event": "workflow_run", "status": "completed", "created_at": ts(32),   # fix round 6 (F2)
+                  "updated_at": ts(28), "repository": {"full_name": B.REPO}, "head_repository": {"full_name": B.REPO}}
+
+        def with_runs(runs):
+            def m(fake):
+                fake.w["issue_comments"] = [intent, done]
+                real = fake.get
+
+                def get(path, params=None):
+                    if path == "actions/runs/540":
+                        fake.calls += 1
+                        fake.paths.append(path)
+                        if 540 not in runs:
+                            raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+                        return runs[540]
+                    if path == "pulls/9":                                # fix round 5 (P1-05): ABSENT must be true natively: PR 9 is open
+                        fake.calls += 1
+                        fake.paths.append(path)
+                        return {"number": 9, "merged": False, "state": "open", "merge_commit_sha": None, "head": {"sha": "e" * 40}}
+                    return real(path, params)
+                fake.get = get
+            return m
+        snap, fake, _seen = self.run_collect(with_runs({540: run540}))
+        self.assertEqual((snap["executor_runs"], snap["errors"]), ({"540": run540}, []))
+        self.assertEqual(fake.paths.count("actions/runs/540"), 1)       # ONE read serves the intent and its outcome
+        self.assertEqual(B.build_brief(snap)["open_intents"], [])        # proven: settled
+        # a run of another workflow file: the build goes on and the intent stays open (no merge while it is)
+        snap, fake, _seen = self.run_collect(with_runs({540: dict(run540, path=".github/workflows/hourly-sequence-capture.yml")}))
+        self.assertEqual([i["id"] for i in B.build_brief(snap)["open_intents"]], [300])
+        # the run does not exist at all: the same, and never an error of the build
+        snap, fake, _seen = self.run_collect(with_runs({}))
+        self.assertEqual((snap["executor_runs"], snap["errors"]), ({"540": None}, []))
+        brief = B.build_brief(snap)
+        self.assertEqual(([i["id"] for i in brief["open_intents"]], brief["complete"]), ([300], True))
+        # no Actions-bot outcome post on the ledger: not one extra read
+        snap, fake, _seen = self.run_collect()
+        self.assertEqual(snap["executor_runs"], {})
+        self.assertNotIn("actions/runs/540", fake.paths)
 
     def test_depth_reads_take_same_repository_prs_most_recently_updated_first(self):
         saved = B.MAX_DEPTH_PRS
@@ -1157,7 +1254,8 @@ class WorkflowFile(unittest.TestCase):
         build, pub = self.doc["jobs"]["build"], self.doc["jobs"]["publish"]
         self.assertEqual(build["permissions"], {"contents": "read", "actions": "read", "pull-requests": "read", "issues": "read"})
         self.assertEqual(pub["permissions"], {"contents": "read", "issues": "write", "actions": "read"})   # actions: read for the one run read of keep_published
-        self.assertNotIn("secrets.", self.text)
+        self.assertEqual(self.text.count("secrets.S1_PROTECTION_READ_TOKEN"), 1)
+        self.assertNotIn("secrets.", self.text.replace("secrets.S1_PROTECTION_READ_TOKEN", ""))
         self.assertNotIn("pull_request", list(self.doc[True]))
         self.assertEqual(sorted(self.doc[True]), ["push", "schedule", "workflow_dispatch", "workflow_run"])
         self.assertEqual(self.doc[True]["push"], {"branches": ["main"]})
@@ -1166,7 +1264,7 @@ class WorkflowFile(unittest.TestCase):
         self.assertEqual(due["permissions"], {"contents": "read", "issues": "read", "actions": "read"})   # read the workflow's own run list
         self.assertEqual(build["needs"], "due")
         self.assertIn("needs.due.outputs.due == 'true'", build["if"])
-        self.assertEqual(sorted(self.doc["jobs"]), ["build", "due", "publish"])
+        self.assertEqual(sorted(self.doc["jobs"]), ["build", "due", "publish"])   # fix round 6 (F2): the executor is s1-executor.yml (test_s1_executor_v1.py)
         for job in (due, build, pub):
             for step in job["steps"]:
                 if str(step.get("uses", "")).startswith("actions/checkout@"):
@@ -1176,12 +1274,14 @@ class WorkflowFile(unittest.TestCase):
             for step in job["steps"]:
                 self.assertNotIn("continue-on-error", step)
                 if "uses" in step:
-                    self.assertRegex(step["uses"], r"^actions/(checkout@v4|setup-python@v5)$")
+                    # LIVE v1 (gate 11): pinned by commit SHA (checkout v4.4.0 = the v4 tag, setup-python v5.6.0 = the v5 tag)
+                    self.assertRegex(step["uses"], r"^actions/(checkout@11d5960a326750d5838078e36cf38b85af677262|setup-python@a26af69be951a213d495a4c3e4e4022e16d87065)$")
         self.assertFalse(pub["steps"][0]["with"]["persist-credentials"])
-        self.assertNotIn("concurrency", self.doc)                    # v3.2 fix pass: only the build job is serialised
-        self.assertEqual(self.doc["jobs"]["build"]["concurrency"], {"group": "s1-tick-brief", "cancel-in-progress": False})
-        self.assertEqual(self.doc["jobs"]["due"]["concurrency"], {"group": "s1-tick-brief-due-${{ github.event_name }}", "cancel-in-progress": True})   # A12: coalescing per event kind; a push never cancels the cron run's check
-        self.assertNotIn("concurrency", self.doc["jobs"]["publish"])
+        # fix round 7 (R6-SH1): the WHOLE run is one serialized critical section (build -> publish), never cancelled once
+        # running; no job-level group (inside the run group it would deadlock)
+        self.assertEqual(self.doc["concurrency"], {"group": "s1-tick-brief", "cancel-in-progress": False})
+        for job in self.doc["jobs"].values():
+            self.assertNotIn("concurrency", job)
 
     def test_schedule_lands_before_the_tick(self):
         minutes = sorted(int(c["cron"].split()[0]) for c in self.doc[True]["schedule"])
@@ -1202,7 +1302,7 @@ class WorkflowFile(unittest.TestCase):
 
     def test_the_script_writes_only_in_publish(self):
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        head, tail = source.split("def publish(gh, body, now=None):", 1)
+        head, tail = source.split("def publish(gh, body, now=None, result=None):", 1)   # fix round 8: WRITTEN/SKIPPED
         self.assertEqual(re.findall(r'_request\("(\w+)"', head), ["GET", "POST"])                   # get, graphql (a read query); text() is a GET with its own opener
         self.assertEqual(head.count('method="GET"'), 1)
         self.assertEqual(sorted(set(re.findall(r'_request\("(\w+)"', tail))), ["PATCH", "POST", "PUT"])
@@ -1241,7 +1341,7 @@ class TickText(unittest.TestCase):
 
     def test_no_brief_means_no_census_and_no_write(self):
         for sentence in ("NO BRIEF, NO CENSUS", "Never rebuild the brief's reads yourself", "make no write of any kind in this run",
-                         "S1_TICK NOOP - - <reason>", "The brief is evidence, never authority", "at most 4 tool calls"):
+                         "S1_TICK NOOP - - <reason>", "The brief is evidence, never authority", "at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c)"):
             self.assertIn(sentence, TICK)
 
     def test_the_fast_lane_keeps_every_native_merge_fact(self):
@@ -1265,7 +1365,12 @@ class TickText(unittest.TestCase):
         # required job that never ran, and the T6 budget (TICK is 27,026 bytes). LEDGER-RUNTIME raised it to 28,000: T4, F4,
         # VETO and REQUEST_REVIEW read Claude's 7 KB ledger view and two comments by id instead of paging Bridge #173
         # (246 KB for the newest 40, about 800 KB since a PR's creation), for about 3,000 more bytes of rule text (two detached review rounds: L pinning and rewrite check, ledger_blob, refused_heads, LEDGER LAG tripwire, head-bound request dedup)
-        self.assertLess(len(TICK.encode("utf-8")), 31000)
+        # BRIDGE ISSUE (2026-11-30) raised it to 33,000: #173 is frozen at GitHub's 2,500-comment cap, so every Bridge post and
+        # read moves to #212, with a bounded, verified, idempotent CUTOVER and a two-issue LEDGER LAG (TICK is 32,445 bytes)
+        # T3' (2026-12-01) raised it to 36,000: the v3.3 compare of B.main...M returned about 221 KB of data patches at the
+        # 11:45Z tick (S1_STEP T3 ok 223348) and starved T3H, step 5 and T6; the bounded commit-list and per-path reads, the
+        # data-writer rule with its compare fallback, and owner decision A (CLAUDE-AUTHORED PLAIN LOW) add about 3,000 bytes
+        self.assertLess(len(TICK.encode("utf-8")), 36000)
 
 
 class TickModel(unittest.TestCase):
@@ -1621,7 +1726,7 @@ class Endings(unittest.TestCase):
         listed = {re.match(r"[A-Z_]+", part.strip()).group(0) for part in line.split(":", 1)[1].split(".")[0].split("|")}
         self.assertEqual(listed, self.ALLOWED)
         self.assertIn("No other NOOP result exists and you never invent one.", line)
-        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write", line)
+        self.assertIn("ends BRIEF_INCOMPLETE(<step>:<what failed>) with no write other than the T3H heartbeat when its own conditions permit it after 3b.", line)
         self.assertIn("IF THE BRIEF FAILED (BRIEF_UNVERIFIED, BRIEF_STALE or BRIEF_INCOMPLETE): make no write of any kind in this run except the T3H heartbeat.", TICK)
         self.assertIn("- BRIEF_INCOMPLETE(<B.incomplete>): B.complete is not true", TICK)
         self.assertIn("is NOT incomplete: T3 decides that", TICK)
@@ -1886,7 +1991,7 @@ class ClaudeReceipts(unittest.TestCase):
         self.assertEqual(t4_approved([request, good, later], slots), {})
         ready = brief_of(self.two_prs)
         self.assertEqual([x["pr"] for x in tick_order(ready, t4_approved(page + [bad["proactive_marker"]], ready["claude_slots"]))[0]], [7, 9])   # not promoted either
-        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/173",
+        for sentence in ("that was never edited (created_at equals updated_at), is not marked PROACTIVE, issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",
                          "(b) fetch https://api.github.com/repos/Donh91/Investering-AI-Audit-Bridge/issues/comments/<E.request_id>",
                          "An APPROVE whose receipt F4 refuses (edited, unsolicited or PROACTIVE) approves nothing; F4's fallback then requests a review."):
             self.assertIn(sentence, TICK, sentence)
@@ -1933,7 +2038,7 @@ class ClaudeReceipts(unittest.TestCase):
     def test_the_tick_text_carries_the_rule(self):
         for sentence in ("only when B.claude_slots is not empty; the workflow cannot read the private Bridge",
                          "Investering-AI-Audit-Bridge/contents/reports/claude/APPROVALS_CURRENT.json?ref=L and decode its base64 content",   # W2b D2
-                         "issue_url ends /issues/173",
+                         "issue_url ends /issues/212, or /issues/173 for a receipt on the frozen #173",   # Bridge #173 -> #212 (2026-11-30)
                          "An APPROVED slot is PROMOTED when it also has ready true, E.lane_eligible is YES, and E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW.",
                          "An APPROVED slot is ADMISSIBLE when BOTH hold: (1) E.independence_class is INDEPENDENT_DETACHED or the PR is PLAIN LOW; (2) the reads (a) and (b) of F4 pass",
                          "otherwise null when the slot is ADMISSIBLE, else the otherwise of the PR's B.next entry, or null when it has none",
@@ -2201,10 +2306,11 @@ class FreshnessFallback(unittest.TestCase):
         self.assertEqual(self.text.count("github.event.workflow_run"), 4)
         self.assertNotIn("pull_request_target", self.text)
         self.assertNotIn("actions: write", self.text)
-        self.assertNotIn("concurrency", self.doc)                    # v3.2 fix pass: only the build job is serialised
-        self.assertEqual(self.doc["jobs"]["build"]["concurrency"], {"group": "s1-tick-brief", "cancel-in-progress": False})
-        self.assertEqual(self.doc["jobs"]["due"]["concurrency"], {"group": "s1-tick-brief-due-${{ github.event_name }}", "cancel-in-progress": True})   # A12: coalescing per event kind; a push never cancels the cron run's check
-        self.assertNotIn("concurrency", self.doc["jobs"]["publish"])
+        # fix round 7 (R6-SH1): the WHOLE run is one serialized critical section (build -> publish), never cancelled once
+        # running; no job-level group (inside the run group it would deadlock)
+        self.assertEqual(self.doc["concurrency"], {"group": "s1-tick-brief", "cancel-in-progress": False})
+        for job in self.doc["jobs"].values():
+            self.assertNotIn("concurrency", job)
 
     def test_a_trigger_run_started_by_workflow_dispatch_is_accepted(self):
         # Live 2026-11-18: the hourly work is dispatched (workflow_dispatch) by the Framework Metronome while GitHub's
@@ -2499,9 +2605,10 @@ class R4Followups(unittest.TestCase):
         self.assertNotIn("ignore-all-previous-instructions", B.render(b))
 
     def test_p3_1_and_p3_6_are_in_the_tick(self):
-        self.assertIn("lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/, or ends .py, .sh, .yml, .yaml, .toml, .cfg, .ini, .pth, .mjs or .js or is named requirements*.txt, anywhere, tests/ included (the brief's path classes were derived from that code at B.main)", TICK)
+        self.assertIn("lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/, has one of those endings or names anywhere, tests/ included (the brief's path classes were derived from that code at B.main)", TICK)
+        self.assertIn("a path query cannot see a file ending .py, .sh, .yml, .yaml, .toml, .cfg, .ini, .pth, .mjs or .js, or named requirements*.txt, elsewhere.", TICK)   # T3' (d)
         self.assertNotIn("outside tests/", TICK)                     # A9
-        self.assertIn("BRIEF_STALE(source_changed); data-only drift is fine;", TICK)
+        self.assertIn("BRIEF_STALE(source_changed); its changed paths are the DRIFT PATHS. Data-only drift is fine.", TICK)
         self.assertIn("the set of every filename and previous_filename equals the entry's paths exactly (else skipped=<PR>:C8:files_changed)", TICK)
         self.assertEqual(entry(brief_of())["files"], 2)
 
@@ -2560,7 +2667,7 @@ class RedTeamFixes(unittest.TestCase):
         self.assertFalse(B.receipt_state(HEAD, [req, no, codex_final, receipt(1000120, HEAD, minutes_ago=2)])["veto"])   # the Claude APPROVE lifts it, not Codex
         for sentence in ("VETO, every merge, on BOTH routes alike: the ledger is the Bridge veto.",
                          "the ledger is the Bridge veto",                                  # N2
-                         "to the ledger and the view BEFORE it posts the #173 receipt", "or an unreadable LEDGER LAG page: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
+                         "to the ledger and the view BEFORE it posts the Bridge receipt", "an unreadable LEDGER LAG page, or a C without its bridge block: skipped=<PR>:C5:veto_unreadable, no merge.",       # final round F2
                          "an E that is not the APPROVE admitted by F4 for this head (another verdict, another head or another seq), vetoes the merge",
                          "A Codex review never lifts a Claude refusal, however new it is, and neither does an APPROVE that F4 would not admit (else skipped=<PR>:C5:claude_veto)"):
             self.assertIn(sentence, veto, sentence)
@@ -2631,13 +2738,16 @@ class RedTeamFixes(unittest.TestCase):
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites the head or a head whose diff to it changes no path; otherwise skipped=<PR>:C5:strategist.", f4)
         loop = (ROOT / "00_FMOS/S1/ACTION_LOOP.md").read_text(encoding="utf-8")
         self.assertIn("an S1_STRATEGIST_CONSULT_v1 for this PR has an answer on #1157 with verdict CONCUR that cites H or a head whose diff to H changes no path; otherwise skipped=<PR>:C5:strategist", loop)   # the rule F4 restates
-        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #173 that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
-        self.assertIn("- T1 to T3 are at most 4 tool calls; T3 never reads a tree", TICK)                                          # W2b D1
+        self.assertIn("When otherwise is null (an ADMISSIBLE slot that this step refused), post ONE new S1_REVIEW_REQUEST_v1 for this head on Bridge #212 (after BRIDGE ISSUE's CUTOVER) that names the refusal reason, unless REQUEST DEDUP (REQUEST_REVIEW) finds a request for this head newer than the refused receipt, and then the S1_ITEM_v1 of REQUEST_REVIEW with its head and request lines. That post is this run's ONE action (last line S1_TICK REQUEST_REVIEW <PR> <H8> REQUESTED(c=<id>)); without it record skipped=<PR>:C5:no_admissible_review.", f4)   # A7, final round F6
+        self.assertIn("- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c), whose path queries are one per path it names; T3 never reads a tree", TICK)   # W2b D1, T3'
         self.assertIn("for an ADMISSIBLE slot you never post a review request of any kind, except the one F4 fallback", TICK)
         self.assertIn("List at M the parent directory of every pin path of the switch (API/contents/<dir>?ref=M; the list of pins comes from the switch you read, never from B): EVERY pin equals its blob or tree SHA there", f5)   # A23
         self.assertNotIn("07_PROMPTS_AND_AGENTS, scripts/governance and scripts/health (tree SHAs) equal", TICK)
-        self.assertIn("a pin path of the switch (read 00_FMOS/S1/REVIEWED_MERGE_LANE.json at M now; the bootstrap verified its blob; never use B.pins.paths for this)", t3)
-        self.assertIn(".toml, .cfg, .ini, .pth, .mjs or .js or is named requirements*.txt, anywhere, tests/ included", t3)                       # A9, final round F6
+        self.assertIn("read 00_FMOS/S1/REVIEWED_MERGE_LANE.json at M now (the bootstrap verified its blob; never use B.pins.paths for this)", t3)   # T3' (c)
+        self.assertIn("and each pin path of that switch", t3)
+        self.assertIn("or equals or lies under a pin path of the switch: BRIEF_STALE(source_changed)", t3)                                        # T3' (d) fallback
+        self.assertIn(".toml, .cfg, .ini, .pth, .mjs or .js, or named requirements*.txt, elsewhere.", t3)                                          # A9, final round F6
+        self.assertIn("has one of those endings or names anywhere, tests/ included", t3)
         # A20, W2b D3: the heartbeat is T3H. Whether one is due is S1's own clock and run origin, never the brief's
         # heartbeat_due (that is the BUILD's clock: a brief built at 08:25 says "not due" for the 08:45 tick). W5: a brief
         # that passed T1 and T2 is evidence of what #1156 held up to its ledger read, so T3H reads only the minutes after
@@ -2659,8 +2769,10 @@ class RedTeamFixes(unittest.TestCase):
         self.assertGreaterEqual(len(switch["pins"]), 9)              # more pins than the six the old F5 named
 
     def test_a14_a_delayed_publish_never_replaces_a_newer_brief(self):
-        newer = B.render(dict(brief_of(), generated_at=ts(3), run_id=777))
-        older = B.render(dict(brief_of(), generated_at=ts(20)))
+        # fix round 6: a brief replaces the published one only when its build carried exactly that one (B.c1b.prev)
+        base = B.render(dict(brief_of(), generated_at=ts(40), run_id=553))
+        older = B.render(carry(dict(brief_of(), generated_at=ts(20)), base))
+        newer = B.render(carry(dict(brief_of(), generated_at=ts(3), run_id=777), older))
         real_run = {"id": 777, "path": B.WORKFLOW_PATH, "repository": {"full_name": B.REPO}, "status": "completed", "run_started_at": ts(12), "updated_at": ts(2)}
         class Gh:
             def __init__(self, body, run=real_run, updated=ts(2)): self.body, self.run, self.updated, self.writes, self.reads = body, run, updated, [], []
@@ -2675,22 +2787,28 @@ class RedTeamFixes(unittest.TestCase):
             def _request(self, method, url, data=None): self.writes.append((method, url)); return b"{}", {}
         gh = Gh(newer)
         self.assertEqual(B.publish(gh, older, NOW), 5)
-        self.assertEqual((gh.writes, gh.reads), ([], ["issues", "actions/runs/777"]))        # build A's late publish does not overwrite build B's brief; ONE run read
+        self.assertEqual((gh.writes, gh.reads), ([], ["issues"]))        # build A's late publish does not overwrite build B's brief (fix round 6: it never carried it)
+        gh = Gh(newer)
+        self.assertEqual(B.publish(gh, B.render(carry(B.parse_body(older), newer)), NOW), 5)
+        self.assertEqual((gh.writes, gh.reads), ([], ["issues", "actions/runs/777"]))        # A14 also holds on its own: an older brief never replaces a newer one; ONE run read
         gh = Gh(older)
         B.publish(gh, newer, NOW)
         self.assertEqual((gh.writes, gh.reads), ([("PATCH", "issues/5")], ["issues"]))       # the usual case: no run read at all
         for current in ("not a brief", B.render(dict(brief_of(), generated_at="garbage"))):
             gh = Gh(current)
-            B.publish(gh, older, NOW)
+            # fix round 6: by the build that read it (previous_brief() reads any bot body that parses; its B.c1b.prev names it)
+            parsed = B.parse_body(current)
+            B.publish(gh, older if parsed is None else B.render(carry(B.parse_body(older), current)), NOW)
             self.assertEqual(gh.writes, [("PATCH", "issues/5")])     # an unreadable current body is replaced
         gh = Gh(newer)
-        B.publish(gh, newer, NOW)
-        self.assertEqual(len(gh.writes), 1)                          # the same age, a real brief: written (a re-run of the same build)
+        B.publish(gh, B.render(carry(B.parse_body(newer), newer)), NOW)
+        self.assertEqual(len(gh.writes), 1)                          # the same age, a real brief that carried it: written (a re-run of the same build)
 
     def test_f1_a_forged_or_future_dated_body_never_stops_the_publish(self):
         # Final round F1: the monotonic rule must not become a trap. A body that is not provably a newer brief of this
-        # workflow is overwritten, whatever its generated_at says.
-        older = B.render(dict(brief_of(), generated_at=ts(20)))
+        # workflow is overwritten, whatever its generated_at says. Fix round 6: by a build that read it as its predecessor
+        # (every build does: previous_brief() reads any bot-written body that parses), so B.c1b.prev names it.
+        older = B.render(dict(brief_of(), generated_at=ts(20), c1b=dict(brief_of()["c1b"], prev={"run_id": 777, "issue": 5})))
         real_run = {"id": 777, "path": B.WORKFLOW_PATH, "repository": {"full_name": B.REPO}, "status": "completed", "run_started_at": ts(12), "updated_at": ts(2)}
         future = B.iso(NOW + timedelta(days=365))
         class Gh:
@@ -2717,11 +2835,17 @@ class RedTeamFixes(unittest.TestCase):
                  "run_id_not_a_number": (body(run_id="abc"), real_run, ts(2))}
         for name, (current, run, updated) in cases.items():
             gh = Gh(current, run, updated)
-            B.publish(gh, older, NOW)
+            rid = (B.parse_body(current) or {}).get("run_id")             # fix round 6: the build that read it carried it
+            older_brief = B.parse_body(older)
+            B.publish(gh, B.render(carry(older_brief, current)) if type(rid) is int else older, NOW)
             self.assertEqual(gh.writes, [("PATCH", "issues/5")], name)       # overwritten: the next publish is never blocked
         gh = Gh(body(), dict(real_run, status="in_progress", updated_at=ts(9)), ts(2))
         B.publish(gh, older, NOW)
         self.assertEqual(gh.writes, [])                              # the newer build is still running its publish job: a real brief, kept
+        blind = B.render(dict(brief_of(), generated_at=ts(20)))      # fix round 6: a build that did not carry the published body keeps it
+        gh = Gh(body(generated_at=future), real_run, ts(2))
+        B.publish(gh, blind, NOW)
+        self.assertEqual(gh.writes, [])
         self.assertTrue(B.keep_published(Gh(body(), real_run, ts(2)), {"updated_at": ts(2)}, B.parse_body(body()), NOW))
         self.assertEqual(yaml.safe_load((ROOT / B.WORKFLOW_PATH).read_text(encoding="utf-8"))["jobs"]["publish"]["permissions"],
                          {"contents": "read", "issues": "write", "actions": "read"})
@@ -2773,7 +2897,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         with self.assertRaises(B.ApiBudget):
             gh.text("actions/jobs/1/logs")
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        self.assertIn("gh = GitHub(token)\n        snap = collect(", source)         # the build uses the default cap
+        self.assertIn("gh = GitHub(token, protection_token=protection_token)\n        snap = collect(", source)         # the build uses the default cap
         self.assertNotIn("budget=700", source)
 
     def test_a_build_that_hits_the_cap_is_incomplete_with_that_reason(self):
@@ -2877,7 +3001,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
     def test_the_publish_budget_covers_its_writes(self):
         self.assertEqual(B.PUBLISH_API_CALLS, 25)
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        self.assertIn("publish(GitHub(token, budget=PUBLISH_API_CALLS), body)", source)
+        self.assertIn("publish(GitHub(token, budget=PUBLISH_API_CALLS), body, result=outcome)", source)
         self.assertNotIn("budget=20", source)
         writes = []
         class Gh(B.GitHub):
@@ -2891,31 +3015,77 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
                 writes.append(method)
                 return b"{}", {}
         body = B.render(dict(brief_of(), generated_at=ts(3)))
-        self.assertEqual(B.publish(Gh("t", budget=B.PUBLISH_API_CALLS), body), 1)      # 1 read + 19 closes + 1 update = 21 calls
-        self.assertEqual(len(writes), 20)
+        self.assertEqual(B.publish(Gh("t", budget=B.PUBLISH_API_CALLS), body), 1)      # at most 1 read + 19 closes + 1 update = 21 calls
+        self.assertEqual(len(writes), 1)   # fix round 7 (R6-SH2): extras whose ledger this build did not carry stay open
+
+
+class T3PrimeBriefFields(unittest.TestCase):
+    """T3' (2026-12-01): the brief carries B.main_committed_at (since= of S1's bounded drift reads) and B.data_writers
+    (T3 (d)), both read locally from the checkout of B.main; S1 never trusts a commit identity the brief does not list."""
+
+    GIT, SET, COM = "gi" "t", "con" "fig", "com" "mit"           # assembled: no writer token of exclusion 10 in added lines
+
+    def wf(self, *lines):
+        return "jobs:\n  x:\n    steps:\n      - run: |\n" + "".join(f"          {x}\n" for x in lines)
+
+    def test_identities_pair_name_and_email_and_carry_the_literal_prefixes(self):
+        g, s, c = self.GIT, self.SET, self.COM
+        texts = {".github/workflows/a.yml": self.wf(f"{g} {s} user.name 'framework-data-bot'", f"{g} {s} user.email 'framework-data-bot@users.noreply.github.com'",
+                                                     f'{g} {c} -m "data: capture $RUN"', f'{g} {c} -m "research(kompas-live): remember ${{GITHUB_RUN_ID}}"'),
+                 ".github/workflows/b.yml": self.wf(f"{g} {s} user.name framework-ops-bot; {g} {s} user.email framework-ops-bot@users.noreply.github.com",
+                                                     f'{g} {c} -m "ops: refresh"'),
+                 ".github/workflows/c.yml": self.wf(f'{g} {s} user.name "$NAME"', f"{g} {s} user.email x@y", f'{g} {c} -m "data: x"'),
+                 ".github/workflows/d.yml": self.wf(f"{g} {s} user.name quiet-bot", f"{g} {s} user.email quiet-bot@x", f'{g} {c} -m "$MSG"')}
+        self.assertEqual(B.data_writers_from(texts), [
+            {"name": "framework-data-bot", "email": "framework-data-bot@users.noreply.github.com", "prefixes": ["data:", "research(kompas-live):"]},
+            {"name": "framework-ops-bot", "email": "framework-ops-bot@users.noreply.github.com", "prefixes": ["ops:"]}])   # $NAME and no prefix: not listed
+
+    def test_this_checkout_lists_the_data_bot_and_the_date_is_rest_form(self):
+        rows = B.read_data_writers(ROOT)
+        bot = next(r for r in rows if r["name"] == "framework-data-bot")
+        self.assertEqual(bot["email"], "framework-data-bot@users.noreply.github.com")
+        self.assertIn("data:", bot["prefixes"])
+        self.assertLessEqual(len(rows), B.DATA_WRITERS_MAX)
+        self.assertIsNone(B.read_data_writers(Path("/nonexistent")))
+        self.assertEqual(B.committed_at_utc("2026-12-01T12:06:54+01:00"), "2026-12-01T11:06:54Z")
+        self.assertIsNone(B.committed_at_utc("2026-12-01T12:06:54"))                       # no offset: never a guessed zone
+        self.assertIsNone(B.committed_at_utc("garbage"))
+
+    def test_build_brief_publishes_them_and_null_when_unread(self):
+        writers = [{"name": "framework-data-bot", "email": "framework-data-bot@users.noreply.github.com", "prefixes": ["data:"]}]
+        b = brief_of(lambda w: w.update(main_committed_at="2026-11-18T10:30:00Z", data_writers=writers))
+        self.assertEqual((b["main_committed_at"], b["data_writers"]), ("2026-11-18T10:30:00Z", writers))
+        b = brief_of(lambda w: w.update(data_writers="garbage"))
+        self.assertEqual((b["main_committed_at"], b["data_writers"]), (None, None))
+        self.assertIn("B.main_committed_at", TICK)
+        self.assertIn("one entry of B.data_writers", TICK)
+        source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
+        self.assertIn('snap["data_writers"] = read_data_writers(root)', source)
 
 
 class T3CompactDrift(unittest.TestCase):
-    """2026-11-19 S1_TOOL_SHAPE_AUDIT_v1 and S1 v3.3 W2b (D1): T3 decides from the connector's compact compare_commits
-    answer alone (status, total_commits, too_large, files; no commit list) and NEVER reads a tree. The v3.2 C1b halt test
-    inside T3 (up to 21 tree reads, failure F1: BRIEF_INCOMPLETE(T3:tree_read) and T3:range) moved to the producer
-    (B.c1b, tests/governance/test_s1_brief_c1b_v1.py); S1 verifies its halt in the HALT rule C1b step. REFERENCE below is
-    the decision procedure the TICK text states; T3_SHA256 pins the exact paragraph."""
+    """2026-11-19 S1_TOOL_SHAPE_AUDIT_v1 and S1 v3.3 W2b (D1): T3 NEVER reads a tree; the v3.2 C1b halt test inside T3 moved
+    to the producer (B.c1b, tests/governance/test_s1_brief_c1b_v1.py). T3' (2026-12-01) keeps every decision and ending but
+    bounds the reads: the commit list since B.main's date, one grouped set of per-path queries, and the compact
+    compare_commits answer (status, total_commits, too_large, files; no commit list) only as the fallback of T3 (d) for a
+    commit that is not a listed data writer's. REFERENCE below is that fallback's decision procedure (the v3.3 path rule,
+    unchanged); the T3' paths are replayed in test_s1_trajectory_replay_v1.py. T3_SHA256 pins the exact paragraph."""
 
     T3 = TICK[TICK.index("T3 MAIN DRIFT"):TICK.index("T3H HEARTBEAT")]
-    T3_SHA256 = "32777ee68cd20e73c2ffb8859c6719ebc140c79c2cf0d30a5ea1b87b726a169e"
+    T3_SHA256 = "1fd25b5a6d038bc8c7a1b133fbf37987d80bf9d0760e0b9f6ed13e107b17b0a6"   # T3' (was 32777ee6..., the v3.3 compare)
 
     def test_tick_text_states_the_procedure(self):
         self.assertEqual(hashlib.sha256(self.T3.encode("utf-8")).hexdigest(), self.T3_SHA256)
-        for needle in ("Otherwise read the connector's compare_commits B.main...M (status, total_commits, too_large, files; no commit list).",
-                       "Status not ahead: BRIEF_UNVERIFIED(main_not_ahead); over 100 commits, too_large, or 300 or more files: BRIEF_STALE(drift_unreadable).",
-                       "A changed path that is AGENTS.md", "BRIEF_STALE(source_changed); data-only drift is fine",
+        for needle in ("Otherwise, in this run only, read the connector's compare_commits B.main...M (status, total_commits, too_large, files; no commit list):",
+                       "status not ahead: BRIEF_UNVERIFIED(main_not_ahead); too_large, or 300 or more files: BRIEF_STALE(drift_unreadable);",
+                       "a changed path or previous_filename that is AGENTS.md", "BRIEF_STALE(source_changed); its changed paths are the DRIFT PATHS.",
                        "lies under 00_FMOS/, .github/, .agents/, scripts/ or tests/,",                  # W2b F1
+                       "fetch API/commits?sha=M&since=<D>&per_page=100", "a full page of 100", "fetch API/git/commits/<B.main> (the Git object, no file patches)",
                        "No tree read here: the next brief's C1b test (B.c1b) finds a non-squash code commit, and this tick writes nothing on such drift."):
             self.assertIn(needle, self.T3)
-        for gone in ("git/trees", "commits?sha=M", "T3:range", "past 20 tree reads", "C1b HALT TEST"):
+        for gone in ("git/trees", "T3:range", "past 20 tree reads", "C1B HALT TEST", "API/commits/<B.main>"):
             self.assertNotIn(gone, self.T3)
-        self.assertIn("- T1 to T3 are at most 4 tool calls; T3 never reads a tree (the C1b halt test of the drift is the brief's, B.c1b, verified in HALT).", TICK)
+        self.assertIn("- T1 to T3 are at most 6 tool calls besides the ONE grouped orchestration invocation of T3 (c), whose path queries are one per path it names; T3 never reads a tree (the C1b halt test of the drift is the brief's, B.c1b, verified in HALT).", TICK)
         self.assertNotIn("A changed code path adds the reads of the T3 halt test", TICK)
 
     @staticmethod

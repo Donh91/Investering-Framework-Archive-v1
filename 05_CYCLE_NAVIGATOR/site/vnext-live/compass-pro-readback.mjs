@@ -17,6 +17,7 @@ const invalid=(lang)=>({
   evidenceQuality:tr(lang,'Ukendt','Unknown'),
   eventProbability:tr(lang,'Ikke kalibreret','Not calibrated'),
   onsetEta:tr(lang,'Ikke dokumenteret','Not evidenced'),
+  onsetWindowCurrent:false,
   depth:tr(lang,'Ikke udstedt','Not issued'),
   nextReview:tr(lang,'Afventer friske data','Awaiting fresh data'),
   watchWindow:tr(lang,'Ingen kildeverificeret varsling','No source-verified watch'),
@@ -79,12 +80,13 @@ export function compassProReadback(view,official,{lang='da',nowUtc=new Date().to
 
   out.status='OFFICIAL_SOURCE_BOUND';
   out.sourceIdentity=official.compass_id;
-  const raw=official.protection_tracker;
+  const inherited=official?.full_stack?.truth_banner?.inherited===true;
+  const raw=inherited?null:official.protection_tracker;
   const risk=officialPullbackStage(official,{forecast_week:view.weekly.forecast_week},lang);
   const ok=risk.status==='SOURCE_VALID'&&STAGES.includes(risk.sourceRiskState);
   const riskState=ok?risk.sourceRiskState:null;
   out.severity=ok?STAGES.indexOf(riskState)+1:null;
-  out.riskLabel=ok?risk.stageLabel:out.riskLabel;
+  out.riskLabel=ok||inherited?risk.stageLabel:out.riskLabel;
   out.evidenceQuality=ok&&QUALITY.has(raw?.confidence_quality)?
       tr(lang,{LOW:'Lav',MEDIUM:'Middel',HIGH:'Høj'}[raw.confidence_quality],
               {LOW:'Low',MEDIUM:'Medium',HIGH:'High'}[raw.confidence_quality]):out.evidenceQuality;
@@ -94,12 +96,14 @@ export function compassProReadback(view,official,{lang='da',nowUtc=new Date().to
   const start=Date.parse(declared?.onset_start_utc),end=Date.parse(declared?.onset_end_utc);
   const issued=Date.parse(official.issued_at_utc);
   const typedWindow=ok&&risk.windowKind==='GOVERNED_PROSPECTIVE_WINDOW'&&
-    windowCurrent&&Number.isFinite(start)&&Number.isFinite(end)&&
+    declared?.action_authority===false&&windowCurrent&&Number.isFinite(start)&&Number.isFinite(end)&&
     Number.isFinite(issued)&&start>=issued&&
-    start>=wk.from&&end<=wk.until&&start<=end;
+    start>=wk.from&&end<=wk.until&&end>now&&start<=end;
+  out.onsetWindowCurrent=Boolean(typedWindow);
   out.onsetEta=typedWindow?risk.etaLabel:out.onsetEta;
-  out.watchWindow=ok&&windowCurrent?risk.etaLabel:
-      tr(lang,'Ingen aktuelt verificeret startvindue','No current verified onset window');
+  out.watchWindow=ok&&windowCurrent&&(typedWindow||
+    ['NO_ACTIVE_WATCH','WEEK_ONLY','NO_SUPPORTED_ONSET'].includes(risk.windowKind))?
+    risk.etaLabel:tr(lang,'Ingen aktuelt verificeret startvindue','No current verified onset window');
   // The only existing typed short-horizon ETA is a decision REVIEW, not pullback onset.
   const review=official.horizons?.NEXT_1_3D?.eta;
   out.nextReview=typeof review==='string'&&/^(?:24-72h|1-3d|24–72h)$/.test(review)?
@@ -119,7 +123,7 @@ export function compassProReadback(view,official,{lang='da',nowUtc=new Date().to
   out.reentry=typeof raw?.reentry_state==='string'&&
      ['INACTIVE','WAIT_FOR_FLUSH','WAIT_FOR_RECLAIM','REVIEW','UNAVAILABLE'].includes(raw.reentry_state)?
      raw.reentry_state:out.reentry;
-  out.guidance=ok?plan(official.action_now,riskState,lang):
+  out.guidance=inherited?tr(lang,'Ingen handling baseret på nedarvet risiko. Afvent en frisk risikovurdering.','No action based on inherited risk. Await a fresh risk assessment.'):ok?plan(official.action_now,riskState,lang):
      tr(lang,'Risikoen er ikke kildeverificeret. Hold beslutningen på pause.',
              'Risk is not source-verified. Pause the decision.');
   if(wk&&['OK','DEGRADED'].includes(view.weekly.state)&&

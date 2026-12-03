@@ -196,3 +196,25 @@ test('T6 tampered pointer, authority, event, sequence, chronology and malformed 
  latest.generated_at='2026-11-25T12:00:00Z';assert.equal(t6ResearchDisplay(latest,c,{nowUtc}),'');
  latest.generated_at='2026-11-25T10:30:00Z';b.authority='TRADE';assert.equal(t6ResearchDisplay(latest,c,{nowUtc}),'');
 });
+
+
+test('independent live leadership triangle changes on the actual renderer, clears on tie/expiry and never writes rotation dot',()=>{
+ const x=fixture(),attrs=new Map([['hidden','']]);
+ const marker={setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k)};
+ const row={hidden:true,textContent:''},details={hidden:true,textContent:''};
+ const doc={getElementById:k=>({'cn-map-leadership-marker':marker,'cn-map-participation':row,'cn-map-participation-details':details,'cn-map-rotation-dot':{setAttribute:()=>assert.fail('rotation marker touched'),removeAttribute:()=>assert.fail('rotation marker touched')}}[k])};
+ const render=(time=nowUtc)=>renderCycleParticipation(doc,x.l,x.c,{nowUtc:time,lang:'en'});
+ const frozen=JSON.stringify(x.l);
+ render();assert.equal(attrs.has('hidden'),false);assert.equal(attrs.get('transform'),'translate(80 0)');assert.match(row.textContent,/Triangle: observed relative leadership, not confirmed rotation/);
+ x.n.cycle_participation.relative_leader='BTC';
+ for(const k of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])Object.assign(x.n.cycle_participation.buckets[k],{outperforming_btc:'HALF',outperforming_eth:'MAJORITY'});
+ x.bind();render();assert.equal(attrs.get('transform'),'translate(20 0)');assert.equal(JSON.stringify(x.l),frozen);
+ render('2026-11-25T18:00:00Z');assert.equal(attrs.has('hidden'),true);assert.equal(attrs.get('transform'),'translate(0 0)');
+ x.n.cycle_participation.relative_leader='TIED';
+ for(const k of ['LARGE_ALT_PROXY','MID_ALT_PROXY','SMALL_ALT_PROXY'])x.n.cycle_participation.buckets[k].outperforming_eth='HALF';
+ x.bind();render();assert.equal(attrs.has('hidden'),true);assert.doesNotMatch(row.textContent,/Triangle/);
+ x.n.cycle_participation.relative_leader='ETH';x.bind();render();assert.equal(attrs.has('hidden'),false);
+ x.c.full_stack.native_cycle_participation_binding.readback.rotation_confirmed=true;render();assert.equal(attrs.has('hidden'),true);
+ x.bind();render();assert.equal(attrs.has('hidden'),false);
+ x.c.full_stack.native_cycle_participation_binding=null;render();assert.equal(attrs.has('hidden'),true);assert.equal(row.textContent,'');
+});

@@ -1,25 +1,57 @@
 {
   "ai": {
     "adversarial": {
-      "evidence_against": [],
-      "evidence_for": [],
+      "evidence_against": [
+        "The analyst correctly distinguishes outcome accounting from forecast skill: all 32 listed MATURED_INCONCLUSIVE experiment candidates have zero scientific-score-eligible outcomes.",
+        "The December review is due, but the matured-outcome delta is 14 against a supplied learning-claim minimum of 25.",
+        "The protection calibration explicitly labels its results descriptive-only and warns that overlapping freezes are not independent events."
+      ],
+      "evidence_for": [
+        "The analyst calls its proposed comparison the highest-information-value question without a supplied comparison of research value. Its novelty is also unverified: the weekly adjudication identifies 462 archive-only duplicates among 844 candidates, but supplies no mapping that establishes this question is distinct.",
+        "The 168-hour no-warning medians come from 20 BTC and 20 ETH freezes, with independent adverse-event counts missing. They cannot establish a warning miss rate or an episode-level warning-versus-no-warning effect.",
+        "Warning cohorts are LOW confidence, and the W40 168-hour cohorts have only two observations per asset. Comparing their row-level excursions with no-warning medians would compound small-sample and overlapping-freeze problems.",
+        "Warnings may coincide with market regimes that independently predict downside. Grouping overlapping freezes alone would not establish incremental predictive value over a same-asset, same-horizon baseline.",
+        "The calibration excludes outcomes for several eligibility reasons, including 628 labeled UNREGISTERED_DECISION_POLICY; the supplied counts do not quantify how selection affects a warning comparison. Automation is AMBER, while architecture GREEN is scoped to architecture evidence only.",
+        "The hourly-capture finding measures one GitHub schedule event against 24 expected slots on December 2. It does not itself measure missing source observations or their effect on outcomes."
+      ],
       "forecast_candidates": [],
-      "hypotheses": [],
-      "status": "BLOCKED",
-      "summary": "AI review unavailable; deterministic council remains valid.",
+      "hypotheses": [
+        "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing."
+      ],
+      "status": "DEGRADED",
+      "summary": "The analyst's refusal to claim learning or skill is supported. Its proposed warning comparison remains a plausible research question, but neither its novelty nor its priority is established. Descriptive downside without typed warnings is not a measured warning failure, and current row counts cannot substitute for independent, time-locked comparisons.",
       "uncertainties": [
-        "ADVERSARIAL_OUTPUT_UNAVAILABLE"
+        "Independent episode counts and a valid warning-versus-no-warning comparison are not supplied.",
+        "The registry and weekly adjudication use different candidate censuses; their counts cannot establish whether the proposed question duplicates an existing test.",
+        "Decision-time baseline inputs, regime-matching variables and held-out comparison results are missing.",
+        "The effects of eligibility exclusions and workflow schedule gaps on outcome coverage are not quantified."
       ]
     },
     "analyst": {
-      "evidence_against": [],
-      "evidence_for": [],
+      "evidence_against": [
+        "No experiment has a scientific-score-eligible outcome in the supplied registry. All 32 candidates labeled MATURED_INCONCLUSIVE have zero such outcomes, so their matured row counts do not establish forecast skill.",
+        "The weekly adjudication lists 462 archive-only duplicates and 345 candidates awaiting more prospective evidence out of 844. Eight experiment candidates are target-unit quarantined.",
+        "Compass warning cohorts are labeled LOW confidence. Overlapping freezes are not independent events; the W40 168-hour warning cohorts contain only two observations per asset.",
+        "Automation health is AMBER with 35 amber workflows. The hourly-sequence-capture workflow recorded one scheduled event against 24 expected slots on December 2. Architecture GREEN is explicitly scoped to architecture evidence, not aggregate system health."
+      ],
+      "evidence_for": [
+        "The December monthly review is due, but the matured-outcome delta is 14 against the supplied learning-claim minimum of 25; neither maturation nor escalation triggered this review.",
+        "Architecture evidence reports 223 matured outcomes over 14 days with zero censored outcomes. This establishes available outcome accounting, not independent evidence of skill.",
+        "The protection calibration reports 1,104 warning-series rows and 1,316 eligible series rows, with a prospective source gate and descriptive-only interpretation.",
+        "Adverse excursions occurred without a typed Compass warning: among 20 BTC and 20 ETH freezes at 168 hours, median observed maximum adverse excursions were −4.72% and −10.20%, respectively. Independent adverse-event counts are missing.",
+        "W39–W43 warning cohorts describe retest risk alongside rebounds or divergent flows; their supplied assessments do not establish durable distribution or an exit signal."
+      ],
       "forecast_candidates": [],
-      "hypotheses": [],
-      "status": "BLOCKED",
-      "summary": "AI review unavailable; deterministic council remains valid.",
+      "hypotheses": [
+        "New, separately preregistered research test: Within the same asset and horizon, frozen Compass warnings are associated with more adverse subsequent maximum excursions than freezes without a typed warning, after overlapping freezes are grouped into independent prospective episodes. Falsified if the warning group shows no more adverse excursion, or a less adverse excursion, in the resulting episode-level comparison."
+      ],
+      "status": "DEGRADED",
+      "summary": "The monthly audit supports a bounded observation: outcome tracking exists, and material downside has occurred without typed warnings. It does not support a learning or skill claim. The highest-information-value prospective question is whether warnings distinguish adverse excursions from no-warning periods at the independent-episode level. The large duplicate and awaiting-evidence groups are not additional independent confirmation; existing tests should remain distinct from any newly preregistered question.",
       "uncertainties": [
-        "ANALYST_OUTPUT_UNAVAILABLE"
+        "Independent episode counts, matching variables and scientific-score-eligible outcomes for the proposed warning comparison are not supplied.",
+        "The 14-outcome delta does not meet the supplied 25-outcome minimum for a learning claim.",
+        "No-warning adverse-excursion statistics are descriptive, not a measured warning miss rate or evidence that a warning rule should change.",
+        "Workflow schedule gaps and two disabled architecture owners limit confidence in evidence continuity; the supplied artifacts do not quantify their effect on the outcome comparisons."
       ]
     }
   },
@@ -27,19 +59,27 @@
   "canonical_effect": false,
   "contract": "MONTHLY_AI_LEARNING_COUNCIL_REPORT_v1",
   "deterministic": {
-    "candidate_queue": [],
+    "candidate_queue": [
+      {
+        "action": "RESEARCH_NEW_HYPOTHESIS",
+        "authority": "RESEARCH_ONLY_NON_CANONICAL",
+        "candidate_id": "MLC-HYP-957a04507c21def3",
+        "canonical_effect": false,
+        "hypothesis": "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing."
+      }
+    ],
     "challenged_claims": [],
     "learning_claims": [],
-    "primary_action": "CONTINUE_OBSERVING",
-    "target": "MONTHLY_AI_LEARNING_COUNCIL"
+    "primary_action": "RESEARCH_NEW_HYPOTHESIS",
+    "target": "MLC-HYP-957a04507c21def3"
   },
   "eligibility": {
     "escalation_trigger": false,
-    "maturation_trigger": true,
-    "matured_outcome_delta": 40,
-    "milestone_due": true,
-    "month_key": "2026-11",
-    "monthly_due": false,
+    "maturation_trigger": false,
+    "matured_outcome_delta": 14,
+    "milestone_due": false,
+    "month_key": "2026-12",
+    "monthly_due": true,
     "run_review": true
   },
   "firewall": {
@@ -50,8 +90,8 @@
     "canonical_effect": false,
     "portfolio_execution": false
   },
-  "freeze_sha256": "aee1ace54da83afac148c0c87696e38cd84805b57e8193e9101451c257d3039f",
-  "generated_at_utc": "2026-11-25T15:37:57Z",
+  "freeze_sha256": "b513ebe728151009b0f5cbcecffd05f8dfbb6341e7dc5052141210a6d0eb9395",
+  "generated_at_utc": "2026-12-03T05:04:09Z",
   "portfolio_execution": false,
-  "review_kind": "EVIDENCE_MILESTONE"
+  "review_kind": "MONTHLY"
 }

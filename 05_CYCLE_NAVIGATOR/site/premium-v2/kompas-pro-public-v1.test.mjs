@@ -56,7 +56,7 @@ test('strategic context is evaluated at the supplied build clock, never later wa
  f.compass.full_stack={...f.compass.full_stack,contract:'PUBLIC_COMPASS_FULL_STACK_READBACK_v1',
   source_status:{strategic:'BOUND_WEEKLY_ANCHOR'},strategic:{status:'BOUND_WEEKLY_ANCHOR',
    authority:'CYCLE_NAVIGATOR_OWNED_NOT_NEW_SITE_FORECAST',issued_at_utc:issued,
-   horizon_21_30d:{btc_direction:'UP',eth_direction:'UP',confidence:'LOW'}}};
+   horizon_21_30d:{direction:'UP',btc_direction:'UP',eth_direction:'UP',confidence:'LOW'}}};
  const trace={contract:'CN_PREMIUM_SOURCE_TRACE_v1',status:'VERIFIED',long_horizons:[{id:'21_30d',owner:'CYCLE_NAVIGATOR_STRATEGIC_CONTEXT',direction:'UP'}]};
  const runAt=nowMs=>forwardOutlook(f.latest,f.compass,trace,{nowMs}).strategic.available;
  assert.equal(runAt(nowMs),false);
@@ -104,8 +104,10 @@ test('independent momentum requires exact publication identity and expires at ow
 test('root quick decision and expanded horizon matrix use shared publication gate',async()=>{
  const source=await readFile(new URL('./root-compass-pro.mjs',import.meta.url),'utf8');
  assert.ok(source.includes('const liveMomentum=verifiedPublishedLiveMomentum({compass:feeds?.compass,view,publicationLineage:feeds?.publicationLineage});'));
- assert.ok(source.includes('const matrixView=verifiedKompasPublicationLineage(feeds?.publicationLineage,view)?view:'));
- assert.ok(source.includes('view?{...view,live_observation:null}:null;'));
+ assert.ok(source.includes('const matrixView=publicationQualifiedObservationView('));
+ const shared=await readFile(new URL('./compass-overview.mjs',import.meta.url),'utf8');
+ assert.match(shared,/function publicationQualifiedObservationView[\s\S]*?verifiedPublishedLiveMomentum\(/);
+ assert.match(shared,/live_observation:null/);
  assert.ok(source.includes('compass:feeds?.compass,view:matrixView,lang,strategic,trace,originalWeekPrice,'));
 });
 

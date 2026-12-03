@@ -1,3 +1,5 @@
+import './c5-public-readback.test.mjs';
+import {projectC5Context} from '../vnext-live/monday-public-bridge.mjs';
 import {bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation} from '../cycle-participation.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -40,7 +42,7 @@ function fixture(){
  const forecastPath='04_MARKET_LEARNING/handlekompas/shadow_v2/forecasts/f.json';
  const forecast={contract:'SHADOW_COMPASS_V2_FORECAST_v1',forecast_id:'f',issued_at_utc:now,source_fingerprint:'fp',authority:{automatic_promotion:false},source_bindings:{auto_market_state:{packet_path:autoPath,packet_sha256:auto.hash,packet_generated_at_utc:now},cycle_navigator:{iso_year:2026,iso_week:41,issue_number:29,machine_package_sha256:wp.machine_package_sha256}},model_output:{horizons:{'12h':{direction:'UP'}}}};
  const installForecast=()=>{const f=signed(forecast,'forecast_sha256');files.set(resolve(root,forecastPath),f.raw);pointers.set('shadow',{contract:'SHADOW_COMPASS_V2_LATEST_POINTER_v1',forecast_path:forecastPath,forecast_sha256:f.hash,forecast_id:'f',source_fingerprint:'fp'});};installForecast();
- const context={resolve,relative,createHash,Date,bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthReadback,repoRoot:root,COMPASS_POINTER_PATH:'public',INTERNAL_COMPASS_POINTER_PATH:'official',AUTO_MARKET_STATE_POINTER_PATH:'auto',NATIVE_COMPASS_POINTER_PATH:'native',SHADOW_COMPASS_V2_POINTER_PATH:'shadow',STRATEGIC_COMPASS_POINTER_PATH:'strategic',MASTER_MONDAY_HANDOFF_PATH:'handoff',readJson:async p=>pointers.get(p),readFile:async(p,encoding)=>{if(!files.has(p))throw Error('missing');return encoding?files.get(p):Buffer.from(files.get(p));}};
+ const context={projectC5Context,resolve,relative,createHash,Date,bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthReadback,repoRoot:root,COMPASS_POINTER_PATH:'public',INTERNAL_COMPASS_POINTER_PATH:'official',AUTO_MARKET_STATE_POINTER_PATH:'auto',NATIVE_COMPASS_POINTER_PATH:'native',SHADOW_COMPASS_V2_POINTER_PATH:'shadow',STRATEGIC_COMPASS_POINTER_PATH:'strategic',MASTER_MONDAY_HANDOFF_PATH:'handoff',readJson:async p=>pointers.get(p),readFile:async(p,encoding)=>{if(!files.has(p))throw Error('missing');return encoding?files.get(p):Buffer.from(files.get(p));}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function verifiedRelative'),source.indexOf('\nasync function buildCompassEventSnapshot'))+';globalThis.run=buildFullStackReadback;globalThis.digest=verifiedRawDigest;',context);
  return {root,files,pointers,forecast,installForecast,autoPath,officialPath,projectionPath,weeklyPath,weeklyPointer:wp,context,run:()=>context.run({compass_id:'c',issued_at_utc:now,data_status:'OK',action_now:'HOLD'},wp,{issue_number:29})};
 }
@@ -99,7 +101,7 @@ for(const mode of ['missing','tampered','wrong-issue','valid']){
  if(mode==='valid')f.files.set(path,oldRaw);
  if(mode==='tampered')f.files.set(path,JSON.stringify({issue_number:28,changed:true}));
  if(mode==='wrong-issue'){f.files.set(path,JSON.stringify({issue_number:27}));f.forecast.source_bindings.cycle_navigator.machine_package_sha256=hash(f.files.get(path));}
- f.installForecast();result=await f.run();assert.equal(result.shadow.status,mode==='valid'?'STALE_RESEARCH':'UNVERIFIED');
+ f.installForecast();result=await f.run();assert.equal(result.shadow.status,mode==='valid'?'FRESH_RESEARCH':'UNVERIFIED');
  assert.equal(result.shadow.horizons['12h']?.direction,mode==='valid'?'UP':undefined);
 }
 // The original public bytes must be independently bound to the same Official
@@ -255,3 +257,31 @@ assert.doesNotMatch(render('OK'),/SCHEDULED UPDATE DELAYED/);
  assert.match(missing,/MONDAY BASELINE · SOURCE UNVERIFIED/);
 }
 console.log('FULL_STACK_READBACK_REGRESSION_PASS');
+
+// M3: independent freshness clock, verified historical packet and separate alignment.
+for(const [issueAge,packetAge,expected] of [[20,1,'STALE_RESEARCH'],[1,13,'STALE_RESEARCH'],[1,1,'FRESH_RESEARCH'],[1,-1,'STALE_RESEARCH'],[-1,1,'STALE_RESEARCH']]){
+ const f=fixture(),now=Date.parse(f.pointers.get('auto').packet_generated_at_utc),issued=new Date(now-issueAge*3600000).toISOString(),asof=new Date(now-(issueAge+packetAge)*3600000).toISOString();
+ const path='04_MARKET_LEARNING/entry_signals/auto_market_state/runs/historical.json';
+ const packet=signed({contract:'AUTO_MARKET_STATE_PACKET_v1',packet_generated_at_utc:asof,fixture_source_identity:'historical-distinct'},'packet_sha256');
+ assert.notEqual(packet.hash,f.pointers.get('auto').packet_sha256);
+ f.files.set(resolve(f.root,path),packet.raw);f.forecast.issued_at_utc=issued;
+ f.forecast.source_bindings.auto_market_state={packet_path:path,packet_sha256:packet.hash,packet_generated_at_utc:asof};f.installForecast();
+ const result=await f.run();assert.equal(result.shadow.status,expected);assert.equal(result.shadow.current_source_aligned,false);assert.equal(result.shadow.official_source_aligned,false);
+ assert.equal(result.shadow.authority,'RESEARCH_ONLY_NO_ACTION_PERMISSION');
+}
+
+// Exercise actual retained /legacy/ renderer, not just the new root consumer.
+{
+ const legacy=await readFile(new URL('../compass-product-v5.js',import.meta.url),'utf8');
+ const context={esc:v=>String(v??''),words:v=>String(v??''),copy:v=>String(v??''),friendlyAction:v=>v};
+ vm.createContext(context);vm.runInContext(legacy.slice(legacy.indexOf('function fullStackSection('),legacy.indexOf('\nfunction render(c,e)'))+';globalThis.renderLegacy=fullStackSection;',context);
+ const render=status=>context.renderLegacy({data_status:'OK',full_stack:{contract:'PUBLIC_COMPASS_FULL_STACK_READBACK_v1',source_status:{official:'VERIFIED'},official_action:'HOLD',shadow:{status,horizons:{'1_3d':{direction:'UP',interpretation:'Verified fixture narrative'}}}}});
+ assert.match(render('FRESH_RESEARCH'),/Fresh research · separate source/);
+ assert.match(render('FRESH_RESEARCH'),/Verified fixture narrative/);
+ assert.match(render('FRESH_RESEARCH'),/<span>1–3D<\/span><strong>UP<\/strong>/);
+ assert.match(render('ALIGNED_RESEARCH'),/Source-aligned outlook/);
+ assert.match(render('STALE_RESEARCH'),/STALE · UP/);
+ assert.doesNotMatch(render('STALE_RESEARCH'),/Verified fixture narrative/);
+ assert.match(render('UNVERIFIED'),/<span>1–3D<\/span><strong>UNVERIFIED<\/strong>/);
+ assert.doesNotMatch(render('UNVERIFIED'),/Verified fixture narrative/);
+}

@@ -43,7 +43,7 @@ const clock=(t,lang,opts)=>new Intl.DateTimeFormat(lang==='en'?'en-GB':'da-DK',
 
 const OFFICIAL_WORD={UP:['Stigende','Rising'],DOWN:['Faldende','Falling'],MIXED:['Blandet','Mixed'],
  SIDEWAYS:['Sideværts','Sideways'],NO_EDGE:['Ingen dokumenteret fordel','No proven edge']};
-const officialWord=(code,lang)=>OFFICIAL_WORD[code]?.[lang==='en'?1:0]||null;
+export const officialWord=(code,lang)=>OFFICIAL_WORD[code]?.[lang==='en'?1:0]||null;
 const WEEKDAY_DA={MON:'mandag',TUE:'tirsdag',WED:'onsdag',THU:'torsdag',FRI:'fredag',SAT:'lørdag',SUN:'søndag'};
 const WEEKDAY_EN={MON:'Monday',TUE:'Tuesday',WED:'Wednesday',THU:'Thursday',FRI:'Friday',SAT:'Saturday',SUN:'Sunday'};
 const closePhrase=(code,lang)=>lang==='en'?'by '+(WEEKDAY_EN[code]||'the')+"'s close":'ved '+(WEEKDAY_DA[code]||'dagens')+'ens lukning';

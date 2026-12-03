@@ -630,6 +630,30 @@ def load_weekly_owned_context(weekly_pointer_path: Path, capture_root: Path, pre
 
 
 
+def cn_weekly_range_comparison(repo_root: Path, iso_year: int, iso_week: int) -> str:
+    """Label-only (CN repair item 6): is the Official CN weekly range this baseline, rounded to cents?
+
+    Since W46 the offline CN issuer copies the baseline band, so a CN-vs-baseline comparison is
+    DEGENERATE_IDENTICAL. DISTINCT when the bands differ; UNAVAILABLE when either side is missing.
+    """
+    try:
+        freeze = load_json(repo_root / f"05_CYCLE_NAVIGATOR/weekly/{iso_year:04d}/W{iso_week:02d}/CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
+        baseline = load_json(repo_root / f"05_CYCLE_NAVIGATOR/range_baselines/forecasts/{iso_year:04d}/W{iso_week:02d}.json")
+    except Exception:
+        return "UNAVAILABLE"
+    if not isinstance(freeze, dict) or not isinstance(baseline, dict) or not isinstance(baseline.get("assets"), dict):
+        return "UNAVAILABLE"
+    identical = True
+    for asset in ("BTC", "ETH"):
+        base = baseline["assets"].get(asset) or {}
+        pair = (freeze.get(f"{asset.lower()}_range_low"), freeze.get(f"{asset.lower()}_range_high"), base.get("low"), base.get("high"))
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in pair):
+            return "UNAVAILABLE"
+        if (round(float(pair[2]), 2), round(float(pair[3]), 2)) != (float(pair[0]), float(pair[1])):
+            identical = False
+    return "DEGENERATE_IDENTICAL" if identical else "DISTINCT"
+
+
 def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: int, limit: int = 12) -> dict[str, Any]:
     """Load only matured deterministic range benchmark scores up to the completed week."""
     root = repo_root / "05_CYCLE_NAVIGATOR/range_baselines/scores"
@@ -658,6 +682,7 @@ def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: 
                 "assets": value.get("assets"),
                 "source_path": str(path.relative_to(repo_root)),
                 "forecast_path": f"05_CYCLE_NAVIGATOR/range_baselines/forecasts/{year}/W{week:02d}.json",
+                "cn_comparison_status": cn_weekly_range_comparison(repo_root, year, week),
             })
     rows.sort(key=lambda row: (row["target_iso_year"], row["target_iso_week"]))
     if limit > 0:
@@ -675,6 +700,7 @@ def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: 
             "Compare containment together with interval width and midpoint error; wide intervals are not automatically better.",
             "Do not auto-promote the deterministic method or replace Official Cycle Navigator ranges from these rows.",
             "No score row exists until the target week is complete.",
+            "cn_comparison_status DEGENERATE_IDENTICAL means the Official Cycle Navigator weekly range of that week is this baseline rounded to cents (the offline issuer copies it since W46): a CN-vs-baseline comparison on such rows carries no information and is neither CN skill nor baseline skill.",
         ],
     }
 
@@ -746,6 +772,9 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
                 "unscored_dimensions": value.get("unscored_dimensions"),
                 "source_path": str(path.relative_to(repo_root)),
             })
+            if isinstance(value.get("abstention_label"), dict):
+                # CN repair item 6: an abstention by a constant issuer rule is not abstention skill.
+                strategic[-1]["abstention_label"] = value["abstention_label"]
 
     if shadow_root.exists():
         for path in sorted(shadow_root.rglob("*.json")):

@@ -319,8 +319,15 @@ class RenderStability(unittest.TestCase):
                 brief = TB.brief_of(mutate)
                 self.assertIn("verdict", brief)
                 brief.pop("verdict")
+                brief.pop("generation")                                                             # fix round 7 (R6-SH1): added beside it
                 for key in ("c1b", "ledger"):                                                       # W2b: added beside it
                     brief.pop(key)
+                for key in ("main_committed_at", "data_writers"):                                  # T3' (2026-12-01): added beside it
+                    brief.pop(key)
+                for key in ("thin", "decision_log", "recall", "codex_evidence", "claude_receipts", "unread", "executor_watch"):   # section 0.2i: added beside them
+                    brief.pop(key)
+                for e in brief["prs"]:                                                              # section 0.2i: judgment as data
+                    e.pop("thin", None)
                 for x in brief["next"]:                                                             # W5: the counter of each ranked entry
                     self.assertEqual(x.pop("builds"), 1)
                 body = B.render(brief)
@@ -402,7 +409,7 @@ class Digest(unittest.TestCase):
     def test_it_is_printed_after_the_publish_on_its_own_budget_and_reads_only(self):
         publish_mode = SOURCE[SOURCE.index('    if mode == "publish":'):]
         self.assertLess(publish_mode.index('print(f"S1_TICK_BRIEF_PUBLISHED'), publish_mode.index("print(readback_line(GitHub(token, budget=READBACK_API_CALLS), number, body))"))
-        self.assertIn("publish(GitHub(token, budget=PUBLISH_API_CALLS), body)", publish_mode)
+        self.assertIn("publish(GitHub(token, budget=PUBLISH_API_CALLS), body, result=outcome)", publish_mode)   # fix round 8: WRITTEN/SKIPPED
         self.assertEqual((B.READBACK_API_CALLS, B.PUBLISH_API_CALLS), (2, 25))
         fn = SOURCE[SOURCE.index("def readback_line("):SOURCE.index("def main(argv):")]
         self.assertNotIn("_request(", fn)                                                         # a GET through gh.get only
@@ -424,6 +431,9 @@ KNOWN_PINS_DIVERGENCE = {"F02": ("BRIEF_UNVERIFIED(pins)", "OK")}
 # The producer uses native local blob evidence; it cannot see an independent connector file-response SHA.
 # The scheduled consumer must refuse these four cases even when the producer source verdict is OK.
 KNOWN_SOURCE_DIVERGENCE = {f"BOOT-FETCH-{index}-{wrong}" for index in (0, 1) for wrong in (True, False)}
+# BOOTSTRAP v10 step 3 verified decisions_blobs from their parent directory listings, which the producer does not read, so
+# S1 alone refused those fixtures (BOOT-DECISIONS-*). v10.1 moved that check into step 5 (a failed read there leaves the
+# source verified and the owner queue UNKNOWN), so producer and S1 agree again: the S5-PIN-* fixtures are source OK in both.
 
 
 class VerdictAgreesWithW1(unittest.TestCase):
@@ -433,11 +443,23 @@ class VerdictAgreesWithW1(unittest.TestCase):
     so the 3b part is compared through verdict.contract_blob against the saved value."""
 
     @staticmethod
-    def inputs(fx):
+    def seen(fx, url):
+        """What S1 reads at url after BOOTSTRAP CONNECTOR RESULT: a U fixture may serve one fetch as a string that the
+        reading does not turn into the recorded answer (parsed exactly once; a string that does not parse is None)."""
+        override = (fx["world"].get("wrap") or {}).get("override", {})
+        if url not in override:
+            return fx["world"]["routes"].get(url)
+        try:
+            return TR.strict_json(override[url])
+        except ValueError:
+            return None
+
+    @classmethod
+    def inputs(cls, fx):
         routes, saved = fx["world"]["routes"], fx["world"]["saved_3b"]
-        main = routes.get(TR.API + "/branches/main")
+        main = cls.seen(fx, TR.API + "/branches/main")
         m = (main.get("commit") or {}).get("sha") if isinstance(main, dict) else None
-        listing = routes.get(f"{TR.API}/contents/{TR.S1_DIR}?ref={m}")
+        listing = cls.seen(fx, f"{TR.API}/contents/{TR.S1_DIR}?ref={m}")
         try:
             response = routes.get(f"file:{TR.CONTRACT_PATH}@{m}")
             contract = json.loads(response.get("content") if isinstance(response, dict) else None)
@@ -465,10 +487,11 @@ class VerdictAgreesWithW1(unittest.TestCase):
 
     def test_every_fixture(self):
         compared = {"source": [], "t2": []}
-        source_divergence = set()
+        source_divergence, unreadable = set(), set()
         for fx in TR.FIXTURES:
             got = self.inputs(fx)
             if got is None:
+                unreadable.add(fx["id"])
                 continue
             m, contract, blobs, text, brief = got
             v = B.brief_verdict(m, contract, blobs, text, (brief or {}).get("pins"), {})
@@ -490,8 +513,14 @@ class VerdictAgreesWithW1(unittest.TestCase):
                     self.assertEqual((v["t2"], want), KNOWN_PINS_DIVERGENCE.get(fx["id"], (want, want)))
                     compared["t2"].append((fx["id"], v["t2"]))
         self.assertEqual(source_divergence, KNOWN_SOURCE_DIVERGENCE)
-        self.assertEqual(len(compared["source"]), len(TR.FIXTURES) - 1)                  # every fixture with a readable source
-        self.assertEqual(sorted(i for i, w in compared["t2"] if w != "OK"), ["F02", "F13", "F13b"])
+        # every fixture with a readable source; F01b (no SHA) and the CONNECTOR RESULT strings that do not yield main or
+        # the listing (U03-U08) have none, and each of those ends SOURCE_UNVERIFIED(3) in the reference executor
+        self.assertEqual(unreadable, {"F01b", "U03", "U04", "U05", "U06", "U07", "U08"})
+        for fid in unreadable:
+            self.assertEqual(TR.replay(TR.BY_ID[fid]).result, "SOURCE_UNVERIFIED(3)", fid)
+        self.assertEqual(len(compared["source"]), len(TR.FIXTURES) - len(unreadable))
+        # U09 is F02 served through the CONNECTOR RESULT strings: the saved paste's 3b still decides the pins
+        self.assertEqual(sorted(i for i, w in compared["t2"] if w != "OK"), ["F02", "F13", "F13b", "U09"])
         self.assertGreaterEqual(len(compared["t2"]), 15)
 
 

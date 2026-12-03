@@ -16,11 +16,12 @@ from typing import Any, Mapping
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.api_agent.api_gateway import estimate_cost
 from scripts.cycle_navigator.prospective_range_bridge import load_bridge
-from scripts.cycle_navigator.daily_price_journey import daily_path_schema, public_copy_schema, validate_daily_path, validated_public_copy, daily_path_issue_summary, daily_product_acceptance, daily_range_plan_schema, validate_daily_range_plan
+from scripts.cycle_navigator.daily_price_journey import daily_path_schema, public_copy_schema, validate_daily_path, validated_public_copy, daily_path_issue_summary, daily_product_acceptance, daily_range_plan_schema, validate_daily_range_plan, origin_for_week_dir, parse_utc
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
 from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
 
@@ -129,6 +130,7 @@ def append_forward_ranges(
     week: int,
     generated_unix: int,
     freeze: dict[str, Any],
+    baseline_snapshot: dict[str, Any] | None = None,
 ) -> None:
     intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
     # A full-week or day-window range is NOT prospectively frozen for its
@@ -179,6 +181,8 @@ def append_forward_ranges(
                 })
     if not rows:
         return
+    for row in rows:
+        row.update(row_benchmarks(baseline_snapshot, row["asset"], generated_unix))
     ledger = repo / "05_CYCLE_NAVIGATOR/forward_range_ledger/CN_FORWARD_RANGE_LEDGER_v2.jsonl"
     ledger.parent.mkdir(parents=True, exist_ok=True)
     existing: set[tuple[int, str, str, str]] = set()
@@ -699,8 +703,18 @@ def main() -> None:
     ap.add_argument("--master-monday-pointer", type=Path, required=True)
     ap.add_argument("--model", default="gpt-6-sol")
     ap.add_argument("--max-output-tokens", type=int, default=12000)
+    ap.add_argument("--replay-slot-created-at", help="Original confirmed slot for a local offline reproduction")
     args = ap.parse_args()
     repo = args.repo_root.resolve()
+    slot = os.environ.get("CN_PUBLICATION_SLOT_CREATED_AT")
+    if args.replay_slot_created_at:
+        if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CN_OFFLINE_ONLY") != "1":
+            raise SystemExit("CN_PUBLICATION_REPLAY_REQUIRES_LOCAL_OFFLINE")
+        slot = args.replay_slot_created_at
+    if not slot:
+        raise SystemExit("CN_PUBLICATION_SLOT_MISSING")
+    from scripts.cycle_navigator.publication_slot import verify
+    verify(repo, args.master_monday_pointer, slot)
     mm_ptr = read_json(repo / args.master_monday_pointer)
     completed_year = int(mm_ptr["iso_year"])
     completed_week = int(mm_ptr["iso_week"])
@@ -730,6 +744,7 @@ def main() -> None:
         raise SystemExit("final_master_monday_missing:" + ",".join(missing))
 
     prev_issue, prev_text, prev_machine = latest_previous_cn(repo)
+    prior_pointer = None
     if prev_machine is not None and existing_pointer_path.exists():
         prior_pointer = read_json(existing_pointer_path)
         prior_week_dir = repo / str(prior_pointer.get("week_dir", ""))
@@ -779,6 +794,14 @@ def main() -> None:
             prior_range_score_path.write_bytes(prior_score_payload)
             prior_range_score_persistence = "CREATED"
 
+    # CN repair item 2 (backward step, CN_PUBLIC_SELF_CALIBRATION_v1): score the frozen prior issue against the
+    # completed week's committed hourly archive, point in time at the publication slot, before issuance. From
+    # 2026-W49 on only; earlier weeks return (None, None) and leave every replay byte-identical. Fail-soft.
+    from scripts.cycle_navigator.weekly_self_calibration import publish_for_issue as publish_self_calibration
+    self_calibration, self_calibration_entry = publish_self_calibration(
+        repo, prior_package=prev_machine, completed_year=completed_year, completed_week=completed_week,
+        as_of_utc=slot)
+
     context = {
         "contract": "CYCLE_NAVIGATOR_WEEKLY_INPUT_v1",
         "publication_contract": "WEEKLY_CYCLE_NAVIGATOR_PUBLICATION_CONTRACT_v1_1",
@@ -800,6 +823,8 @@ def main() -> None:
         "prospective_range_bridge": load_bridge(repo, target_year=target_year, target_week=target_week, freeze_at=datetime.now(timezone.utc)),
         "range_continuity_rule": "READY 168h hourly capture makes BTC/ETH weekly and intraday ranges mandatory."
     }
+    if self_calibration_entry is not None:
+        context["prior_week_self_calibration"] = self_calibration
     # Supply an immutable pre-model observation of the actual retained spot
     # pair/quote and weekly source bytes. This is a DATA-QUALITY HINT, not
     # independent attestation of the LLM-generated weekly price envelope.
@@ -848,8 +873,15 @@ def main() -> None:
     # belongs upstream in Master Monday/Research and never gates the seven
     # immutable day-by-day forecast points or the published report.
     # This single owner-approved prospective issue records its TRUE clock.
+    # CN repair item 1 (risk-clock truth, label-only): the origin of the carried protection state is resolved
+    # from the hash-bound prior issues in the repository, the same walk the daily Compass uses, and its age is
+    # measured at the publication slot clock so a local replay is byte-identical.
+    protection_origin = (origin_for_week_dir(repo, prior_pointer.get("week_dir"), prev_issue)
+                         if prev_machine is not None and prior_pointer is not None
+                         else {"status": "UNRESOLVED", "reason": "PRIOR_POINTER_UNAVAILABLE", "chain_issue_numbers": []})
     value = build_offline_value(context, range_forecast, prev_machine,
-                                target_year, target_week, issue, public_issue)
+                                target_year, target_week, issue, public_issue,
+                                protection_origin=protection_origin, as_of=parse_utc(slot))
     raw = {"id": None, "usage": {"input_tokens": 0, "output_tokens": 0},
            "status": "completed", "issuer_method": OFFLINE_ISSUER_METHOD,
            "api_request_performed": False}
@@ -863,6 +895,9 @@ def main() -> None:
         raise SystemExit("previous_issue_number_mismatch")
     if not str(value.get("base_case_4_8_weeks") or "").strip():
         raise SystemExit("base_case_4_8_weeks_missing")
+    if self_calibration_entry is not None and any(
+            "## Prior week, scored (" not in str(value.get(key) or "") for key in ("readable_markdown", "x_ready_markdown")):
+        raise SystemExit("self_calibration_section_missing")
 
     evaluation = value.get("evaluation") or {}
     expected_ids = context.get("previous_score_parameter_ids") or []
@@ -1051,6 +1086,12 @@ def main() -> None:
         freeze, target_year, target_week,
         datetime.fromtimestamp(generated_unix, timezone.utc))
     source_manifest = {"daily_path_issuance": daily_path_issue, "daily_product_acceptance": daily_product, "daily_path_recovery": daily_recovery_receipt, "original_price_product_diagnostic": build_weekly_price_product_diagnostic(context, freeze, daily_product, daily_recovery_receipt), "issuer_method": OFFLINE_ISSUER_METHOD, "api_request_performed": False, "contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1", "issue_number": issue, "public_issue_number": public_issue, "completed_iso_year": completed_year, "completed_iso_week": completed_week, "target_iso_year": target_year, "target_iso_week": target_week, "deterministic_range_baseline_persistence": {"forecast": range_forecast_persistence, "prior_score": prior_range_score_persistence}, "master_monday_dir": str(mm_dir.relative_to(repo)), "master_monday_files": {name: sha256_bytes((mm_dir / name).read_bytes()) for name in required}, "previous_issue_number": prev_issue or None, "previous_machine_available": prev_machine is not None, "previous_exact_text_available": prev_text is not None}
+    benchmark_snapshot = freeze_baselines(repo, year=target_year, week=target_week,
+                                         generated_unix=generated_unix, completed_capture=weekly_capture,
+                                         range_forecast=range_forecast)
+    source_manifest["range_benchmark_freeze"] = benchmark_snapshot
+    if self_calibration_entry is not None:
+        source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
     scoring_valid_from_utc = datetime.fromtimestamp(scoring_valid_from_unix, tz=timezone.utc).isoformat().replace("+00:00", "Z")
     package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1", "generated_unix": generated_unix, "public_issue_number": public_issue, "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY", "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED", "source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest)), **value}
@@ -1086,6 +1127,8 @@ def main() -> None:
         "frozen_unix": generated_unix,
         "source_forecast_freeze_path": str((target_dir / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json").relative_to(repo)),
         "source_forecast_freeze_sha256": pointer["forecast_freeze_sha256"],
+        "source_manifest_sha256": package["source_manifest_sha256"],
+        "range_benchmark_snapshot_sha256": benchmark_snapshot.get("snapshot_sha256"),
         "source_binding_path": str((target_dir / "CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json").relative_to(repo)),
         "daily_path_issuance": daily_path_issue,
         "daily_product_acceptance": daily_product,
@@ -1100,7 +1143,7 @@ def main() -> None:
     (target_dir / "CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json").write_bytes(canonical_bytes(site_receipt))
     (target_dir / "CYCLE_NAVIGATOR_DELIVERY_POINTER.json").write_bytes(canonical_bytes(pointer))
     (repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json").write_bytes(canonical_bytes(pointer))
-    append_forward_ranges(repo, public_issue_number=public_issue, machine_issue_number=issue, year=target_year, week=target_week, generated_unix=generated_unix, freeze=freeze)
+    append_forward_ranges(repo, public_issue_number=public_issue, machine_issue_number=issue, year=target_year, week=target_week, generated_unix=generated_unix, freeze=freeze, baseline_snapshot=benchmark_snapshot)
 
     series_path = repo / "05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json"
     series = maybe_json(series_path) or {

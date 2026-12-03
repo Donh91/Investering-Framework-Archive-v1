@@ -1,16 +1,43 @@
 {
-  "action_id": "081cead1a9ddaf659156",
+  "action_id": "8fd0dcc3e7ce05fa0ba2",
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
   "canonical_effect": false,
   "contract": "CYCLE_NAVIGATOR_AUTONOMOUS_CALIBRATION_STATE_v1",
   "deep_research_authorized": false,
   "eligible_verified_row_n": 0,
-  "evidence_fingerprint": "d0977a5a8649c2312882b932e9148766000070282d00d725f4e6d65311bc0004",
+  "evidence_fingerprint": "073666ff50588beeae9429ffc3f0b57f300c8024200d53850b713f8913c139d6",
   "latest_forecast_id": "",
   "latest_observation_ts": "",
   "paid_data_authorized": false,
   "portfolio_execution": false,
-  "reason": "insufficient verified forward rows for escalation",
+  "reason": "live freeze ledger read; no independently admitted baseline/outcome join",
+  "retained_outcome_join": {
+    "contract": "CN_R6_RETAINED_OUTCOME_JOIN_DIAGNOSTIC_v1",
+    "excluded": {
+      "NOT_FULL_WINDOW_PROSPECTIVE": 2,
+      "NO_ORIGINAL_FROZEN_BENCHMARK": 106,
+      "UNSUPPORTED_IDENTITY": 2,
+      "WEEK_NOT_MATURE": 4
+    },
+    "independence_attested": false,
+    "joined_rows": 0,
+    "raw_rows": 114,
+    "rows": [],
+    "scientifically_eligible_rows": 0
+  },
   "selected_action": "CONTINUE_CALIBRATION",
+  "source_coverage_v2": {
+    "calendar_week_clusters": 14,
+    "independence_attested": false,
+    "labelled_prospective_calendar_week_clusters": 11,
+    "labelled_prospective_max_nonoverlapping_windows": 28,
+    "labelled_prospective_rows": 76,
+    "labelled_prospective_unique_clocks": 11,
+    "max_nonoverlapping_calendar_windows": 42,
+    "missing_freeze_clock_rows": 18,
+    "raw_rows": 114,
+    "scientific_eligibility": "UNADMITTED_FREEZE_LEDGER_ONLY",
+    "unique_recorded_freeze_clocks": 11
+  },
   "status": "ACTIVE"
 }

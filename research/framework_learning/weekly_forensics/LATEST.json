@@ -1,5 +1,5 @@
 {
-  "actionable_count": 2,
+  "actionable_count": 3,
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
   "automatic_budget_guard_change": false,
   "automatic_market_semantic_change": false,
@@ -44,6 +44,24 @@
       "stop_condition": "stop if provenance/timestamps are incomplete"
     },
     {
+      "acceptance_gate": "EXISTING_TASK_SPECIFIC_POST_FIX_GATE",
+      "cheapest_sufficient_executor": "DETERMINISTIC",
+      "dedup_key": "dc2eb52c1106137b3701",
+      "evidence_refs": [
+        "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
+        "research/remediation/LATEST_REMEDIATION_QUEUE.json"
+      ],
+      "fingerprint": "4f5cd8bc71877dc7467e",
+      "module": "META_HEALTH",
+      "next_action": "deduplicate against the existing remediation queue and route only unresolved reproducible signatures",
+      "owner": "REMEDIATION_MATURATION",
+      "reason": "automation health contains active RED/blocker evidence (red=4, amber=11, blockers=7)",
+      "root_cause_confidence": "HIGH",
+      "route": "DETERMINISTIC_REPAIR",
+      "severity": "HIGH",
+      "stop_condition": "stop when finding is absent, superseded, already fixed, or requires semantic/budget change"
+    },
+    {
       "acceptance_gate": "MASTER_MONDAY_ADVISORY_FIREWALL_PASS",
       "cheapest_sufficient_executor": "OWNER_OR_SPECIALIST",
       "dedup_key": "0d97fd56080a24a17dfc",
@@ -63,23 +81,23 @@
     {
       "acceptance_gate": "NO_CANONICAL_PROMOTION",
       "cheapest_sufficient_executor": "DETERMINISTIC",
-      "dedup_key": "dfc348aa25a8daf4fa27",
+      "dedup_key": "2167edc0101f8d5b81de",
       "evidence_refs": [
         "00_ARCHIVE_CONTROL/research_governance_v1/compounding_learning_v1/STATE.json"
       ],
-      "fingerprint": "7607bb303a9b98babd00",
+      "fingerprint": "e49407692d4b57c2502b",
       "module": "LEARNING_MATURATION",
       "next_action": "retain delta-only learning and negative memory; no automatic promotion",
       "owner": "COMPOUNDING_LEARNING_CONTROLLER",
-      "reason": "weekly maturation snapshot: families=354, matured_outcomes=1604",
+      "reason": "weekly maturation snapshot: families=380, matured_outcomes=1749",
       "root_cause_confidence": "MEDIUM",
       "route": "NO_ACTION",
       "severity": "INFO",
       "stop_condition": "stop if source authority is not research-only"
     }
   ],
-  "generated_at_utc": "2026-11-23T13:34:25.183394Z",
-  "iso_week": 47,
+  "generated_at_utc": "2026-11-30T14:20:08.521729Z",
+  "iso_week": 48,
   "iso_year": 2026,
   "master_monday_delta": {
     "authority": "ADVISORY_ONLY",
@@ -91,13 +109,19 @@
         "severity": "HIGH"
       },
       {
+        "module": "META_HEALTH",
+        "reason": "automation health contains active RED/blocker evidence (red=4, amber=11, blockers=7)",
+        "route": "DETERMINISTIC_REPAIR",
+        "severity": "HIGH"
+      },
+      {
         "module": "CONSUMPTION_HEALTH",
         "reason": "high-value advisory evidence exists but is intentionally/not yet consumed by Master Monday",
         "route": "SOURCE_OWNER",
         "severity": "MEDIUM"
       }
     ],
-    "source_iso_week": 47,
+    "source_iso_week": 48,
     "source_iso_year": 2026,
     "source_mode": "FINAL"
   },

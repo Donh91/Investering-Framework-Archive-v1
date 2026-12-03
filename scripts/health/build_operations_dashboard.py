@@ -12,8 +12,14 @@ UTC = timezone.utc
 SEVERITY = {'GREEN': 0, 'AMBER': 1, 'UNKNOWN': 1, 'RED': 2}
 
 
+FUTURE_SKEW_HOURS = 5 / 60  # clock skew tolerated before a producer clock counts as FUTURE_TIMESTAMP
+
+
 def parse_time(value: Any):
-    if isinstance(value, (int, float)): return datetime.fromtimestamp(value, UTC)
+    if isinstance(value, bool): return None  # JSON true/false is not an epoch clock
+    if isinstance(value, (int, float)):
+        try: return datetime.fromtimestamp(value, UTC)
+        except (OverflowError, ValueError, OSError): return None  # NaN, inf, out-of-range epoch
     if not isinstance(value, str) or not value: return None
     try: return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(UTC)
     except ValueError: return None
@@ -51,7 +57,9 @@ def combine_status(*values): return max(values,key=lambda v:SEVERITY.get(v,1))
 
 def freshness(timestamp, reference, green_hours, red_hours):
     if timestamp is None: return 'UNKNOWN','TIMESTAMP_UNAVAILABLE',None
-    age=round(max(0.0,(reference-timestamp).total_seconds()/3600.0),3)
+    raw_age=(reference-timestamp).total_seconds()/3600.0
+    if raw_age < -FUTURE_SKEW_HOURS: return 'UNKNOWN','FUTURE_TIMESTAMP',None
+    age=round(max(0.0,raw_age),3)
     if age<=green_hours: return 'GREEN','FRESH',age
     if age<=red_hours: return 'AMBER','DELAYED',age
     return 'RED','STALE',age
