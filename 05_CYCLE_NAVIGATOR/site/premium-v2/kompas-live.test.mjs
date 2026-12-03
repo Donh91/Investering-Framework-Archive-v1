@@ -238,7 +238,14 @@ test('Kompas root mounts one live card where DOM order equals visual order and f
  assert.match(html,/data-cn-live-asset="BTC" aria-pressed="true"/);
  assert.match(html,/Visningen er ikke en købs- eller salgsanbefaling/);
  assert.match(runtime,/new URL\('\.\.\/\.\.\/data\/kompas-live\.json',import\.meta\.url\)\)\.catch\(\(\)=>null\)/);
- assert.match(runtime,/import \{liveViewModel,liveChart\} from '\.\/kompas-live\.mjs'/);
+ assert.match(runtime,/import \{liveViewModel\} from '\.\/kompas-live\.mjs'/);
+ // v8: the card draws the live week (kompas-live-week.mjs) and also reads the remembered week file
+ assert.match(runtime,/import \{liveWeekModel,liveWeekChart,scrubGeometry,stopAtX\} from '\.\/kompas-live-week\.mjs'/);
+ assert.match(runtime,/new URL\('\.\.\/\.\.\/data\/kompas-live-week\.json',import\.meta\.url\)\)\.catch\(\(\)=>null\)/);
+ for(const id of ['cn-live-week-scrub','cn-live-week-readout','cn-live-week-memory','cn-live-week-frozen'])
+  assert.equal((html.match(new RegExp('id="'+id+'"','g'))||[]).length,1,id);
+ assert.match(html,/id="cn-live-week-scrub" role="slider" tabindex="0"/);
+ assert.match(html,/id="cn-live-week-frozen" href="#variant-panel"/);
  assert.match(runtime,/renderLiveForecast\(\)/);
  assert.match(runtime,/createElementNS/);
  assert.doesNotMatch(runtime,/innerHTML/);

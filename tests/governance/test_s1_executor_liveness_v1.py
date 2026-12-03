@@ -94,7 +94,7 @@ class HoldFromTheJobStart(unittest.TestCase):
         self.assertEqual(job["permissions"], {"contents": "write", "actions": "read", "pull-requests": "write", "issues": "write"})
         self.assertEqual(EXEC_WORKFLOW["permissions"], {})
         switch = json.loads((ROOT / B.SWITCH).read_text(encoding="utf-8"))
-        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_ONLY", "OFF"))
+        self.assertEqual((switch["executor"], switch["live_scope"], switch["fallback_route"]), ("LIVE", "MERGE_LOW_NORMAL_REVIEWED", "OFF"))
 
 
 class ReviewConditionsL2L4(unittest.TestCase):
@@ -270,6 +270,46 @@ class RecoveryScenarios(unittest.TestCase):
             h.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/log")
         metro = yaml.safe_load((ROOT / ".github/workflows/framework-metronome.yml").read_text(encoding="utf-8"))
         self.assertEqual(metro["permissions"], {"actions": "write", "contents": "read", "deployments": "read"})   # unchanged
+
+
+def raw_line(run_id, attempt, **fields):
+    """A health line with exactly these brief fields (an absent key stays absent, unlike hline's defaults)."""
+    doc = dict({"v": 1, "run": str(run_id), "attempt": str(attempt), "result": "WOULD_MERGE(pr=7)", "mode": "SHADOW"}, **fields)
+    return "2026-11-26T14:30:00Z S1_EXECUTOR_HEALTH " + json.dumps(doc, sort_keys=True) + "\n"
+
+
+class BriefAttemptCompatibilityR5(unittest.TestCase):
+    """R5: one rule for the metronome's attempt_state and the executor's evaluated_before. Absent/null/empty
+    brief_attempt beside this brief run matches every attempt of it (suppress only); a present value that is not a
+    positive number is UNKNOWN (no retry); the comparison is by decimal text, so an int and its string agree."""
+
+    def state(self, line):
+        return M.attempt_state(Reader(attempts={(20, 1): {"log": line}}), erun(26, rid=20) | {"run_attempt": 1}, 1, D)
+
+    def test_absent_null_or_empty_brief_attempt_still_suppresses(self):
+        for fields in ({"brief_run": "10"}, {"brief_run": "10", "brief_attempt": None}, {"brief_run": "10", "brief_attempt": ""}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.state(raw_line(20, 1, **fields)), M.EVALUATED)
+                self.assertEqual(due([D], [erun(26, rid=20)], Reader(attempts={(20, 1): {"log": raw_line(20, 1, **fields)}})), (False, "ALREADY_EVALUATED"))
+
+    def test_a_malformed_brief_identity_is_unknown_never_retry(self):
+        for fields in ({"brief_run": "10", "brief_attempt": "x"}, {"brief_run": "10", "brief_attempt": "0"},
+                       {"brief_run": "10", "brief_attempt": True}, {"brief_run": "ten", "brief_attempt": "1"},
+                       {"brief_run": "0", "brief_attempt": "1"}, {"brief_run": "10", "brief_attempt": "-1"}):
+            with self.subTest(fields=fields):
+                self.assertEqual(self.state(raw_line(20, 1, **fields)), M.UNKNOWN)
+                self.assertEqual(due([D], [erun(26, rid=20)], Reader(attempts={(20, 1): {"log": raw_line(20, 1, **fields)}})), (False, "EVALUATION_UNKNOWN"))
+
+    def test_an_int_and_its_decimal_text_agree(self):
+        self.assertEqual(self.state(raw_line(20, 1, brief_run=10, brief_attempt=1)), M.EVALUATED)
+
+    def test_another_attempt_of_the_brief_is_still_another_publication(self):
+        self.assertEqual(self.state(raw_line(20, 1, brief_run="10", brief_attempt="2")), M.NOT_EVALUATED)
+
+    def test_a_commit_subject_echoed_by_checkout_is_not_a_health_line(self):
+        echo = "2026-11-26T14:29:00Z HEAD is now at 1234567 x S1_EXECUTOR_HEALTH " + json.dumps({"v": 1, "run": "20", "attempt": "1", "brief_run": "10", "brief_attempt": "1", "result": "OK"})
+        self.assertEqual(self.state(echo + "\n" + raw_line(20, 1, brief_run="10", brief_attempt="2")), M.NOT_EVALUATED)
+        self.assertEqual(self.state(echo), M.UNKNOWN)                                   # no health line at all: unknown, as before
 
 
 if __name__ == "__main__":

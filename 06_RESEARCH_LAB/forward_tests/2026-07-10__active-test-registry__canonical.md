@@ -442,6 +442,58 @@ authority: RESEARCH_ONLY_NO_PORTFOLIO_NO_TRADING_NO_AUTO_PROMOTION
 
 T13 is a registration repair for the already-open #1134 child execution packet of #1087. It creates no new market engine, scanner, scorer, wallet sensor, forecast owner or portfolio authority. E2 remains HOLD. The public control plane stores only contracts and provider-value-free provenance receipts; restricted observation values remain in `Donh91/secrets`. A valid row is not proof of edge.
 
+## T14 - Kompas Live Path Retrospective Calibration
+
+```yaml
+test_id: KOMPAS_LIVE_PATH_CALIBRATION_V1
+status: REGISTERED_RETROSPECTIVE_CALIBRATION
+canonical_exception: OWNER_DECISION_2026_11_30_SCORE_LIVE_BRIDGE_173_COMMENT_7285143735_AGENTS_SECTION_4
+question: Does the remembered Kompas live path's day direction (Challenger B p_up per target day) beat a no-skill 0.25 Brier, and does it beat the frozen weekly forecast's day direction on the same asset-days?
+start: FIRST_MEMORY_SNAPSHOT_AT_OR_AFTER_THE_REGISTRATION_FLOOR_NO_BACKFILL
+registration_floor: written once by the first scoring run on main after this entry is merged (eligible_from_utc is that run's real clock); memory rows issued earlier are never scored
+prior_rows_status: MEMORY_ROWS_ISSUED_BEFORE_THE_REGISTRATION_FLOOR_ARE_NEVER_SCORED
+unit: one remembered live snapshot x one target UTC day x one asset (BTC, ETH); outcome 1[close at the target day end > snapshot P0]; scored from the first full hour after issue with a full hourly census of at least 6 bars (Challenger A/B registered day rules)
+required_fields:
+  - snapshot row_sha256, issue_hour_utc and issued_at_utc from KOMPAS_LIVE_WEEK_MEMORY_v1
+  - target_end_utc and scored_from_utc
+  - scored_at_utc (writer clock at append)
+  - realized close, low and high from the verified hourly census
+  - up and brier (Challenger B scorer), interval_score and range_covered (Challenger A functions)
+  - frozen weekly comparison where the freeze exists, with its sha256
+rows_total: 0_POST_REGISTRATION
+valid_source_rows: 0
+valid_outcome_rows: 0
+divergence_days: 0
+metric: asset-day Brier of the remembered Challenger B p_up against 1[close > P0], computed by the imported Challenger B scorer; descriptive interval score of the remembered live frame (Challenger A range family, q 0.5) at alpha 0.5 normalized by P0, and its range coverage against nominal 0.5, where the frame exists
+benchmark: NO_SKILL_DIRECTION_PROBABILITY_0_50_BRIER_0_25
+secondary_benchmark: FROZEN_WEEKLY_FORECAST_DAY_DIRECTION_SAME_ASSET_DAY
+secondary_benchmark_rule: where CYCLE_NAVIGATOR_FORECAST_FREEZE exists for the target day's ISO week, its daily_price_path expected_close against the same snapshot P0 as a hard 0/1 direction, Brier on the same asset-day outcome, and its daily_range_plan band at the same alpha for the interval score; compared only when the freeze passes Challenger A's first_in_main proof (single unchanged first-parent introduction on main, working bytes equal) and that first-main clock precedes the scored window; otherwise not compared, never imputed
+point_in_time_rules:
+  - only snapshots issued before their target day's close are scored
+  - a target day is scored only after it has fully closed, from bars closed by the scoring clock
+  - each snapshot x target day is scored exactly once; the score ledger is append-only and hash-chained
+  - a score is written within 48 hours of the target close (Challenger A first-maturity grace) or never; after that the row is an abstention that carries no number
+  - abstentions are mechanical (short first day, missing model probability, close tie, grace window missed); an abstention before the grace window ends is refused
+  - late, duplicate, premature, out-of-order or tampered rows and any broken memory or score chain are refused and nothing is appended
+  - work resumes from ledger state, not a clock window: a memory week stays open until every key is scored or mechanically abstained, and only then is it recorded in an append-only settlement log; settlement claims are re-proven at every projection
+min_n_before_any_claim: 8 matured (closed at the projection clock) ISO week clusters and 100 distinct scored target asset-days inside them; hourly re-issuances overlap heavily, so snapshot-level counts are descriptive only and the claim unit is the equal-weight mean per target asset-day, clustered by ISO week
+round3_exclusion: NOT_APPLICABLE_INPUTS_ARE_PUBLIC_HOURLY_SPOT_AND_THE_VERIFIED_OFFICIAL_COMPASS_POINTER; any Round 3 input voids the affected rows
+blocked_by: [REGISTRATION_PR_NOT_MERGED, HOURLY_WRITER_PR_2421_NOT_MERGED]
+next_review: AFTER_8_MATURED_WEEK_CLUSTERS_OR_WEEKLY_STATUS
+promotion_condition: none; no automatic promotion and no decision, trading or promotion authority at any N; after the minimum N a result may only inform a separate governance review
+kill_condition: suspend scoring and void the affected rows on any point-in-time violation above, a recomputed instead of remembered probability, a frozen-field mutation, or any live number or score reaching a decision, trading or promotion lane (that also voids the AGENTS.md section 4 Kompas live exception); after the minimum N, if the live mean Brier by target day is not below 0.25 in at least 7 of the first 8 non-tied matured week clusters (the Challenger B one-sided sign rule), record LIVE_DIRECTION_UNPROVEN and keep the live tilt described as untested; if it is above 0.25 in 6 or more of those 8 clusters, recommend removing the tilt from the live display
+owner: KOMPAS_LIVE_RESEARCH_DISPLAY (scripts/cycle_navigator/build_kompas_live_path.py)
+memory_ledger: 05_CYCLE_NAVIGATOR/kompas_live_week_memory/
+score_ledger: 05_CYCLE_NAVIGATOR/kompas_live_week_memory/calibration/
+validator_path: scripts/cycle_navigator/kompas_live_calibration.py
+scorer_path: scripts/research/task2_challenger_b_kompas_tilt_v1.py
+interval_scorer_path: scripts/research/task2_challenger_a_sqrt_t_vol_band_v1.py
+public_projection: kompas-live-week.json score block, aggregates only, labelled research calibration, not authority
+authority: RESEARCH_CALIBRATION_ONLY_NO_DECISION_NO_TRADING_NO_PROMOTION
+```
+
+T14 implements the owner decision of 2026-11-30 (Bridge #173, comment 7285143735: "Ja, scor live"). It scores what the registered Kompas live display already issued and remembered. It creates no new forecast, engine, scorer or ledger owner, and it reuses the Challenger B and Challenger A scorers by import. It is kept strictly apart from Challenger B's single confirmatory 8-week analysis: overlapping hourly re-issuances are calibration evidence, never a second confirmatory test. The frozen weekly forecast is unchanged. No live number, and no score of one, may reach a trade or decision authority.
+
 
 ---
 

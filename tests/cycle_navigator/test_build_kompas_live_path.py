@@ -642,5 +642,179 @@ class KompasLivePathTests(unittest.TestCase):
         self.assertEqual(doc["inputs"]["challenger_b_prereg"]["status"], "ABSENT")
 
 
+class KompasLiveWeekMemoryTests(unittest.TestCase):
+    """KOMPAS_LIVE_WEEK_MEMORY_v1: append-only, first issuance wins, point-in-time, never rewritten."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Repo(Path(tmp.name))
+        self.repo.hourly(dt.datetime(2026, 10, 13, tzinfo=UTC), NOW)
+        self.repo.prereg()
+        self.repo.packet(NOW - 3 * H)
+        self.ledger = K.memory_path(self.repo.root, NOW)
+
+    def issue(self, now, commit="c0ffee"):
+        return K.remember(self.repo.root, K.seal(K.build(self.repo.root, None, now)), now, commit)
+
+    def rows(self):
+        return [json.loads(x) for x in self.ledger.read_text().splitlines()]
+
+    def test_one_snapshot_per_hourly_bar_with_issue_first_known_and_source_clocks(self):
+        now = NOW - 2 * H + dt.timedelta(minutes=14)
+        got = self.issue(now)
+        self.assertEqual((got["memory"], got["seq"]), ("REMEMBERED", 0))
+        self.assertEqual(self.ledger.relative_to(self.repo.root).as_posix(),
+                         "05_CYCLE_NAVIGATOR/kompas_live_week_memory/2026/W46.jsonl")
+        row = self.rows()[0]
+        doc = K.seal(K.build(self.repo.root, None, now))
+        self.assertEqual((row["issue_hour_utc"], row["issued_at_utc"]), ("2026-11-13T16:00:00Z", "2026-11-13T16:14:00Z"))
+        self.assertEqual(row["first_known"]["utc"], row["issued_at_utc"])
+        self.assertEqual((row["source_commit"], row["path_sha256"]), ("c0ffee", doc["path_sha256"]))
+        self.assertEqual(row["inputs_as_of"]["hourly_as_of_utc"], doc["assets"]["BTC"]["as_of_utc"])
+        self.assertEqual(row["inputs_as_of"]["official_compass"], doc["inputs"]["official_compass"])
+        self.assertEqual(row["inputs_as_of"]["challenger_b_prereg_sha256"], doc["inputs"]["challenger_b_prereg"]["sha256"])
+        for asset in K.ASSETS:  # the remembered numbers ARE the issued numbers; nothing is recomputed
+            live = doc["assets"][asset]
+            self.assertEqual(row["assets"][asset]["p0"], live["p0"])
+            self.assertEqual([(d["end_utc"], d["centre"], d["lo"], d["hi"]) for d in row["assets"][asset]["days"]],
+                             [(d["end_utc"], d["centre"], d["lo"], d["hi"]) for d in live["days"]])
+            self.assertEqual([d["challenger_b_p_up"] for d in row["assets"][asset]["days"]],
+                             [d["p_up"] for d in live["challenger_b"]["p_up_by_day"]])
+        self.assertEqual(row["authority"], {"research_only": True, "official_forecast": False,
+                                            "compass_probability_claim": False, "scored": False,
+                                            "trading": False, "promotion": False})
+
+    def test_first_issuance_wins_and_the_file_is_never_rewritten(self):
+        self.issue(NOW - H + dt.timedelta(minutes=13))
+        before = self.ledger.read_bytes()
+        again = self.issue(NOW - H + dt.timedelta(minutes=50))  # same bar, later Pages rebuild
+        self.assertEqual(again["memory"], "ALREADY_REMEMBERED")
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.issue(NOW + dt.timedelta(minutes=13))
+        after = self.ledger.read_bytes()
+        self.assertTrue(after.startswith(before))  # strictly appended
+        rows = self.rows()
+        self.assertEqual([r["seq"] for r in rows], [0, 1])
+        self.assertEqual(rows[1]["prev_row_sha256"], rows[0]["row_sha256"])
+        self.assertEqual(rows[0]["prev_row_sha256"], K.MEMORY_GENESIS)
+
+    def test_backdated_snapshot_is_rejected_and_writes_nothing(self):
+        self.issue(NOW + dt.timedelta(minutes=13))
+        before = self.ledger.read_bytes()
+        with self.assertRaisesRegex(K.MemoryRejected, "BACKDATED"):
+            self.issue(NOW - 2 * H + dt.timedelta(minutes=13))
+        self.assertEqual(self.ledger.read_bytes(), before)
+
+    def test_late_snapshot_is_never_remembered(self):
+        # 91 minutes after the bar the producer is already UNAVAILABLE (HOURLY_STALE): nothing to remember.
+        late = self.issue(NOW + dt.timedelta(minutes=91))
+        self.assertEqual(late, {"memory": "SKIPPED", "reason": "NO_OK_ASSET"})
+        self.assertFalse(self.ledger.exists())
+        # A hand-made row that claims an old bar with a later writer clock fails verification.
+        doc = K.seal(K.build(self.repo.root, None, NOW))
+        with self.assertRaisesRegex(K.MemoryRejected, "ISSUED_OUTSIDE_FRESHNESS_WINDOW"):
+            K.remember(self.repo.root, doc, NOW + 5 * H)
+        with self.assertRaisesRegex(K.MemoryRejected, "ISSUED_OUTSIDE_FRESHNESS_WINDOW"):
+            K.remember(self.repo.root, doc, NOW - H)  # "issued" before its own bar closed
+        self.assertFalse(self.ledger.exists())
+
+    def test_cli_refuses_a_chosen_clock_when_remembering(self):
+        out = self.repo.root / "out" / "kompas-live.json"
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()) as err:
+            K.main(["--repo-root", str(self.repo.root), "--latest-json", "", "--output", str(out),
+                    "--now", "2026-11-13T18:00:00Z", "--remember"])
+        self.assertIn("back-date", err.getvalue())
+        self.assertFalse(self.ledger.exists())
+
+    def test_cli_remember_uses_the_real_clock_and_publishes_the_week_file(self):
+        out = self.repo.root / "out" / "kompas-live.json"
+        clock = mock.Mock(wraps=dt.datetime)
+        clock.now.return_value = NOW + dt.timedelta(minutes=13)
+        buf = io.StringIO()
+        with mock.patch.object(K.dt, "datetime", clock), redirect_stdout(buf):
+            self.assertEqual(K.main(["--repo-root", str(self.repo.root), "--latest-json", "", "--output", str(out),
+                                     "--remember", "--source-commit", "abc123"]), 0)
+        summary = json.loads(buf.getvalue())
+        self.assertEqual(summary["week_memory"]["memory"], "REMEMBERED")
+        self.assertEqual(summary["week"], {"status": "OK", "snapshots": 1})
+        week = json.loads((out.parent / "kompas-live-week.json").read_text())
+        self.assertEqual((week["contract"], week["memory"]["snapshots"]), ("KOMPAS_LIVE_WEEK_v1", 1))
+
+    def test_tampering_with_a_remembered_forecast_breaks_the_chain_and_blocks_writes(self):
+        for k in (3, 2, 1):
+            self.issue(NOW - k * H + dt.timedelta(minutes=13))
+        rows = self.rows()
+        rows[1]["assets"]["BTC"]["days"][0]["centre"] += 100  # hindsight edit
+        self.ledger.write_text("".join(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+        with self.assertRaisesRegex(K.MemoryRejected, "CHAIN_BROKEN"):
+            K.read_memory(self.ledger)
+        tampered = self.ledger.read_bytes()
+        with self.assertRaisesRegex(K.MemoryRejected, "CHAIN_BROKEN"):
+            self.issue(NOW + dt.timedelta(minutes=13))
+        self.assertEqual(self.ledger.read_bytes(), tampered)
+        week = K.week_document(self.repo.root, NOW + dt.timedelta(minutes=13))
+        self.assertEqual((week["status"], week["reason"]), ("UNAVAILABLE", "MEMORY_INVALID:CHAIN_BROKEN"))
+        self.assertEqual(week["assets"], {})  # an invalid ledger publishes no trail at all
+
+    def test_inserted_removed_or_reordered_lines_are_detected(self):
+        for k in (3, 2, 1):
+            self.issue(NOW - k * H + dt.timedelta(minutes=13))
+        rows = self.rows()
+        for bad in (rows[1:], [rows[0], rows[2]], [rows[1], rows[0], rows[2]], rows + [rows[2]]):
+            with self.assertRaises(K.MemoryRejected):
+                K.verify_memory(bad)
+        K.verify_memory(rows)
+        K.verify_memory(rows[:2])  # a prefix of an append-only ledger is itself valid
+
+    def test_week_file_lists_only_remembered_snapshots_and_realized_closes(self):
+        self.assertEqual(K.week_document(self.repo.root, NOW)["status"], "EMPTY")
+        for k in (2, 1, 0):
+            self.issue(NOW - k * H + dt.timedelta(minutes=13))
+        now = NOW + dt.timedelta(minutes=20)
+        week = K.week_document(self.repo.root, now)
+        self.assertEqual((week["status"], week["memory"]["snapshots"]), ("OK", 3))
+        self.assertEqual(week["week"], {"iso_week": "2026-W46", "start_utc": "2026-11-09T00:00:00Z",
+                                        "end_utc": "2026-11-16T00:00:00Z"})
+        rows = self.rows()
+        for asset in K.ASSETS:
+            block = week["assets"][asset]
+            self.assertEqual([s["issue_hour_utc"] for s in block["snapshots"]], [r["issue_hour_utc"] for r in rows])
+            for snap, row in zip(block["snapshots"], rows):
+                self.assertEqual(snap["row"], row["row_sha256"][:16])
+                self.assertEqual(snap["p0"], row["assets"][asset]["p0"])
+                self.assertEqual(snap["days"], [[d["end_utc"], d["centre"], d["lo"], d["hi"]]
+                                                for d in row["assets"][asset]["days"]])
+            series, _ = K.load_hourly(self.repo.root, WEEK - 2 * H, now)
+            self.assertEqual(block["actual"], [[K.iso(t), c] for t, c in series[asset] if t >= WEEK])
+            self.assertEqual(block["actual"][0][0], "2026-11-09T00:00:00Z")
+        # a snapshot issued after the projection clock is not shown (no forecast from the future)
+        early = K.week_document(self.repo.root, NOW - H + dt.timedelta(minutes=20))
+        self.assertEqual(early["memory"]["snapshots"], 2)
+
+    def test_week_file_makes_no_probability_claim_and_carries_no_private_strings(self):
+        self.issue(NOW + dt.timedelta(minutes=13))
+        week = K.week_document(self.repo.root, NOW + dt.timedelta(minutes=20))
+        text = json.dumps(week)
+        for banned in ("p_up", "Donh91", "Investering-Framework-Archive-v1", "week_dir", "source_commit", "c0ffee"):
+            self.assertNotIn(banned, text)
+        self.assertEqual(week["authority"]["compass_probability_claim"], False)
+        # Owner decision Bridge #173/7285143735: remembered snapshots are scored retrospectively by the
+        # registered test only; the week file carries aggregates labelled research calibration, not authority.
+        self.assertEqual(week["authority"]["scored"], "RETROSPECTIVE_CALIBRATION_ONLY")
+        self.assertEqual(week["authority"]["decision_authority"], False)
+        self.assertEqual((week["score"]["status"], week["score"]["label"]),
+                         ("NOT_STARTED", "research calibration, not authority"))
+
+    def test_a_new_iso_week_starts_a_new_ledger_file(self):
+        monday = dt.datetime(2026, 11, 16, 1, 13, tzinfo=UTC)
+        self.repo.hourly(dt.datetime(2026, 10, 13, tzinfo=UTC), monday)
+        self.repo.packet(monday - 2 * H)
+        self.issue(NOW + dt.timedelta(minutes=13))
+        got = K.remember(self.repo.root, K.seal(K.build(self.repo.root, None, monday)), monday)
+        self.assertEqual((got["seq"], got["path"]), (0, "05_CYCLE_NAVIGATOR/kompas_live_week_memory/2026/W47.jsonl"))
+        self.assertEqual(len(self.rows()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

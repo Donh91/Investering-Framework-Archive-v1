@@ -3,6 +3,7 @@
  * NO new stage classifier, timing model or trade action.
  * Weekly source can be DEGRADED while a qualified Official Compass is valid.
  */
+import {utcLabel} from './cycle-edge-summary.mjs';
 const TIER = Object.freeze([
  ['BTC','BTC','BTC'],
  ['ETH','ETH','ETH'],
@@ -34,7 +35,8 @@ function independentObservation(view,lang){
  const labels={BULLISH:['stigende','rising'],BEARISH:['faldende','falling'],MIXED:['blandet','mixed'],NEUTRAL:['neutralt','neutral'],SIDEWAYS:['sideværts','sideways']};
  if(!Object.hasOwn(labels,o.direction))return null;
  const direction=labels[o.direction][lang==='en'?1:0];
- return {label:tr(lang,'Observeret momentum: ','Observed momentum: ')+direction+' · '+o.observation_open_utc,
+ // Readable UTC hour (same formatter as the edge summary), never a raw ISO string.
+ return {label:tr(lang,'Observeret momentum: ','Observed momentum: ')+direction+' · '+utcLabel(o.observation_open_utc,lang),
   boundary:tr(lang,'Dette er aktuelt momentum, ikke en bekræftet cyklusfase eller kapitalrotation.',
    'This is current momentum, not a confirmed cycle phase or capital rotation.')};
 }

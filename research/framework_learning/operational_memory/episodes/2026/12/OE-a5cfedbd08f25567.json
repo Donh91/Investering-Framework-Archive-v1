@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/BOOTSTRAP.txt",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py",
+    "tests/governance/test_s1_runtime_contract_v1.py",
+    "tests/governance/test_s1_trajectory_replay_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-a5cfedbd08f25567",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(s1): BOOTSTRAP v10.4 direct connector calls from T1 + CONTINUATION (OWNER_GATED, owner paste, no contract change) Every natural v10.3 tick (contract 536d4878) printed S1_STEP 1-3b ok and then T1/T2/T3/T3H fail not_called (BRIEF_INCOMPLETE(T1:not_called)) with budget left: the host ended after the grouped 1-3b invocation. Hypothesis (not proven): the grouped T1-T3 orchestration invocation is not built. ChatGPT reproduced T1/T2/T3' interactively (Bridge #202). BOOTSTRAP.txt only: steps 1-3b stay one grouped invocation; DIRECT FROM T1 makes every later connector call directly (T3' path quer",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/BOOTSTRAP.txt": "cfae8f905c0509a1889b0fa94b909b4dee2b33d1",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py": "be01c79d4ca9c58ce5fb87bd5adbe574ab228b3e",
+    "tests/governance/test_s1_runtime_contract_v1.py": "15bf4b3a1e2906b16c8fabec03ea58bc2ea9831c",
+    "tests/governance/test_s1_trajectory_replay_v1.py": "cd562b0fecc84c40b93a32de64869547336d52d2"
+  },
+  "source_commit_sha": "a5cfedbd08f25567089aee7f0e25e355e4c11e79",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-01T17:05:49Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1 BOOTSTRAP v10.4: direct connector calls from T1 + CONTINUATION (OWNER_GATED, owner paste, no contract change) (#2431)"
+}

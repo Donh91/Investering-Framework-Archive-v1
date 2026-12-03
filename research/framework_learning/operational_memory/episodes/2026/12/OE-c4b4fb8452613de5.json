@@ -1,0 +1,38 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/pullback_forensics/2026-10-31__PULLBACK_RADAR_TIMEBOX_SHADOW_PREREG_v1.md",
+    "scripts/learning/pullback_warning_timeliness_shadow.py",
+    "tests/learning/test_compass_rolling_14d_audit.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "research",
+  "episode_id": "OE-c4b4fb8452613de5",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "stormwatch-sw1-data-status-admission-frozen-shadow-protect",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* STORMWATCH SW1: admit only data_status OK freezes; frozen shadow PROTECT REVIEW band (ELEVATED to HIGH, before CONFIRMED) Admission: the pullback timebox evaluator checked the tracker's data_quality but not the freeze's top-level data_status, so freezes the producer marked DEGRADED were admitted as learning evidence. It now uses the same rule as M6 eligible_freezes. Band: a research-only action band over the unchanged canonical risk state, written under protect_review_action_band_shadow in the existing rolling audit output. HIGH is in the band; ELEVATED enters only with the existing M6 price",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/pullback_forensics/2026-10-31__PULLBACK_RADAR_TIMEBOX_SHADOW_PREREG_v1.md": "79c49b1b8d1a4f3520417016a35daf6490153091",
+    "scripts/learning/pullback_warning_timeliness_shadow.py": "d8bd5533131ab172bb907380ed071f51031f9812",
+    "tests/learning/test_compass_rolling_14d_audit.py": "4b231f2e46158e6fe7393f808cedab02f2730677"
+  },
+  "source_commit_sha": "c4b4fb8452613de592a687c44bfd6d561d5302f2",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-02T20:47:06Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "STORMWATCH SW1: data_status admission repair and frozen shadow PROTECT REVIEW band (#2440)"
+}
