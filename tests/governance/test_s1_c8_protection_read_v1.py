@@ -35,8 +35,10 @@ class C8ProtectionProof(unittest.TestCase):
                 return copy.deepcopy(DETAIL)
             if path == "rules/branches/main":
                 return DETAIL["rules"]
+            if path == "rulesets":
+                return [copy.deepcopy(ROW)] if params["page"] == 1 else []
             if path == "branches/main":
-                return dict(branch, commit={"sha": "b" * 40}) if drift else branch
+                return dict(branch, protection={"enabled": True}) if drift else branch
             if path == CLASSIC:
                 # A fallback is not permitted, even if the ordinary token happened to see an exact 404.
                 raise urllib.error.HTTPError(path, 404, "fixture", {}, io.BytesIO(b'{"message":"Branch not protected"}'))
