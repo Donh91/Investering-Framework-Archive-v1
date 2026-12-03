@@ -5,17 +5,70 @@ an API response, a trade action or an override of archived prior forecasts.
 """
 from __future__ import annotations
 from copy import deepcopy
-from datetime import date
+from datetime import date, datetime
 import math
 
-METHOD = "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"
+from scripts.cycle_navigator.daily_price_journey import (
+    INHERITED_BASIS, OFFLINE_ISSUER_METHOD, issue_time, protection_inherited, risk_age_days, utc_stamp)
+
+METHOD = OFFLINE_ISSUER_METHOD
 DIM_IDS = ("REGIME_RESILIENCE", "LEADERSHIP", "ROTATION_TRANSMISSION",
            "BREADTH_PERSISTENCE", "FLOW_QUALITY_FRAGILITY")
 DOWN_SEQ = (-.7, -.55, .35, -.45, .9, .65, -.3)
 UP_SEQ = (.7, .55, -.35, .45, -.9, -.65, .3)
 
 
-def build_offline_value(context, baseline, previous, year, week, issue, public_issue):
+def _risk_clock(previous, issue, origin, as_of):
+    """Label-only provenance of the carried protection state (CN repair item 1, risk-clock truth).
+
+    ``origin`` is the publisher's hash-bound walk (daily_price_journey.origin_for_week_dir) from the prior issue.
+    When it is not supplied (a direct caller), the prior package alone decides: a prior that evaluated the state
+    is the origin; a prior that carried it (explicit state_basis, or the offline METHOD for packages that predate
+    the field) can only pass on its own declaration, marked unverified. A supplied but unresolved walk never falls
+    back to a declaration. This issuer has no weekly risk assessor, so the state is always NOT_RENEWED.
+    """
+    prior_issue = int(previous["issue_number"])
+    prior_protection = (previous.get("decision_projection") or {}).get("protection") or {}
+    origin_issue, evaluated, chain = None, None, None
+    if isinstance(origin, dict) and origin.get("status") == "RESOLVED":
+        prior_chain = origin.get("chain_issue_numbers")
+        if (type(origin.get("issue_number")) is int and isinstance(prior_chain, list) and prior_chain
+                and prior_chain[0] == prior_issue and prior_chain[-1] == origin["issue_number"]):
+            origin_issue, evaluated = origin["issue_number"], origin.get("evaluated_at_utc")
+            chain = [issue] + prior_chain
+            resolution = {"status": "RESOLVED", "method": "HASH_BOUND_IMMEDIATE_PREDECESSOR_WALK"}
+        else:
+            resolution = {"status": "UNRESOLVED", "reason": "ORIGIN_NOT_FOR_PRIOR_ISSUE"}
+    elif isinstance(origin, dict):
+        resolution = {"status": "UNRESOLVED", "reason": str(origin.get("reason") or "UNKNOWN")}
+    elif not protection_inherited(previous, require_projection_contract=False):
+        prior_clock = issue_time(previous)
+        origin_issue, evaluated, chain = prior_issue, (utc_stamp(prior_clock) if prior_clock else None), [issue, prior_issue]
+        resolution = {"status": "RESOLVED", "method": "PRIOR_ISSUE_EVALUATED"}
+    elif (prior_protection.get("state_basis") == INHERITED_BASIS
+          and type(prior_protection.get("inherited_from_issue_number")) is int):
+        origin_issue = prior_protection["inherited_from_issue_number"]
+        stated = prior_protection.get("risk_last_evaluated_at_utc")
+        evaluated = stated if isinstance(stated, str) else None
+        resolution = {"status": "DECLARED_BY_PRIOR_UNVERIFIED", "method": "PRIOR_ISSUE_DECLARATION"}
+    else:
+        resolution = {"status": "UNRESOLVED", "reason": "PRIOR_CARRIED_STATE_ORIGIN_UNKNOWN"}
+    if chain is not None:
+        resolution.update({"chain_issue_numbers": chain, "issues_carried": len(chain) - 1})
+    as_of_ok = isinstance(as_of, datetime) and as_of.utcoffset() is not None
+    return {
+        "state_basis": INHERITED_BASIS,
+        "inherited_from_issue_number": origin_issue,
+        "risk_last_evaluated_at_utc": evaluated,
+        "risk_age_days": risk_age_days(evaluated, as_of) if as_of_ok else None,
+        "risk_age_as_of_utc": utc_stamp(as_of) if as_of_ok else None,
+        "renewal": {"status": "NOT_RENEWED", "reason": "NO_WEEKLY_RISK_ASSESSOR"},
+        "risk_origin": resolution,
+    }
+
+
+def build_offline_value(context, baseline, previous, year, week, issue, public_issue,
+                        protection_origin=None, as_of=None):
     source = context.get("completed_week_hourly_capture") or {}
     mm = context.get("master_monday_pointer") or {}
     diag = source.get("hourly_gap_diagnostics") or {}
@@ -178,11 +231,8 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
                                     "invalidation":"Source-bound recovery and durable improved breadth weaken downside concern."})
     # K11 (2026-11-19): this issuer refreshes drivers only; pullback_risk_state, class and public text are carried
     # forward from the prior issue, not re-evaluated. Say so instead of presenting an inherited state as current.
-    prior_basis = (previous.get("decision_projection") or {}).get("protection", {}).get("state_basis")
-    decision["protection"]["state_basis"] = "INHERITED_FROM_PRIOR_ISSUE"
-    decision["protection"]["inherited_from_issue_number"] = (
-        (previous.get("decision_projection") or {}).get("protection", {}).get("inherited_from_issue_number")
-        if prior_basis == "INHERITED_FROM_PRIOR_ISSUE" else int(previous["issue_number"]))
+    # CN repair item 1 (risk-clock truth): label-only fields; no band, price, path or forecast number changes.
+    decision["protection"].update(_risk_clock(previous, issue, protection_origin, as_of))
     decision["issuer_method"] = METHOD
     lines=["# Cycle Navigator "+week_id,"","Method: "+METHOD,
            "ISSUED after completed source week. Original UTC issue/freeze clock is recorded by the publisher.",
