@@ -794,6 +794,14 @@ def main() -> None:
             prior_range_score_path.write_bytes(prior_score_payload)
             prior_range_score_persistence = "CREATED"
 
+    # CN repair item 2 (backward step, CN_PUBLIC_SELF_CALIBRATION_v1): score the frozen prior issue against the
+    # completed week's committed hourly archive, point in time at the publication slot, before issuance. From
+    # 2026-W49 on only; earlier weeks return (None, None) and leave every replay byte-identical. Fail-soft.
+    from scripts.cycle_navigator.weekly_self_calibration import publish_for_issue as publish_self_calibration
+    self_calibration, self_calibration_entry = publish_self_calibration(
+        repo, prior_package=prev_machine, completed_year=completed_year, completed_week=completed_week,
+        as_of_utc=slot)
+
     context = {
         "contract": "CYCLE_NAVIGATOR_WEEKLY_INPUT_v1",
         "publication_contract": "WEEKLY_CYCLE_NAVIGATOR_PUBLICATION_CONTRACT_v1_1",
@@ -815,6 +823,8 @@ def main() -> None:
         "prospective_range_bridge": load_bridge(repo, target_year=target_year, target_week=target_week, freeze_at=datetime.now(timezone.utc)),
         "range_continuity_rule": "READY 168h hourly capture makes BTC/ETH weekly and intraday ranges mandatory."
     }
+    if self_calibration_entry is not None:
+        context["prior_week_self_calibration"] = self_calibration
     # Supply an immutable pre-model observation of the actual retained spot
     # pair/quote and weekly source bytes. This is a DATA-QUALITY HINT, not
     # independent attestation of the LLM-generated weekly price envelope.
@@ -885,6 +895,9 @@ def main() -> None:
         raise SystemExit("previous_issue_number_mismatch")
     if not str(value.get("base_case_4_8_weeks") or "").strip():
         raise SystemExit("base_case_4_8_weeks_missing")
+    if self_calibration_entry is not None and any(
+            "## Prior week, scored (" not in str(value.get(key) or "") for key in ("readable_markdown", "x_ready_markdown")):
+        raise SystemExit("self_calibration_section_missing")
 
     evaluation = value.get("evaluation") or {}
     expected_ids = context.get("previous_score_parameter_ids") or []
@@ -1077,6 +1090,8 @@ def main() -> None:
                                          generated_unix=generated_unix, completed_capture=weekly_capture,
                                          range_forecast=range_forecast)
     source_manifest["range_benchmark_freeze"] = benchmark_snapshot
+    if self_calibration_entry is not None:
+        source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
     scoring_valid_from_utc = datetime.fromtimestamp(scoring_valid_from_unix, tz=timezone.utc).isoformat().replace("+00:00", "Z")
     package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1", "generated_unix": generated_unix, "public_issue_number": public_issue, "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY", "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED", "source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest)), **value}
