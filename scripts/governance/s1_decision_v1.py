@@ -759,25 +759,55 @@ def unverified_gate(gate):
     return code.startswith(UNVERIFIED_GATES)
 
 
+def c8_gate(brief):
+    """Only the narrow, explicitly proven ruleset-only class may pass C8."""
+    rules = brief.get("rulesets") if isinstance(brief.get("rulesets"), dict) else {}
+    active, protected = rules.get("active"), brief.get("main_protected")
+    if rules.get("stable") is not True or type(active) is not int or active < 0:
+        return "C8:ruleset_census"
+    if type(protected) is not bool:
+        return "C8:protection_unreadable"
+    if active == 0:
+        return "C8:main_protected" if protected else None
+    eff = rules.get("effective")
+    if not isinstance(eff, dict):
+        return "C8:ruleset_active"
+    if eff.get("stable") is not True:
+        return "C8:ruleset_census"
+    census, ids, fingerprints = rules.get("census"), eff.get("ids"), eff.get("fingerprints")
+    if (not isinstance(census, list) or not all(isinstance(r, list) and len(r) == 4 and type(r[0]) is int for r in census)
+            or not isinstance(ids, list) or len(ids) != active or ids != sorted(r[0] for r in census if r[2] == "active")
+            or not isinstance(fingerprints, list) or len(fingerprints) != active
+            or not all(isinstance(r, list) and len(r) == 2 and isinstance(r[1], str)
+                       and re.fullmatch(r"[0-9a-f]{64}", r[1]) for r in fingerprints)
+            or [r[0] for r in fingerprints] != ids):
+        return "C8:ruleset_census"
+    types = eff.get("types")
+    if (eff.get("unsupported") != [] or not isinstance(types, list) or not types
+            or any(t not in ("deletion", "non_fast_forward") for t in types)):
+        return "C8:ruleset_active"
+    if eff.get("token_bypass") != "never":
+        return "C8:bypass_unproven"
+    if eff.get("others_bypass") not in ("NONE", "NOT_VISIBLE"):
+        return "C8:bypass_present"
+    if eff.get("corroboration") not in ("MATCH", "UNAVAILABLE"):
+        return "C8:ruleset_census"
+    if protected is not True or brief.get("main_classic_protection") is not False:
+        return "C8:main_protected"
+    if eff.get("classic") != "EXPLICIT_ABSENCE":
+        return "C8:classic_unproven"
+    return None
+
+
 def lane_gates(brief):
     """The lane-level checks (C7, C8). Any reason: no merge in this decision, whatever the PRs look like."""
     out = []
     lane = brief.get("lane") if isinstance(brief.get("lane"), dict) else {}
     if lane.get("state") != "ON":
         out += [f"C7:{r}" for r in (lane.get("off_reasons") or ["lane_off"])][:3]
-    rules = brief.get("rulesets") if isinstance(brief.get("rulesets"), dict) else {}
-    active, protected = rules.get("active"), brief.get("main_protected")
-    # an active rule or a protected branch: compliance and bypass evidence cannot be proven with the job token. Fix round 6
-    # (S3): a proven active rule or a proven protected main is a verified block; a census that is not stable, a count
-    # that is not an integer, or a protection flag that is not a real bool is unread (UNVERIFIED), never "proven"
-    if rules.get("stable") is not True or type(active) is not int:
-        out.append("C8:ruleset_census")
-    elif active != 0:
-        out.append("C8:ruleset_active")
-    elif protected is True:
-        out.append("C8:main_protected")
-    elif protected is not False:
-        out.append("C8:protection_unreadable")
+    gate = c8_gate(brief)
+    if gate is not None:
+        out.append(gate)
     if not isinstance(brief.get("repo"), dict) or brief["repo"].get("identity") is not True:
         out.append("B1:repository_identity")
     return out
@@ -839,6 +869,11 @@ def _decide(brief, now=None):
         d["tick"] = f"S1_TICK NOOP {pr} {h8} {d['result']} main={(main or '-')[:8]} contract={contract8}"
         if cfg["executor"] != "LIVE":
             d["tick"] = shadow_tick(d["tick"])                   # fix round 6 (F3): never a ready-made S1_TICK line in SHADOW
+        reason, count = current_lane_streak(b, d)
+        if count >= 6:
+            lines = list(d["status_lines"])
+            lines[0] += f" ; LANE_BLOCKED({reason} x{count} builds)"
+            d["status_lines"] = lines
         d["print"] = observer_print(d, b.get("ledger"))
         return d
 
@@ -1098,7 +1133,8 @@ def intent_body(decision, repo_id, loop_blob, run_id):
         f"risk: {m['risk']}", f"review: {m['review']}", f"paths_sha256: {m.get('paths_sha256')}", f"contract={decision['contract']}", f"task: {TASK_ID}"])
 
 
-def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_run, reconciled=False, claude=None, health_run=None):
+def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_run, reconciled=False, claude=None, health_run=None,
+                       effective_rules=None, rule_suite=None):
     m = decision["merge"] if isinstance(decision.get("merge"), dict) else {}
     ci = " ".join(f"ci={name}@{v[0]}.{v[1]}" for name, v in sorted((m.get("ci") or {}).items()) if isinstance(v, list) and len(v) >= 2)
     c = claude or {}
@@ -1110,6 +1146,10 @@ def merge_receipt_body(decision, repo_id, intent_id, readback, run_id, privacy_r
     # fix round 5 (#173/7190895883 D03): four mains, each what it is (the decision's, the one the final look verified,
     # the squash commit's actual parent, main after the merge), and a reconciled receipt claims nothing it did not read
     rules = "rules: UNVERIFIED(reconciled)" if reconciled else "rules: no_active_ruleset_and_main_unprotected(final_look)"
+    if not reconciled and isinstance(effective_rules, dict):
+        rules = ("rules: only_deletion_and_non_fast_forward(final_look rulesets="
+                 + ",".join(str(r) for r in effective_rules["ids"]) + ")\n"
+                 + f"bypass: {effective_rules['others_bypass']}\nrule_suite: {rule_suite or 'UNREAD'}")
     health = "main_health=UNVERIFIED(reconciled)" if reconciled else f"main_health=final_look run={health_run if health_run is not None else 'unavailable'}"
     return "\n".join([
         "S1_LANE_MERGE_v1" + (" reconciled" if reconciled else ""), f"pr: {readback['pr']}", f"head: {readback['head']}",
@@ -1175,6 +1215,58 @@ def halt_body(reason, pr=None, head=None, commit=None, run=None, detail=None, co
 def op_done_body(intent_id, result, evidence, contract="-", run_id=None):
     return "\n".join(["S1_OP_DONE_v1", f"intent: {intent_id}", f"result: {result}", f"evidence: {evidence}",
                       f"executor: GITHUB run={run_id if run_id is not None else '-'}", f"contract={contract}", f"task: {TASK_ID}"])
+
+
+NATIVE_WATCH_STATES = frozenset(("OFF", "OK", "FAILED", "MISSING", "STALE", "NONE", "UNREAD",
+                                 "UNVERIFIED", "DEGRADED", "AMBIGUOUS", "NOHEALTH", "MANY"))
+
+
+def lane_block_streak(rows):
+    """Count the distinct newest consecutive NOOP decisions with the same first lane-level reason."""
+    seen, reason, count = set(), None, 0
+    if not isinstance(rows, list):
+        return None, 0
+    for row in reversed(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("d"), str) or not row["d"]:
+            break
+        if row["d"] in seen:
+            continue
+        seen.add(row["d"])
+        result = row.get("r")
+        match = re.match(r"^NOTHING_ACTIONABLE\(skipped=lane:([A-Za-z0-9_:.=-]+)(?=[;)]|$)", result) if isinstance(result, str) else None
+        if row.get("a") != "NOOP" or match is None or (reason is not None and match.group(1) != reason):
+            break
+        reason = match.group(1)
+        count += 1
+    return reason, count
+
+
+def current_lane_streak(brief, decision):
+    rows = brief.get("decision_log")
+    history = [r for r in rows if isinstance(r, dict) and r.get("d") != decision.get("id")] if isinstance(rows, list) else []
+    return lane_block_streak((history + [{"d": decision.get("id"), "a": decision.get("action"), "r": decision.get("result")}])[-24:])
+
+
+def native_heartbeat_body(decision, brief, run_id, last_native_merge="NONE"):
+    reason, count = current_lane_streak(brief, decision)
+    if reason is not None:
+        lane = f"BLOCKED({reason}) x{count} consecutive decisions"
+    elif (decision.get("action") == "NOOP" and decision.get("pins_ok") is True and not decision.get("unverified")
+          and brief.get("complete") is True and not lane_gates(brief)
+          and not any(str(s).startswith("lane:") for s in decision.get("skipped") or [])):
+        lane = "OPEN"
+    else:
+        lane = "UNKNOWN"
+    watch = brief.get("executor_watch")
+    state = watch.get("state") if isinstance(watch, dict) else None
+    state = state if isinstance(state, str) and state in NATIVE_WATCH_STATES else "UNREAD"
+    return "\n".join([
+        f"S1_NATIVE_HEARTBEAT_v1 main={str(decision.get('main') or '-')[:8]} contract={decision.get('contract')} run={run_id} mode=LIVE",
+        f"decision: {decision.get('tick')}",
+        f"lane: {lane}",
+        f"executor_watch: {'OK' if state == 'OK' else 'NOT_OK(' + state + ')'}",
+        f"last_native_merge: {last_native_merge}",
+        f"task: {TASK_ID}"])
 
 
 def heartbeat_body(decision, brief, ticks_24h, mode, run_id):

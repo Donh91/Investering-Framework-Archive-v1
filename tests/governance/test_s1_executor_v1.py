@@ -7,6 +7,7 @@ writes per run type.
 """
 import copy
 import hashlib
+import io
 import json
 import os
 import re
@@ -96,6 +97,9 @@ class FakeGitHub:
 
     def _record(self, kind, path):
         self.calls.append((kind, path))
+
+    def protection_get(self, path, params=None):
+        return self.get(path, params)  # explicit offline proof fixture
 
     def get(self, path, params=None):
         self._record("GET", path)
@@ -326,6 +330,215 @@ def execute(**kw):
 def tokens(gh):
     return [("LABEL+" if method == "POST" else "LABEL-") if "/labels" in url else B.first_line_token(data["body"]) if method == "POST" else "MERGE"
             for method, url, data in gh.writes]
+
+
+class NativeObserverWrites(unittest.TestCase):
+    """WO-02: no new scheduler/identity or merge rights; the native clock has its own token."""
+    MANIFEST = "00_FMOS/S1/OPERATING_MANIFEST.json"
+
+    def observer(self, *, candidate=False, mode="LIVE", protected=True, live=None, mutate_extra=None):
+        def mutate(w):
+            w["switch"]["live_scope"] = "MERGE_LOW_NORMAL_REVIEWED"
+            manifest = {"contract": "S1_GITHUB_METHOD_LOCATOR_v1", "chat_task": "OBSERVER", "task_id": B.TASK_ID, "owner_issue": B.OWNER_ISSUE}
+            w["manifest_text"] = json.dumps(manifest)
+            w["observer_text"] = (ROOT / B.OBSERVER_BOOTSTRAP).read_text(encoding="utf-8")
+            w["contract"].update(contract="S1_RUNTIME_CONTRACT_v1", task_id=B.TASK_ID, owner_issue=B.OWNER_ISSUE,
+                                 chat_task="OBSERVER", legacy_bootstrap_blob=B.git_blob_text(w["bootstrap_text"]),
+                                 decisions_blobs={"fixture/decision": "d" * 40})
+            for path, raw in ((self.MANIFEST, w["manifest_text"]), (B.OBSERVER_BOOTSTRAP, w["observer_text"])):
+                blob = B.git_blob_text(raw)
+                w["contract"]["rubric_blobs"][path] = w["pins_actual"][path] = blob
+            w["switch"]["pins"][self.MANIFEST] = w["pins_actual"][self.MANIFEST]
+            w["pins_actual"][B.LEGACY_BOOTSTRAP] = w["contract"]["legacy_bootstrap_blob"]
+            w["pins_actual"]["fixture/decision"] = "d" * 40
+            w["executor_watch"] = None
+            w["main_protected"] = protected
+            if not candidate:
+                w["pulls"] = []
+            if mutate_extra is not None:
+                mutate_extra(w)
+        run, gh, native, body, d = setup(mutate=mutate, mode=mode, live=live)
+        run.files["manifest"] = json.loads(gh.w["manifest_text"])
+        return run, gh, native, body, d
+
+    def test_scoped_live_blocked_lane_emits_only_native_heartbeat(self):
+        run, gh, _, body, d = self.observer()
+        self.assertEqual(d["action"], "NOOP")
+        out = run.execute(body)
+        self.assertEqual(tokens(gh), ["S1_NATIVE_HEARTBEAT_v1"], out)
+        text = gh.writes[0][2]["body"]
+        self.assertIn("lane: BLOCKED(C8:main_protected)", text)
+        self.assertIn("executor_watch: NOT_OK(", text)
+        self.assertNotIn("S1_HEARTBEAT_v1", text)
+        self.assertTrue(B.heartbeat_due(gh.w["issue_comments"], NOW + timedelta(minutes=5)))
+
+    def test_fresh_ledger_suppresses_duplicate(self):
+        duplicate = TB.comment(88, "S1_NATIVE_HEARTBEAT_v1 main=aaaaaaaa contract=44444444 run=12 mode=LIVE", TB.BOT, 1)
+        for late in (False, True):
+            with self.subTest(late=late):
+                def change(w, gh, native):
+                    (gh.late if late else w["issue_comments"]).append(duplicate)
+                run, gh, _, body, _ = self.observer(live=change)
+                run.execute(body)
+                self.assertEqual(tokens(gh), [])
+
+    def test_shadow_and_owner_hold_write_nothing(self):
+        for mode, hold in (("SHADOW", ""), ("LIVE", "STOP")):
+            with self.subTest(mode=mode, hold=hold):
+                run, gh, _, body, _ = self.observer(mode=mode)
+                run.env[E.HOLD_VARIABLE] = hold
+                run.execute(body)
+                self.assertEqual(tokens(gh), [])
+
+    def test_no_native_heartbeat_in_merge_run(self):
+        run, gh, _, body, d = self.observer(candidate=True, protected=False)
+        self.assertEqual(d["action"], "MERGE")
+        run.execute(body)
+        self.assertEqual(tokens(gh), ["S1_LANE_MERGE_INTENT_v1", "MERGE", "S1_LANE_MERGE_v1"])
+
+    def test_history_signal_counts_consecutive_distinct_decisions(self):
+        rows = [{"d": str(i), "a": "NOOP", "r": "NOTHING_ACTIONABLE(skipped=lane:C8:ruleset_active)"} for i in range(24)]
+        self.assertEqual(D.lane_block_streak(rows), ("C8:ruleset_active", 24))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [dict(rows[-1], a="MERGE")]), (None, 0))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [rows[-2]]), ("C8:ruleset_active", 23))
+        self.assertEqual(D.lane_block_streak(rows[:-1] + [dict(rows[-1], r="NOTHING_ACTIONABLE(skipped=7:C8:ruleset_active)")]), (None, 0))
+
+    def test_arbitrary_native_post_is_refused(self):
+        run, gh, _, body, d = self.observer()
+        run.brief, run.decision, run.mode = B.parse_body(body), d, "LIVE"
+        with self.assertRaises(E.Stop):
+            run.write("comment", body="S1_NATIVE_HEARTBEAT_v1 fabricated")
+        self.assertEqual(tokens(gh), [])
+
+
+    def effective_fixture(self, *, suite="pass", change=None, budget=None):
+        row = {"id": 28264162, "target": "branch", "enforcement": "active", "updated_at": "2026-11-30T12:10:50Z",
+               "source_type": "Repository", "source": B.REPO}
+        detail = dict(row, conditions={"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                      rules=[{"type": "deletion"}, {"type": "non_fast_forward"}], current_user_can_bypass="never")
+        digest = hashlib.sha256(json.dumps(detail, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+        def mutate(w):
+            w.update(main_classic_protection=False, rulesets_1=[copy.deepcopy(row)], rulesets_2=[copy.deepcopy(row)],
+                     rulesets_complete=True, rulesets_effective={"stable": True, "types": ["deletion", "non_fast_forward"],
+                     "unsupported": [], "token_bypass": "never", "others_bypass": "NOT_VISIBLE", "classic": "EXPLICIT_ABSENCE",
+                     "corroboration": "MATCH", "ids": [row["id"]], "fingerprints": [[row["id"], digest]]})
+
+        def live(w, gh, native):
+            self.effective_api(gh, detail, suite)
+            if change is not None:
+                gh.after_intent = lambda _g: change(w, gh, native)
+            if budget is not None:
+                gh.remaining = lambda: budget
+
+        return self.observer(candidate=True, mutate_extra=mutate, live=live)
+
+    @staticmethod
+    def effective_api(gh, detail=None, suite="pass"):
+        previous = gh.get
+        gh.effective_detail = copy.deepcopy(detail)
+        gh.classic_status = 404
+
+        def get(path, params=None):
+            if path == "branches/main":
+                branch = previous(path, params)
+                return dict(branch, name="main", protection={"enabled": False})
+            if path == "rulesets/28264162":
+                gh._record("GET", path)
+                return copy.deepcopy(gh.effective_detail)
+            if path == "rules/branches/main":
+                gh._record("GET", path)
+                return [{"type": "deletion"}, {"type": "non_fast_forward"}]
+            if path == "branches/main/protection":
+                gh._record("GET", path)
+                raise urllib.error.HTTPError(path, gh.classic_status, "error", {}, io.BytesIO(b'{"message":"Branch not protected"}'))
+            if path == "rulesets/rule-suites":
+                gh._record("GET", path)
+                if suite == "UNREAD":
+                    return [{"after_sha": "f" * 40, "result": "pass"}]
+                return [{"after_sha": MERGE_SHA, "result": suite}, {"after_sha": "f" * 40, "result": "pass"}]
+            return previous(path, params)
+        gh.get = get
+
+    def test_effective_rules_exact_final_look_and_postmerge_suite(self):
+        for suite in ("pass", "fail", "bypass", "UNREAD"):
+            with self.subTest(suite=suite):
+                run, gh, _, body, d = self.effective_fixture(suite=suite)
+                self.assertEqual(d["action"], "MERGE", d)
+                out = run.execute(body)
+                expected = ["S1_LANE_MERGE_INTENT_v1", "MERGE"]
+                if suite in ("fail", "bypass"):
+                    expected += ["S1_LANE_HALTED"]
+                expected += ["S1_LANE_MERGE_v1"]
+                self.assertEqual(tokens(gh), expected, out)
+                self.assertEqual(out["action"], "MERGE")
+                self.assertIn("rule_suite: " + suite, gh.writes[-1][2]["body"])
+                self.assertIn("bypass: NOT_VISIBLE", gh.writes[-1][2]["body"])
+                self.assertEqual(bool(out["alarms"]), suite in ("fail", "bypass"))
+                merge_at = gh.calls.index(("PUT", "pulls/7/merge"))
+                intent_at = gh.calls.index(("POST", f"issues/{B.OWNER_ISSUE}/comments"))
+                self.assertGreaterEqual(gh.calls[intent_at:merge_at].count(("GET", "rulesets/28264162")), 2)
+                self.assertIn(("GET", "branches/main/protection"), gh.calls[intent_at:merge_at])
+
+    def test_active_rules_drift_after_intent_never_calls_merge(self):
+        for reason, change in (
+                ("bypass_unproven", lambda w, gh, n: gh.effective_detail.update(current_user_can_bypass="always")),
+                ("ruleset_census", lambda w, gh, n: w.update(rulesets_complete=False)),
+                ("classic_unproven", lambda w, gh, n: setattr(gh, "classic_status", 403))):
+            with self.subTest(reason=reason):
+                run, gh, _, body, d = self.effective_fixture(change=change)
+                self.assertEqual(d["action"], "MERGE", d)
+                out = run.execute(body)
+                self.assertEqual(tokens(gh), ["S1_LANE_MERGE_INTENT_v1"], out)
+                self.assertIn(reason, out["result"])
+                self.assertNotIn(("PUT", "pulls/7/merge"), gh.calls)
+
+    def test_active_rules_reserve_before_intent(self):
+        run, gh, _, body, d = self.effective_fixture(budget=E.MERGE_CALL_RESERVE + 49)
+        self.assertEqual(d["action"], "MERGE", d)
+        out = run.execute(body)
+        self.assertEqual(gh.writes, [], out)
+        self.assertIn("budget:merge_reserve", out["result"])
+
+    def test_native_standalone_halt_and_late_dedupe(self):
+        for late in (False, True):
+            with self.subTest(late=late):
+                def live(w, gh, n):
+                    if late:
+                        gh.late.append(TB.comment(90, "S1_LANE_HALTED PR=- head=-\nreason: unreviewed_code_on_main\ncommit: " + "c"*40,
+                                                   TB.BOT, 1))
+                run, gh, _, body, d = self.observer(candidate=True, mutate_extra=Halts().c1b, live=live)
+                self.assertEqual(d["action"], "HALT")
+                out = run.execute(body)
+                self.assertEqual(tokens(gh), [] if late else ["S1_LANE_HALTED"], out)
+                self.assertNotIn("MERGE", tokens(gh))
+
+    def test_native_reconcile_rule_suite_failure_is_halt_not_second_merge(self):
+        rec = Reconcile()
+        for suite in ("pass", "fail", "bypass", "UNREAD"):
+            with self.subTest(suite=suite):
+                def live(w, gh, n):
+                    rec.merged()(w, gh, n)
+                    self.effective_api(gh, suite=suite)
+                run, gh, _, body, _ = self.observer(candidate=True, mutate_extra=rec.intent, live=live)
+                out = run.execute(body)
+                expected = ["S1_LANE_HALTED"] if suite in ("fail", "bypass") else []
+                expected += ["S1_LANE_MERGE_v1"]
+                self.assertEqual(tokens(gh), expected, out)
+                self.assertNotIn(("PUT", "pulls/7/merge"), gh.calls)
+                self.assertIn("rule_suite: " + suite, gh.writes[-1][2]["body"])
+                self.assertEqual(bool(out["alarms"]), suite in ("fail", "bypass"))
+
+    def test_observer_pins_changed_after_publication_never_write(self):
+        for path in (self.MANIFEST, B.OBSERVER_BOOTSTRAP, B.LEGACY_BOOTSTRAP, "fixture/decision"):
+            with self.subTest(path=path):
+                def live(w, gh, n):
+                    w["pins_actual"][path] = "f"*40
+                run, gh, _, body, d = self.observer(live=live)
+                self.assertTrue(d["pins_ok"])
+                out = run.execute(body)
+                self.assertEqual(gh.writes, [], out)
+                self.assertIn("pins:" + path, out["result"])
 
 
 class LiveMerge(unittest.TestCase):
@@ -1004,13 +1217,14 @@ class WorkflowAndSwitch(unittest.TestCase):
                                             "sparse-checkout": "scripts/governance\n00_FMOS\n.github/workflows\n"})
         steps = steps[:3] + steps[5:]                                                  # the execute step, unchanged
         self.assertEqual([line.strip() for line in steps[3]["run"].strip().splitlines()], ["python scripts/governance/s1_executor_v1.py execute-published"])
-        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
+        self.assertEqual(steps[3]["env"], {"GITHUB_TOKEN": "${{ github.token }}", "S1_PROTECTION_READ_TOKEN": "${{ hashFiles('scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}", "S1_BRIEF_RUN_ID": "${{ github.event.workflow_run.id }}",
                                            "S1_BRIEF_RUN_ATTEMPT": "${{ github.event.workflow_run.run_attempt }}",
                                            "S1_BRIEF_MAIN": "${{ github.event.workflow_run.head_sha }}",
                                            "S1_BRIEF_EVENT": "${{ github.event.workflow_run.event }}",
                                            "S1_EXECUTOR_HOLD": "${{ vars.S1_EXECUTOR_HOLD }}", "PYTHONDONTWRITEBYTECODE": "1"})
         self.assertNotIn("${{", steps[3]["run"])                                       # no event or issue text in a run: line
-        self.assertNotIn("secrets.", self.text)
+        self.assertEqual(self.text.count("secrets.S1_PROTECTION_READ_TOKEN"), 1)
+        self.assertNotIn("secrets.", self.text.replace("secrets.S1_PROTECTION_READ_TOKEN", ""))
         for step in steps:
             self.assertNotIn("continue-on-error", step)
         # the PR head is data: the executor never fetches, checks out, imports or runs it
@@ -1039,9 +1253,9 @@ class WorkflowAndSwitch(unittest.TestCase):
 
     def test_as_shipped_the_executor_is_live_v1_with_the_merge_scope_only(self):
         # LIVE v1 enable (owner-present PR): the execute job holds the write scopes, the switch reads LIVE with the narrow
-        # scope and the canary; the fallback route and the review dispatch stay OFF/SHADOW
+        # scope and the canary; the fallback route and the review dispatch stay OFF/SHADOW. LIVE v1.1: the scope adds route (a)
         self.assertEqual(self.job["permissions"], {"contents": "write", "actions": "read", "pull-requests": "write", "issues": "write"})
-        self.assertEqual((SWITCH["executor"], SWITCH["live_scope"], SWITCH["canary"]["max_merges_per_utc_day"]), ("LIVE", "MERGE_LOW_NORMAL_ONLY", 1))
+        self.assertEqual((SWITCH["executor"], SWITCH["live_scope"], SWITCH["canary"]["max_merges_per_utc_day"]), ("LIVE", "MERGE_LOW_NORMAL_REVIEWED", 1))
         self.assertEqual((SWITCH["fallback_route"], SWITCH["review_dispatch"], SWITCH["review_dispatch_probe"]), ("OFF", "SHADOW", None))
         # the owner's review route of 2026-11-25 ships (Codex, a Claude receipt, or the Codex-offline fallback with recall)
         self.assertEqual(SWITCH["review_policy"], "CODEX_CLAUDE_OR_OFFLINE_RECALL")
@@ -1056,7 +1270,7 @@ class WorkflowAndSwitch(unittest.TestCase):
     def test_read_files_reads_the_real_policy_files(self):
         files = E.read_files(ROOT)
         self.assertEqual(files["switch"], SWITCH)
-        self.assertEqual(sorted(files), ["bindings", "budgets", "contract", "gate_isolation", "policy", "push_filters", "switch"])
+        self.assertEqual(sorted(files), ["bindings", "budgets", "contract", "gate_isolation", "manifest", "policy", "push_filters", "switch"])
         self.assertIsInstance(files["push_filters"], list)                              # fix round 5 (D05): main's own push filters, read here
         self.assertEqual(files["gate_isolation"], "LIVE")
         self.assertEqual(len(files["bindings"]["required_job_tuples"]), 5)

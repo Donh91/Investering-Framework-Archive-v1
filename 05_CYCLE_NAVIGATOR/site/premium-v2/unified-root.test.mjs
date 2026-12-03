@@ -931,3 +931,31 @@ test('Official identity cannot be established by matching missing, empty or malf
   assert.equal(expiredOfficial({compass:c,view:v,now:badNow}),false);
  }
 });
+
+// Root wiring of the two CN site part-2 changes. The modules are unit-tested on their own; these
+// pin the call sites in the root runtime so that dropping either one fails a gate.
+const fnBody=(source,name)=>{
+ const start=source.indexOf('\nfunction '+name+'(');
+ assert.ok(start>=0,'ROOT_FUNCTION_MISSING:'+name);
+ const end=source.indexOf('\nfunction ',start+1);
+ return source.slice(start,end<0?undefined:end);
+};
+test('root wiring: section 02 follows the PATH runtime through renderCyclePhaseSection inside the real section',async()=>{
+ const runtime=await read('./root-compass-pro.mjs');
+ assert.match(runtime,/^import \{renderCyclePhaseSection\} from '\.\/cycle-phase-section\.mjs';$/m);
+ const body=fnBody(runtime,'renderCycleSource');
+ const map=body.indexOf('renderCycleMap(document,'),call=body.indexOf('renderCyclePhaseSection(document,{latest:feeds?.latest,lang});');
+ assert.ok(map>=0&&call>map,'SECTION_02_NOT_APPLIED_AFTER_THE_RUNTIME_PAINT');
+ // The module finds the section through the rail; both must exist in the shipped root markup.
+ const html=buildUnifiedRootHtml(original,pro);
+ const section=html.indexOf('class="section path-cycle-section"'),rail=html.indexOf('id="premium-path-rail"');
+ assert.ok(section>=0&&rail>section&&html.indexOf('</section>',section)>rail,'RAIL_NOT_INSIDE_PATH_CYCLE_SECTION');
+});
+test('root wiring: the pullback headline names the last renewal date once the carried assessment is stale',async()=>{
+ const body=fnBody(await read('./root-compass-pro.mjs'),'renderRiskQuick');
+ assert.match(body,/const since=truth\.renewal\?\.state==='STALE'\?truth\.renewal\.since_label:null;/);
+ assert.match(body,/\(since\?\(en\?'— \/ 5 · not updated since '\+since:'— \/ 5 · ikke opdateret siden '\+since\):/);
+ assert.ok(body.indexOf('const truth=kompasTruthBanner(')<body.indexOf('const since='),'SINCE_READ_BEFORE_THE_BANNER');
+ assert.ok(body.indexOf('const since=')<body.indexOf("set('cn-risk-quick-state'"),'HEADLINE_SET_BEFORE_SINCE');
+ assert.match(body,/state\.dataset\.renewal=stage\?'CURRENT':since\?'STALE':inherited\?'NOT_RENEWED':'MISSING';/);
+});

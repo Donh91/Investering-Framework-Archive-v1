@@ -548,12 +548,13 @@ class ExecutorWorkflowWatch(unittest.TestCase):
     """F2: the watchdog reads the executor's OWN workflow and skips runs that had no decision (NO_DECISION)."""
 
     def test_the_newest_executor_run_with_a_decision_is_the_one_watched(self):
-        line = lambda state, result: "2026-11-26T10:00:00Z S1_EXECUTOR_HEALTH " + json.dumps({"v": 1, "state": state, "result": result})
-        runs = [{"id": 30, "event": "workflow_run", "status": "completed", "conclusion": "success", "created_at": TB.ts(10)},
-                {"id": 29, "event": "workflow_run", "status": "completed", "conclusion": "skipped", "created_at": TB.ts(20)},
-                {"id": 28, "event": "workflow_run", "status": "completed", "conclusion": "success", "created_at": TB.ts(30)},
-                {"id": 27, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": TB.ts(40)}]
-        logs = {30: line("UNVERIFIED", "NO_DECISION(published_run=5)"), 28: line("OK", "WOULD_MERGE(pr=7)")}
+        line = lambda rid, state, result: "2026-11-26T10:00:00Z S1_EXECUTOR_HEALTH " + json.dumps(
+            {"v": 1, "state": state, "result": result, "run": str(rid), "attempt": "1", "brief_run": "5", "brief_attempt": "1"})
+        runs = [{"id": 30, "run_attempt": 1, "event": "workflow_run", "status": "completed", "conclusion": "success", "created_at": TB.ts(10)},
+                {"id": 29, "run_attempt": 1, "event": "workflow_run", "status": "completed", "conclusion": "skipped", "created_at": TB.ts(20)},
+                {"id": 28, "run_attempt": 1, "event": "workflow_run", "status": "completed", "conclusion": "success", "created_at": TB.ts(30)},
+                {"id": 27, "run_attempt": 1, "event": "schedule", "status": "completed", "conclusion": "success", "created_at": TB.ts(40)}]
+        logs = {30: line(30, "UNVERIFIED", "NO_DECISION(published_run=5)"), 28: line(28, "OK", "WOULD_MERGE(pr=7)")}
 
         class Gh:
             reads = []
@@ -566,7 +567,8 @@ class ExecutorWorkflowWatch(unittest.TestCase):
             def pages(self, path, params=None, key=None, max_pages=30):
                 self.reads.append(path)
                 rid = int(path.split("/")[2])
-                return [{"id": 9000 + rid, "name": "execute", "status": "completed", "conclusion": "success", "run_id": rid}], True
+                assert path == f"actions/runs/{rid}/attempts/1/jobs" and not params, (path, params)   # R5: the attempt's own jobs
+                return [{"id": 9000 + rid, "name": "execute", "status": "completed", "conclusion": "success", "run_id": rid, "run_attempt": 1}], True
 
             def text(self, path):
                 self.reads.append(path)
@@ -575,6 +577,100 @@ class ExecutorWorkflowWatch(unittest.TestCase):
         self.assertEqual([(r["run"], r["publish"], r.get("health")) for r in doc["runs"]], [(30, "none", "UNVERIFIED"), (28, "success", "OK")])
         self.assertEqual(B.executor_watch(doc, "SHADOW", TB.NOW)["state"], "OK")
         self.assertEqual(doc["listed"], 2)                             # skipped runs and other events are not executor runs
+        self.assertEqual(len(Gh.reads), 5)                             # R5: one list read, then one jobs and one log read per run, as before
+
+
+class ExecutorWatchIdentity(unittest.TestCase):
+    """R5 (WO-02): the watched health is bound to the native run and attempt; nothing but GitHub's own identity is OK."""
+
+    RUN = {"id": 46727565506, "run_attempt": 1, "event": "workflow_run", "status": "completed", "conclusion": "success", "created_at": TB.ts(27)}
+    JOB = {"id": 142941469577, "name": "execute", "status": "completed", "conclusion": "success", "run_id": 46727565506, "run_attempt": 1}
+    LINE = {"action": "NOOP", "attempt": "1", "brief_attempt": "1", "brief_run": "46727000000", "mode": "LIVE",
+            "result": "NOTHING_ACTIONABLE(skipped=lane:C8:ruleset_active)", "run": "46727565506", "state": "OK", "stop": None,
+            "uncertain": [], "unverified": [], "v": 1, "writes": 0}
+
+    @staticmethod
+    def log(doc):
+        return "2026-12-01T19:33:20.1234567Z S1_EXECUTOR_HEALTH " + json.dumps(doc, sort_keys=True, separators=(",", ":"))
+
+    def watch(self, text, run=None, jobs=None):
+        case = self
+
+        class Gh:
+            paths, logs = [], 0
+
+            def get(self, path, params=None):
+                return {"workflow_runs": [dict(case.RUN) if run is None else run]}
+
+            def pages(self, path, params=None, key=None, max_pages=30):
+                self.paths.append(path)
+                return ([dict(case.JOB)] if jobs is None else jobs), True
+
+            def text(self, path):
+                Gh.logs += 1
+                return text
+        gh = Gh()
+        doc = B.read_executor_watch(gh, None)
+        return B.executor_watch(doc, "LIVE", TB.NOW), gh
+
+    def test_native_identity_is_ok_and_reads_the_attempts_jobs_once(self):
+        w, gh = self.watch(self.log(self.LINE))
+        self.assertEqual((w["state"], w["run"], w["attempt"], w["brief_run"]), ("OK", 46727565506, 1, 46727000000))
+        self.assertEqual((gh.paths, gh.logs), (["actions/runs/46727565506/attempts/1/jobs"], 1))
+
+    def test_a_health_line_of_another_run_or_attempt_is_never_ok(self):
+        for change in ({"run": "99"}, {"attempt": "2"}, {"run": None}, {"attempt": None}, {"run": "046727565506"}, {"attempt": True}):
+            with self.subTest(change=change):
+                self.assertEqual(self.watch(self.log(dict(self.LINE, **change)))[0]["state"], "UNREAD")
+        for key in ("run", "attempt", "v", "result"):
+            with self.subTest(missing=key):
+                self.assertEqual(self.watch(self.log({k: v for k, v in self.LINE.items() if k != key}))[0]["state"], "UNREAD")
+
+    def test_a_job_row_of_another_run_or_attempt_reads_no_log(self):
+        for change in ({"run_id": 99}, {"run_attempt": 2}, {"run_id": None}, {"run_attempt": "1"}):
+            with self.subTest(change=change):
+                w, gh = self.watch(self.log(self.LINE), jobs=[dict(self.JOB, **change)])
+                self.assertEqual((w["state"], gh.logs), ("UNREAD", 0))
+        # a second, foreign job row beside the right one: the read is not this run's alone
+        w, gh = self.watch(self.log(self.LINE), jobs=[dict(self.JOB), dict(self.JOB, id=1, name="other", run_id=99)])
+        self.assertEqual((w["state"], gh.logs), ("UNREAD", 0))
+
+    def test_a_run_row_without_a_native_attempt_is_unread(self):
+        for attempt in (None, 0, "1", True):
+            with self.subTest(attempt=attempt):
+                row = dict(self.RUN, run_attempt=attempt)
+                w, gh = self.watch(self.log(self.LINE), run=row)
+                self.assertEqual((w["state"], gh.paths, gh.logs), ("UNREAD", [], 0))
+
+    def test_a_legitimate_rerun_is_its_own_attempt(self):
+        line = dict(self.LINE, attempt="2")
+        w, gh = self.watch(self.log(line), run=dict(self.RUN, run_attempt=2), jobs=[dict(self.JOB, run_attempt=2)])
+        self.assertEqual((w["state"], w["attempt"], gh.paths), ("OK", 2, ["actions/runs/46727565506/attempts/2/jobs"]))
+        # attempt 2's jobs with attempt 1's line (or the reverse): never OK
+        self.assertEqual(self.watch(self.log(self.LINE), run=dict(self.RUN, run_attempt=2), jobs=[dict(self.JOB, run_attempt=2)])[0]["state"], "UNREAD")
+
+    def test_a_repeated_key_is_unread_in_either_order(self):
+        for a, b in (("DEGRADED", "OK"), ("OK", "DEGRADED")):
+            with self.subTest(order=(a, b)):
+                text = self.log(self.LINE).replace('"state":"OK"', f'"state":"{a}","state":"{b}"')
+                self.assertEqual(self.watch(text)[0]["state"], "UNREAD")
+
+    def test_a_commit_subject_echoed_by_checkout_is_not_a_health_line(self):
+        echo = "2026-12-01T19:33:05.0000000Z HEAD is now at 6e731c6 x S1_EXECUTOR_HEALTH " + json.dumps(self.LINE)
+        self.assertEqual(self.watch(echo)[0]["state"], "NOHEALTH")                     # alone: no health line, never OK
+        self.assertEqual(self.watch(echo + "\n" + self.log(self.LINE))[0]["state"], "OK")   # beside the real line: not MANY
+        self.assertEqual(self.watch(self.log(self.LINE) + "\n" + self.log(self.LINE))[0]["state"], "MANY")
+
+    def test_existing_states_are_kept(self):
+        self.assertEqual(self.watch(self.log(dict(self.LINE, state="DEGRADED")))[0]["state"], "DEGRADED")
+        self.assertEqual(self.watch(self.log(dict(self.LINE, state="HELD")))[0]["state"], "OK")
+        crash = {"v": 1, "state": "DEGRADED", "run": "46727565506", "attempt": "1", "mode": "UNKNOWN", "action": "NOOP",
+                 "result": "EXECUTOR_CRASHED(KeyError)", "writes": "UNKNOWN"}             # main()'s crash line names no brief
+        self.assertEqual(self.watch(self.log(crash))[0]["state"], "DEGRADED")
+        self.assertEqual(self.watch("no line")[0]["state"], "NOHEALTH")
+        # a NO_DECISION run is skipped as before (one run listed here, so nothing was published: NONE)
+        nd = dict(self.LINE, state="UNVERIFIED", result="NO_DECISION(published_run=5)")
+        self.assertEqual(self.watch(self.log(nd))[0]["state"], "NONE")
 
 
 class SingleRuleClosers(unittest.TestCase):

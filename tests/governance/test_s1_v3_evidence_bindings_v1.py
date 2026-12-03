@@ -1463,7 +1463,29 @@ class AstraNegativeMatrixTest(unittest.TestCase):
 
         contract_bytes = (S1 / "RUNTIME_CONTRACT.json").read_bytes()
         pasted = re.search(r"must equal ([0-9a-f]{40})\.", BOOTSTRAP).group(1)
-        self.assertEqual(blob(contract_bytes), pasted)                              # the real chain
+        current = json.loads(contract_bytes)
+        if current.get("chat_task") == "OBSERVER":
+            # The frozen chat prompt fails 3b against the new native contract. It cannot self-activate.
+            self.assertEqual(blob((S1 / "BOOTSTRAP.txt").read_bytes()), current["legacy_bootstrap_blob"])
+            self.assertNotEqual(blob(contract_bytes), pasted)
+            self.assertIn("effective only after separately reviewed owner-present squash and exact-main readback", AGENTS)
+            self.assertIn("The manifest alone, a draft, or a receipt grants no authority.", AGENTS)
+            observer = (S1 / "OBSERVER_BOOTSTRAP.txt").read_text(encoding="utf-8")
+            self.assertIn("You NEVER write:", observer)
+            self.assertIn("Make exactly ONE tool invocation:", observer)
+            # Exercise the actual native last-write gate: a self-consistent alternate contract is not the
+            # published main's decision-bound contract, even if its own internal pins were recomputed.
+            from tests.governance import test_s1_executor_v1 as X
+            run, gh, native, body, d = X.NativeObserverWrites().observer()
+            run.brief, run.decision, run.mode = X.B.parse_body(body), d, "LIVE"
+            run.files["contract"] = dict(run.files["contract"], action_loop_blob="f" * 40)
+            native.w["pins_actual"][X.B.CONTRACT_FILE] = "f" * 40
+            with self.assertRaises(X.E.Stop) as exc:
+                run.live_stop("write:comment", observability=True)
+            self.assertIn("contract_changed", exc.exception.reason)
+            self.assertEqual(gh.writes, [])
+        else:
+            self.assertEqual(blob(contract_bytes), pasted)                          # legacy chain
         weaker_loop = LOOP_MD.replace("H3 Never enable live trading", "H3 Prefer not to enable live trading").encode("utf-8")
         forged = json.loads(contract_bytes)
         forged["action_loop_blob"] = blob(weaker_loop)                              # re-pinned consistently

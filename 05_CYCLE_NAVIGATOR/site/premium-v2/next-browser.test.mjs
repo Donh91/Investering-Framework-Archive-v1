@@ -12,6 +12,7 @@ import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {setTimeout as delay} from 'node:timers/promises';
 import {inspectOfficialPublicFeeds} from '../vnext-live/official-feed-parity.mjs';
+import {RETIRED_PAGES,retiredStubHtml,verifyRetiredArtifact} from './retire-versions.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url));
 const dist=resolve(here,'../dist');
@@ -23,6 +24,12 @@ assert.ok(chrome,'NEXT_BROWSER_NO_CHROME');
 assert.ok(existsSync(resolve(dist,'next/index.html')),'NEXT_BROWSER_NO_REAL_VITE_ROOT');
 assert.ok(existsSync(resolve(dist,'next/graph-b/source-graph-b.html')),'NEXT_BROWSER_NO_B_ENTRY');
 if(rootMode)assert.ok(existsSync(resolve(dist,'index.html')),'ROOT_BROWSER_MISSING_OFFICIAL_ENTRY');
+// One canonical site. --root runs after promote-root.mjs has retired /next/,
+// /vnext/, /legacy/ and the kompas-pro-test pages, so it audits exactly the
+// bundle that is uploaded: the official root plus redirect stubs. The staged
+// NEXT pilot and nested B entries are browser-tested by the run without --root
+// (PR gate, before promotion); here the same page checks run on the root.
+if(rootMode)await verifyRetiredArtifact(dist);
 // This is the exact built and shipped PUBLIC Official, not a test-invented
 // live/eligible forecast. A DEGRADED real source must be tested as such.
 const builtOfficial=rootMode?JSON.parse(readFileSync(resolve(dist,'data/compass.json'),'utf8')):null;
@@ -208,7 +215,7 @@ try{
  const results=[];
  // 320 CSS-px reflow is an additional automated narrow-viewport proxy.
  // This is NOT a physical iPhone Safari/VoiceOver/200% zoom certification.
- for(const width of [390,430,1440,320]){
+ for(const width of rootMode?[]:[390,430,1440,320]){
   await send('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:width===430?932:width===320?700:1000,
    deviceScaleFactor:1,mobile:width<600});
   await send('Page.navigate',{url:origin+'next/'});
@@ -363,6 +370,7 @@ try{
    assert.equal(staleAction.pair,'BTC / UNAVAILABLE','NEXT_ASSET_SWITCH_WRONG_SELECTED_PAIR');
   }
  }
+ if(!rootMode){
  await send('Page.navigate',{url:origin+'next/graph-b/source-graph-b.html'});
  let nested=false;
  for(let i=0;i<40;i++){
@@ -373,14 +381,18 @@ try{
  assert.ok(nested,'NEXT_NESTED_B_ENTRY_NOT_AVAILABLE');
  assert.deepEqual(responses,[],'NEXT_NESTED_ASSET_MISSING');
  assert.deepEqual(errors,[],'NEXT_NESTED_RUNTIME_EXCEPTION');
+ }
 
  // The third built page must load its REAL bundled PRO/Graph B source modules.
  // A static HTML string test alone cannot detect missing JS/CSS or broken events.
+ // Staged run: the built /next/unified.html. --root: the same document as
+ // promoted to the official root (the staged entry is a redirect stub there).
+ const unifiedUrl=rootMode?origin:origin+'next/unified.html';
  const unified=[];
  for(const width of [390,430]){
   await send('Emulation.setDeviceMetricsOverride',{
     width,height:width===390?844:932,deviceScaleFactor:1,mobile:true});
-  await send('Page.navigate',{url:origin+'next/unified.html'});
+  await send('Page.navigate',{url:unifiedUrl});
   let ready=false;
   for(let attempt=0;attempt<100;attempt++){
    await delay(100);
@@ -432,7 +444,7 @@ try{
   assert.ok(measured.overflow<=2,'UNIFIED_OVERFLOW:'+JSON.stringify(measured));
   assert.ok(measured.uniqueIds&&measured.singleton&&measured.noLegacy,
     'UNIFIED_DUPLICATE_OR_MISSING_NODE:'+JSON.stringify(measured));
-  assert.ok(measured.noindex&&measured.navBeforePro&&measured.proBeforeGraph&&
+  assert.ok(!!measured.noindex===!rootMode&&measured.navBeforePro&&measured.proBeforeGraph&&
     measured.tabMode&&measured.tabDefault&&measured.tabs===4&&measured.historyLink&&measured.historyPreview,
     'UNIFIED_PREVIEW_OR_TABS_MISMATCH:'+JSON.stringify(measured));
   const switching=await evaluate(()=>{
@@ -472,7 +484,7 @@ try{
   await send('Emulation.setDeviceMetricsOverride',{
    width,height:844,deviceScaleFactor:1,mobile:width<760
   });
-  await send('Page.navigate',{url:origin+'next/unified.html'});
+  await send('Page.navigate',{url:unifiedUrl});
   let ready=false;
   for(let attempt=0;attempt<100;attempt++){
    await delay(100);
@@ -662,7 +674,7 @@ try{
       sourceVisible:getComputedStyle(document.getElementById('pro-source-status')).display!=='none',
       navSingleRow:Math.round(document.querySelector('.premium-entry-navigation')?.getBoundingClientRect().height??9999)<=50,
       navFits:document.querySelector('.premium-entry-navigation').scrollWidth<=document.querySelector('.premium-entry-navigation').clientWidth+2,
-      archiveA11y:document.querySelector('[data-premium-nav="official"]')?.getAttribute('aria-label')==='Forrige version'
+      archiveAbsent:!document.querySelector('[data-premium-nav="official"],.premium-entry-canonical')
      },
      riskQuick:document.querySelectorAll('#cn-risk-quick-steps .risk-step').length,
      officialRisk:document.querySelectorAll('#premium-risk-steps .risk-step').length,
@@ -680,7 +692,7 @@ try{
      old:!!document.getElementById('official-product-pilot'),
      homepage:document.body.classList.contains('premium-home'),
      order:!!(pro.compareDocumentPosition(graph)&Node.DOCUMENT_POSITION_FOLLOWING),
-     rollback:document.querySelector('.premium-entry-canonical')?.getAttribute('href'),
+     priorVersionLink:document.querySelector('.premium-entry-canonical')?.getAttribute('href')??null,
      data:[...document.querySelectorAll('.premium-meta-links a')].map(x=>x.getAttribute('href'))
     };
    });
@@ -688,12 +700,11 @@ try{
    assert.ok(report.overflow<=2,'ROOT_UNIFIED_OVERFLOW:'+JSON.stringify(report));
    assert.ok(report.homepage&&!report.preview&&!report.old,'ROOT_PROMOTED_LEGACY_OR_PREVIEW');
    assert.ok(report.unique&&report.singleton&&report.order,'ROOT_UNIFIED_COMPETING_SOURCE');
-   assert.equal(report.rollback,'./vnext/','ROOT_NO_PRIOR_VERSION');
+   assert.equal(report.priorVersionLink,null,'ROOT_LINKS_RETIRED_PRIOR_VERSION');
    assert.deepEqual(report.data,[
      'https://github.com/Donh91/Investering-Framework-Archive-v1/tree/main/05_CYCLE_NAVIGATOR',
      'https://github.com/Donh91/Investering-Framework-Archive-v1/tree/main/04_MARKET_LEARNING/handlekompas',
-     'https://github.com/Donh91/CycleNavigator-scores',
-     './vnext/'
+     'https://github.com/Donh91/CycleNavigator-scores'
    ],'ROOT_PUBLIC_SOURCE_DOCUMENTATION_LINKS');
    assert.equal(report.en,'Compass PRO','ROOT_PRO_EN');
    assert.equal(report.da,'Kompas PRO','ROOT_PRO_DA');
@@ -757,7 +768,7 @@ try{
    assert.ok(report.nowcast&&!report.nowcast.includes('_')&&
      report.actionCode&&!report.actionCode.includes('HOLD_WAIT'),
      'ROOT_RAW_INTERNAL_STATE_IN_FIRST_FOLD:'+JSON.stringify({nowcast:report.nowcast,actionCode:report.actionCode}));
-   assert.ok(report.firstFold.sourceVisible&&report.firstFold.navSingleRow&&report.firstFold.navFits&&report.firstFold.archiveA11y&&
+   assert.ok(report.firstFold.sourceVisible&&report.firstFold.navSingleRow&&report.firstFold.navFits&&report.firstFold.archiveAbsent&&
      report.firstFold.actionTop<report.firstFold.h12Bottom&&
      report.firstFold.h12Bottom<=report.firstFold.viewport-20&&
      report.firstFold.h13Bottom<=report.firstFold.viewport-20,
@@ -1156,11 +1167,79 @@ try{
    for(const chunk of shot.data.match(/.{1,8000}/g))console.log('CN_DESIGN_SCREENSHOT_1440_PART '+chunk);
    console.log('CN_DESIGN_SCREENSHOT_1440_END');
   }
+  // ---- One canonical site: the root is the only version; old URLs redirect ----
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  const bootedRoot=async label=>{
+   let state=null;
+   for(let attempt=0;attempt<100;attempt++){
+    await delay(100);
+    // A client redirect destroys the execution context once; keep polling.
+    try{state=await evaluate(()=>({path:location.pathname,ready:document.readyState==='complete'&&
+      !!document.getElementById('compass-pro')&&document.body.classList.contains('cn-tabbed-ui'),
+      home:document.body.classList.contains('premium-home')}))}catch{state=null}
+    if(state?.ready&&state.path===base)break;
+   }
+   assert.ok(state?.ready&&state.home&&state.path===base,'RETIRED_URL_DID_NOT_REACH_OFFICIAL_ROOT:'+label+':'+JSON.stringify(state));
+  };
+  await send('Page.navigate',{url:origin});
+  await bootedRoot('root');
+  const single=await evaluate(()=>{
+   const retired=/(?:^|\/)(?:vnext|legacy|kompas-pro-test)(?:\/|$)|(?:^|\/)next\/(?!assets\/)|(?:^|\/)next$/;
+   const refs=()=>[...document.querySelectorAll('[href],[src],[action]')].map(el=>{
+    const raw=el.getAttribute('href')??el.getAttribute('src')??el.getAttribute('action')??'';
+    let path=raw;try{const u=new URL(raw,location.href);if(u.origin===location.origin)path=u.pathname}catch{}
+    return {raw,path};
+   }).filter(x=>retired.test(x.path)).map(x=>x.raw);
+   const words=/\b(?:Preview|PREVIEW|Forhåndsvisning|Forrige version|Previous version|Legacy|LEGACY|IKKE OFFICIEL|NAVIGATOR \/ NEXT|Premium v2\.1)\b/;
+   const offending=[],labels=[];
+   for(const lang of ['da','en']){
+    document.querySelector('[data-lang="'+lang+'"]')?.click();
+    for(const key of ['compass','graph','path','proof']){
+     document.querySelector('[data-premium-nav="'+key+'"]')?.click();
+     offending.push(...refs().map(x=>lang+':'+key+':'+x));
+     const hit=(document.body.innerText.match(words)||[])[0];
+     if(hit)labels.push(lang+':'+key+':'+hit);
+     for(const el of document.querySelectorAll('[aria-label],[title]')){
+      const text=(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('title')||'');
+      if(words.test(text))labels.push(lang+':'+key+':attr:'+text.trim().slice(0,60));
+     }
+    }
+   }
+   document.querySelector('[data-lang="da"]')?.click();
+   document.querySelector('[data-premium-nav="compass"]')?.click();
+   return {offending,labels,title:document.title,
+    tabs:document.querySelectorAll('.premium-entry-navigation [role="tab"]').length,
+    navLinks:document.querySelectorAll('.premium-entry-navigation a').length,
+    compiled:[...document.querySelectorAll('script[src],link[rel="stylesheet"][href],link[rel="modulepreload"][href]')]
+     .map(el=>el.getAttribute('src')||el.getAttribute('href'))};
+  });
+  assert.deepEqual(single.offending,[],'ROOT_LINKS_RETIRED_VERSION');
+  assert.deepEqual(single.labels,[],'ROOT_PREVIEW_OR_PRIOR_VERSION_LABEL');
+  assert.doesNotMatch(single.title,/Preview|NEXT|Premium v2/,'ROOT_TITLE_NOT_OFFICIAL');
+  assert.ok(single.tabs===4&&single.navLinks===4,'ROOT_NAVIGATION_NOT_EXACTLY_FOUR_VIEWS:'+JSON.stringify(single));
+  // The root keeps loading its compiled JS and CSS from the same /next/assets/ URLs.
+  assert.ok(single.compiled.length>=3&&single.compiled.every(x=>x.startsWith(base+'next/assets/')&&
+    existsSync(resolve(dist,x.slice(base.length)))),'ROOT_COMPILED_ASSET_NOT_IN_KEPT_DIRECTORY:'+JSON.stringify(single.compiled));
+  const retiredUrls=[...RETIRED_PAGES.map(page=>[page,page]),
+   ...RETIRED_PAGES.filter(page=>page.endsWith('/index.html')).map(page=>[page.slice(0,-'index.html'.length),page])];
+  for(const [url,page] of retiredUrls){
+   // Exact stub bytes with HTTP 200 (never a 404, never the old page) ...
+   const served=await fetch(origin+url,{redirect:'error'});
+   assert.equal(served.status,200,'RETIRED_URL_NOT_SERVED:'+url);
+   assert.equal(await served.text(),retiredStubHtml(page),'RETIRED_URL_NOT_THE_REDIRECT_STUB:'+url);
+   // ... and a real browser lands on the working official root.
+   await send('Page.navigate',{url:origin+url});
+   await bootedRoot(url);
+  }
+  assert.deepEqual(errors,[],'RETIRED_REDIRECT_JS_EXCEPTIONS');
+  assert.deepEqual(responses,[],'RETIRED_REDIRECT_BROKEN_ASSET');
+  console.log('ROOT_ONE_CANONICAL_SITE_PASS '+JSON.stringify({retired_urls:retiredUrls.map(x=>x[0]),
+   stubs:RETIRED_PAGES.length,root_compiled_assets:single.compiled}));
   console.log('ROOT_UNIFIED_CHROME_CDP_PASS '+JSON.stringify(released));
  }
 
  console.log((rootMode?'ROOT':'NEXT')+'_VITE_BROWSER_REAL_CDP_PASS '+JSON.stringify({
-  base,engine:'CHROME_HEADLESS_CDP_NOT_SAFARI',results,nested_graph_b:true,unified,
+  base,engine:'CHROME_HEADLESS_CDP_NOT_SAFARI',results,nested_graph_b:!rootMode,unified,
   http_asset_errors:responses.length,js_exceptions:errors.length
  }));
 }finally{

@@ -1,41 +1,96 @@
 {
   "authority": "ADVISORY_ONLY",
+  "c5_context": {
+    "as_of_utc": "2026-12-03T04:09:43.154206Z",
+    "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+    "context_sha256": "4dae3ca626feaf05de4775d22b4a4a69e43ed2bca0d9c24a676c466c928ee824",
+    "contract": "C5_MM_CONTEXT_v1",
+    "macro": {
+      "as_of_utc": "2026-12-02T18:08:17Z",
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "capture_run_id": "gh-46935026297-1",
+      "context_sha256": "041225a914f298ac88abfe425ea48c6353d83181c84e01692f13c4d2b42e493e",
+      "pit_method": "NATIVE_CAPTURE",
+      "ratio_change_3_sessions": -0.149,
+      "scoring_allowed": false,
+      "session_date": "2026-12-01",
+      "source_class": "FRED_CBOE_TERM_STRUCTURE",
+      "source_sha256": "2984a95a3ddc680109a6d8e4a401eb4b73b7b2ad294b4a57807f2d1431c310c0",
+      "status": "AVAILABLE",
+      "term_structure_class": "CONTANGO",
+      "vix_3m_ratio": 0.927
+    },
+    "realized_liquidations": {
+      "as_of_utc": "2026-12-02T22:44:55.167112Z",
+      "assets": {
+        "BTC": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 3679000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 1217000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 22103000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 16540000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        },
+        "ETH": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 4959000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 1739000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 19680000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 8639000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        }
+      },
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "capture_run_id": "pfr-46987846923-1",
+      "context_sha256": "2bc0a0ed99f18d5cf15e1732a3badac039dcb682d0352288bbc108b3750ed3a9",
+      "pit_method": "NATIVE_CAPTURE",
+      "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
+      "scoring_allowed": false,
+      "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
+      "source_sha256": "00c817e5b9aa73732af3dc76de1dd311f913aea1fbf93a22fc39db809b92c41c",
+      "status": "AVAILABLE_LOWER_BOUND"
+    },
+    "scoring_allowed": false,
+    "status": "AVAILABLE"
+  },
   "contract": "MASTER_MONDAY_LEARNING_PACKET_v1",
   "contradictions": [],
   "cross_domain_shadow_weekly": {
     "authority": "ADVISORY_ONLY",
     "automatic_model_calls": false,
-    "lanes": [
-      {
-        "lane_id": "COMPASS",
-        "next_review_question": "WATCH_MATURATION_AND_DELIVERED_AFTER_COST_OUTCOMES",
-        "owner": "Official Compass / EDGE #1530 / risk-to-action #1553",
-        "scientific_edge": "UNPROVEN",
-        "source_status": "SOURCE_OBSERVED"
-      },
-      {
-        "lane_id": "AUTO_TRADING",
-        "next_review_question": "REPAIR_GLOBAL_TRIAL_DENOMINATOR_BEFORE_BROAD_SEARCH",
-        "owner": "AUTO_TRADING #1557 / Experiment Lifecycle",
-        "scientific_edge": "UNPROVEN",
-        "source_status": "SOURCE_INCOMPLETE"
-      },
-      {
-        "lane_id": "ALPHA_LAB",
-        "next_review_question": "AWAIT_AUTHENTICATED_PUBLIC_SAFE_CROSS_REPO_OWNER_RECEIPT",
-        "owner": "Meme-Alpha-Lab domain owners / Archive #1340",
-        "scientific_edge": "UNPROVEN",
-        "source_status": "PRIVATE_REPO_SOURCE_NOT_IMPORTED"
-      }
-    ],
+    "lanes": [],
     "portfolio_execution": false,
-    "reason": "OWNER_REVIEW_AND_INDEPENDENT_ACCEPTANCE_REQUIRED",
-    "status": "WEEKLY_RESEARCH_ADVISORY_ONLY",
-    "week": "2026-W48"
+    "reason": "WEEKLY_REVIEW_NOT_MERGED_OR_STALE",
+    "status": "PENDING_REVIEWED_WEEKLY_SNAPSHOT",
+    "week": "2026-W49"
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-11-28T22:39:29.546213Z",
-  "iso_week": 48,
+  "generated_at_utc": "2026-12-03T04:09:43.154206Z",
+  "iso_week": 49,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
@@ -46,13 +101,13 @@
   "skill_calibration_advisory": {
     "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
     "contract": "WEEKLY_SKILL_CALIBRATION_v1",
-    "evaluated_week": "2026-W47",
+    "evaluated_week": "2026-W48",
     "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
     "independent_value_proven": false,
     "live_execution_allowed": false,
     "original_owner": "Framework Learning Supervisor / #1157",
-    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W47.json",
-    "source_scorecard_sha256": "23002ed9a5466825f537749972e0b446a41c05006d3f8e49c3b19ecd2d252714",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W48.json",
+    "source_scorecard_sha256": "058bd1068edcc0eccadde66f6f85b5cb9670e7b4ea761422ce8ccd0e48c315db",
     "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
   },
   "strengthened": [],
@@ -68,13 +123,19 @@
         "severity": "HIGH"
       },
       {
+        "module": "META_HEALTH",
+        "reason": "automation health contains active RED/blocker evidence (red=4, amber=11, blockers=7)",
+        "route": "DETERMINISTIC_REPAIR",
+        "severity": "HIGH"
+      },
+      {
         "module": "CONSUMPTION_HEALTH",
         "reason": "high-value advisory evidence exists but is intentionally/not yet consumed by Master Monday",
         "route": "SOURCE_OWNER",
         "severity": "MEDIUM"
       }
     ],
-    "source_iso_week": 47,
+    "source_iso_week": 48,
     "source_iso_year": 2026,
     "source_mode": "FINAL"
   }
