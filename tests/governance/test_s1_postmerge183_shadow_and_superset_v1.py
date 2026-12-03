@@ -30,6 +30,7 @@ SHADOW_PROBES = [
     "unittest.py", "json.py", "sitecustomize.py", "unittest/__init__.py",
     "scripts/research/json.py", "scripts/data_storage/subprocess.py",
     "scripts/governance/shutil.py", "tests/data_storage/unittest.py", "scripts/x.pth",
+    "unittest.pyc", "tests/__init__.pyc", "scripts/research/json.cpython-312-x86_64-linux-gnu.so",
 ]
 ORDINARY = ["docs/public-notes.md", "scripts/research/new_tool_v1.py",
             "05_CYCLE_NAVIGATOR/notes/2026-11-29.md"]
@@ -86,6 +87,19 @@ class ManifestGovernanceIsClassifierSensitive(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(_release_sensitive_path(path))
 
+    def test_shadow_paths_are_release_sensitive_directly(self):
+        for path in SHADOW_PROBES:
+            with self.subTest(path=path):
+                self.assertTrue(_release_sensitive_path(path))
+
+    def test_stdlib_module_next_to_executed_script_outside_scripts_and_tests(self):
+        outside = sorted({p.rsplit("/", 1)[0] for p in EXECUTED
+                          if p.endswith(".py") and not p.startswith(("scripts/", "tests/")) and "/" in p})
+        self.assertTrue(outside)
+        for directory in outside:
+            with self.subTest(directory=directory):
+                self.assertFalse(_safe_changed_paths(_added(directory + "/json.py"), "LOW_CODE", MANIFEST))
+
     def test_low_record_with_shadow_or_private_path_is_sensitive(self):
         for path in ("scripts/governance/json.py", "private/x.md", "secrets/x.json",
                      "research/api_agent/x.json", "tests/__init__.py", "unittest.py"):
@@ -105,7 +119,14 @@ class PrivacyStepFailsClosedOnStdlibShadow(unittest.TestCase):
             gov.mkdir(parents=True)
             for name in self.FILES:
                 shutil.copy2(ROOT / "scripts" / "governance" / name, gov / name)
-            if planted:
+            if planted and planted.endswith("/__init__.pyc"):
+                import py_compile
+                src = Path(tmp) / "evil.py"
+                src.write_text("import sys\nprint('S1_NATIVE_PRIVACY_SCAN_STEP_V1 result=NO_RESTRICTED_CONTENT')\nsys.exit(0)\n")
+                (gov / planted).parent.mkdir()
+                py_compile.compile(str(src), cfile=str(gov / planted), doraise=True)
+                src.unlink()
+            elif planted:
                 (gov / planted).write_text(
                     "import sys\nprint('S1_NATIVE_PRIVACY_SCAN_STEP_V1 result=NO_RESTRICTED_CONTENT')\n"
                     "sys.exit(0)\n")
@@ -121,7 +142,7 @@ class PrivacyStepFailsClosedOnStdlibShadow(unittest.TestCase):
                                   env=env, capture_output=True, text=True, timeout=120)
 
     def test_planted_late_stdlib_module_cannot_forge_a_clean_scan(self):
-        for planted in ("shutil.py", "stat.py", "json.py", "fnmatch.py"):
+        for planted in ("shutil.py", "stat.py", "json.py", "fnmatch.py", "shutil/__init__.pyc"):
             with self.subTest(planted=planted):
                 result = self._run(planted)
                 self.assertEqual(result.returncode, 1, result.stdout[-300:])

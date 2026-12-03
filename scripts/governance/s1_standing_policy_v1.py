@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.machinery
 import json
 import re
 import sys
@@ -270,6 +271,7 @@ def derive_required_job_executed_paths(root: Path | str, manifest: Mapping[str, 
 _STARTUP_HOOKS = frozenset({"sitecustomize", "usercustomize"})
 _SHADOW_NAMES = frozenset(sys.stdlib_module_names) | _STARTUP_HOOKS
 _EXECUTED_ROOTS = ("scripts/", "tests/")
+_MODULE_SUFFIXES = tuple(importlib.machinery.all_suffixes())  # .py, .pyc and extension suffixes
 
 
 def is_import_shadow_path(path: str, executed: Iterable[str] | None = None) -> bool:
@@ -282,11 +284,12 @@ def is_import_shadow_path(path: str, executed: Iterable[str] | None = None) -> b
         return True
     pure = PurePosixPath(cleaned)
     parts = pure.parts
-    if pure.suffix not in (".py", ".pth") and not (len(parts) > 1 and parts[0] in _SHADOW_NAMES):
+    if (not pure.name.endswith(_MODULE_SUFFIXES) and pure.suffix != ".pth"
+            and not (len(parts) > 1 and parts[0] in _SHADOW_NAMES)):
         return False
     if pure.suffix == ".pth":
         return True
-    stem = pure.stem
+    stem = pure.name.split(".", 1)[0]  # json.cpython-312-x86_64-linux-gnu.so -> json
     if len(parts) == 1:  # repo root: on sys.path for ``python -m`` from the checkout
         return stem in _SHADOW_NAMES
     if parts[0] in _SHADOW_NAMES:  # e.g. unittest/__init__.py or json/decoder.py at root

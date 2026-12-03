@@ -56,7 +56,7 @@ def stdlib_shadows(directory: Path) -> list[str]:
         return ["<unreadable>"]
     for entry in entries:
         name = entry.name
-        if entry.is_dir() and name in names and (entry / "__init__.py").exists():
+        if entry.is_dir() and name in names and any((entry / ("__init__" + s)).exists() for s in suffixes):
             found.add(name)
         elif name.endswith(suffixes) and name.split(".", 1)[0] in names:
             found.add(name.split(".", 1)[0])
