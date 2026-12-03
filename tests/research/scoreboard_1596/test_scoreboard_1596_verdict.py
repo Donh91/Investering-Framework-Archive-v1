@@ -64,7 +64,8 @@ class LookTests(unittest.TestCase):
 
     def test_inconclusive_then_not_supported(self):
         six = [res("W")] * 6 + [res("L")] * 2
-        self.assertEqual(self.decide(weeks(six), now=sup.utc("2027-02-01T00:00:00Z"))["verdict"], schema.INCONCLUSIVE)
+        self.assertEqual(self.decide(weeks(six), now=sup.utc("2027-02-01T05:59:59Z"))["verdict"], schema.RUNNING)
+        self.assertEqual(self.decide(weeks(six), now=sup.utc("2027-02-01T06:00:00Z"))["verdict"], schema.INCONCLUSIVE)
         out = self.decide(weeks(six + [res("W")] * 5 + [res("L")] * 3))
         self.assertEqual([lk["look"] for lk in out["looks"]], ["L1", "L2"])
         self.assertEqual(out["looks"][1]["wins"][BOTH[0]], 11)
@@ -109,7 +110,7 @@ class LookTests(unittest.TestCase):
 class CoverageLookTests(unittest.TestCase):
     def setUp(self):
         self.reg = sup.registration("E1_CN_DAILY_CLOSE_BAND_v1")[0]
-        self.now = sup.utc("2027-02-01T00:00:00Z")
+        self.now = sup.utc("2027-02-01T06:00:00Z")  # W04 end plus the 6 h arrival grace
 
     def decide(self, covered):
         ws = []
@@ -170,6 +171,19 @@ class RegistrationValidationTests(unittest.TestCase):
                     **reg["promotion_rule"]["non_e1_upgrade_calibration"], "minor_min_valid_scored_weeks": 1}}}),
                 ["PROMOTION_RULE_NOT_OWNER_D2"]),
             "missing_field": ({k: v for k, v in reg.items() if k != "kill_rule"}, ["MISSING_FIELD:kill_rule"]),
+            "no_comparators": (resealed({**reg, "comparators": []}), ["NO_COMPARATORS"]),
+            "comparator_without_id": (resealed({**reg, "comparators": [{"definition": "x"}]}), ["NO_COMPARATORS"]),
+            "unknown_construction": (resealed({**reg, "comparators": [{**reg["comparators"][0], "construction": "X"},
+                                                                      reg["comparators"][1]]}),
+                                     ["UNKNOWN_COMPARATOR_CONSTRUCTION"]),
+            "no_looks": (resealed({**reg, "looks": []}), ["NO_LOOKS"]),
+            "no_arrival_rule": ({k: v for k, v in reg.items() if k != "arrival_rule"}, ["MISSING_FIELD:arrival_rule"]),
+            "zero_grace": (resealed({**reg, "arrival_rule": {**reg["arrival_rule"], "grace_hours": 0}}),
+                           ["BAD_ARRIVAL_RULE"]),
+            "bool_grace": (resealed({**reg, "arrival_rule": {**reg["arrival_rule"], "grace_hours": True}}),
+                           ["BAD_ARRIVAL_RULE"]),
+            "grace_over_a_day": (resealed({**reg, "arrival_rule": {**reg["arrival_rule"], "grace_hours": 25}}),
+                                 ["BAD_ARRIVAL_RULE"]),
         }
         for label, (doc, errors) in cases.items():
             with self.subTest(label=label):
@@ -179,6 +193,9 @@ class RegistrationValidationTests(unittest.TestCase):
                          ["LOCKED_TOO_LATE"])
         self.assertEqual(schema.validate_registration(reg, lock_commit_utc=sup.utc("2026-12-06T23:59:59Z")), [])
         self.assertEqual(schema.validate_registration([], lock_commit_utc=sup.LOCK), ["REGISTRATION_NOT_AN_OBJECT"])
+        self.assertEqual(schema.grace(reg).total_seconds(), 6 * 3600)
+        for rid in IDS:
+            self.assertEqual(sup.registration(rid)[0]["arrival_rule"]["grace_hours"], 6)
 
     def test_render_is_canonical(self):
         doc = {"b": 1, "a": [1.5, None], "c": "æ"}

@@ -4,6 +4,14 @@ Implements RISK_STATE_BRIER_v1. A row is one UTC day: the state of that day's
 first Official Daily Compass, mapped through the locked state_probability_map,
 against the M6 BTC -10% barrier within 168 h of the forecast clock.
 
+A bar is observed only with a finite close > 0 and, for a full bar after the
+knowledge time, a finite low > 0; anything else is missing, never quiet. A row
+is PENDING until its window close plus the arrival grace unless a touch is
+already observed, and bars first committed after that cutoff are ignored. A
+forecast first committed more than knowledge_max_commit_lag_minutes after its
+clock is UNTESTABLE (LATE_FORECAST_COMMIT); two rows for one day are both
+UNTESTABLE (DUPLICATE_ROW).
+
 The renewal kill concerns the CN paid risk renewal (CN-05), whose budget is
 at most 1 paid call per ISO week; Master Monday is outside the CN paid
 budget (owner 2026-12-03 D4). This module makes no call of any kind.
@@ -21,7 +29,10 @@ RENEWAL_BASIS = "RENEWED_BY_WEEKLY_RISK_ASSESSMENT"
 
 def params(registration: Mapping[str, Any]) -> dict[str, Any]:
     outcome = registration["outcome"]
+    unit = registration["unit"]
     return {
+        "grace": schema.grace(registration),
+        "knowledge_lag": timedelta(minutes=int(unit["knowledge_max_commit_lag_minutes"])),
         "map": {str(k): float(v) for k, v in registration["state_probability_map"].items()},
         "comparators": {str(c["id"]): float(c["probability"]) for c in registration["comparators"]},
         "tie_epsilon": float(registration.get("tie_epsilon", 0.0)),
@@ -40,18 +51,43 @@ def pct(start: float, value: float) -> float:
     return (value / start - 1) * 100
 
 
-def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapping[datetime, Mapping[str, float]],
-                    horizon_hours: int, level_pct: float, now: datetime) -> Any:
+def _positive(value: Any) -> float | None:
+    v = schema.finite(value)
+    return v if v is not None and v > 0 else None
+
+
+def observed(bar: Mapping[str, Any] | None, full: bool) -> list[float] | None:
+    """The bar's usable prices, or None when the bar counts as missing.
+
+    Observed means a finite close > 0 and, for a full bar after the knowledge
+    time, also a finite low > 0. The straddling bar contributes its close only.
+    """
+    if not isinstance(bar, Mapping):
+        return None
+    close = _positive(bar.get("close"))
+    if close is None:
+        return None
+    if not full:
+        return [close]
+    low = _positive(bar.get("low"))
+    return None if low is None else [close, low]
+
+
+def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapping[datetime, Mapping[str, Any]],
+                    horizon_hours: int, level_pct: float, now: datetime,
+                    grace: timedelta = timedelta(0)) -> Any:
     """M6 basis: the close of the bar straddling the knowledge time plus every full later bar's close and low.
 
-    ``bars`` maps a bar open to {"close", "low"}. A touch observed anywhere in
-    the window counts; otherwise a missing bar is UNTESTABLE once the window has
-    matured and PENDING before.
+    ``bars`` maps a bar open to {"close", "low"} and optionally "committed_at"
+    (its first main commit). A touch observed in a bar committed by the cutoff
+    (window end plus ``grace``) counts at once; otherwise the row is PENDING
+    until the cutoff, then UNTESTABLE when a bar is still missing.
     """
     start = schema.finite(start_price)
     if start is None or start <= 0 or knowledge_utc is None:
         return UNTESTABLE
     end = knowledge_utc + timedelta(hours=horizon_hours)
+    cutoff = end + grace
     first_open = knowledge_utc.replace(minute=0, second=0, microsecond=0)
     if first_open + schema.HOUR <= knowledge_utc:
         first_open += schema.HOUR
@@ -63,15 +99,15 @@ def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapp
     missing = False
     for t in opens:
         bar = bars.get(t)
-        if bar is None:
+        committed = bar.get("committed_at") if isinstance(bar, Mapping) else None
+        prices = None if committed is not None and committed > cutoff else observed(bar, t >= knowledge_utc)
+        if prices is None:
             missing = True
             continue
-        observations = [bar.get("close")] + ([bar.get("low")] if t >= knowledge_utc else [])
-        for value in observations:
-            v = schema.finite(value)
-            if v is not None and v > 0 and pct(start, v) <= level_pct:
+        for v in prices:
+            if pct(start, v) <= level_pct:
                 return TOUCHED
-    if end > now:
+    if now < cutoff:
         return PENDING
     return UNTESTABLE if missing or not opens else NOT_TOUCHED
 
@@ -79,12 +115,21 @@ def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapp
 def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: datetime) -> tuple[list[dict], dict]:
     """Each input row: day, week, state, state_basis, outcome (1, 0, UNTESTABLE or PENDING) and provenance."""
     admitted, excluded = schema.split_admitted(rows, now)
+    duplicated = schema.duplicate_keys(admitted, lambda r: str(r.get("day")))
+    lag = p.get("knowledge_lag")
     out = []
     for row in admitted:
         state, outcome = row.get("state"), row.get("outcome")
         item = {"day": row.get("day"), "week": row.get("week"), "state": state, "state_basis": row.get("state_basis"),
                 "outcome": outcome, "provenance": schema.provenance(row)}
-        if state not in p["map"]:
+        clock = schema.parse_utc(row.get("forecast_clock_utc"))
+        if str(row.get("day")) in duplicated:
+            item.update(status=schema.UNTESTABLE, reason=schema.DUPLICATE_ROW)
+        elif lag is not None and clock is None:
+            item.update(status=schema.UNTESTABLE, reason="FORECAST_CLOCK_UNKNOWN")
+        elif lag is not None and schema.committed_at(row) - clock > lag:
+            item.update(status=schema.UNTESTABLE, reason="LATE_FORECAST_COMMIT")
+        elif state not in p["map"]:
             item.update(status=schema.UNTESTABLE, reason="STATE_OUTSIDE_MAP")
         elif outcome == PENDING:
             item.update(status=PENDING, reason="OUTCOME_NOT_MATURED")

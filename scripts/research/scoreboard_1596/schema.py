@@ -37,11 +37,15 @@ SCORED = "SCORED"
 UNTESTABLE = "UNTESTABLE"
 EXCLUDED_LATE = "EXCLUDED_COMMITTED_AFTER_EVALUATION"
 EXCLUDED_PROVENANCE = "EXCLUDED_PROVENANCE_MISSING"
+EXCLUDED_AFTER_CUTOFF = "EXCLUDED_COMMITTED_AFTER_ARRIVAL_CUTOFF"
+DUPLICATE_ROW = "DUPLICATE_ROW"
 
 REQUIRED_FIELDS = ("contract", "id", "family", "status", "prereg_sha256", "locked_at_utc", "lock_deadline_utc",
                    "lock_effective", "first_week", "subject", "comparators", "metric", "alpha", "week_validity",
-                   "looks", "decision_rule", "kill_rule", "max_weeks", "authority", "promotion_rule")
+                   "looks", "decision_rule", "kill_rule", "max_weeks", "authority", "promotion_rule",
+                   "arrival_rule")
 PROMOTION_RULE_SOURCE = "owner 2026-12-03 D2 amendment"
+COMPARATOR_CONSTRUCTIONS = ("EQUAL_WIDTH_AROUND_ROW_P0_WITH_SUBJECT_WIDTH", "FROZEN_FORECAST_BAND")
 FALSE_AUTHORITY = ("official_forecast", "trading", "paid_call", "dispatch", "automatic_promotion")
 HOUR = timedelta(hours=1)
 WEEK = timedelta(days=7)
@@ -90,6 +94,18 @@ def week_bars(key: str) -> list[datetime]:
     """The 168 hourly bar opens of an ISO week (UTC)."""
     start = week_start(key)
     return [start + k * HOUR for k in range(168)]
+
+
+def grace(registration: Mapping[str, Any]) -> timedelta:
+    """arrival_rule.grace_hours of a validated registration (a window's cutoff is its close plus this)."""
+    return timedelta(hours=int(registration["arrival_rule"]["grace_hours"]))
+
+
+def _grace_hours_ok(rule: Any) -> bool:
+    if not isinstance(rule, Mapping):
+        return False
+    hours = rule.get("grace_hours")
+    return isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= 24
 
 
 # --------------------------------------------------------------------------- numbers
@@ -166,6 +182,17 @@ def validate_registration(registration: Any, *, lock_commit_utc: datetime | None
             or calibration["minor_min_valid_scored_weeks"] < 2
             or calibration.get("official_output_change_min_valid_scored_weeks") != 4):
         errors.append("PROMOTION_RULE_NOT_OWNER_D2")
+    if not _grace_hours_ok(registration.get("arrival_rule")):
+        errors.append("BAD_ARRIVAL_RULE")
+    comparators = registration.get("comparators")
+    if (not isinstance(comparators, list) or not comparators
+            or not all(isinstance(c, Mapping) and isinstance(c.get("id"), str) and c["id"] for c in comparators)):
+        errors.append("NO_COMPARATORS")
+    elif any(c.get("construction", "FROZEN_FORECAST_BAND") not in COMPARATOR_CONSTRUCTIONS for c in comparators):
+        errors.append("UNKNOWN_COMPARATOR_CONSTRUCTION")
+    looks = registration.get("looks")
+    if not isinstance(looks, list) or not looks or not all(isinstance(lk, Mapping) for lk in looks):
+        errors.append("NO_LOOKS")
     try:
         week_start(str(registration["first_week"]))
     except (ValueError, TypeError):
@@ -204,13 +231,29 @@ def admit(row: Mapping[str, Any], now: datetime) -> str | None:
     return None
 
 
+def committed_at(row: Mapping[str, Any]) -> datetime | None:
+    return parse_utc(row.get("committed_at_utc")) if isinstance(row, Mapping) else None
+
+
 def split_admitted(rows: Iterable[Mapping[str, Any]], now: datetime) -> tuple[list[Mapping[str, Any]], dict[str, int]]:
     admitted: list[Mapping[str, Any]] = []
-    excluded = {EXCLUDED_LATE: 0, EXCLUDED_PROVENANCE: 0}
+    excluded = {EXCLUDED_LATE: 0, EXCLUDED_PROVENANCE: 0, EXCLUDED_AFTER_CUTOFF: 0}
     for row in rows:
+        if not isinstance(row, Mapping):
+            excluded[EXCLUDED_PROVENANCE] += 1
+            continue
         state = admit(row, now)
         if state is None:
             admitted.append(row)
         else:
             excluded[state] += 1
     return admitted, excluded
+
+
+def duplicate_keys(rows: Iterable[Mapping[str, Any]], key) -> set:
+    """Keys held by more than one row; every row of such a key is UNTESTABLE (DUPLICATE_ROW)."""
+    counts: dict[Any, int] = {}
+    for row in rows:
+        k = key(row)
+        counts[k] = counts.get(k, 0) + 1
+    return {k for k, n in counts.items() if n > 1}

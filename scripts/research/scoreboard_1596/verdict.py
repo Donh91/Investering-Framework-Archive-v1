@@ -1,6 +1,6 @@
 """Look-based verdicts for F-INT and F-PRB registrations (section 3.1 of the spec).
 
-Only decisive valid weeks of completed ISO weeks enter the look sequence; a tie
+Only decisive valid weeks of completed ISO weeks (end plus the arrival grace) enter the look sequence; a tie
 against any comparator, or an invalid week, is skipped. REVERSED is checked
 before PASS. The exact one-sided sign test is the existing Challenger A one
 (AGENTS section 5: reuse existing scorers).
@@ -42,9 +42,10 @@ def decide_looks(weeks: Sequence[Mapping[str, Any]], registration: Mapping[str, 
     rule = registration["decision_rule"]
     comparators = [str(c["id"]) for c in registration["comparators"]]
     calendar = calendar_weeks(registration)
-    cap_end = schema.week_end(calendar[-1])
+    grace = schema.grace(registration)  # arrival_rule: a week is complete at its end plus the grace
+    cap_end = schema.week_end(calendar[-1]) + grace
     allowed = set(calendar)
-    complete = sorted((w for w in weeks if w["week"] in allowed and schema.week_end(w["week"]) <= now),
+    complete = sorted((w for w in weeks if w["week"] in allowed and schema.week_end(w["week"]) + grace <= now),
                       key=lambda w: w["week"])
     sequence = [w for w in complete if w["decisive"]]
     band = rule.get("coverage_band")

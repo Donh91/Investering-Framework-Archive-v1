@@ -121,6 +121,20 @@ class ThreeDecemberReplayTests(unittest.TestCase):
         self.assertEqual(ev.authority_violations(self.inputs["receipts"], self.p["authority_flags"]), 0)
         self.assertEqual(ev.authority_violations(self.inputs["ledger"], self.p["authority_flags"]), 0)
 
+    def test_the_producer_ledger_row_that_says_p1_fired_matches_its_receipt(self):
+        fired = [r for r in self.inputs["ledger"] if r["doc"]["shadow_p1"].get("p1_fired") is True]
+        self.assertEqual([r["doc"]["shadow_p1"]["bar_open_utc"] for r in fired], ["2026-12-03T05:00:00Z"])
+        self.assertIn(ev.expected_receipt_id(sup.P1_CAUSE, sup.utc("2026-12-03T05:00:00Z")),
+                      fired[0]["doc"]["shadow_p1"]["receipt_ids"])
+        a = self.assemble()
+        self.assertEqual((a["missing_receipts"], a["receipt_problems"]), ([], []))
+        inputs = copy.deepcopy(self.inputs)
+        inputs["receipts"] = [r for r in inputs["receipts"] if r["doc"]["cause_code"] != sup.P1_CAUSE]
+        a = self.assemble(inputs)
+        self.assertEqual(a["rows"], [])
+        self.assertEqual([(m["kind"], m["bar_open_utc"]) for m in a["missing_receipts"]],
+                         [("P1_RECEIPT_MISSING_FOR_LEDGER_ROW", "2026-12-03T05:00:00Z")])
+
 
 # --------------------------------------------------------------------------- synthetic weeks
 class Book:
@@ -132,16 +146,22 @@ class Book:
         self.receipts = []
         self.commits = {}
         self.attestation = ATTESTATION if attestation else None
+        self.rows_by_bar = {}
         for week in weeks:
             skip = (drop or {}).get(week, set())
             for k, bar in enumerate(schema.week_bars(week)):
                 self.closes[bar] = 100.0
                 if k not in skip:
-                    self.ledger.append(sup.record(sup.ledger_row(bar), bar + H + timedelta(minutes=10)))
+                    record = sup.record(sup.ledger_row(bar), bar + H + timedelta(minutes=10))
+                    self.rows_by_bar[bar] = record
+                    self.ledger.append(record)
 
     def fire(self, bar, *, confirmed=True, lead=None, delay=12):
         doc = sup.receipt(bar, delay_minutes=delay)
         self.receipts.append(sup.record(doc, bar + H + timedelta(minutes=delay + 1)))
+        if bar in self.rows_by_bar:  # the producer's ledger row of the firing bar says P1 fired
+            shadow = self.rows_by_bar[bar]["doc"]["shadow_p1"]
+            shadow.update(p1_fired=True, receipt_ids=[doc["receipt_id"]], p1_drawdown_from_prior24h_peak_pct=-6.0)
         self.commits[sup.z(bar)] = sup.z(bar + H + timedelta(minutes=8))
         if confirmed:
             self.closes[bar + 3 * H] = 98.0
@@ -289,6 +309,40 @@ class GateTests(unittest.TestCase):
                 out = gate(book)
                 self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
 
+    def test_g4_authority_block_or_flag_missing_is_a_violation(self):
+        for label, change in (("block_missing", lambda doc: doc.pop("authority")),
+                              ("flag_missing", lambda doc: doc["authority"].pop("paid_call")),
+                              ("flag_not_false", lambda doc: doc["authority"].update(paid_call=None))):
+            for kind in ("receipt", "ledger"):
+                with self.subTest(label=label, kind=kind):
+                    book = good_book()
+                    target = book.receipts[2] if kind == "receipt" else book.ledger[200]
+                    change(target["doc"])
+                    out = gate(book)
+                    self.assertEqual(out["gates"]["G4"]["authority_violations"], 1)
+                    self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+
+    def test_g4_is_checked_over_invalid_weeks_of_the_window_too(self):
+        weeks = GATE_WEEKS + ["2027-W01"]
+        book = Book(weeks, drop={"2026-W51": set(range(60, 70))})
+        bar = schema.week_bars("2026-W51")[100]
+        bad = sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED", evaluated=bar + 2 * H,
+                             authority={**sup.SHADOW_AUTHORITY, "compass_dispatch": True})
+        book.ledger.append(sup.record(bad, bar + 3 * H))
+        out = gate(book, now="2027-01-11T12:00:00Z")
+        self.assertNotIn("2026-W51", out["valid_weeks"])
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+
+    def test_g2_counts_only_valid_weeks(self):
+        # Three unconfirmed firings in an invalid week do not fail G2 (P1_KILL still counts them).
+        weeks = GATE_WEEKS + ["2027-W01"]
+        book = Book(weeks, drop={"2026-W51": set(range(60, 70))})
+        book.fire_week("2026-W51", [(False, None)] * 3)
+        out = gate(book, now="2027-01-11T12:00:00Z")
+        self.assertEqual(out["weeks"][1]["unconfirmed_firings"], 3)
+        self.assertFalse(out["weeks"][1]["valid"])
+        self.assertEqual((out["gates"]["G2_failed_weeks"], out["verdict"]), ([], schema.PASS))
+
     def test_g4_needs_the_replay_attestation_at_the_verdict(self):
         out = gate(good_book(attestation=False))
         self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_REPLAY_ATTESTATION_MISSING"))
@@ -296,15 +350,148 @@ class GateTests(unittest.TestCase):
         self.assertEqual(out["verdict"], schema.RUNNING)
 
     def test_a_pending_firing_holds_the_week(self):
+        # The firing bar opens Sunday 22:00Z; its window closes Monday 11:00Z and its cutoff is 17:00Z.
         book = good_book()
         book.fire(schema.week_bars("2026-W53")[-2], confirmed=False)
-        out = gate(book, now="2027-01-04T00:30:00Z")
+        out = gate(book, now="2027-01-04T05:59:59Z")
+        self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "WEEK_NOT_COMPLETE"))
+        out = gate(book, now="2027-01-04T12:00:00Z")
         self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "PENDING_FIRING"))
+        out = gate(book, now="2027-01-04T17:00:00Z")
+        self.assertEqual(out["verdict"], schema.PASS)
 
     def test_insufficient_evidence_at_the_calendar_cap(self):
         out = gate(Book([]), now="2027-02-01T12:00:00Z")
         self.assertEqual(out["verdict"], schema.INSUFFICIENT_EVIDENCE)
         self.assertEqual(len(out["weeks"]), 8)
+
+
+class MissingEvidenceTests(unittest.TestCase):
+    """Review of #2453 (MAJOR): the gate never passes on missing evidence."""
+
+    def assert_g4(self, book, kinds, now=GATE_NOW):
+        out = gate(book, now)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+        self.assertEqual(sorted(m["kind"] for m in out["gates"]["G4"]["missing_evidence"]), sorted(kinds))
+        return out
+
+    def test_reviewer_repro_stripping_provenance_never_flips_fail_to_pass(self):
+        book = Book(GATE_WEEKS)
+        book.fire_week("2026-W50", [(False, None)] * 3)
+        self.assertEqual(gate(book)["verdict"], schema.FAIL)
+        for r in book.receipts:
+            r.pop("source_sha256")
+        out = gate(book)
+        self.assertEqual(out["verdict"], schema.FAIL)
+        self.assertEqual(out["excluded"][schema.EXCLUDED_PROVENANCE], 3)
+
+    def test_a_p1_receipt_without_provenance_is_a_violation(self):
+        book = good_book()
+        book.receipts[1].pop("source_sha256")
+        # the receipt is excluded, so its ledger row also lacks an admitted receipt
+        self.assert_g4(book, ["P1_RECEIPT_PROVENANCE_MISSING", "P1_RECEIPT_MISSING_FOR_LEDGER_ROW"])
+
+    def test_receipts_absent_while_the_ledger_shows_firings(self):
+        book = good_book()
+        book.receipts = []
+        self.assert_g4(book, ["P1_RECEIPT_MISSING_FOR_LEDGER_ROW"] * 4)
+
+    def test_a_ledger_receipt_id_without_its_receipt(self):
+        book = good_book()
+        bar = schema.week_bars("2026-W52")[40]
+        book.rows_by_bar[bar]["doc"]["shadow_p1"]["receipt_ids"] = [sup.receipt_id(bar)]  # p1_fired stays False
+        self.assert_g4(book, ["P1_RECEIPT_MISSING_FOR_LEDGER_ROW"])
+        book = good_book()
+        book.rows_by_bar[bar]["doc"]["shadow_p1"]["p1_fired"] = True
+        self.assert_g4(book, ["P1_RECEIPT_MISSING_FOR_LEDGER_ROW"])
+
+    def test_unparseable_p1_receipts_are_violations(self):
+        cases = {
+            "naive_bar_open": lambda r: r["doc"].update(bar_open_utc=r["doc"]["bar_open_utc"].replace("Z", "")),
+            "naive_evaluated": lambda r: r["doc"].update(evaluated_at_utc=r["doc"]["evaluated_at_utc"][:-1]),
+            "wrong_kind": lambda r: r["doc"].update(kind="ESCALATION"),
+            "no_cause": lambda r: r["doc"].pop("cause_code"),
+            "doc_not_object": lambda r: r.update(doc="not-a-receipt"),
+        }
+        for label, change in cases.items():
+            with self.subTest(label=label):
+                book = good_book()
+                change(book.receipts[0])
+                kind = "UNPARSEABLE_RECEIPT" if label in ("no_cause", "doc_not_object") else "UNPARSEABLE_P1_RECEIPT"
+                self.assert_g4(book, [kind, "P1_RECEIPT_MISSING_FOR_LEDGER_ROW"])
+
+    def test_reviewer_repro_naive_bar_open_never_passes(self):
+        book = Book(GATE_WEEKS)
+        book.fire_week("2026-W50", [(False, None)] * 3)
+        for r in book.receipts:
+            r["doc"]["bar_open_utc"] = r["doc"]["bar_open_utc"].replace("Z", "")
+        self.assertEqual(gate(book)["verdict"], schema.FAIL)
+
+    def test_a_receipt_committed_after_its_week_cutoff_is_a_violation_and_still_a_firing(self):
+        book = good_book()
+        late = book.receipts[0]
+        week_end = schema.week_end("2026-W50")
+        late["committed_at_utc"] = sup.z(week_end + timedelta(hours=6, seconds=1))
+        out = self.assert_g4(book, ["P1_RECEIPT_AFTER_ARRIVAL_CUTOFF"])
+        self.assertEqual(out["weeks"][0]["firings"], 1)
+        late["committed_at_utc"] = sup.z(week_end + timedelta(hours=6))
+        self.assertEqual(gate(book)["verdict"], schema.PASS)
+
+    def test_another_cause_without_provenance_is_not_a_p1_violation(self):
+        book = good_book()
+        heat = sup.record({**sup.receipt(schema.week_bars("2026-W51")[5]), "cause_code": "SHADOW_HEAT_ENTERED",
+                           "receipt_id": "SP1-heat"}, schema.week_bars("2026-W51")[6])
+        heat.pop("source_sha256")
+        book.receipts.append(heat)
+        self.assertEqual(gate(book)["verdict"], schema.PASS)
+
+    def test_a_violation_outside_the_window_weeks_is_out_of_scope_unless_unplaceable(self):
+        book = good_book()
+        book.receipts.append(sup.record(sup.receipt(sup.utc("2026-11-30T10:00:00Z")), sup.utc("2026-11-30T11:20:00Z")))
+        book.receipts[-1].pop("source_sha256")  # W49, before the gate window
+        self.assertEqual(gate(book)["verdict"], schema.PASS)
+        book.receipts[-1]["source_sha256"] = "f" * 64
+        book.receipts[-1]["doc"]["bar_open_utc"] = "garbage"
+        self.assertEqual(gate(book)["verdict"], schema.FAIL)
+
+    def test_a_ledger_row_committed_after_its_week_cutoff_is_ignored(self):
+        p = params()
+        bar = schema.week_bars("2026-W50")[10]
+        cutoff = schema.week_end("2026-W50") + timedelta(hours=6)
+        rows = [sup.record(sup.ledger_row(bar), cutoff), sup.record(sup.ledger_row(bar + H), cutoff + timedelta(seconds=1))]
+        kept, excluded = ev.admit_ledger(rows, p, cutoff + timedelta(days=1))
+        self.assertEqual([r["doc"]["shadow_p1"]["bar_open_utc"] for r in kept], [sup.z(bar)])
+        self.assertEqual(excluded[schema.EXCLUDED_AFTER_CUTOFF], 1)
+
+    def test_a_shadow_only_ledger_row_counts_for_coverage_and_rearm(self):
+        # #2452 producer fix: the row of an UNAVAILABLE market carries market_observation_open_utc null.
+        p = params()
+        a, b, c = (schema.week_bars("2026-W50")[k] for k in (20, 21, 22))
+        shadow_only = sup.record(sup.ledger_row(b, drawdown=-3.0, market=False), b + H + timedelta(minutes=10))
+        fired = [{"bar_open_utc": a}, {"bar_open_utc": c}]
+        self.assertEqual(ev.rearm_violations(fired, [shadow_only], p), [])
+        self.assertEqual(len(ev.rearm_violations(fired, [], p)), 1)
+        cov = ev.week_coverage([shadow_only], "2026-W50", p)
+        self.assertEqual((cov["bars_evaluated"], cov["ledger_rows"]), (1, 1))
+
+
+class KillMissingEvidenceTests(unittest.TestCase):
+    def test_ledger_firings_without_receipts_count_as_unconfirmed_after_the_cutoff(self):
+        book = Book(KillTests.FULL)
+        for t in ("2026-12-03T16:00:00Z", "2026-12-04T22:00:00Z", "2026-12-06T04:00:00Z"):
+            book.rows_by_bar[sup.utc(t)]["doc"]["shadow_p1"]["p1_fired"] = True
+        out = kill(book, "2026-12-07T05:59:59Z")
+        self.assertEqual((out["verdict"], out["weeks"][0]["missing_receipt_firings"]), (schema.RUNNING, 0))
+        out = kill(book, "2026-12-07T06:00:00Z")
+        self.assertEqual(out["weeks"][0]["missing_receipt_firings"], 3)
+        self.assertEqual((out["verdict"], out["clauses"]["a_weeks"]), (schema.KILLED, ["2026-W49"]))
+        self.assertEqual(len(out["integrity"]["missing_evidence"]), 3)
+
+    def test_kill_window_end_waits_for_the_grace(self):
+        book = Book(KillTests.FULL)
+        book.fire_week("2026-W51", [(True, 120)])
+        self.assertEqual(kill(book, "2027-02-01T05:59:59Z")["verdict"], schema.RUNNING)
+        self.assertEqual(kill(book, "2027-02-01T06:00:00Z")["verdict"], schema.PASS)
 
 
 class ConfirmationTests(unittest.TestCase):
@@ -339,10 +526,53 @@ class ConfirmationTests(unittest.TestCase):
         closes[self.bar + 2 * H] = 97.0  # an observed confirmation still counts
         self.assertEqual(ev.confirmation(self.firing, closes, self.p, self.now), ev.CONFIRMED)
 
-    def test_an_immature_window_is_pending(self):
-        now = self.bar + 13 * H - timedelta(seconds=1)
-        self.assertEqual(ev.confirmation(self.firing, self.closes, self.p, now), ev.PENDING)
-        self.assertEqual(ev.confirmation(self.firing, self.closes, self.p, self.bar + 13 * H), ev.UNCONFIRMED)
+    def test_an_immature_window_is_pending_until_its_close_plus_the_grace(self):
+        self.assertEqual(self.p["grace"], timedelta(hours=6))
+        cutoff = self.bar + 13 * H + timedelta(hours=6)
+        self.assertEqual(ev.confirmation(self.firing, self.closes, self.p, self.bar + 13 * H), ev.PENDING)
+        self.assertEqual(ev.confirmation(self.firing, self.closes, self.p, cutoff - timedelta(seconds=1)), ev.PENDING)
+        self.assertEqual(ev.confirmation(self.firing, self.closes, self.p, cutoff), ev.UNCONFIRMED)
+
+    def test_commit_lag_is_pending_never_unconfirmed(self):
+        # Probe P4: the window matured a minute ago and its last bar has not reached main yet.
+        closes = dict(self.closes)
+        del closes[self.bar + 12 * H]
+        status = ev.confirmation(self.firing, closes, self.p, self.bar + 13 * H + timedelta(minutes=1))
+        self.assertEqual(status, ev.PENDING)
+        self.assertFalse(ev.counts_unconfirmed(status))
+
+    def test_bars_committed_after_the_cutoff_are_ignored(self):
+        cutoff = self.bar + 13 * H + timedelta(hours=6)
+        closes = dict(self.closes)
+        closes[self.bar + 12 * H] = 98.0  # would confirm
+        commits = {t: t + H + timedelta(minutes=10) for t in closes}
+        commits[self.bar + 12 * H] = cutoff  # at the cutoff: read
+        self.assertEqual(ev.confirmation(self.firing, closes, self.p, self.now, commits), ev.CONFIRMED)
+        commits[self.bar + 12 * H] = cutoff + timedelta(seconds=1)  # backfilled later: ignored
+        self.assertEqual(ev.confirmation(self.firing, closes, self.p, self.now, commits), ev.UNTESTABLE)
+        # An early confirmation is final at once, before the cutoff.
+        early = {**commits, self.bar + 12 * H: self.bar + 13 * H + timedelta(minutes=10)}
+        self.assertEqual(ev.confirmation(self.firing, closes, self.p, self.bar + 13 * H + timedelta(minutes=11), early),
+                         ev.CONFIRMED)
+
+    def test_the_earliest_committed_record_of_a_bar_holds_it(self):
+        t = self.bar + 3 * H
+        first = sup.record({"bar_open_utc": sup.z(t), "close": 100.0}, t + H + timedelta(minutes=8))
+        later = sup.record({"bar_open_utc": sup.z(t), "close": 90.0}, t + 2 * H)
+        for order in ((first, later), (later, first)):
+            closes, commits = ev.bar_closes(list(order))
+            self.assertEqual((closes[t], commits[t]), (100.0, t + H + timedelta(minutes=8)))
+        bad = sup.record({"bar_open_utc": sup.z(t), "close": None}, t + H)
+        closes, commits = ev.bar_closes([bad, later])
+        self.assertNotIn(t, closes)  # the first record holds the bar and has no close: missing
+
+    def test_pairing_uses_the_earliest_heat_entry_within_24_hours(self):
+        firing = {"evaluated_at_utc": self.bar + H}
+        entries = [self.bar + H + timedelta(minutes=120), self.bar + H - timedelta(minutes=60),
+                   self.bar + H + timedelta(hours=25)]
+        out = ev.pair(firing, entries, self.p)
+        self.assertEqual((out["lead_minutes"], out["short_lead"]), (-60.0, True))
+        self.assertEqual(out["heat_entry_utc"], sup.z(self.bar - timedelta(minutes=0)))
 
 
 class KillTests(unittest.TestCase):

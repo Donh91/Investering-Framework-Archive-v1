@@ -43,15 +43,21 @@ def record(doc: dict, committed_at: datetime | str, commit: str = COMMIT) -> dic
             "committed_at_utc": committed_at if isinstance(committed_at, str) else z(committed_at)}
 
 
+def receipt_id(bar: datetime) -> str:
+    return "SP1-" + hashlib.sha256(f"{P1_CAUSE}|{z(bar)}".encode()).hexdigest()[:16]
+
+
 def ledger_row(bar: datetime, *, status: str = "EVALUATED", heat: str = "NORMAL", drawdown: float = -1.0,
-               evaluated: datetime | None = None, authority: dict | None = None) -> dict:
+               evaluated: datetime | None = None, authority: dict | None = None, fired: bool = False,
+               market: bool = True) -> dict:
     return {
         "contract": "COMPASS_EVENT_REFRESH_DECISION_LEDGER_ROW_v1",
         "evaluated_at_utc": z(evaluated or bar + H + timedelta(minutes=5)),
-        "market_observation_open_utc": z(bar),
+        "market_observation_open_utc": z(bar) if market else None,
         "heat_state": heat,
         "shadow_p1": {"status": status, "bar_open_utc": z(bar), "p1_status": "USABLE",
-                      "p1_drawdown_from_prior24h_peak_pct": drawdown},
+                      "p1_drawdown_from_prior24h_peak_pct": drawdown, "p1_fired": fired,
+                      "receipt_ids": [receipt_id(bar)] if fired else []},
         "authority": {"shadow_record_only": True, **(authority or SHADOW_AUTHORITY)},
     }
 
@@ -59,7 +65,7 @@ def ledger_row(bar: datetime, *, status: str = "EVALUATED", heat: str = "NORMAL"
 def receipt(bar: datetime, *, close: float = 100.0, delay_minutes: int = 10, authority: dict | None = None) -> dict:
     return {
         "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
-        "receipt_id": "SP1-" + hashlib.sha256(f"{P1_CAUSE}|{z(bar)}".encode()).hexdigest()[:16],
+        "receipt_id": receipt_id(bar),
         "kind": "WOULD_TRIGGER", "cause_code": P1_CAUSE, "shadow": True,
         "evaluated_at_utc": z(bar + H + timedelta(minutes=delay_minutes)),
         "bar_open_utc": z(bar), "bar_close_utc": z(bar + H),

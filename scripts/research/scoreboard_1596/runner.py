@@ -56,36 +56,40 @@ def _canonical_inputs(inputs: Mapping[str, Any]) -> dict:
     return norm(dict(inputs))
 
 
-def _bars(records: Sequence[Mapping[str, Any]], now: datetime) -> dict[datetime, dict[str, float]]:
+def _bars(records: Sequence[Mapping[str, Any]], now: datetime) -> dict[datetime, dict[str, Any]]:
+    """Admitted hourly bars with their first main commit; the earliest committed record of a bar holds it."""
     admitted, _ = schema.split_admitted(records, now)
-    out: dict[datetime, dict[str, float]] = {}
-    for record in admitted:
+    ordered = sorted(admitted, key=lambda r: (schema.committed_at(r), schema.canonical_bytes(r.get("doc"))))
+    out: dict[datetime, dict[str, Any]] = {}
+    for record in ordered:
         doc = record.get("doc") if isinstance(record.get("doc"), Mapping) else {}
         t = schema.parse_utc(doc.get("bar_open_utc"))
-        if t is not None:
-            out[t] = {"close": doc.get("close"), "low": doc.get("low")}
+        if t is not None and t not in out:
+            out[t] = {"close": doc.get("close"), "low": doc.get("low"), "committed_at": schema.committed_at(record)}
     return out
 
 
 def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now: datetime) -> dict[str, Any]:
     p = interval_family.family_params(registration)
     subject, comparators = p["subject"], p["comparators"]
+    derived = [c for c in comparators if p["constructions"][c] == interval_family.EQUAL_WIDTH_AROUND_P0]
     rows = []
     for row in inputs.get("rows") or []:
         row = dict(row)
         forecasts = dict(row.get("forecasts") or {})
-        # B_EQW: an equal-width band (the subject's own width) around the row's P0.
-        if "B_EQW" in comparators and "B_EQW" not in forecasts:
-            forecasts["B_EQW"] = interval_family.eqw_band(row.get("p0"), forecasts.get(subject))
-            clocks = dict(row.get("issue_clocks") or {})
-            clocks.setdefault("B_EQW", clocks.get(subject))
-            row["issue_clocks"] = clocks
-        row["forecasts"] = forecasts
+        clocks = dict(row.get("issue_clocks") or {})
+        # An equal-width comparator is built from the row: the subject's own width around the row's P0,
+        # known when the subject is. It is never read from the inputs.
+        for cid in derived:
+            forecasts[cid] = interval_family.eqw_band(row.get("p0"), forecasts.get(subject))
+            clocks[cid] = clocks.get(subject)
+        row["forecasts"], row["issue_clocks"] = forecasts, clocks
         rows.append(row)
     calendar = set(verdict.calendar_weeks(registration))
-    rows = [r for r in rows if r.get("week") in calendar and schema.week_end(str(r["week"])) <= now]
+    # arrival_rule: a week is scored only after its end plus the grace.
+    rows = [r for r in rows if r.get("week") in calendar and schema.week_end(str(r["week"])) + p["grace"] <= now]
     scored, excluded = interval_family.score_rows(rows, [subject, *comparators], p["alpha"], now,
-                                                  require_issue_clocks=True)
+                                                  require_issue_clocks=True, grace=p["grace"])
     weeks = interval_family.week_table(scored, subject, comparators, p["min_rows"], p["tie_epsilon"])
     decision = verdict.decide_looks(weeks, registration, now, subject=subject,
                                     method_changed=bool(inputs.get("method_changed")))
@@ -101,10 +105,10 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
     calendar = set(verdict.calendar_weeks(registration))
     rows = []
     for row in inputs.get("rows") or []:
-        if row.get("week") not in calendar or schema.week_end(str(row["week"])) > now:
+        if row.get("week") not in calendar or schema.week_end(str(row["week"])) + p["grace"] > now:
             continue
         outcome = probability_family.barrier_outcome(row.get("start_price"), schema.parse_utc(row.get("forecast_clock_utc")),
-                                                     bars, p["horizon_hours"], p["level_pct"], now)
+                                                     bars, p["horizon_hours"], p["level_pct"], now, p["grace"])
         rows.append({**row, "outcome": outcome})
     scored, excluded = probability_family.score_rows(rows, p, now)
     comparators = list(p["comparators"])

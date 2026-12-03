@@ -10,6 +10,15 @@ each with its provenance:
 Records whose first main commit is later than ``now`` are not read (point in
 time). Missing data never confirms, never re-arms and never counts as quiet.
 
+arrival_rule (grace_hours): a firing stays PENDING until its window close
+(bar_open + 13 h) plus the grace, and window bars committed after that cutoff
+are ignored. A week is scored only after its end plus the grace, and ledger
+rows of the week committed after that are ignored. P1 receipts are never
+ignored. Missing evidence is failed evidence (G4): a P1 receipt that cannot be
+parsed, one excluded for missing provenance, one committed after its week's
+cutoff, and a ledger row that says P1 fired (p1_fired or the bar's P1
+receipt_id) without an admitted receipt are each a violation.
+
 The gate protects the weekly slot of the CN paid risk renewal (CN-05): at
 most 1 paid call per ISO week, a limit for that renewal only; Master Monday
 is outside the CN paid budget (owner 2026-12-03 D4). This module makes no
@@ -17,7 +26,8 @@ call of any kind.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import hashlib
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 from scripts.research.scoreboard_1596 import schema
@@ -26,6 +36,8 @@ RECEIPT_CONTRACT = "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1"
 LIVE_HOT = "HOT_DOWNSIDE_REASSESSMENT"
 KNOWN_SHADOW_STATUSES = ("EVALUATED", "BAR_ALREADY_EVALUATED", "HOURLY_SOURCE_STALE", "HOURLY_TAPE_INCOMPLETE")
 CONFIRMED, UNCONFIRMED, UNTESTABLE, PENDING = "CONFIRMED", "UNCONFIRMED", "UNTESTABLE", "PENDING"
+MISSING_RECEIPT = "MISSING_RECEIPT"
+_NEVER = datetime.max.replace(tzinfo=timezone.utc)
 NOT_EVALUABLE = "NOT_EVALUABLE"
 
 
@@ -48,6 +60,7 @@ def params(registration: Mapping[str, Any]) -> dict[str, Any]:
         "bars_per_week": int(validity["bars_per_week"]),
         "min_bars": int(validity["min_bars_evaluated"]),
         "max_gap": int(validity["max_consecutive_unevaluated_bars"]),
+        "grace": schema.grace(registration),
         "authority_flags": tuple(rule.get("G4_authority_flags") or (
             "user_notification", "paid_call", "compass_dispatch", "official_compass_change",
             "published_state_change", "portfolio_execution")),
@@ -74,6 +87,100 @@ def _sorted_ledger(ledger: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any
     return sorted(rows, key=lambda r: (schema.parse_utc(_doc(r)["evaluated_at_utc"]),
                                        str(_doc(r).get("market_observation_open_utc")),
                                        schema.canonical_bytes(_doc(r))))
+
+
+def expected_receipt_id(cause: str, bar: datetime) -> str:
+    """The producer's receipt id for (cause, bar): SP1- plus 16 hex of sha256("cause|bar")."""
+    return "SP1-" + hashlib.sha256(f"{cause}|{schema.iso(bar)}".encode()).hexdigest()[:16]
+
+
+def _week_cutoff(t: datetime, p: Mapping[str, Any]) -> datetime:
+    return schema.week_end(schema.week_key(t)) + p["grace"]
+
+
+def classify_receipts(records: Iterable[Any], p: Mapping[str, Any], now: datetime) -> tuple[list, list, dict]:
+    """Admitted P1 receipts, missing-evidence problems and exclusion counts.
+
+    A record committed after ``now`` is not yet visible. Otherwise: a record
+    whose document or cause cannot be read, a P1 receipt with another kind or
+    an unparseable clock (a naive timestamp included), a P1 receipt without
+    provenance and a P1 receipt committed after its week's cutoff are problems.
+    The late receipt still counts as a firing (a P1 receipt is never ignored).
+    Each problem carries the ISO week of its bar, or None when no bar can be read.
+    """
+    admitted, problems = [], []
+    excluded = {schema.EXCLUDED_LATE: 0, schema.EXCLUDED_PROVENANCE: 0}
+    for record in records:
+        if not isinstance(record, Mapping):
+            problems.append({"kind": "UNPARSEABLE_RECEIPT", "week": None, "bar_open_utc": None})
+            continue
+        committed = schema.committed_at(record)
+        if committed is not None and committed > now:
+            excluded[schema.EXCLUDED_LATE] += 1
+            continue
+        doc = record.get("doc")
+        if not isinstance(doc, Mapping) or not isinstance(doc.get("cause_code"), str):
+            problems.append({"kind": "UNPARSEABLE_RECEIPT", "week": None, "bar_open_utc": None})
+            continue
+        if doc["cause_code"] != p["cause"]:
+            continue  # another shadow cause (heat), not scored here
+        bar = schema.parse_utc(doc.get("bar_open_utc"))
+        evaluated = schema.parse_utc(doc.get("evaluated_at_utc"))
+        week = None if bar is None else schema.week_key(bar)
+        where = {"week": week, "bar_open_utc": schema.iso(bar)}
+        if doc.get("kind") != p["receipt_kind"] or bar is None or evaluated is None:
+            problems.append({"kind": "UNPARSEABLE_P1_RECEIPT", **where})
+            continue
+        if schema.admit(record, now) is not None:
+            excluded[schema.EXCLUDED_PROVENANCE] += 1
+            problems.append({"kind": "P1_RECEIPT_PROVENANCE_MISSING", **where})
+            continue
+        if committed > _week_cutoff(bar, p):
+            problems.append({"kind": "P1_RECEIPT_AFTER_ARRIVAL_CUTOFF", **where})
+        admitted.append(record)
+    return admitted, problems, excluded
+
+
+def _ledger_time(doc: Mapping[str, Any]) -> datetime | None:
+    return (schema.parse_utc(_shadow(doc).get("bar_open_utc")) or schema.parse_utc(doc.get("market_observation_open_utc"))
+            or schema.parse_utc(doc.get("evaluated_at_utc")))
+
+
+def admit_ledger(records: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: datetime) -> tuple[list, dict]:
+    """Point-in-time ledger rows; a row first committed after its week's cutoff is ignored."""
+    admitted, excluded = schema.split_admitted(records, now)
+    keep = []
+    for record in admitted:
+        t = _ledger_time(_doc(record))
+        if t is not None and schema.committed_at(record) > _week_cutoff(t, p):
+            excluded[schema.EXCLUDED_AFTER_CUTOFF] += 1
+            continue
+        keep.append(record)
+    return keep, excluded
+
+
+def missing_receipts(ledger: Iterable[Mapping[str, Any]], receipt_bars: set, p: Mapping[str, Any]) -> list[dict]:
+    """Ledger rows saying P1 fired at their shadow bar (p1_fired true, or the bar's P1 receipt_id)
+    without an admitted P1 receipt for that bar. One entry per bar."""
+    out, seen = [], set()
+    for record in ledger:
+        doc = _doc(record)
+        shadow = _shadow(doc)
+        bar = schema.parse_utc(shadow.get("bar_open_utc"))
+        ids = shadow.get("receipt_ids") if isinstance(shadow.get("receipt_ids"), list) else []
+        if not (shadow.get("p1_fired") is True or (bar is not None and expected_receipt_id(p["cause"], bar) in ids)):
+            continue
+        if bar is None:
+            t = schema.parse_utc(doc.get("evaluated_at_utc"))
+            out.append({"kind": "P1_FIRED_LEDGER_ROW_WITHOUT_BAR", "week": None if t is None else schema.week_key(t),
+                        "bar_open_utc": None})
+            continue
+        if bar in receipt_bars or bar in seen:
+            continue
+        seen.add(bar)
+        out.append({"kind": "P1_RECEIPT_MISSING_FOR_LEDGER_ROW", "week": schema.week_key(bar),
+                    "bar_open_utc": schema.iso(bar)})
+    return sorted(out, key=lambda m: (str(m["week"]), str(m["bar_open_utc"]), m["kind"]))
 
 
 # --------------------------------------------------------------------------- firings
@@ -129,35 +236,53 @@ def rearm_violations(fired: Sequence[Mapping[str, Any]], ledger: Iterable[Mappin
 
 
 # --------------------------------------------------------------------------- outcomes
-def bar_closes(bars: Iterable[Mapping[str, Any]]) -> dict[datetime, float]:
-    out: dict[datetime, float] = {}
-    for record in bars:
+def bar_closes(bars: Iterable[Mapping[str, Any]]) -> tuple[dict[datetime, float], dict[datetime, datetime]]:
+    """Observed closes (finite, > 0) and their first main commit times.
+
+    When one bar has several records, the earliest committed record holds it.
+    """
+    ordered = sorted(bars, key=lambda r: (schema.committed_at(r) or _NEVER,
+                                          schema.canonical_bytes(_doc(r))))
+    closes: dict[datetime, float] = {}
+    commits: dict[datetime, datetime] = {}
+    for record in ordered:
         doc = _doc(record)
         t, close = schema.parse_utc(doc.get("bar_open_utc")), schema.finite(doc.get("close"))
-        if t is not None and close is not None and close > 0:
-            out[t] = close
-    return out
+        if t is None or t in commits:
+            continue
+        commits[t] = schema.committed_at(record)
+        if close is not None and close > 0:
+            closes[t] = close
+    return closes, commits
 
 
 def confirmation(firing: Mapping[str, Any], closes: Mapping[datetime, float], p: Mapping[str, Any],
-                 now: datetime) -> str:
-    """CONFIRMED | UNCONFIRMED | UNTESTABLE | PENDING over the bars opening +1 h .. +window_hours h."""
+                 now: datetime, commits: Mapping[datetime, Any] | None = None) -> str:
+    """CONFIRMED | UNCONFIRMED | UNTESTABLE | PENDING over the bars opening +1 h .. +window_hours h.
+
+    The window closes at bar_open + (window_hours + 1) h; the firing is PENDING
+    until that close plus the arrival grace unless an observed bar confirms.
+    A bar first committed after the cutoff (``commits``) is ignored.
+    """
     base = firing.get("close")
     if base is None:
         return UNTESTABLE
     line = base * p["factor"]
     window = [firing["bar_open_utc"] + k * schema.HOUR for k in range(1, p["window_hours"] + 1)]
-    if any(t in closes and closes[t] <= line for t in window):
+    cutoff = window[-1] + schema.HOUR + p["grace"]
+    commits = commits or {}
+    seen = {t: closes[t] for t in window if t in closes and (commits.get(t) is None or commits[t] <= cutoff)}
+    if any(close <= line for close in seen.values()):
         return CONFIRMED
-    if window[-1] + schema.HOUR > now:
+    if now < cutoff:
         return PENDING
-    if any(t not in closes for t in window):
+    if len(seen) < len(window):
         return UNTESTABLE
     return UNCONFIRMED
 
 
 def counts_unconfirmed(status: str) -> bool:
-    return status in (UNCONFIRMED, UNTESTABLE)
+    return status in (UNCONFIRMED, UNTESTABLE, MISSING_RECEIPT)
 
 
 def live_heat_entries(ledger: Iterable[Mapping[str, Any]]) -> list[datetime]:
@@ -249,12 +374,13 @@ def _in_window(records: Iterable[Mapping[str, Any]], weeks: set[str], key: str) 
 
 
 def assemble(inputs: Mapping[str, Any], p: Mapping[str, Any], now: datetime) -> dict[str, Any]:
-    receipts, ex_r = schema.split_admitted(inputs.get("receipts") or [], now)
-    ledger, ex_l = schema.split_admitted(inputs.get("ledger") or [], now)
+    receipts, problems, ex_r = classify_receipts(inputs.get("receipts") or [], p, now)
+    ledger, ex_l = admit_ledger(inputs.get("ledger") or [], p, now)
     bars, ex_b = schema.split_admitted(inputs.get("bars") or [], now)
     fired, duplicates = firings(receipts, p)
-    closes = bar_closes(bars)
+    closes, commits = bar_closes(bars)
     entries = live_heat_entries(ledger)
+    missing = missing_receipts(ledger, {f["bar_open_utc"] for f in fired}, p)
     rows = []
     for f in fired:
         joint = pair(f, entries, p)
@@ -265,14 +391,15 @@ def assemble(inputs: Mapping[str, Any], p: Mapping[str, Any], now: datetime) -> 
             "evaluated_at_utc": schema.iso(f["evaluated_at_utc"]),
             "receipt_id": f["receipt_id"],
             "close": f["close"],
-            "confirmation": confirmation(f, closes, p, now),
+            "confirmation": confirmation(f, closes, p, now, commits),
             "delivery_delay_seconds": delay,
             **joint,
             "provenance": _cite(f["record"]),
         })
-    excluded = {k: ex_r[k] + ex_l[k] + ex_b[k] for k in ex_r}
+    excluded = {k: ex_r.get(k, 0) + ex_l.get(k, 0) + ex_b.get(k, 0) for k in ex_l}
     return {"receipts": receipts, "ledger": ledger, "fired": fired, "duplicates": duplicates,
-            "rearm_violations": rearm_violations(fired, ledger, p), "rows": rows, "excluded": excluded}
+            "rearm_violations": rearm_violations(fired, ledger, p), "rows": rows, "excluded": excluded,
+            "receipt_problems": problems, "missing_receipts": missing}
 
 
 def _week_summary(week: str, rows: Sequence[Mapping[str, Any]], coverage: Mapping[str, Any]) -> dict[str, Any]:
@@ -283,6 +410,7 @@ def _week_summary(week: str, rows: Sequence[Mapping[str, Any]], coverage: Mappin
         "firings": len(mine),
         "unconfirmed_firings": sum(counts_unconfirmed(r["confirmation"]) for r in mine),
         "untestable_firings": sum(r["confirmation"] == UNTESTABLE for r in mine),
+        "missing_receipt_firings": sum(r["confirmation"] == MISSING_RECEIPT for r in mine),
         "pending_firings": sum(r["confirmation"] == PENDING for r in mine),
         "joint_firings": len(leads),
         "short_lead_firings": sum(1 for r in mine if r["joint"] and r["short_lead"]),
@@ -298,13 +426,16 @@ def _integrity(a: Mapping[str, Any], weeks: set[str], inputs: Mapping[str, Any],
                  + authority_violations(_in_window(a["ledger"], weeks, "market_observation_open_utc"), p["authority_flags"]))
     late = bar_commit_violations(fired, inputs.get("bar_commits") or {})
     attested = attestation_ok(inputs.get("attestation"))
+    # Missing evidence: a problem without a readable bar is in scope for every window.
+    missing = [m for m in [*a["receipt_problems"], *a["missing_receipts"]] if m["week"] is None or m["week"] in weeks]
     return {
         "authority_violations": authority,
         "duplicate_receipts": len(dups),
         "rearm_violations": len(rearm),
         "bar_committed_after_receipt": late,
+        "missing_evidence": missing,
         "replay_attestation": attested,
-        "violations": authority + len(dups) + len(rearm) + len(late),
+        "violations": authority + len(dups) + len(rearm) + len(late) + len(missing),
     }
 
 
@@ -318,7 +449,7 @@ def evaluate_p1_gate(registration: Mapping[str, Any], inputs: Mapping[str, Any],
     weeks_out, valid_weeks, considered = [], [], []
     blocked = None
     for week in window["calendar_cap_weeks"]:
-        if schema.week_end(week) > now:
+        if schema.week_end(week) + p["grace"] > now:
             blocked = "WEEK_NOT_COMPLETE"
             break
         summary = _week_summary(week, a["rows"], week_coverage(a["ledger"], week, p))
@@ -375,19 +506,27 @@ def evaluate_p1_kill(registration: Mapping[str, Any], inputs: Mapping[str, Any],
     start, end = schema.parse_utc(window["start_utc"]), schema.parse_utc(window["end_utc"])
     a = assemble(inputs, p, now)
     rows = [r for r in a["rows"] if start <= schema.parse_utc(r["bar_open_utc"]) < end]
+    # A ledger row saying P1 fired without its receipt counts as one UNCONFIRMED firing once the
+    # week's cutoff has passed (registration decision_rule.missing_evidence).
+    for m in a["missing_receipts"]:
+        bar = schema.parse_utc(m["bar_open_utc"])
+        if bar is not None and start <= bar < end and _week_cutoff(bar, p) <= now:
+            rows.append({"week": m["week"], "bar_open_utc": m["bar_open_utc"], "confirmation": MISSING_RECEIPT,
+                         "joint": False, "short_lead": None, "lead_minutes": None, "receipt_id": None})
+    rows.sort(key=lambda r: (r["bar_open_utc"], r["confirmation"]))
     weeks = [window["partial_week"], *window["full_weeks"]]
     max_unconfirmed = int(rule["clause_a_max_unconfirmed_per_week"])
     weeks_out = []
     for week in weeks:
         coverage = week_coverage(a["ledger"], week, p) if week in window["full_weeks"] else {"week": week, "partial": True}
         summary = _week_summary(week, rows, coverage)
-        summary["complete"] = schema.week_end(week) <= now
+        summary["complete"] = schema.week_end(week) + p["grace"] <= now
         weeks_out.append(summary)
     clause_a = [w["week"] for w in weeks_out if w["unconfirmed_firings"] > max_unconfirmed]
     joint = sum(1 for r in rows if r["joint"])
     short = sum(1 for r in rows if r["joint"] and r["short_lead"])
     pending = any(r["confirmation"] == PENDING for r in rows)
-    ended = now >= end and not pending
+    ended = now >= end + p["grace"] and not pending
     clause_b = None
     if ended and joint >= int(rule["clause_b_min_joint_firings"]):
         clause_b = short / joint >= float(rule["clause_b_max_short_lead_share"])
@@ -396,7 +535,7 @@ def evaluate_p1_kill(registration: Mapping[str, Any], inputs: Mapping[str, Any],
     elif clause_b:
         verdict, reason = schema.KILLED, "CLAUSE_B_SHORT_LEADS"
     elif not ended:
-        verdict, reason = schema.RUNNING, "WINDOW_OPEN" if now < end else "PENDING_FIRING"
+        verdict, reason = schema.RUNNING, "WINDOW_OPEN" if now < end + p["grace"] else "PENDING_FIRING"
     elif all(w.get("valid") for w in weeks_out if w["week"] in window["full_weeks"]):
         verdict, reason = schema.PASS, "NEITHER_CLAUSE_ALL_FULL_WEEKS_VALID"
     else:

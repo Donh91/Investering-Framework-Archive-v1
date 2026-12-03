@@ -26,6 +26,7 @@ def scored_week(week, states, outcomes, basis="NOT_RENEWED"):
         day = start + timedelta(days=i)
         rows.append({"week": week, "day": day.strftime("%Y-%m-%d"), "state": state, "state_basis": basis,
                      "outcome": outcome, "source_commit": sup.COMMIT, "source_sha256": "e" * 64,
+                     "forecast_clock_utc": sup.z(day + 6 * H - timedelta(minutes=2)),
                      "committed_at_utc": sup.z(day + 6 * H)})
     return rows
 
@@ -91,6 +92,93 @@ class BarrierTests(unittest.TestCase):
         self.assertEqual(self.outcome(bars, now=self.mature - timedelta(seconds=1)), pf.PENDING)
         bars[sup.utc("2026-12-09T03:00:00Z")]["low"] = 80.0
         self.assertEqual(self.outcome(bars), pf.TOUCHED)
+
+    def test_the_barrier_uses_the_m6_percentage_arithmetic(self):
+        # The outcome basis is scripts/learning/m6_warning_event_outcomes.py; the touch test uses the
+        # same (v / start - 1) * 100 <= level, so the scorer and the M6 records agree to the last bit.
+        # (v / start - 1) * 100 never equals -10.0 exactly in binary floating point (d - 1 for d near
+        # 0.9 lies on a 2**-53 grid that misses -0.1), so "<=" and "<" cannot differ at this level.
+        from scripts.learning import m6_warning_event_outcomes as m6
+        for start, v in ((100.0, 90.0), (100.0, 89.99999999999999), (56836.31, 51152.679), (3.0, 2.7)):
+            self.assertEqual(pf.pct(start, v), m6.pct(start, v))
+        bars = copy.deepcopy(self.bars)
+        bars[sup.utc("2026-12-11T09:00:00Z")]["low"] = 89.99999999999999  # one ulp below 90: a touch
+        self.assertEqual(self.outcome(bars), pf.TOUCHED)
+        bars[sup.utc("2026-12-11T09:00:00Z")]["low"] = 90.0  # (0.9 - 1) * 100 = -9.999999999999998: no touch
+        self.assertEqual(self.outcome(bars), pf.NOT_TOUCHED)
+
+    def test_a_bar_without_finite_positive_prices_is_missing_never_quiet(self):
+        # Probes P3, P3b, P3c: null, close without low, non-numeric.
+        straddle = sup.utc("2026-12-08T06:00:00Z")
+        for label, value in (("null", {"close": None, "low": None}), ("no_low", {"close": 100.0, "low": None}),
+                             ("strings", {"close": "95", "low": "80"}), ("nan", {"close": float("nan"), "low": 99.0}),
+                             ("zero_low", {"close": 100.0, "low": 0.0}), ("bool", {"close": True, "low": True}),
+                             ("not_a_mapping", None)):
+            with self.subTest(label=label):
+                bars = copy.deepcopy(self.bars)
+                bars[sup.utc("2026-12-10T12:00:00Z")] = value
+                self.assertEqual(self.outcome(bars), pf.UNTESTABLE)
+                everywhere = {t: copy.deepcopy(value) for t in self.bars}
+                self.assertEqual(self.outcome(everywhere), pf.UNTESTABLE)
+        # The straddling bar needs its close only; its low is never read.
+        bars = copy.deepcopy(self.bars)
+        bars[straddle] = {"close": 100.0, "low": None}
+        self.assertEqual(self.outcome(bars), pf.NOT_TOUCHED)
+        bars[straddle] = {"close": None, "low": 99.0}
+        self.assertEqual(self.outcome(bars), pf.UNTESTABLE)
+
+    def test_pending_until_the_window_end_plus_the_grace_and_backfills_are_ignored(self):
+        grace = params()["grace"]
+        self.assertEqual(grace, timedelta(hours=6))
+        cutoff = self.mature + grace
+        bars = {t: {**b, "committed_at": t + H + timedelta(minutes=8)} for t, b in self.bars.items()}
+        out = pf.barrier_outcome(100.0, self.k, bars, 168, -10.0, cutoff - timedelta(seconds=1), grace)
+        self.assertEqual(out, pf.PENDING)
+        self.assertEqual(pf.barrier_outcome(100.0, self.k, bars, 168, -10.0, cutoff, grace), pf.NOT_TOUCHED)
+        late = sup.utc("2026-12-12T03:00:00Z")
+        bars[late] = {"close": 100.0, "low": 50.0, "committed_at": cutoff + timedelta(seconds=1)}
+        self.assertEqual(pf.barrier_outcome(100.0, self.k, bars, 168, -10.0, cutoff + timedelta(days=1), grace),
+                         pf.UNTESTABLE)  # the backfilled touch is ignored and its hour is missing
+        bars[late]["committed_at"] = cutoff
+        self.assertEqual(pf.barrier_outcome(100.0, self.k, bars, 168, -10.0, cutoff + timedelta(days=1), grace),
+                         pf.TOUCHED)
+        # An observed touch is final at once, before the window ends.
+        bars[late]["committed_at"] = late + H + timedelta(minutes=8)
+        self.assertEqual(pf.barrier_outcome(100.0, self.k, bars, 168, -10.0, late + 2 * H, grace), pf.TOUCHED)
+
+
+class BrierRowRuleTests(unittest.TestCase):
+    def test_a_boolean_outcome_is_untestable(self):
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["HIGH", "HIGH"], [True, False]), params(),
+                                sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual([(r["status"], r["reason"]) for r in rows], [(schema.UNTESTABLE, "OUTCOME_UNTESTABLE")] * 2)
+
+    def test_a_week_holding_a_pending_row_is_not_valid(self):
+        p = params()
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["NORMAL"] * 7, [0] * 6 + [pf.PENDING]), p,
+                                sup.utc("2026-12-20T00:00:00Z"))
+        [week] = pf.week_table(rows, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual((week["testable_rows"], week["pending_rows"], week["valid"]), (6, 1, False))
+        self.assertEqual(week["results"], {"CONSTANT_ELEVATED": None, "CLIMATOLOGY": None})
+
+    def test_two_rows_for_one_day_are_both_untestable(self):
+        rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7)
+        out, _ = pf.score_rows(rows + [copy.deepcopy(rows[2])], params(), sup.utc("2026-12-20T00:00:00Z"))
+        dup = [r for r in out if r["status"] == schema.UNTESTABLE]
+        self.assertEqual([(r["day"], r["reason"]) for r in dup], [(rows[2]["day"], schema.DUPLICATE_ROW)] * 2)
+
+    def test_a_forecast_committed_late_after_its_clock_is_untestable(self):
+        p = params()
+        self.assertEqual(p["knowledge_lag"], timedelta(minutes=60))
+        rows = scored_week("2026-W50", ["HIGH"] * 3, [1] * 3)
+        clock = sup.utc(rows[0]["forecast_clock_utc"])
+        rows[0]["committed_at_utc"] = sup.z(clock + timedelta(minutes=60))  # at the limit: scored
+        rows[1]["committed_at_utc"] = sup.z(clock + timedelta(days=1, minutes=61))
+        rows[2]["forecast_clock_utc"] = "2026-12-09T06:00:00"  # naive clock
+        out, _ = pf.score_rows(rows, p, sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual([(r["status"], r["reason"]) for r in out],
+                         [(schema.SCORED, None), (schema.UNTESTABLE, "LATE_FORECAST_COMMIT"),
+                          (schema.UNTESTABLE, "FORECAST_CLOCK_UNKNOWN")])
 
 
 class BrierWeekAndKillTests(unittest.TestCase):
@@ -176,6 +264,35 @@ class BrierRunnerTests(unittest.TestCase):
         self.assertEqual(runner.render(doc), runner.render(runner.run(
             reg, {"rows": list(reversed(rows)), "bars": list(reversed(bars))}, sup.utc("2026-12-22T12:00:00Z"),
             registration_sha256=digest, lock_commit_utc=sup.LOCK)))
+
+    def test_probe_p6_a_row_committed_days_after_its_clock_is_not_scored(self):
+        reg, digest = sup.registration(BRIER)
+        k = sup.utc("2026-12-07T06:00:00Z")
+        row = {"day": "2026-12-07", "week": "2026-W50", "state": "HIGH", "state_basis": "NOT_RENEWED",
+               "start_price": 100.0, "forecast_clock_utc": sup.z(k),
+               "source_commit": sup.COMMIT, "source_sha256": "d" * 64, "committed_at_utc": "2026-12-12T06:00:00Z"}
+        bars = [sup.bar_record(k + i * H, 100.0 if i < 100 else 85.0) for i in range(0, 169)]
+        doc = runner.run(reg, {"rows": [row], "bars": bars}, sup.utc("2026-12-20T00:00:00Z"),
+                         registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual([(r["status"], r["reason"]) for r in doc["rows"]], [(schema.UNTESTABLE, "LATE_FORECAST_COMMIT")])
+
+    def test_runner_ignores_a_backfilled_bar_and_the_earliest_record_holds(self):
+        reg, digest = sup.registration(BRIER)
+        k = sup.utc("2026-12-07T06:10:00Z")
+        row = {"day": "2026-12-07", "week": "2026-W50", "state": "HIGH", "state_basis": "NOT_RENEWED",
+               "start_price": 100.0, "forecast_clock_utc": sup.z(k),
+               "source_commit": sup.COMMIT, "source_sha256": "d" * 64, "committed_at_utc": sup.z(k + timedelta(minutes=5))}
+        opens = [sup.utc("2026-12-07T06:00:00Z") + i * H for i in range(169)]
+        gap = opens[50]
+        bars = [sup.bar_record(t, 100.0, 99.0) for t in opens if t != gap]
+        backfill = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 80.0}, "2026-12-14T12:10:01Z")
+        run = lambda extra: runner.run(reg, {"rows": [row], "bars": bars + extra}, sup.utc("2026-12-30T00:00:00Z"),
+                                       registration_sha256=digest, lock_commit_utc=sup.LOCK)["rows"][0]["outcome"]
+        self.assertEqual(run([backfill]), pf.UNTESTABLE)  # window end 12-14T06:10 + 6 h = 12:10 cutoff
+        backfill["committed_at_utc"] = "2026-12-14T12:10:00Z"
+        self.assertEqual(run([backfill]), pf.TOUCHED)
+        quiet_first = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-09T09:00:00Z")
+        self.assertEqual(run([backfill, quiet_first]), pf.NOT_TOUCHED)  # a later conflicting record never wins
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ reuse existing scorers), so Challenger A's committed results reproduce exactly.
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -23,6 +23,7 @@ from scripts.research import task2_challenger_a_sqrt_t_vol_band_v1 as challenger
 from scripts.research.scoreboard_1596 import schema  # noqa: E402
 
 WIN, LOSS, TIE = "W", "L", "T"
+EQUAL_WIDTH_AROUND_P0 = "EQUAL_WIDTH_AROUND_ROW_P0_WITH_SUBJECT_WIDTH"
 
 
 def interval_score(low: float, high: float, y: float, alpha: float) -> float:
@@ -34,7 +35,7 @@ def as_band(value: Any) -> tuple[float, float] | None:
     if not isinstance(value, (list, tuple)) or len(value) != 2:
         return None
     lo, hi = schema.finite(value[0]), schema.finite(value[1])
-    if lo is None or hi is None or not 0 < lo <= hi:
+    if lo is None or hi is None or not 0 < lo < hi:
         return None
     return lo, hi
 
@@ -65,6 +66,9 @@ def family_params(registration: Mapping[str, Any]) -> dict[str, Any]:
         "min_rows": int(validity["min_rows"]),
         "subject": str(registration["subject"]["id"]),
         "comparators": [str(c["id"]) for c in registration["comparators"]],
+        "constructions": {str(c["id"]): str(c.get("construction", "FROZEN_FORECAST_BAND"))
+                          for c in registration["comparators"]},
+        "grace": schema.grace(registration),
     }
 
 
@@ -83,8 +87,19 @@ def issue_clock_error(row: Mapping[str, Any], forecast_ids: Sequence[str]) -> st
     return None
 
 
+def arrival_error(row: Mapping[str, Any], grace: timedelta) -> str | None:
+    """arrival_rule: the asset-day closes with its y bar; a row first committed after that close plus
+    the grace is ignored (UNTESTABLE), so a late or backfilled outcome never changes a verdict."""
+    bar = schema.parse_utc(row.get("y_bar_open_utc"))
+    if bar is None:
+        return "OUTCOME_BAR_UNKNOWN"
+    if schema.committed_at(row) > bar + schema.HOUR + grace:
+        return "OUTCOME_COMMITTED_AFTER_ARRIVAL_CUTOFF"
+    return None
+
+
 def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float, *,
-              require_issue_clocks: bool = False) -> dict[str, Any]:
+              require_issue_clocks: bool = False, grace: timedelta | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {
         "week": row.get("week"), "asset": row.get("asset"), "day": row.get("day"),
         "provenance": schema.provenance(row), "forecasts": {}, "paired": False,
@@ -97,6 +112,10 @@ def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float,
         return {**out, "status": schema.UNTESTABLE, "reason": "NORMALIZER_MISSING"}
     if require_issue_clocks:
         error = issue_clock_error(row, forecast_ids)
+        if error is not None:
+            return {**out, "status": schema.UNTESTABLE, "reason": error}
+    if grace is not None:
+        error = arrival_error(row, grace)
         if error is not None:
             return {**out, "status": schema.UNTESTABLE, "reason": error}
     forecasts = row.get("forecasts") if isinstance(row.get("forecasts"), Mapping) else {}
@@ -115,10 +134,25 @@ def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float,
     return {**out, "status": schema.SCORED, "reason": None if out["paired"] else "FORECAST_MISSING"}
 
 
+def row_key(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    return str(row.get("week")), str(row.get("asset")), str(row.get("day"))
+
+
 def score_rows(rows: Iterable[Mapping[str, Any]], forecast_ids: Sequence[str], alpha: float,
-               now: datetime, *, require_issue_clocks: bool = False) -> tuple[list[dict[str, Any]], dict[str, int]]:
+               now: datetime, *, require_issue_clocks: bool = False,
+               grace: timedelta | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Admitted rows scored; two rows for one (week, asset, day) make both UNTESTABLE (DUPLICATE_ROW)."""
     admitted, excluded = schema.split_admitted(rows, now)
-    scored = [score_row(r, forecast_ids, alpha, require_issue_clocks=require_issue_clocks) for r in admitted]
+    duplicated = schema.duplicate_keys(admitted, row_key)
+    scored = []
+    for r in admitted:
+        if row_key(r) in duplicated:
+            scored.append({"week": r.get("week"), "asset": r.get("asset"), "day": r.get("day"),
+                           "provenance": schema.provenance(r), "forecasts": {}, "paired": False,
+                           "y": schema.finite(r.get("y")), "p0": schema.finite(r.get("p0")),
+                           "status": schema.UNTESTABLE, "reason": schema.DUPLICATE_ROW})
+        else:
+            scored.append(score_row(r, forecast_ids, alpha, require_issue_clocks=require_issue_clocks, grace=grace))
     scored.sort(key=lambda r: (str(r["week"]), str(r["asset"]), str(r["day"]).zfill(4), schema.canonical_bytes(r)))
     return scored, excluded
 
