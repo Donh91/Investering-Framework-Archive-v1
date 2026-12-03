@@ -257,6 +257,9 @@ class BrierRunnerTests(unittest.TestCase):
         self.assertTrue(week["decisive"])
         self.assertEqual(week["results"], {"CONSTANT_ELEVATED": "W", "CLIMATOLOGY": "W"})
         self.assertEqual(doc["renewal_kill"]["status"], "NOT_EVALUABLE")
+        before_cutoff = runner.run(reg, {"rows": rows, "bars": bars}, sup.utc("2026-12-14T05:59:59Z"),
+                                   registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual((before_cutoff["rows"], before_cutoff["weeks"]), ([], []))  # week end + 6 h not reached
         early = runner.run(reg, {"rows": rows, "bars": bars}, sup.utc("2026-12-14T12:00:00Z"),
                            registration_sha256=digest, lock_commit_utc=sup.LOCK)
         self.assertEqual([r["status"] for r in early["rows"]][4:], [pf.PENDING] * 3)
