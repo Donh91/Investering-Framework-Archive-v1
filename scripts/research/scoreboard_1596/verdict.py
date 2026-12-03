@@ -1,8 +1,12 @@
 """Look-based verdicts for F-INT and F-PRB registrations (section 3.1 of the spec).
 
 Only decisive valid weeks of completed ISO weeks (end plus the arrival grace) enter the look sequence; a tie
-against any comparator, or an invalid week, is skipped. REVERSED is checked
-before PASS. The exact one-sided sign test is the existing Challenger A one
+against any comparator, or an invalid week, is skipped. A week that still holds
+PENDING rows (an F-PRB barrier window not yet closed plus the grace) is not
+settled: it and every later week stay out of the sequence until it settles, and
+the calendar cap cannot end the registration (INSUFFICIENT_EVIDENCE) while any
+week up to the cap is unsettled. So a verdict never changes after the fact once
+it is given. REVERSED is checked before PASS. The exact one-sided sign test is the existing Challenger A one
 (AGENTS section 5: reuse existing scorers).
 """
 from __future__ import annotations
@@ -35,6 +39,9 @@ def decide_looks(weeks: Sequence[Mapping[str, Any]], registration: Mapping[str, 
                  subject: str | None = None, method_changed: bool = False) -> dict[str, Any]:
     """Verdict from week rows carrying ``week``, ``decisive`` and ``results`` {comparator: W|L|T}.
 
+    A week row may carry ``pending_rows``; a positive count makes it unsettled
+    (see the module docstring). Absent means 0.
+
     When the decision rule has a ``coverage_band``, the week rows must also carry
     ``covered_count[subject]`` and ``paired_rows``; pooled coverage over the
     look's decisive weeks must lie within the band (inclusive).
@@ -47,11 +54,13 @@ def decide_looks(weeks: Sequence[Mapping[str, Any]], registration: Mapping[str, 
     allowed = set(calendar)
     complete = sorted((w for w in weeks if w["week"] in allowed and schema.week_end(w["week"]) + grace <= now),
                       key=lambda w: w["week"])
-    sequence = [w for w in complete if w["decisive"]]
+    unsettled = next((i for i, w in enumerate(complete) if int(w.get("pending_rows") or 0) > 0), len(complete))
+    pending_weeks = [w["week"] for w in complete[unsettled:]]
+    sequence = [w for w in complete[:unsettled] if w["decisive"]]
     band = rule.get("coverage_band")
     if method_changed:
         return {"verdict": schema.ENDED_METHOD_CHANGED, "looks": [], "decisive_weeks": [w["week"] for w in sequence],
-                "complete_weeks": len(complete)}
+                "complete_weeks": len(complete), "unsettled_weeks": pending_weeks}
     verdict = schema.RUNNING
     looks_out = []
     for look in registration["looks"]:
@@ -83,7 +92,8 @@ def decide_looks(weeks: Sequence[Mapping[str, Any]], registration: Mapping[str, 
             verdict = schema.PASS
             break
         verdict = schema.NOT_SUPPORTED if look.get("final") else schema.INCONCLUSIVE
-    if verdict in (schema.RUNNING, schema.INCONCLUSIVE) and now >= cap_end:
+    if verdict in (schema.RUNNING, schema.INCONCLUSIVE) and now >= cap_end and not pending_weeks:
         verdict = schema.INSUFFICIENT_EVIDENCE
     return {"verdict": verdict, "looks": looks_out, "decisive_weeks": [w["week"] for w in sequence],
-            "complete_weeks": len(complete), "calendar_cap_end_utc": schema.iso(cap_end)}
+            "complete_weeks": len(complete), "unsettled_weeks": pending_weeks,
+            "calendar_cap_end_utc": schema.iso(cap_end)}

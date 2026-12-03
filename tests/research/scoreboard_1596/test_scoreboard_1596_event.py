@@ -493,6 +493,73 @@ class KillMissingEvidenceTests(unittest.TestCase):
         self.assertEqual(kill(book, "2027-02-01T05:59:59Z")["verdict"], schema.RUNNING)
         self.assertEqual(kill(book, "2027-02-01T06:00:00Z")["verdict"], schema.PASS)
 
+    def test_a_firing_at_the_last_window_bar_holds_the_end_until_it_resolves(self):
+        # Round-2 review N25: the window end never passes over a PENDING firing.
+        book = Book(KillTests.FULL)
+        last = schema.week_bars("2027-W04")
+        book.fire(last[10], confirmed=False)
+        book.fire(last[40], confirmed=False)
+        book.fire(last[167], confirmed=False)  # Sunday 23:00Z: its window closes Monday 12:00Z, cutoff 18:00Z
+        out = kill(book, "2027-02-01T07:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "PENDING_FIRING"))
+        self.assertEqual(out["weeks"][-1]["unconfirmed_firings"], 2)
+        out = kill(book, "2027-02-01T18:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"]), (schema.KILLED, "CLAUSE_A_UNCONFIRMED_FIRINGS"))
+        self.assertEqual(out["weeks"][-1]["unconfirmed_firings"], 3)
+
+    def test_several_fired_ledger_rows_for_one_bar_are_one_missing_firing(self):
+        # Round-2 review N18: three rows for one bar without a receipt are one unconfirmed firing, not three.
+        book = Book(KillTests.FULL)
+        book.fire(schema.week_bars("2026-W50")[20], confirmed=True)
+        book.receipts.clear()
+        row = next(r for r in book.ledger if r["doc"]["shadow_p1"].get("p1_fired"))
+        book.ledger.extend(copy.deepcopy(row) for _ in range(2))
+        out = kill(book, "2026-12-15T07:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "WINDOW_OPEN"))
+        self.assertEqual((out["weeks"][1]["unconfirmed_firings"], out["weeks"][1]["missing_receipt_firings"]), (1, 1))
+        self.assertEqual(len(out["integrity"]["missing_evidence"]), 1)
+
+
+class PointInTimeEvidenceTests(unittest.TestCase):
+    def test_a_receipt_and_ledger_row_committed_after_now_are_not_yet_visible(self):
+        # Round-2 review N12: evidence not yet on main is skipped, never a false G4 violation.
+        book = good_book()
+        book.receipts[0]["committed_at_utc"] = "2027-01-05T00:00:00Z"
+        next(r for r in book.ledger if r["doc"]["shadow_p1"].get("p1_fired"))["committed_at_utc"] = "2027-01-05T00:00:00Z"
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.PASS, "G1_G2_G3_G4_HOLD"))
+        self.assertEqual(out["gates"]["G4"]["missing_evidence"], [])
+        self.assertEqual(out["excluded"][schema.EXCLUDED_LATE], 2)
+
+    def test_a_fired_ledger_row_without_a_bar_is_a_violation(self):
+        # Round-2 review N19.
+        book = good_book()
+        bar = schema.week_bars("2026-W51")[30]
+        row = sup.ledger_row(bar, fired=True)
+        row["shadow_p1"]["bar_open_utc"] = None
+        book.ledger.append(sup.record(row, bar + H + timedelta(minutes=10)))
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+        self.assertEqual([m["kind"] for m in out["gates"]["G4"]["missing_evidence"]],
+                         ["P1_FIRED_LEDGER_ROW_WITHOUT_BAR"])
+
+    def test_non_object_records_never_crash_the_scorer(self):
+        # Round-2 review N11 (receipts) and N49 (ledger rows and bars): handled, never a crash.
+        for junk in ("garbage", 7, None, ["list"]):
+            with self.subTest(junk=junk):
+                book = good_book()
+                book.receipts.append(junk)
+                out = gate(book)
+                self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+                self.assertEqual([m["kind"] for m in out["gates"]["G4"]["missing_evidence"]], ["UNPARSEABLE_RECEIPT"])
+                book = good_book()
+                inputs = book.inputs()
+                inputs["ledger"] = [*inputs["ledger"], junk]
+                inputs["bars"] = [*inputs["bars"], junk]
+                out = ev.evaluate_p1_gate(sup.registration(GATE)[0], inputs, sup.utc(GATE_NOW))
+                self.assertEqual(out["verdict"], schema.PASS)
+                self.assertEqual(out["excluded"][schema.EXCLUDED_PROVENANCE], 2)
+
 
 class ConfirmationTests(unittest.TestCase):
     def setUp(self):
@@ -562,9 +629,25 @@ class ConfirmationTests(unittest.TestCase):
         for order in ((first, later), (later, first)):
             closes, commits = ev.bar_closes(list(order))
             self.assertEqual((closes[t], commits[t]), (100.0, t + H + timedelta(minutes=8)))
-        bad = sup.record({"bar_open_utc": sup.z(t), "close": None}, t + H)
-        closes, commits = ev.bar_closes([bad, later])
-        self.assertNotIn(t, closes)  # the first record holds the bar and has no close: missing
+        # A record without an observed close holds nothing: a valid backfill fills the bar (round-2 review).
+        for close in (None, 0.0, -1.0, "100", True):
+            with self.subTest(close=close):
+                bad = sup.record({"bar_open_utc": sup.z(t), "close": close}, t + H)
+                closes, commits = ev.bar_closes([later, bad])
+                self.assertEqual((closes[t], commits[t]), (90.0, t + 2 * H))
+                self.assertEqual(ev.bar_closes([bad]), ({}, {}))
+
+    def test_a_backfill_after_a_null_record_counts_only_within_the_cutoff(self):
+        t = self.bar + 3 * H
+        cutoff = self.bar + 13 * H + timedelta(hours=6)
+        records = [sup.record({"bar_open_utc": sup.z(s), "close": c}, s + H + timedelta(minutes=8))
+                   for s, c in self.closes.items() if s != t]
+        null = sup.record({"bar_open_utc": sup.z(t), "close": None}, t + H + timedelta(minutes=8))
+        for at, expected in ((cutoff, ev.CONFIRMED), (cutoff + timedelta(seconds=1), ev.UNTESTABLE)):
+            with self.subTest(backfill_at=sup.z(at)):
+                fill = sup.record({"bar_open_utc": sup.z(t), "close": 97.0}, at)
+                closes, commits = ev.bar_closes([*records, null, fill])
+                self.assertEqual(ev.confirmation(self.firing, closes, self.p, cutoff + H, commits), expected)
 
     def test_pairing_uses_the_earliest_heat_entry_within_24_hours(self):
         firing = {"evaluated_at_utc": self.bar + H}

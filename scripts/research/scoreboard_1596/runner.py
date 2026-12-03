@@ -5,6 +5,18 @@ Deterministic and offline. ``now`` is always injected (the CLI requires
 written: the CLI prints the verdict bytes to stdout. Not wired to any
 workflow (WO-CN2-04 does the wiring).
 
+Input contract for ``committed_at_utc`` (first main commit time of the
+record), which a loader must fill from git, never from the record itself:
+  * F-INT rows: the commit that first holds the row's outcome y (the 23:00Z
+    y bar). The arrival guard compares it with the y close plus the grace; a
+    loader that stamps the forecast's issue commit instead would disable it.
+  * F-PRB rows: the commit that first holds the day's forecast state. The
+    knowledge guard compares it with forecast_clock_utc; a loader that stamps
+    the scoring commit instead would make every row LATE_FORECAST_COMMIT, and
+    one that copies forecast_clock_utc would disable the guard.
+  * Bars (F-EVT and F-PRB): the commit that first holds the bar.
+  * F-EVT receipts and ledger rows: the commit that first holds the record.
+
 Usage:
     python -m scripts.research.scoreboard_1596.runner --registration <json> --inputs <json> \
         --now <ISO-UTC> --lock-commit-utc <ISO-UTC>
@@ -57,14 +69,21 @@ def _canonical_inputs(inputs: Mapping[str, Any]) -> dict:
 
 
 def _bars(records: Sequence[Mapping[str, Any]], now: datetime) -> dict[datetime, dict[str, Any]]:
-    """Admitted hourly bars with their first main commit; the earliest committed record of a bar holds it."""
+    """Admitted hourly bars with their first main commit.
+
+    The earliest committed record with a finite close > 0 holds a bar. A record
+    without one holds nothing, so a valid backfill may fill the bar; barrier_outcome
+    ignores it when it was committed after the row's cutoff. A held record whose
+    low is missing is not repaired by a later record: its full bar stays missing
+    (UNTESTABLE), never quiet.
+    """
     admitted, _ = schema.split_admitted(records, now)
     ordered = sorted(admitted, key=lambda r: (schema.committed_at(r), schema.canonical_bytes(r.get("doc"))))
     out: dict[datetime, dict[str, Any]] = {}
     for record in ordered:
         doc = record.get("doc") if isinstance(record.get("doc"), Mapping) else {}
         t = schema.parse_utc(doc.get("bar_open_utc"))
-        if t is not None and t not in out:
+        if t is not None and t not in out and probability_family.observed(doc, False) is not None:
             out[t] = {"close": doc.get("close"), "low": doc.get("low"), "committed_at": schema.committed_at(record)}
     return out
 

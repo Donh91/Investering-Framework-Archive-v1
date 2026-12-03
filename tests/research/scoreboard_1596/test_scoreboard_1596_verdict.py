@@ -4,6 +4,7 @@ import hashlib
 import json
 import sys
 import unittest
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -106,6 +107,27 @@ class LookTests(unittest.TestCase):
         out = self.decide(weeks([res("W")] * 8), method_changed=True)
         self.assertEqual(out["verdict"], schema.ENDED_METHOD_CHANGED)
 
+    def test_an_unsettled_week_holds_itself_and_every_later_week(self):
+        # Round-2 review: a week still holding PENDING rows is not settled, so no look may skip over it.
+        ws = weeks([res("W")] * 9)
+        ws[7].update(decisive=False, results={}, pending_rows=3)
+        out = self.decide(ws)
+        self.assertEqual(out["verdict"], schema.RUNNING)  # never PASS on weeks 1-7 plus week 9
+        self.assertEqual(out["decisive_weeks"], [w["week"] for w in ws[:7]])
+        self.assertEqual(out["unsettled_weeks"], [ws[7]["week"], ws[8]["week"]])
+        settled = weeks([res("W")] * 7 + [res("L"), res("W")])
+        out = self.decide(settled)
+        self.assertEqual((out["verdict"], out["looks"][0]["weeks"]), (schema.PASS, [w["week"] for w in settled[:8]]))
+        self.assertEqual(out["unsettled_weeks"], [])
+
+    def test_the_calendar_cap_waits_for_pending_rows(self):
+        ws = weeks([res("W")] * 6 + [None] * 26)
+        ws[-1]["pending_rows"] = 1
+        out = self.decide(ws)
+        self.assertEqual((out["verdict"], out["unsettled_weeks"]), (schema.RUNNING, [ws[-1]["week"]]))
+        ws[-1]["pending_rows"] = 0
+        self.assertEqual(self.decide(ws)["verdict"], schema.INSUFFICIENT_EVIDENCE)
+
 
 class CoverageLookTests(unittest.TestCase):
     def setUp(self):
@@ -128,6 +150,22 @@ class CoverageLookTests(unittest.TestCase):
                 out = self.decide(covered)
                 self.assertEqual(out["looks"][0]["pooled_coverage"], sum(covered) / 80)
                 self.assertEqual(out["verdict"], want)
+
+    def test_the_calendar_cap_ends_at_the_last_week_end_plus_the_grace(self):
+        # Round-2 review N43: between the last week's end and end + grace the cap has not been reached.
+        cal = verdict.calendar_weeks(self.reg)
+        ws = []
+        for i, week in enumerate(cal):
+            r = ("L" if i < 2 else "W") if i < 15 or i == len(cal) - 1 else "T"
+            ws.append({"week": week, "decisive": r != "T", "results": {"B_EQW": r, "B_RW": r}, "paired_rows": 10,
+                       "covered_count": {"CN_OFFICIAL_DAILY_BAND": 8}})
+        end = schema.week_end(cal[-1])
+        decide = lambda now: verdict.decide_looks(ws, self.reg, now, subject="CN_OFFICIAL_DAILY_BAND")
+        out = decide(end + timedelta(hours=1))
+        self.assertEqual((out["verdict"], len(out["decisive_weeks"])), (schema.INCONCLUSIVE, 15))
+        self.assertEqual(out["calendar_cap_end_utc"], sup.z(end + timedelta(hours=6)))
+        out = decide(end + timedelta(hours=6))
+        self.assertEqual((out["verdict"], len(out["decisive_weeks"])), (schema.PASS, 16))
 
     def test_l1_waits_for_its_earliest_time(self):
         reg = copy.deepcopy(self.reg)

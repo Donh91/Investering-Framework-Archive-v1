@@ -239,7 +239,10 @@ def rearm_violations(fired: Sequence[Mapping[str, Any]], ledger: Iterable[Mappin
 def bar_closes(bars: Iterable[Mapping[str, Any]]) -> tuple[dict[datetime, float], dict[datetime, datetime]]:
     """Observed closes (finite, > 0) and their first main commit times.
 
-    When one bar has several records, the earliest committed record holds it.
+    When one bar has several records, the earliest committed record with an
+    observed close holds it. A record without one (null, non-finite, <= 0)
+    holds nothing, so a valid record committed later may still fill the bar;
+    confirmation() then ignores it if it arrived after the cutoff.
     """
     ordered = sorted(bars, key=lambda r: (schema.committed_at(r) or _NEVER,
                                           schema.canonical_bytes(_doc(r))))
@@ -248,11 +251,10 @@ def bar_closes(bars: Iterable[Mapping[str, Any]]) -> tuple[dict[datetime, float]
     for record in ordered:
         doc = _doc(record)
         t, close = schema.parse_utc(doc.get("bar_open_utc")), schema.finite(doc.get("close"))
-        if t is None or t in commits:
+        if t is None or t in commits or close is None or close <= 0:
             continue
         commits[t] = schema.committed_at(record)
-        if close is not None and close > 0:
-            closes[t] = close
+        closes[t] = close
     return closes, commits
 
 

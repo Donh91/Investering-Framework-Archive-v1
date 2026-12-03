@@ -7,6 +7,11 @@ W/L/T of the subject against each comparator (section 3.1 of the spec).
 The interval score itself is the existing one in
 ``scripts/research/task2_challenger_a_sqrt_t_vol_band_v1.py`` (AGENTS section 5:
 reuse existing scorers), so Challenger A's committed results reproduce exactly.
+
+Input contract: a row's ``committed_at_utc`` is the first main commit that
+holds its outcome y (the 23:00Z y bar), not the forecast's issue commit. The
+arrival guard (arrival_error) compares it with the y close plus the grace; a
+loader that stamped the issue commit would turn the guard into a no-op.
 """
 from __future__ import annotations
 

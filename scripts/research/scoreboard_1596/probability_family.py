@@ -12,6 +12,17 @@ forecast first committed more than knowledge_max_commit_lag_minutes after its
 clock is UNTESTABLE (LATE_FORECAST_COMMIT); two rows for one day are both
 UNTESTABLE (DUPLICATE_ROW).
 
+Input contract: a row's ``committed_at_utc`` is the first main commit that
+holds the day's forecast state (not the commit that scores it), and a bar's
+``committed_at`` is the first main commit that holds the bar. The knowledge
+guard compares the row's commit with forecast_clock_utc; a loader that copied
+the clock into committed_at_utc would turn the guard into a no-op.
+
+The touch test keeps M6's arithmetic, (v / start - 1) * 100 <= level_pct, as
+m6_warning_event_outcomes.pct does. In binary floating point a low exactly
+10% below the start gives -9.999999999999998, so it does NOT count as a touch
+(for example 90.0 from 100.0); 89.99999999999999 does. This matches M6.
+
 The renewal kill concerns the CN paid risk renewal (CN-05), whose budget is
 at most 1 paid call per ISO week; Master Monday is outside the CN paid
 budget (owner 2026-12-03 D4). This module makes no call of any kind.

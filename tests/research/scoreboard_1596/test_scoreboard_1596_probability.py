@@ -297,6 +297,56 @@ class BrierRunnerTests(unittest.TestCase):
         quiet_first = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-09T09:00:00Z")
         self.assertEqual(run([backfill, quiet_first]), pf.NOT_TOUCHED)  # a later conflicting record never wins
 
+    def test_a_null_record_does_not_hold_a_bar_a_valid_backfill_within_the_cutoff_fills_it(self):
+        # Round-2 review: the earliest record holds a bar only when it has an observed close.
+        reg, digest = sup.registration(BRIER)
+        k = sup.utc("2026-12-07T06:10:00Z")
+        row = {"day": "2026-12-07", "week": "2026-W50", "state": "HIGH", "state_basis": "NOT_RENEWED",
+               "start_price": 100.0, "forecast_clock_utc": sup.z(k),
+               "source_commit": sup.COMMIT, "source_sha256": "d" * 64, "committed_at_utc": sup.z(k + timedelta(minutes=5))}
+        opens = [sup.utc("2026-12-07T06:00:00Z") + i * H for i in range(169)]
+        gap = opens[50]
+        bars = [sup.bar_record(t, 100.0, 99.0) for t in opens if t != gap]
+        run = lambda extra: runner.run(reg, {"rows": [row], "bars": bars + extra}, sup.utc("2026-12-30T00:00:00Z"),
+                                       registration_sha256=digest, lock_commit_utc=sup.LOCK)["rows"][0]["outcome"]
+        null_first = sup.record({"bar_open_utc": sup.z(gap), "close": None, "low": None}, "2026-12-09T09:00:00Z")
+        self.assertEqual(run([null_first]), pf.UNTESTABLE)
+        fill = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-14T12:10:00Z")
+        self.assertEqual(run([null_first, fill]), pf.NOT_TOUCHED)  # at the cutoff: read
+        fill["committed_at_utc"] = "2026-12-14T12:10:01Z"
+        self.assertEqual(run([null_first, fill]), pf.UNTESTABLE)  # after the cutoff: ignored
+        # A held record with a close but no low is not repaired: the full bar stays missing, never quiet.
+        close_only = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": None}, "2026-12-09T09:00:00Z")
+        fill["committed_at_utc"] = "2026-12-10T09:00:00Z"
+        self.assertEqual(run([close_only, fill]), pf.UNTESTABLE)
+
+    def test_probe_q5_the_calendar_cap_never_ends_a_registration_with_pending_rows(self):
+        # Round-2 review MAJOR: the last calendar week stays PENDING for 168 h + grace after its days.
+        reg, _ = sup.registration(BRIER)
+        small = copy.deepcopy(reg)
+        small["max_calendar_weeks"] = 2
+        small["looks"] = [{"look": "L1", "valid_weeks": 2, "min_wins": 2, "final": True}]
+        first = "2026-W50"
+        start = schema.week_start(first)
+        rows = []
+        for d in range(14):
+            day = start + timedelta(days=d)
+            rows.append({"week": schema.week_key(day), "day": day.strftime("%Y-%m-%d"), "state": "NORMAL",
+                         "state_basis": "NOT_RENEWED", "start_price": 100.0,
+                         "forecast_clock_utc": sup.z(day + 6 * H - timedelta(minutes=2)),
+                         "source_commit": sup.COMMIT, "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H)})
+        bars = [sup.bar_record(start + i * H, 100.0, 99.0) for i in range(24 * 30)]
+        cap_end = schema.week_end("2026-W51") + timedelta(hours=6)
+        verdicts = []
+        for now in (cap_end, cap_end + timedelta(days=3), cap_end + timedelta(days=7, hours=1)):
+            out = runner.run_probability(small, {"rows": rows, "bars": bars}, now)
+            verdicts.append(out["verdict"])
+            if now == cap_end:
+                self.assertEqual([(w["week"], w["pending_rows"]) for w in out["weeks"]], [("2026-W50", 0), ("2026-W51", 7)])
+                self.assertEqual(out["unsettled_weeks"], ["2026-W51"])
+        self.assertEqual(verdicts, [schema.RUNNING, schema.RUNNING, schema.PASS])
+        self.assertNotIn(schema.INSUFFICIENT_EVIDENCE, verdicts)
+
 
 if __name__ == "__main__":
     unittest.main()
