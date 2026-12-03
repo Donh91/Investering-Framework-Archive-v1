@@ -52,6 +52,7 @@
   "kill_rule": {
     "action": "the verdict is a record; disabling the paid lane is a governed change",
     "applies_to": "the paid weekly risk renewal (WO-CN2-09)",
+    "budget": "the paid renewal is the CN paid risk renewal (CN-05); its limit is at most 1 paid call per ISO week, and Master Monday is outside the CN paid budget (owner D4)",
     "echo": "KILLED when the Monday state equals the previous Monday's state in at least 7 of those 8 renewal weeks",
     "echo_min_weeks": 7,
     "no_gain": "KILLED when, over those 8 renewal weeks, the subject's mean Brier is not lower (by more than tie_epsilon) than CONSTANT_ELEVATED, OR not lower than VDR_v1 (or CLIMATOLOGY when VDR_v1 has fewer than 8 paired renewal weeks)",
@@ -87,7 +88,9 @@
     "STRICTER CHOICE: week validity needs 6 of 7 testable days (the report gives no minimum).",
     "STRICTER CHOICE: the renewal must beat BOTH the constant and VDR (no gain against EITHER kills).",
     "RESOLVED: the echo and no-gain kill are scored only on renewal weeks. Scoring them on the inherited pre-renewal weeks would kill the renewal before it ever ran (the inherited ELEVATED is an echo by construction).",
-    "A tie against either comparator skips the week for both (same rule as E1); while the official state is the inherited ELEVATED every week ties with CONSTANT_ELEVATED and is skipped."
+    "A tie against either comparator skips the week for both (same rule as E1); while the official state is the inherited ELEVATED every week ties with CONSTANT_ELEVATED and is skipped.",
+    "OWNER D1 (2026-12-03): the deterministic VDR is the canonical floor when no valid paid renewal exists; such days carry state_basis RENEWED_BY_DETERMINISTIC_RULE (renewal_hierarchy).",
+    "OWNER D4 (2026-12-03): the 1-paid-call-per-ISO-week limit applies to the CN paid risk renewal (CN-05) only; Master Monday is outside the CN paid budget."
   ],
   "outcome": {
     "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS (scripts/learning/m6_warning_event_outcomes.py)",
@@ -97,11 +100,65 @@
     "missing": "a missing hour in the 168 h window with no observed touch makes the row UNTESTABLE",
     "start_price": "freeze market_reference.btc_usdt"
   },
+  "paid_budget_rule": {
+    "outside_the_cn_paid_budget": [
+      "Master Monday"
+    ],
+    "rule": "at most 1 paid call per ISO week, and the limit applies to the CN paid risk renewal (CN-05) only",
+    "source": "owner 2026-12-03 D4"
+  },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "0982be7e07e8189f72713c2ff2344395b22e95519a9360caeb49946686b8917d",
+  "prereg_sha256": "6d57fa18cb7379b14f94d87fdd9429f97b1f89f6abcd90fdf0436108d3f52306",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "automatic_promotion": false,
+      "when": "a change to the official risk-state method (for example the paid renewal or VDR replacing the inherited state as canonical) is adjudicated retrospectively after its calibration window under non_e1_upgrade_calibration (4 valid scored weeks, it changes an official output); never on one week"
+    }
+  },
   "question": "Does the official risk state carry information about a BTC -10% barrier within 7 days, beyond a constant and climatology?",
+  "renewal_hierarchy": {
+    "order": [
+      {
+        "rank": 1,
+        "state_basis": "RENEWED_BY_WEEKLY_RISK_ASSESSMENT",
+        "when": "a valid paid weekly risk renewal exists for the week"
+      },
+      {
+        "rank": 2,
+        "source": "VDR (RISK_VDR_v1)",
+        "state_basis": "RENEWED_BY_DETERMINISTIC_RULE",
+        "when": "no valid paid renewal exists; the deterministic VDR is the canonical floor"
+      },
+      {
+        "rank": 3,
+        "state_basis": "NOT_RENEWED",
+        "when": "neither exists"
+      }
+    ],
+    "scoring": "every official state is scored whatever its state_basis; only RENEWED_BY_WEEKLY_RISK_ASSESSMENT weeks are renewal weeks for kill_rule",
+    "source": "owner 2026-12-03 D1"
+  },
   "source": {
     "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
     "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",

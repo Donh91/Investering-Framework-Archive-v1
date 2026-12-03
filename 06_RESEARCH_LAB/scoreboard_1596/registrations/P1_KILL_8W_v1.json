@@ -74,10 +74,35 @@
     "CHANGED FROM SOURCE: the original rule said 'evaluated by the owner, never automatically'. The scorer now computes the verdict automatically; acting on it stays a governed human change."
   ],
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "137fb531694e7987e2a1c80cad86a068a3ab806c7278176648fbf70128c2a2c4",
+  "prereg_sha256": "a9cff03e962e0ad70e433e84ee7e1a2e53e9ce12a70cfa5ea3a6c62ef23babab",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "automatic_promotion": false,
+      "when": "a KILLED verdict retires P1 only through a governed change; a P1 successor (P1') needs a new registration and a calibration window under non_e1_upgrade_calibration, never one week"
+    }
+  },
   "question": "The pre-registered SYNTHESIS P1 kill rule, scored automatically from committed rows.",
   "source": {
     "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
     "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",

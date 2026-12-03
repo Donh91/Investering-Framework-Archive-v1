@@ -984,6 +984,49 @@ class ScoreboardRegistrationLockTests(unittest.TestCase):
                 for flag in ("official_forecast", "trading", "paid_call", "dispatch", "automatic_promotion"):
                     self.assertIs(auth[flag], False)
 
+    def test_owner_d2_amendment_promotion_rule_in_every_registration(self):
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                rule = doc["promotion_rule"]
+                self.assertEqual(rule["source"], "owner 2026-12-03 D2 amendment")
+                self.assertIs(rule["promotion_allowed"], False)
+                self.assertIs(rule["this_registration"]["automatic_promotion"], False)
+                self.assertEqual(rule["adjudication"]["kind"], "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS")
+                self.assertEqual(rule["adjudication"]["adjudicated_by"], ["DOT (ChatGPT chief of staff)", "supervisor"])
+                self.assertEqual(rule["adjudication"]["owner"], "informed")
+                calibration = rule["non_e1_upgrade_calibration"]
+                self.assertEqual((calibration["minor_min_valid_scored_weeks"],
+                                  calibration["official_output_change_min_valid_scored_weeks"],
+                                  calibration["never_on_weeks"]), (2, 4, 1))
+        e1 = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]["promotion_rule"]["this_registration"]
+        self.assertIs(e1["no_switching_between_looks"], True)
+        self.assertEqual(e1["min_valid_scored_weeks"], 8)
+        doc = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]
+        for label, broken in (
+                ("promotion_allowed", {**doc, "promotion_rule": {**doc["promotion_rule"], "promotion_allowed": True}}),
+                ("one_week_minor", {**doc, "promotion_rule": {**doc["promotion_rule"], "non_e1_upgrade_calibration": {
+                    **doc["promotion_rule"]["non_e1_upgrade_calibration"], "minor_min_valid_scored_weeks": 1}}}),
+                ("missing", {k: v for k, v in doc.items() if k != "promotion_rule"})):
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+
+    def test_owner_d1_d3_d4_are_encoded(self):
+        gate = self.regs["P1_GATE_4W_v1"]
+        self.assertEqual(gate["on_fail"]["source"], "owner 2026-12-03 D3")
+        self.assertEqual(gate["on_fail"]["paid_renewal_triggers"], ["HOT_DOWNSIDE", "SUNDAY_FALLBACK"])
+        self.assertIn("retired as a trigger", gate["on_fail"]["p1"])
+        brier = self.regs["RISK_STATE_BRIER_v1"]
+        hierarchy = brier["renewal_hierarchy"]
+        self.assertEqual(hierarchy["source"], "owner 2026-12-03 D1")
+        self.assertEqual([step["state_basis"] for step in hierarchy["order"]],
+                         ["RENEWED_BY_WEEKLY_RISK_ASSESSMENT", "RENEWED_BY_DETERMINISTIC_RULE", "NOT_RENEWED"])
+        self.assertIn("VDR", hierarchy["order"][1]["source"])
+        for doc in (gate, brier):
+            budget = doc["paid_budget_rule"]
+            self.assertEqual(budget["source"], "owner 2026-12-03 D4")
+            self.assertIn("CN paid risk renewal (CN-05) only", budget["rule"])
+            self.assertEqual(budget["outside_the_cn_paid_budget"], ["Master Monday"])
+
 
 def _ledger_rows(root, out):
     base = Path(root) / out / cer.SHADOW_P1_DIR / "decisions"

@@ -158,6 +158,13 @@
       },
       "type": "array"
     },
+    "paid_budget_rule": {
+      "required": [
+        "source",
+        "rule"
+      ],
+      "type": "object"
+    },
     "point_in_time_rule": {
       "minLength": 1,
       "type": "string"
@@ -165,6 +172,49 @@
     "prereg_sha256": {
       "pattern": "^[0-9a-f]{64}$",
       "type": "string"
+    },
+    "promotion_rule": {
+      "properties": {
+        "adjudication": {
+          "required": [
+            "adjudicated_by",
+            "owner"
+          ],
+          "type": "object"
+        },
+        "non_e1_upgrade_calibration": {
+          "properties": {
+            "minor_min_valid_scored_weeks": {
+              "maximum": 4,
+              "minimum": 2,
+              "type": "integer"
+            },
+            "official_output_change_min_valid_scored_weeks": {
+              "maximum": 4,
+              "minimum": 4,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "minor_min_valid_scored_weeks",
+            "official_output_change_min_valid_scored_weeks"
+          ],
+          "type": "object"
+        },
+        "promotion_allowed": {
+          "const": false
+        },
+        "source": {
+          "const": "owner 2026-12-03 D2 amendment"
+        }
+      },
+      "required": [
+        "source",
+        "promotion_allowed",
+        "adjudication",
+        "non_e1_upgrade_calibration"
+      ],
+      "type": "object"
     },
     "source": {
       "required": [
@@ -224,7 +274,8 @@
     "source",
     "notes",
     "untestable_rule",
-    "point_in_time_rule"
+    "point_in_time_rule",
+    "promotion_rule"
   ],
   "title": "Scoreboard #1596 locked registration (common to F-INT, F-EVT, F-PRB)",
   "type": "object"

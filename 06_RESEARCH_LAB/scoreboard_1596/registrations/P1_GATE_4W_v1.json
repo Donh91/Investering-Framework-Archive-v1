@@ -44,7 +44,7 @@
     "INSUFFICIENT_EVIDENCE": "fewer than 4 valid weeks within the 8 calendar weeks",
     "PASS": "G1 and G2 and G4 hold, and G3 passes or is NOT_EVALUABLE",
     "RUNNING": "otherwise",
-    "on_FAIL": "P1 is removed from the trigger set and stays a shadow until P1_KILL_8W_v1 rules; never retuned on the same weeks (P1' needs a new registration and 4 new weeks); the paid renewal still goes canonical fallback-only, triggers {HOT_DOWNSIDE, SUNDAY_FALLBACK} (owner D3)",
+    "on_FAIL": "see on_fail (owner 2026-12-03 D3): the paid renewal still goes canonical, fallback-only, triggers {HOT_DOWNSIDE, SUNDAY_FALLBACK}; P1 is retired as a trigger and stays a shadow record only; never retuned on the same weeks (P1' needs a new registration and 4 new weeks)",
     "on_INSUFFICIENT_EVIDENCE": "the renewal stays in shadow until 4 valid weeks exist; at the 8-week cap it goes canonical fallback-only, reason GATE_PENDING shown meanwhile",
     "on_PASS": "the paid renewal becomes canonical-eligible from the first claim after the verdict commit, triggers {HOT_DOWNSIDE, P1, SUNDAY_FALLBACK}"
   },
@@ -95,13 +95,56 @@
     "STRICTER CHOICE: G4 is checked over every week of the window, including invalid weeks, and an absent replay attestation or an absent bar commit time fails G4 (unproven integrity is failed integrity).",
     "STRICTER CHOICE: re-arm violations (a second firing in one excursion) are counted with duplicate receipts under G4.",
     "RESOLVED: 'every row has status EVALUATED' cannot hold literally once the ledger keeps more than one row per bar (WO-CN2-01 P2-2 fix): later rows of an already evaluated bar read BAR_ALREADY_EVALUATED. G1 therefore counts a bar as evaluated when some row for it is EVALUATED, and any row with a missing or unknown shadow status (a shadow crash) invalidates the week.",
-    "RESOLVED: bars are the shadow's own bar (shadow_p1.bar_open_utc), not the live market_observation_open_utc, because the gate is about the P1 shadow evaluating each bar."
+    "RESOLVED: bars are the shadow's own bar (shadow_p1.bar_open_utc), not the live market_observation_open_utc, because the gate is about the P1 shadow evaluating each bar.",
+    "BUDGET (owner D4): the weekly slot is the 1-paid-call-per-ISO-week limit of the CN paid risk renewal (CN-05) only; Master Monday is outside the CN paid budget."
   ],
+  "on_fail": {
+    "action": "the verdict is a record; the trigger-set change is the governed WO-CN2-09 change, nothing is dispatched automatically",
+    "p1": "retired as a trigger; it stays a shadow record only and is never retuned on the same weeks",
+    "paid_renewal": "still goes canonical, fallback-only",
+    "paid_renewal_triggers": [
+      "HOT_DOWNSIDE",
+      "SUNDAY_FALLBACK"
+    ],
+    "source": "owner 2026-12-03 D3"
+  },
+  "paid_budget_rule": {
+    "outside_the_cn_paid_budget": [
+      "Master Monday"
+    ],
+    "rule": "at most 1 paid call per ISO week, and the limit applies to the CN paid risk renewal (CN-05) only",
+    "source": "owner 2026-12-03 D4"
+  },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "78388b765c1d783a5a0732d7db546d1492658efc54e858798944f7580fe5b7d8",
+  "prereg_sha256": "1f470823a40ef46c6968b762bb423ad2af33a930a475a34ca331f0e0c714a917",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "automatic_promotion": false,
+      "when": "P1 enters the paid renewal's trigger set only through the G4_VERDICT look (4 valid scored weeks); never on one week"
+    }
+  },
   "question": "Is the P1 shadow cause safe to add to the paid risk renewal's trigger set (it must not burn the weekly slot on noise)?",
   "source": {
     "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
     "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",

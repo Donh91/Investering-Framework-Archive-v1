@@ -85,23 +85,53 @@
     "STRICTER CHOICE: coverage bounds are inclusive and pooled over asset-days of the look's decisive weeks only.",
     "ADDED: max_calendar_weeks = 32 (two times max_weeks) so the test cannot run open-ended; the report gives no calendar cap.",
     "NORMALIZER: the spec's E1 uses P0 = prior-week close; Challenger A's own published score divides by its issue-time P0. The scorer takes P0 as a row input, so both are reproducible; E1 rows use the prior-week close for all three forecasts.",
-    "The weekly envelope is a secondary diagnostic only, not part of E1 (single primary metric)."
+    "The weekly envelope is a secondary diagnostic only, not part of E1 (single primary metric).",
+    "OWNER D2 AMENDMENT (2026-12-03, binding): no automatic promotion; replacement only at a registered look after retrospective adjudication by DOT and the supervisor, owner informed; no switching between looks. See promotion_rule."
   ],
   "outcome": {
     "missing": "a missing 23:00Z candle makes the asset-day UNTESTABLE",
     "y": "close of the 23:00Z hourly candle of the day (cn_band_status convention)"
   },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
-  "prereg_sha256": "f673d1181ca28221beefe60ed4d186b428c1a9fd819451ad1549c713703e8c76",
+  "prereg_sha256": "384ef0fe68031d80ca60ce1d89db6d221d3e36e4c9a138ac47546644e84802f3",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "after_replacement": "ENDED_METHOD_CHANGED; the new official band needs a new registration id",
+      "automatic_promotion": false,
+      "min_valid_scored_weeks": 8,
+      "no_switching_between_looks": true,
+      "when": "only at a registered E1 look (L1 at 8 or L2 at 16 valid scored weeks); never between looks and never on one week",
+      "who": "a challenger or baseline may replace the official band only after a retrospective (backward-looking) analysis adjudicated by DOT (ChatGPT chief of staff) and the supervisor; the owner is informed"
+    }
+  },
   "question": "Does the official CN daily band score better than both simple baselines on the daily close?",
   "reporting_rule": [
     "Every weekly issue and the public proof page carry one line: E1: RUNNING n/8 | PASS | INCONCLUSIVE | NOT_SUPPORTED | REVERSED, with W-L counts against each baseline, the three mean IS values and coverage.",
     "A negative verdict is published in the same place, size and week as a positive one would be.",
-    "On REVERSED the issue text says that CN's own band scored worse than a simple random-walk band, and the winning baseline is proposed as the official band (owner decision D2).",
+    "On REVERSED the issue text says that CN's own band scored worse than a simple baseline band. The winning baseline becomes a replacement candidate only under promotion_rule: at a registered look, after a retrospective analysis adjudicated by DOT and the supervisor, with the owner informed (owner D2 and its 2026-12-03 amendment). It never takes over on its own.",
     "3 December 2026 stays a development fixture."
   ],
   "source": {
     "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (D2: 4 completed ISO weeks, every week scored, no fail-open; D3: full CN mandate)",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
     "owner_issue": 1596,
     "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
     "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",
