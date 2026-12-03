@@ -11,6 +11,17 @@ APP_ID, BOT_ID = 5759401, 356654356
 NATIVE, FINAL = "VAULT_NATIVE_RECEIPT_V1", "VAULT_FINAL_REF_RECEIPT_v1"
 LINK = f"https://api.github.com/repos/{ARCHIVE}/issues/1593"
 CORE = ("run_id", "run_attempt", "snapshot_commit", "source_sha", "source_tree_sha", "manifest_sha256")
+# Live Vault rulesets read back with bypass_actors visible (admin readback, Bridge
+# CUSTODY-UNBLOCK-20261203). GitHub returns bypass_actors only to a caller with write
+# access to the ruleset, so a read-only attest token sees no bypass_actors at all.
+# Without them, a ruleset qualifies only if it is unchanged since that readback
+# (updated_at pin) and the caller can never bypass it. Any ruleset edit fails closed
+# until a reviewed readback updates the pin.
+RULESET_PINS = {
+    26489349: ("refs/heads/backup/vault-final-*", ("update", "deletion", "non_fast_forward"), "2026-11-13T08:18:59.417Z"),
+    26439078: ("refs/heads/agent/task-*", ("deletion", "non_fast_forward"), "2026-11-03T09:50:17.393Z"),
+    24772605: ("refs/heads/main", ("deletion", "non_fast_forward"), "2026-10-09T06:41:14.004Z"),
+}
 
 
 def obj(x):
@@ -69,7 +80,14 @@ def receipt(comment, marker):
     return fields
 
 
-def protected(rules, rid, pattern, required):
+def no_bypass(r, pinned_updated_at):
+    """Empty bypass list when visible; otherwise unchanged since the admin readback."""
+    if "bypass_actors" in r:
+        return r["bypass_actors"] == []
+    return r.get("current_user_can_bypass") == "never" and r.get("updated_at") == pinned_updated_at
+
+
+def protected(rules, rid, pattern, required, pinned_updated_at=None):
     if not isinstance(rules, list):
         return False
     matches = [r for r in rules if obj(r).get("id") == rid]
@@ -79,7 +97,7 @@ def protected(rules, rid, pattern, required):
     cond = obj(obj(r.get("conditions")).get("ref_name"))
     declared = r.get("rules")
     return (r.get("enforcement") == "active" and r.get("target") == "branch"
-            and r.get("bypass_actors") == [] and isinstance(cond.get("include"), list)
+            and no_bypass(r, pinned_updated_at) and isinstance(cond.get("include"), list)
             and pattern in cond["include"] and cond.get("exclude") == []
             and isinstance(declared, list) and all(any(obj(rule).get("type") == k for rule in declared)
                                                    for k in required))
@@ -107,7 +125,9 @@ def verify_pair(evidence, now):
     at, sealed = iso(n.get("verified_at_utc")), iso(f.get("verified_at_utc"))
     published = iso(e["final"]["created_at"])
     if not (at and sealed and published and isinstance(now, datetime) and now.tzinfo is not None
-            and at <= sealed <= published <= now and now - at < timedelta(hours=24)):
+            # GitHub's created_at has whole seconds; the receipt stamp has microseconds.
+            and at <= sealed and sealed.replace(microsecond=0) <= published <= now
+            and now - at < timedelta(hours=24)):
         out.append("FRESHNESS")
     day = r"\d{4}-\d{2}-\d{2}"
     ref_day = r"\d{8}"
@@ -145,12 +165,9 @@ def verify_pair(evidence, now):
     if (not hexval(e.get("main"), 40) or comp.get("status") not in expected_status
             or obj(comp.get("merge_base_commit")).get("sha") != n["source_sha"]):
         out.append("ANCESTRY")
-    common = ("deletion", "non_fast_forward")
     rules = e.get("rulesets")
-    if not all(protected(rules, rid, ref, requirements) for rid, ref, requirements in (
-            (26489349, "refs/heads/backup/vault-final-*", ("update", *common)),
-            (26439078, "refs/heads/agent/task-*", common),
-            (24772605, "~DEFAULT_BRANCH", common))):
+    if not all(protected(rules, rid, ref, requirements, pinned)
+               for rid, (ref, requirements, pinned) in RULESET_PINS.items()):
         out.append("RULESETS")
     return out
 

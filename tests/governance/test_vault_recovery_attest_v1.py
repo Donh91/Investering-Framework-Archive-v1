@@ -5,7 +5,7 @@ import json
 import unittest
 
 from scripts.governance.vault_recovery_attest_v1 import (
-    ARCHIVE, VAULT, APP_ID, BOT_ID, FINAL, NATIVE, WORKFLOW, verify_pair,
+    ARCHIVE, VAULT, APP_ID, BOT_ID, FINAL, NATIVE, RULESET_PINS, WORKFLOW, verify_pair,
 )
 
 SRC, TREE, SNAP, MAIN = ("a"*40, "b"*40, "c"*40, "d"*40)
@@ -47,7 +47,7 @@ def evidence():
                 main=MAIN, comparison={"status": "ahead", "merge_base_commit": {"sha": SRC}},
                 rulesets=[rule(26489349, "refs/heads/backup/vault-final-*", ("update","deletion","non_fast_forward")),
                           rule(26439078, "refs/heads/agent/task-*", ("deletion","non_fast_forward")),
-                          rule(24772605, "~DEFAULT_BRANCH", ("deletion","non_fast_forward"))])
+                          rule(24772605, "refs/heads/main", ("deletion","non_fast_forward"))])
 
 
 class AttestTests(unittest.TestCase):
@@ -105,6 +105,56 @@ class AttestTests(unittest.TestCase):
         self.assert_rejects("RUN", lambda d: d.update(run={"status": 404}))
         self.assert_rejects("MANIFEST", lambda d: d.update(manifest=None))
 
+
+
+def read_only_view(data):
+    """What a read-only (non-admin) token sees: no bypass_actors, its own bypass type."""
+    for r in data["rulesets"]:
+        r.pop("bypass_actors")
+        r["current_user_can_bypass"] = "never"
+        r["updated_at"] = RULESET_PINS[r["id"]][2]
+    return data
+
+
+class LiveWireTests(unittest.TestCase):
+    """Production wire shapes read back 2026-12-03 (Bridge CUSTODY-UNBLOCK-20261203)."""
+
+    def test_same_second_seal_and_comment(self):
+        # Live: final verified_at 00:40:35.324589, comment created_at 00:40:35Z.
+        data = evidence()
+        data["final"]["body"] = data["final"]["body"].replace(TS, "2026-12-03T00:40:35.324589+00:00")
+        for k in ("created_at", "updated_at"):
+            data["final"][k] = "2026-12-03T00:40:35Z"
+        self.assertNotIn("FRESHNESS", verify_pair(data, NOW))
+
+    def test_seal_after_publish_second_still_rejected(self):
+        data = evidence()
+        data["final"]["body"] = data["final"]["body"].replace(TS, "2026-12-03T00:40:01.000001+00:00")
+        self.assertIn("FRESHNESS", verify_pair(data, NOW))
+
+    def test_main_ruleset_live_pattern(self):
+        self.assertEqual([], verify_pair(evidence(), NOW))
+        data = evidence()
+        data["rulesets"][2]["conditions"]["ref_name"]["include"] = ["refs/heads/other"]
+        self.assertIn("RULESETS", verify_pair(data, NOW))
+
+    def test_read_only_token_view_qualifies_only_when_unchanged(self):
+        self.assertEqual([], verify_pair(read_only_view(evidence()), NOW))
+        for change in (lambda r: r.update(updated_at="2026-12-04T00:00:00Z"),
+                       lambda r: r.update(current_user_can_bypass="always"),
+                       lambda r: r.update(current_user_can_bypass="pull_requests_only"),
+                       lambda r: r.pop("current_user_can_bypass"),
+                       lambda r: r.pop("updated_at")):
+            for i in range(3):
+                with self.subTest(ruleset=i):
+                    data = read_only_view(evidence())
+                    change(data["rulesets"][i])
+                    self.assertIn("RULESETS", verify_pair(data, NOW))
+
+    def test_visible_bypass_list_still_decides(self):
+        data = read_only_view(evidence())
+        data["rulesets"][0]["bypass_actors"] = [{"actor_type": "Integration", "actor_id": 1}]
+        self.assertIn("RULESETS", verify_pair(data, NOW))
 
 class ConsumerTests(unittest.TestCase):
     def evidence(self):
