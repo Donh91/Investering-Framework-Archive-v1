@@ -184,12 +184,16 @@ def execute(env, now, opener=None):
     comment = f"<!-- VAULT_RECOVERY_ATTEST_v1:{marker_run}-{marker_attempt} -->\n\n~~~json\n{json.dumps(payload, sort_keys=True)}\n~~~\n"
     response, _ = client.request(v.ARCHIVE, COMMENT_PATH, method="POST", body={"body": comment})
     require(v.positive(v.obj(response).get("id")), "POST_UNVERIFIED")
-    return payload
+    # Bind this exact native job to the comment it actually created. The digest
+    # is over the public comment body; neither the body nor any token is logged.
+    return {**payload, "_post_comment_id": response["id"],
+            "_post_body_sha256": sha256(comment.encode()).hexdigest()}
 
 
 def main():
     try:
         result = execute(os.environ, datetime.now(timezone.utc))
+        print("VAULT_ATTEST_POST_v1", result["_post_comment_id"], result["_post_body_sha256"])
         print(result["verdict"], ",".join(result["failure_reasons"]))
         return 0 if result["verdict"] == "PASS" else 1
     except Failure as exc:

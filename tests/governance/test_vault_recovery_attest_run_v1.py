@@ -107,6 +107,9 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(p["main_sha"], MAIN)
         self.assertEqual(p["snapshot_at_utc"], STAMP)
         self.assertEqual(len(fake.posts), 1)
+        self.assertEqual(p["_post_comment_id"], 88)
+        self.assertEqual(p["_post_body_sha256"], sha256(fake.posts[0].encode()).hexdigest())
+        self.assertNotIn("_post_comment_id", fake.posts[0])
         self.assertEqual(fake.posts[0].splitlines()[0], f"<!-- VAULT_RECOVERY_ATTEST_v1:{RUN}-{ATTEMPT} -->")
         self.assertEqual({path for path, method, _ in fake.calls if method == "GET"}, set(fixture()))
         for path, method, auth in fake.calls:

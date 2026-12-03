@@ -157,6 +157,10 @@ def before_observer_cutover():
         del rows[matches[0]-1:matches[0]+1]
         out[path] = "".join(rows)
     ag = out["AGENTS.md"]
+    # Reverse exactly the later WO-VA1 policy paragraph, not a hash waiver.
+    part_b = next(x for x in ag.splitlines() if x.startswith("**WO-VA1 Part B (owner-present HIGH_IMPACT only).**"))
+    assert ag.count(part_b + "\n\n") == 1
+    ag = ag.replace(part_b + "\n\n", "")
     # Reverse WO-C8P's two exact later sentence changes before the historical observer cutover.
     # The WO-C8P paragraph itself is within the observer paragraph removed below.
     c8p = (("only the build step receives the owner-approved, Archive-only Administration-read `S1_PROTECTION_READ_TOKEN` (WO-C8P); the due and publish steps receive no separate secret", "it uses no secret"),

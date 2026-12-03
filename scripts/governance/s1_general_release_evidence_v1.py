@@ -4,7 +4,7 @@ import re
 
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 
-def classify(snapshot: dict) -> dict:
+def classify(snapshot: dict, *, part_b=None) -> dict:
     """Classify evidence without claiming identity, GitHub rights or merge consent."""
     def block(reason):
         return {"status": "BLOCKED", "reason": reason, "release_authorized": False}
@@ -29,7 +29,14 @@ def classify(snapshot: dict) -> dict:
         return block("SOURCE_SCIENCE_UNVERIFIED")
     if type(snapshot.get("high_impact")) is not bool:
         return block("INVALID_HIGH_IMPACT_CLASSIFICATION")
-    if snapshot["high_impact"] and snapshot.get("independent_custody") is not True:
+    if part_b is not None:
+        # Only the existing classifier's native readback adapter supplies this
+        # separate advisory proof. Never reinterpret the native custody flag.
+        from scripts.governance.vault_release_readback_v1 import PartBProof
+        if (not isinstance(part_b, PartBProof) or not snapshot["high_impact"]
+                or (part_b.head, part_b.main, part_b.source) != (snapshot["head"], snapshot["main"], snapshot["main"])):
+            return block("PART_B_BINDING_UNVERIFIED")
+    if snapshot["high_impact"] and snapshot.get("independent_custody") is not True and part_b is None:
         return block("HIGH_IMPACT_CUSTODY_UNATTESTED")
     if snapshot.get("remote_write_state") != "CONFIRMED":
         return block("PARTIAL_OR_UNKNOWN_REMOTE_WRITE")
