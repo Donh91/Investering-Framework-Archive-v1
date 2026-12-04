@@ -1742,5 +1742,21 @@ class Round8RecordListTests(unittest.TestCase):
         self.assertEqual(runner.normalize_inputs({"receipts": (1, 2), "ledger": ()}), {"receipts": [1, 2], "ledger": []})
 
 
+class Round9MissingEvidenceTests(unittest.TestCase):
+    """Round-9 review (QSC0133/0134): a P1 receipt whose bar cannot be read has a null week and bar."""
+
+    def test_a_p1_receipt_without_a_readable_bar_has_null_bar_open_utc(self):
+        for unreadable in ("not a time", None, 5, "2026-12-09T12:00:00"):
+            with self.subTest(bar_open_utc=unreadable):
+                book = good_book()
+                doc = sup.receipt(schema.week_bars("2026-W50")[60])
+                doc["bar_open_utc"] = unreadable
+                book.receipts.append(sup.record(doc, "2026-12-09T14:00:00Z"))
+                out = gate(book)
+                self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+                self.assertEqual(out["gates"]["G4"]["missing_evidence"],
+                                 [{"kind": "UNPARSEABLE_P1_RECEIPT", "week": None, "bar_open_utc": None}])
+
+
 if __name__ == "__main__":
     unittest.main()

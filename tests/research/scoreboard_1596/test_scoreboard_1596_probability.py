@@ -1109,5 +1109,48 @@ class Round8ProbabilityRecordTests(unittest.TestCase):
         self.assertEqual(out["rows"][0]["outcome"], pf.TOUCHED)
 
 
+class Round9RunnerWeekValidityTests(unittest.TestCase):
+    """Round-9 review (QRU0253): the runner passes the registration's min_rows (6) to the F-PRB week table."""
+
+    NOW = sup.utc("2027-02-10T00:00:00Z")
+
+    def run_brier(self, rows, days):
+        reg, digest = sup.registration(BRIER)
+        return runner.run(reg, {"rows": rows, "bars": quiet_bars("2026-W50", days)}, self.NOW,
+                          registration_sha256=digest, lock_commit_utc=sup.LOCK)
+
+    @staticmethod
+    def with_testable_days(rows, week, testable):
+        rows = [dict(r) for r in rows]
+        days = [r for r in rows if r["week"] == week]
+        for row in days[testable:]:
+            row["start_price"] = None  # an unreadable start price: UNTESTABLE, not PENDING
+        return rows
+
+    def test_the_runner_needs_six_testable_days_for_a_valid_week(self):
+        for testable, valid in ((5, False), (6, True), (7, True)):
+            with self.subTest(testable=testable):
+                rows = self.with_testable_days(daily_rows("2026-W50", 1), "2026-W50", testable)
+                doc = self.run_brier(rows, 20)
+                self.assertEqual(doc["verdict"], schema.RUNNING)
+                [week] = doc["weeks"]
+                self.assertEqual(week["pending_rows"], 0)
+                self.assertEqual((week["testable_rows"], week["valid"], week["decisive"]), (testable, valid, valid))
+
+    def test_a_week_with_five_testable_days_does_not_count_toward_the_look(self):
+        rows = daily_rows("2026-W50", 8)
+        short = self.run_brier(self.with_testable_days(rows, "2026-W52", 5), 65)
+        self.assertEqual(short["verdict"], schema.RUNNING)
+        self.assertEqual(short["looks"], [])
+        self.assertEqual(len(short["decisive_weeks"]), 7)
+        self.assertNotIn("2026-W52", short["decisive_weeks"])
+        full = self.run_brier(self.with_testable_days(rows, "2026-W52", 6), 65)
+        self.assertEqual(full["verdict"], schema.PASS)
+        [look] = full["looks"]
+        self.assertEqual(look["look"], "L1")
+        self.assertEqual(look["wins"], {"CONSTANT_ELEVATED": 8, "CLIMATOLOGY": 8})
+        self.assertEqual(len(full["decisive_weeks"]), 8)
+
+
 if __name__ == "__main__":
     unittest.main()

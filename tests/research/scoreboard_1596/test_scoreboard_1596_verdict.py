@@ -502,5 +502,18 @@ class Round8RegistrationShapeTests(unittest.TestCase):
                     self.assertEqual(schema.validate_registration(doc, lock_commit_utc=sup.LOCK), ["NO_LOOKS"])
 
 
+class Round9RegistrationShapeTests(unittest.TestCase):
+    """Round-9 review (QSC0179): a comparators value that is not a list is NO_COMPARATORS, never a crash."""
+
+    def test_a_scalar_comparators_is_no_comparators(self):
+        for name in IDS:
+            for value in (5, True, 0, "B_RW", {"id": "B_RW"}, None):
+                with self.subTest(registration=name, comparators=value):
+                    doc = copy.deepcopy(sup.registration(name)[0])
+                    doc["comparators"] = value
+                    doc["prereg_sha256"] = schema.prereg_digest(doc)
+                    self.assertEqual(schema.validate_registration(doc, lock_commit_utc=sup.LOCK), ["NO_COMPARATORS"])
+
+
 if __name__ == "__main__":
     unittest.main()
