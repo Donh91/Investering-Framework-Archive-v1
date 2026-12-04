@@ -240,8 +240,13 @@ class E1RunnerTests(unittest.TestCase):
                                   "committed_at_utc": sup.z(bar + dt.timedelta(days=1, hours=2))},
                  "OUTCOME_BAR_NOT_ROW_DAY"),
                 ("22z_bar", {"y_bar_open_utc": sup.z(bar - dt.timedelta(hours=1))}, "OUTCOME_BAR_NOT_ROW_DAY"),
-                ("day_out_of_range", {"day": 8}, "OUTCOME_BAR_NOT_ROW_DAY"),
-                ("day_is_a_bool", {"day": True}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                # day 8 and True each carry the bar they would name (next Monday, this Monday)
+                ("day_out_of_range", {"day": 8, "y_bar_open_utc": sup.z(bar + dt.timedelta(days=5)),
+                                      "committed_at_utc": sup.z(bar + dt.timedelta(days=5, hours=2))},
+                 "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("day_is_a_bool", {"day": True, "y_bar_open_utc": sup.z(bar - dt.timedelta(days=2)),
+                                   "committed_at_utc": sup.z(bar - dt.timedelta(days=2) + dt.timedelta(hours=2))},
+                 "OUTCOME_BAR_NOT_ROW_DAY"),
                 ("day_is_a_string", {"day": "3"}, "OUTCOME_BAR_NOT_ROW_DAY"),
                 ("week_malformed", {"week": "2026-50"}, "OUTCOME_BAR_NOT_ROW_DAY"),
                 ("week_not_a_string", {"week": None}, "OUTCOME_BAR_NOT_ROW_DAY")):
@@ -249,6 +254,13 @@ class E1RunnerTests(unittest.TestCase):
                 out = interval_family.score_row({**base, **change}, ids, 0.2, require_issue_clocks=True, grace=grace)
                 want = (schema.SCORED, None) if reason is None else (schema.UNTESTABLE, reason)
                 self.assertEqual((out["status"], out["reason"]), want)
+
+    def test_a_late_row_keeps_its_own_reason_beside_an_on_time_duplicate(self):
+        rows = e1_rows(WEEKS8[0])
+        late = dict(rows[0], committed_at_utc="2027-01-02T00:00:00Z")
+        doc = run_e1(rows + [copy.deepcopy(rows[0]), late], "2027-01-03T00:00:00Z")
+        reasons = sorted(r["reason"] for r in doc["rows"] if (r["asset"], r["day"]) == ("BTC", 1))
+        self.assertEqual(reasons, sorted([schema.DUPLICATE_ROW] * 2 + ["OUTCOME_COMMITTED_AFTER_ARRIVAL_CUTOFF"]))
 
     def test_malformed_rows_and_non_finite_numbers_never_crash_or_pass(self):
         rows = e1_rows(WEEKS8[0])

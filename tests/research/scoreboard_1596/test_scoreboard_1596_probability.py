@@ -215,6 +215,7 @@ class BrierRowRuleTests(unittest.TestCase):
             "week_of_another_day": ({"week": "2026-W51"}, "WEEK_LABEL_MISMATCH"),
             "day_not_a_date": ({"day": "2026-12-32"}, "WEEK_LABEL_MISMATCH"),
             "day_missing": ({"day": None}, "WEEK_LABEL_MISMATCH"),
+            "day_not_zero_padded": ({"day": "2026-12-7"}, "WEEK_LABEL_MISMATCH"),  # would dodge DUPLICATE_ROW
             "clock_on_the_next_day": ({"forecast_clock_utc": "2026-12-08T00:00:00Z",
                                        "committed_at_utc": "2026-12-08T00:10:00Z"}, "FORECAST_CLOCK_OUTSIDE_DAY"),
             "clock_far_in_the_future": ({"forecast_clock_utc": "2099-01-01T06:00:00Z"}, "FORECAST_CLOCK_OUTSIDE_DAY"),
@@ -257,6 +258,10 @@ class BrierRowRuleTests(unittest.TestCase):
         out, _ = pf.score_rows(rows + [late_monday], p, sup.utc("2027-01-03T00:00:00Z"))
         [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
         self.assertEqual((week["monday_state"], week["renewal_week"]), ("NORMAL", True))
+        late_only = dict(rows[0], state="CONFIRMED", committed_at_utc="2027-01-02T12:00:00Z")  # no on-time Monday
+        out, _ = pf.score_rows(rows[1:] + [late_only], p, sup.utc("2027-01-03T00:00:00Z"))
+        [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual((week["monday_state"], week["renewal_week"]), (None, False))
 
 
 class BrierWeekAndKillTests(unittest.TestCase):
