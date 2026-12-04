@@ -259,7 +259,7 @@ class E1RunnerTests(unittest.TestCase):
         # Round-4 review: a "btc" twin used to turn a 7-row invalid week into a valid 8-row week.
         rows = e1_rows(WEEKS8[0])[:7]
         self.assertFalse(run_e1(rows, "2026-12-14T07:00:00Z")["weeks"][0]["valid"])
-        for asset in ("btc", "SOL", None, ["BTC"]):
+        for asset in ("btc", " BTC", "BTC ", "SOL", None, ["BTC"]):
             with self.subTest(asset=asset):
                 # Two twins: an out-of-unit row keeps its own reason and never counts as a duplicate.
                 doc = run_e1(rows + [dict(rows[0], asset=asset), dict(rows[0], asset=asset)], "2026-12-14T07:00:00Z")
@@ -279,7 +279,7 @@ class E1RunnerTests(unittest.TestCase):
         self.assertEqual(reasons, {("BTC", 2, WEEKS8[0]): "ISSUE_CLOCK_UNKNOWN"})
         self.assertEqual([r["reason"] for r in doc["rows"] if (r["asset"], r["day"]) == ("BTC", 1)
                           and r["week"] == WEEKS8[0]], ["FORECAST_MISSING"])
-        for flag in ("false", 0, None, [0], float("nan")):
+        for flag in ("false", 0, 1, 1.0, None, [0], float("nan")):
             with self.subTest(flag=repr(flag)):
                 self.assertEqual(run_e1(rows, "2027-02-01T07:00:00Z", method_changed=flag)["verdict"], schema.PASS)
         self.assertEqual(run_e1(rows, "2027-02-01T07:00:00Z", method_changed=True)["verdict"],

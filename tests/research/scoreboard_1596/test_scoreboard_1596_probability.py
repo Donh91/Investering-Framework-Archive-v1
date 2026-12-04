@@ -263,7 +263,6 @@ class BrierRowRuleTests(unittest.TestCase):
         [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
         self.assertEqual((week["monday_state"], week["renewal_week"]), (None, False))
 
-
     def test_a_late_row_keeps_its_own_reason_beside_an_on_time_duplicate(self):
         # Round-4 review Q2: the guard reason comes before DUPLICATE_ROW (mirror of the F-INT test).
         rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7)
@@ -362,6 +361,10 @@ class BrierWeekAndKillTests(unittest.TestCase):
         partial = {w["week"]: 0.0 for w in weeks}
         partial[weeks[3]["week"]] = float("nan")
         self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=partial)["second_comparator"], "CLIMATOLOGY")
+        # Round-5 review S28: malformed extra entries are dropped one by one, never voiding 8 valid weeks.
+        extras = {w["week"]: 0.0 for w in weeks}
+        extras.update({"2027-W30": None, "2027-W31": "0.1", "2027-W32": float("inf"), 7: 0.0})
+        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=extras)["second_comparator"], "VDR_v1")
 
     def test_renewal_kill_uses_vdr_when_paired_for_all_eight_weeks(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
@@ -564,6 +567,58 @@ class BrierRunnerTests(unittest.TestCase):
                     self.assertEqual([r["reason"] for r in late_rows], [reason])
                     if case.startswith("A"):
                         self.assertEqual(seen[1][:2], (None, False))
+
+    def test_an_on_time_untestable_monday_still_names_the_monday_state(self):
+        # Round-5 review S30/S31: only the arrival reasons stop a row naming the Monday. An on-time Monday that
+        # is UNTESTABLE for another reason (outcome, state map, duplicate) still names it.
+        reg, _ = sup.registration(BRIER)
+        weeks = schema.weeks_from("2026-W50", 10)
+        bars = [sup.bar_record(schema.week_start("2026-W50") + k * H, 100.0, 99.0) for k in range(24 * 85)]
+        rows = []
+        for i, week in enumerate(weeks):
+            for d in range(7):
+                day = schema.week_start(week) + timedelta(days=d)
+                monday = d == 0
+                rows.append({"week": week, "day": day.strftime("%Y-%m-%d"),
+                             "state": ("BUILDING" if i == 8 else "NORMAL") if monday else "NORMAL",
+                             "state_basis": pf.RENEWAL_BASIS if monday else "NOT_RENEWED", "start_price": 100.0,
+                             "forecast_clock_utc": sup.z(day + 6 * H), "source_commit": sup.COMMIT,
+                             "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H + timedelta(minutes=5))})
+        w51_monday = rows[7]
+        now = sup.utc("2027-02-28T00:00:00Z")
+
+        def run(variant_rows):
+            out = runner.run_probability(reg, {"rows": variant_rows, "bars": bars}, now)
+            w51 = out["weeks"][1]
+            reasons = [r["reason"] for r in out["rows"] if r["day"] == w51_monday["day"]]
+            return (w51["monday_state"], w51["renewal_week"], w51["valid"]), out["renewal_kill"], reasons
+
+        clean_week, clean_kill, _ = run(rows)
+        self.assertEqual((clean_week, clean_kill["status"], clean_kill["echo_weeks"]),
+                         (("NORMAL", True, True), "KILLED", 7))
+        same_kill = {
+            "OUTCOME_UNTESTABLE": rows[:7] + [dict(w51_monday, start_price=None)] + rows[8:],
+            "DUPLICATE_ROW": rows + [dict(w51_monday, source_sha256="d" * 64)],
+        }
+        for reason, variant_rows in same_kill.items():
+            with self.subTest(reason=reason):
+                week, kill, reasons = run(variant_rows)
+                self.assertIn(reason, reasons)
+                self.assertEqual((week, kill), (clean_week, clean_kill))
+        with self.subTest(reason="STATE_OUTSIDE_MAP"):
+            # The unmapped state is named, so W51 echoes neither W50 nor W52: 7 echo weeks become 5.
+            week, kill, reasons = run(rows[:7] + [dict(w51_monday, state="UNMAPPED")] + rows[8:])
+            self.assertEqual(reasons, ["STATE_OUTSIDE_MAP"])
+            self.assertEqual((week, kill["status"], kill["echo_weeks"]), (("UNMAPPED", True, True), "NOT_KILLED", 5))
+        # NIT 6, pinned as is: of two on-time duplicate Mondays the canonically first row names the state,
+        # whatever the input order. Both rows are visible when the week is first scored.
+        for sha, named, status in (("d", "BUILDING", "NOT_KILLED"), ("f", "NORMAL", "KILLED")):
+            twin = dict(w51_monday, state="BUILDING", source_sha256=sha * 64)
+            for variant_rows in (rows + [twin], [twin] + rows):
+                with self.subTest(duplicate_sha=sha, twin_first=variant_rows[0] is twin):
+                    week, kill, reasons = run(variant_rows)
+                    self.assertEqual(reasons, [schema.DUPLICATE_ROW] * 2)
+                    self.assertEqual((week, kill["status"]), ((named, True, True), status))
 
     def test_probe_q5_the_calendar_cap_never_ends_a_registration_with_pending_rows(self):
         # Round-2 review MAJOR: the last calendar week stays PENDING for 168 h + grace after its days.
