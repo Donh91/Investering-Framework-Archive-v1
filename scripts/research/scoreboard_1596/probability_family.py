@@ -140,13 +140,18 @@ ARRIVAL_REASONS = ("WEEK_LABEL_MISMATCH", "FORECAST_CLOCK_UNKNOWN", "FORECAST_CL
 
 
 def day_start(value: Any) -> datetime | None:
-    """00:00Z of a YYYY-MM-DD day, or None."""
+    """00:00Z of a canonical YYYY-MM-DD day, or None.
+
+    The value must round-trip: strptime alone accepts "2026-12-7" and "2026-12- 7",
+    which would let a twin row dodge DUPLICATE_ROW and the Monday lookup.
+    """
     if not isinstance(value, str) or len(value) != 10:
         return None
     try:
-        return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        parsed = datetime.strptime(value, "%Y-%m-%d")
     except ValueError:
         return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.strftime("%Y-%m-%d") == value else None
 
 
 def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None) -> str | None:
@@ -187,7 +192,7 @@ def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: dat
             item.update(status=schema.UNTESTABLE, reason=guard[id(row)])
         elif str(row.get("day")) in duplicated:
             item.update(status=schema.UNTESTABLE, reason=schema.DUPLICATE_ROW)
-        elif state not in p["map"]:
+        elif not isinstance(state, str) or state not in p["map"]:
             item.update(status=schema.UNTESTABLE, reason="STATE_OUTSIDE_MAP")
         elif outcome == PENDING:
             item.update(status=PENDING, reason="OUTCOME_NOT_MATURED")
@@ -246,7 +251,11 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     """Echo and no-gain kill over the first 8 valid renewal weeks; NOT_EVALUABLE before 8 exist.
 
     ``vdr_weeks`` maps a week to the VDR_v1 mean Brier (only weeks where it is
-    paired). The echo compares each renewal week's Monday state with the Monday
+    paired). Loader contract (WO-CN2-04): a week enters ``vdr_weeks`` only from a
+    VDR_v1 file first committed to main by that week's end plus the grace, when the
+    week is first scored; otherwise a VDR week arriving later could flip the kill.
+    Entries whose key is not a string or whose value is not a finite number are
+    ignored, so a malformed map never crashes the kill. The echo compares each renewal week's Monday state with the Monday
     state of the calendar week before it; an unknown previous Monday is not an echo.
     """
     # Unsettled prefix (as in verdict.decide_looks): a week still holding PENDING rows, and every later
@@ -260,7 +269,8 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     eps = p["tie_epsilon"]
     subject = schema.mean(w["mean_brier"]["SUBJECT"] for w in renewal)
     constant = schema.mean(w["mean_brier"]["CONSTANT_ELEVATED"] for w in renewal)
-    vdr = vdr_weeks or {}
+    vdr = {str(k): float(v) for k, v in (vdr_weeks.items() if isinstance(vdr_weeks, Mapping) else ())
+           if isinstance(k, str) and schema.finite(v) is not None}
     if all(w["week"] in vdr for w in renewal):
         second_id, second = "VDR_v1", schema.mean(vdr[w["week"]] for w in renewal)
     else:

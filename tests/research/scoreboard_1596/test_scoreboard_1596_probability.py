@@ -264,6 +264,36 @@ class BrierRowRuleTests(unittest.TestCase):
         self.assertEqual((week["monday_state"], week["renewal_week"]), (None, False))
 
 
+    def test_a_late_row_keeps_its_own_reason_beside_an_on_time_duplicate(self):
+        # Round-4 review Q2: the guard reason comes before DUPLICATE_ROW (mirror of the F-INT test).
+        rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7)
+        late = dict(rows[0], state="HIGH", committed_at_utc="2027-01-02T12:00:00Z")
+        out, _ = pf.score_rows(rows + [copy.deepcopy(rows[0]), late], params(), sup.utc("2027-01-03T00:00:00Z"))
+        self.assertEqual(sorted(r["reason"] for r in out if r["day"] == rows[0]["day"]),
+                         sorted([schema.DUPLICATE_ROW] * 2 + ["LATE_FORECAST_COMMIT"]))
+
+    def test_a_day_must_round_trip_as_yyyy_mm_dd(self):
+        # Round-4 review probe r4a: "2026-12- 7" passes strptime and would dodge DUPLICATE_ROW.
+        p = params()
+        rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7)
+        for day in ("2026-12- 7", "2026-12-7 ", " 2026-12-7", "2026-12-07"):
+            with self.subTest(day=day):
+                twin = dict(rows[0], day=day)
+                out, _ = pf.score_rows(rows + [twin], p, sup.utc("2027-01-03T00:00:00Z"))
+                reasons = sorted(str(r["reason"]) for r in out if r is not None and r["day"] in (day, rows[0]["day"]))
+                want = ([schema.DUPLICATE_ROW] * 2 if day == rows[0]["day"]
+                        else sorted(["None", "WEEK_LABEL_MISMATCH"]))
+                self.assertEqual(reasons, sorted(want))
+
+    def test_malformed_fields_are_untestable_never_a_crash(self):
+        # Round-4 review: a list or dict state, a list week.
+        p = params()
+        rows = scored_week("2026-W50", ["NORMAL"] * 3, [0] * 3)
+        bad = [dict(rows[0], state=[]), dict(rows[1], state={"x": 1}), dict(rows[2], week=["2026-W50"])]
+        out, _ = pf.score_rows(bad, p, sup.utc("2027-01-03T00:00:00Z"))
+        self.assertEqual([r["reason"] for r in out], ["STATE_OUTSIDE_MAP", "STATE_OUTSIDE_MAP", "WEEK_LABEL_MISMATCH"])
+
+
 class BrierWeekAndKillTests(unittest.TestCase):
     def test_week_validity_needs_six_testable_days(self):
         p = params()
@@ -321,6 +351,17 @@ class BrierWeekAndKillTests(unittest.TestCase):
         held[4].update(valid=False, pending_rows=1)
         self.assertEqual(pf.renewal_kill(held, p)["renewal_weeks"], 4)
         self.assertEqual(pf.renewal_kill(list(reversed(weeks)), p), settled_kill)
+
+    def test_malformed_vdr_weeks_are_ignored_never_a_crash(self):
+        weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
+        plain = pf.renewal_kill(weeks, p)
+        for vdr in (["not", "a", "map"], "x", 7, {w["week"]: "0.0" for w in weeks},
+                    {w["week"]: None for w in weeks}, {w["week"]: [0.0] for w in weeks}):
+            with self.subTest(vdr=str(vdr)[:30]):
+                self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=vdr), plain)
+        partial = {w["week"]: 0.0 for w in weeks}
+        partial[weeks[3]["week"]] = float("nan")
+        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=partial)["second_comparator"], "CLIMATOLOGY")
 
     def test_renewal_kill_uses_vdr_when_paired_for_all_eight_weeks(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
@@ -466,6 +507,63 @@ class BrierRunnerTests(unittest.TestCase):
         self.assertEqual((out["verdict"], out["rows"], out["excluded"][schema.EXCLUDED_PROVENANCE]), (schema.RUNNING, [], 1))
         out = run(["inputs", "not", "an", "object"])
         self.assertEqual((out["verdict"], out["rows"]), (schema.RUNNING, []))
+        bad_week = [dict(rows[0], week=["2026-W50"]), dict(rows[1], week={"w": 1}), *rows[2:]]
+        self.assertEqual(len(run({"rows": bad_week, "bars": bars})["rows"]), 5)  # outside the calendar: not read
+
+    def test_only_method_changed_true_ends_the_registration(self):
+        # Round-4 review: "false", NaN or [0] used to end the registration through bool().
+        reg = small_brier()
+        rows, bars = daily_rows("2026-W50", 2), quiet_bars("2026-W50", 30)
+        for flag in ("false", "no", 0, 1, None, float("nan"), [], [0], {"x": 1}):
+            with self.subTest(flag=repr(flag)):
+                out = runner.run_probability(reg, {"rows": rows, "bars": bars, "method_changed": flag},
+                                             sup.utc("2026-12-29T07:00:00Z"))
+                self.assertEqual(out["verdict"], schema.PASS)
+        out = runner.run_probability(reg, {"rows": rows, "bars": bars, "method_changed": True},
+                                     sup.utc("2026-12-29T07:00:00Z"))
+        self.assertEqual(out["verdict"], schema.ENDED_METHOD_CHANGED)
+
+    def test_a_late_monday_row_never_names_the_monday_state_or_flips_the_kill(self):
+        # Round-4 review Q17-Q19 (probe_kill_flip): a regenerated Monday compass that fails a guard must not
+        # set W50's Monday state, its renewal week or the renewal kill after the fact, whatever the reason.
+        reg, _ = sup.registration(BRIER)
+        weeks = schema.weeks_from("2026-W50", 9)
+        rows = []
+        for i, week in enumerate(weeks):
+            for d in range(7):
+                day = schema.week_start(week) + timedelta(days=d)
+                monday = d == 0
+                rows.append({"week": week, "day": day.strftime("%Y-%m-%d"),
+                             "state": ("BUILDING" if i == 8 else "NORMAL") if monday else "NORMAL",
+                             "state_basis": pf.RENEWAL_BASIS if monday else "NOT_RENEWED", "start_price": 100.0,
+                             "forecast_clock_utc": sup.z(day + 6 * H), "source_commit": sup.COMMIT,
+                             "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H + timedelta(minutes=5))})
+        w50_monday = rows[0]
+        cases = {"A_no_on_time_monday": rows[1:],
+                 "B_on_time_duplicate_monday": rows + [dict(w50_monday, state="HIGH", state_basis="NOT_RENEWED")]}
+        late_variants = {
+            "LATE_FORECAST_COMMIT": {"committed_at_utc": "2027-02-17T06:05:00Z"},
+            "FORECAST_CLOCK_UNKNOWN": {"forecast_clock_utc": None, "committed_at_utc": "2027-02-17T06:05:00Z"},
+            "FORECAST_CLOCK_OUTSIDE_DAY": {"forecast_clock_utc": "2027-02-17T06:00:00Z",
+                                           "committed_at_utc": "2027-02-17T06:05:00Z"},
+        }
+        bars = [sup.bar_record(schema.week_start("2026-W50") + k * H, 100.0, 99.0) for k in range(24 * 80)]
+        for case, base in cases.items():
+            for reason, change in late_variants.items():
+                with self.subTest(case=case, reason=reason):
+                    late = dict(w50_monday, state="NORMAL", state_basis=pf.RENEWAL_BASIS, source_sha256="f" * 64,
+                                **change)
+                    seen = []
+                    for now in ("2027-02-16T00:00:00Z", "2027-02-18T00:00:00Z"):
+                        out = runner.run_probability(reg, {"rows": base + [late], "bars": bars}, sup.utc(now))
+                        w50 = out["weeks"][0]
+                        seen.append((w50["monday_state"], w50["renewal_week"], out["renewal_kill"]))
+                    self.assertEqual(seen[0], seen[1])
+                    self.assertEqual(seen[1][2]["status"], "NOT_KILLED")
+                    late_rows = [r for r in out["rows"] if r["provenance"]["source_sha256"] == "f" * 64]
+                    self.assertEqual([r["reason"] for r in late_rows], [reason])
+                    if case.startswith("A"):
+                        self.assertEqual(seen[1][:2], (None, False))
 
     def test_probe_q5_the_calendar_cap_never_ends_a_registration_with_pending_rows(self):
         # Round-2 review MAJOR: the last calendar week stays PENDING for 168 h + grace after its days.

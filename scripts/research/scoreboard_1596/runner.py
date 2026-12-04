@@ -135,8 +135,8 @@ def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now
             rows.append(row)  # score_rows excludes it (EXCLUDED_PROVENANCE_MISSING)
             continue
         row = dict(row)
-        forecasts = dict(row.get("forecasts") or {})
-        clocks = dict(row.get("issue_clocks") or {})
+        forecasts = dict(row["forecasts"]) if isinstance(row.get("forecasts"), Mapping) else {}
+        clocks = dict(row["issue_clocks"]) if isinstance(row.get("issue_clocks"), Mapping) else {}
         # An equal-width comparator is built from the row: the subject's own width around the row's P0,
         # known when the subject is. It is never read from the inputs.
         for cid in derived:
@@ -147,12 +147,14 @@ def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now
     calendar = set(verdict.calendar_weeks(registration))
     # arrival_rule: a week is scored only after its end plus the grace.
     rows = [r for r in rows if not isinstance(r, Mapping)
-            or (r.get("week") in calendar and schema.week_end(str(r["week"])) + p["grace"] <= now)]
+            or (isinstance(r.get("week"), str) and r["week"] in calendar
+                and schema.week_end(r["week"]) + p["grace"] <= now)]
     scored, excluded = interval_family.score_rows(rows, [subject, *comparators], p["alpha"], now,
-                                                  require_issue_clocks=True, grace=p["grace"])
+                                                  require_issue_clocks=True, grace=p["grace"],
+                                                  assets=p["assets"] or None)
     weeks = interval_family.week_table(scored, subject, comparators, p["min_rows"], p["tie_epsilon"])
     decision = verdict.decide_looks(weeks, registration, now, subject=subject,
-                                    method_changed=bool(inputs.get("method_changed")))
+                                    method_changed=inputs.get("method_changed") is True)
     # Unrounded means stay internal; the record carries them to 6 decimals.
     public_weeks = [{k: v for k, v in w.items() if k != "mean_interval_score"} for w in weeks]
     return {**decision, "weeks": public_weeks, "rows": scored, "excluded": excluded,
@@ -169,7 +171,8 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
         if not isinstance(row, Mapping):
             rows.append(row)  # score_rows excludes it (EXCLUDED_PROVENANCE_MISSING)
             continue
-        if row.get("week") not in calendar or schema.week_end(str(row["week"])) + p["grace"] > now:
+        if not isinstance(row.get("week"), str) or row["week"] not in calendar \
+                or schema.week_end(row["week"]) + p["grace"] > now:
             continue
         outcome = probability_family.barrier_outcome(row.get("start_price"), schema.parse_utc(row.get("forecast_clock_utc")),
                                                      bars, p["horizon_hours"], p["level_pct"], now, p["grace"])
@@ -177,7 +180,7 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
     scored, excluded = probability_family.score_rows(rows, p, now)
     comparators = list(p["comparators"])
     weeks = probability_family.week_table(scored, comparators, p["min_rows"], p["tie_epsilon"])
-    decision = verdict.decide_looks(weeks, registration, now, method_changed=bool(inputs.get("method_changed")))
+    decision = verdict.decide_looks(weeks, registration, now, method_changed=inputs.get("method_changed") is True)
     kill = probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"))
     public_weeks = [{k: v for k, v in w.items() if k != "mean_brier"} for w in weeks]
     return {**decision, "renewal_kill": kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}

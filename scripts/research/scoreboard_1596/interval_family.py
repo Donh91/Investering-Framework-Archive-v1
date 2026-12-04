@@ -82,6 +82,7 @@ def family_params(registration: Mapping[str, Any]) -> dict[str, Any]:
         "constructions": {str(c["id"]): str(c.get("construction", "FROZEN_FORECAST_BAND"))
                           for c in registration["comparators"]},
         "grace": schema.grace(registration),
+        "assets": tuple(str(a) for a in (registration.get("unit") or {}).get("assets") or ()),
     }
 
 
@@ -126,8 +127,10 @@ def row_day_bar(row: Mapping[str, Any]) -> datetime | None:
 
 
 def point_in_time_error(row: Mapping[str, Any], forecast_ids: Sequence[str], *, require_issue_clocks: bool,
-                        grace: timedelta | None) -> str | None:
-    """The first point-in-time guard the row fails (issue clocks, then arrival), or None."""
+                        grace: timedelta | None, assets: Sequence[str] | None = None) -> str | None:
+    """The first row guard the row fails (asset in unit.assets, issue clocks, then arrival), or None."""
+    if assets is not None and row.get("asset") not in assets:
+        return "ASSET_OUTSIDE_UNIT"
     if require_issue_clocks:
         error = issue_clock_error(row, forecast_ids)
         if error is not None:
@@ -138,7 +141,8 @@ def point_in_time_error(row: Mapping[str, Any], forecast_ids: Sequence[str], *, 
 
 
 def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float, *,
-              require_issue_clocks: bool = False, grace: timedelta | None = None) -> dict[str, Any]:
+              require_issue_clocks: bool = False, grace: timedelta | None = None,
+              assets: Sequence[str] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {
         "week": row.get("week"), "asset": row.get("asset"), "day": row.get("day"),
         "provenance": schema.provenance(row), "forecasts": {}, "paired": False,
@@ -149,7 +153,8 @@ def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float,
         return {**out, "status": schema.UNTESTABLE, "reason": "OUTCOME_MISSING"}
     if p0 is None or p0 <= 0:
         return {**out, "status": schema.UNTESTABLE, "reason": "NORMALIZER_MISSING"}
-    error = point_in_time_error(row, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace)
+    error = point_in_time_error(row, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace,
+                                assets=assets)
     if error is not None:
         return {**out, "status": schema.UNTESTABLE, "reason": error}
     forecasts = row.get("forecasts") if isinstance(row.get("forecasts"), Mapping) else {}
@@ -174,14 +179,16 @@ def row_key(row: Mapping[str, Any]) -> tuple[str, str, str]:
 
 def score_rows(rows: Iterable[Mapping[str, Any]], forecast_ids: Sequence[str], alpha: float,
                now: datetime, *, require_issue_clocks: bool = False,
-               grace: timedelta | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
+               grace: timedelta | None = None,
+               assets: Sequence[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Admitted rows scored; two rows for one (week, asset, day) make both UNTESTABLE (DUPLICATE_ROW).
 
-    Only rows that pass the point-in-time guards are counted as rows of a key.
+    Only rows that pass the row guards (asset, point in time) are counted as rows of a key.
     """
     admitted, excluded = schema.split_admitted(rows, now)
     on_time = [r for r in admitted
-               if point_in_time_error(r, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace) is None]
+               if point_in_time_error(r, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace,
+                                      assets=assets) is None]
     duplicated = schema.duplicate_keys(on_time, row_key)
     on_time_ids = {id(r) for r in on_time}
     scored = []
@@ -192,7 +199,8 @@ def score_rows(rows: Iterable[Mapping[str, Any]], forecast_ids: Sequence[str], a
                            "y": schema.finite(r.get("y")), "p0": schema.finite(r.get("p0")),
                            "status": schema.UNTESTABLE, "reason": schema.DUPLICATE_ROW})
         else:
-            scored.append(score_row(r, forecast_ids, alpha, require_issue_clocks=require_issue_clocks, grace=grace))
+            scored.append(score_row(r, forecast_ids, alpha, require_issue_clocks=require_issue_clocks, grace=grace,
+                                    assets=assets))
     scored.sort(key=lambda r: (str(r["week"]), str(r["asset"]), str(r["day"]).zfill(4), schema.canonical_bytes(r)))
     return scored, excluded
 

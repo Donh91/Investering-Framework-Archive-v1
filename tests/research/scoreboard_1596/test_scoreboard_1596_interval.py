@@ -255,6 +255,35 @@ class E1RunnerTests(unittest.TestCase):
                 want = (schema.SCORED, None) if reason is None else (schema.UNTESTABLE, reason)
                 self.assertEqual((out["status"], out["reason"]), want)
 
+    def test_an_asset_outside_the_unit_is_untestable_never_an_extra_row(self):
+        # Round-4 review: a "btc" twin used to turn a 7-row invalid week into a valid 8-row week.
+        rows = e1_rows(WEEKS8[0])[:7]
+        self.assertFalse(run_e1(rows, "2026-12-14T07:00:00Z")["weeks"][0]["valid"])
+        for asset in ("btc", "SOL", None, ["BTC"]):
+            with self.subTest(asset=asset):
+                doc = run_e1(rows + [dict(rows[0], asset=asset)], "2026-12-14T07:00:00Z")
+                week = doc["weeks"][0]
+                self.assertEqual((week["paired_rows"], week["valid"]), (7, False))
+                self.assertEqual([r["reason"] for r in doc["rows"] if r["asset"] == asset], ["ASSET_OUTSIDE_UNIT"])
+        doc = run_e1(rows + [copy.deepcopy(rows[0])], "2026-12-14T07:00:00Z")  # a true twin is a duplicate
+        self.assertEqual(doc["weeks"][0]["paired_rows"], 6)
+
+    def test_malformed_fields_and_method_flags_never_crash_or_end_the_registration(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        bad = [dict(rows[0], forecasts="x"), dict(rows[1], issue_clocks=5), dict(rows[2], week=["2026-W50"]),
+               *rows[3:]]
+        doc = run_e1(bad, "2027-02-01T07:00:00Z")
+        reasons = {(r["asset"], r["day"], str(r["week"])): r["reason"] for r in doc["rows"]
+                   if r["status"] == schema.UNTESTABLE}
+        self.assertEqual(reasons, {("BTC", 2, WEEKS8[0]): "ISSUE_CLOCK_UNKNOWN"})
+        self.assertEqual([r["reason"] for r in doc["rows"] if (r["asset"], r["day"]) == ("BTC", 1)
+                          and r["week"] == WEEKS8[0]], ["FORECAST_MISSING"])
+        for flag in ("false", 0, None, [0], float("nan")):
+            with self.subTest(flag=repr(flag)):
+                self.assertEqual(run_e1(rows, "2027-02-01T07:00:00Z", method_changed=flag)["verdict"], schema.PASS)
+        self.assertEqual(run_e1(rows, "2027-02-01T07:00:00Z", method_changed=True)["verdict"],
+                         schema.ENDED_METHOD_CHANGED)
+
     def test_a_late_row_keeps_its_own_reason_beside_an_on_time_duplicate(self):
         rows = e1_rows(WEEKS8[0])
         late = dict(rows[0], committed_at_utc="2027-01-02T00:00:00Z")
