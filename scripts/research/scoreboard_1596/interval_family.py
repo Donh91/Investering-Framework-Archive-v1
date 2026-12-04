@@ -12,6 +12,14 @@ Input contract: a row's ``committed_at_utc`` is the first main commit that
 holds its outcome y (the 23:00Z y bar), not the forecast's issue commit. The
 arrival guard (arrival_error) compares it with the y close plus the grace; a
 loader that stamped the issue commit would turn the guard into a no-op.
+
+Point-in-time guards come first (point_in_time_error): the issue clocks, the
+y bar being the 23:00Z bar of the row's own week and day
+(OUTCOME_BAR_NOT_ROW_DAY), and the arrival cutoff. Only rows that pass them are
+counted for DUPLICATE_ROW, so a late or re-issued row never makes an on-time
+row UNTESTABLE. A row passing them was committed by its y close plus the
+grace, at or before its week end plus the grace, when the week is first
+scored: every row that can count is visible then.
 """
 from __future__ import annotations
 
@@ -100,6 +108,32 @@ def arrival_error(row: Mapping[str, Any], grace: timedelta) -> str | None:
         return "OUTCOME_BAR_UNKNOWN"
     if schema.committed_at(row) > bar + schema.HOUR + grace:
         return "OUTCOME_COMMITTED_AFTER_ARRIVAL_CUTOFF"
+    if bar != row_day_bar(row):
+        return "OUTCOME_BAR_NOT_ROW_DAY"
+    return None
+
+
+def row_day_bar(row: Mapping[str, Any]) -> datetime | None:
+    """Open of the 23:00Z bar of the row's ISO week and day (1 = Monday), or None when either is malformed."""
+    day, week = row.get("day"), row.get("week")
+    if isinstance(day, bool) or not isinstance(day, int) or not 1 <= day <= 7 or not isinstance(week, str):
+        return None
+    try:
+        start = schema.week_start(week)
+    except ValueError:
+        return None
+    return start + timedelta(days=day - 1, hours=23)
+
+
+def point_in_time_error(row: Mapping[str, Any], forecast_ids: Sequence[str], *, require_issue_clocks: bool,
+                        grace: timedelta | None) -> str | None:
+    """The first point-in-time guard the row fails (issue clocks, then arrival), or None."""
+    if require_issue_clocks:
+        error = issue_clock_error(row, forecast_ids)
+        if error is not None:
+            return error
+    if grace is not None:
+        return arrival_error(row, grace)
     return None
 
 
@@ -115,14 +149,9 @@ def score_row(row: Mapping[str, Any], forecast_ids: Sequence[str], alpha: float,
         return {**out, "status": schema.UNTESTABLE, "reason": "OUTCOME_MISSING"}
     if p0 is None or p0 <= 0:
         return {**out, "status": schema.UNTESTABLE, "reason": "NORMALIZER_MISSING"}
-    if require_issue_clocks:
-        error = issue_clock_error(row, forecast_ids)
-        if error is not None:
-            return {**out, "status": schema.UNTESTABLE, "reason": error}
-    if grace is not None:
-        error = arrival_error(row, grace)
-        if error is not None:
-            return {**out, "status": schema.UNTESTABLE, "reason": error}
+    error = point_in_time_error(row, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace)
+    if error is not None:
+        return {**out, "status": schema.UNTESTABLE, "reason": error}
     forecasts = row.get("forecasts") if isinstance(row.get("forecasts"), Mapping) else {}
     for fid in forecast_ids:
         band = as_band(forecasts.get(fid))
@@ -146,12 +175,18 @@ def row_key(row: Mapping[str, Any]) -> tuple[str, str, str]:
 def score_rows(rows: Iterable[Mapping[str, Any]], forecast_ids: Sequence[str], alpha: float,
                now: datetime, *, require_issue_clocks: bool = False,
                grace: timedelta | None = None) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Admitted rows scored; two rows for one (week, asset, day) make both UNTESTABLE (DUPLICATE_ROW)."""
+    """Admitted rows scored; two rows for one (week, asset, day) make both UNTESTABLE (DUPLICATE_ROW).
+
+    Only rows that pass the point-in-time guards are counted as rows of a key.
+    """
     admitted, excluded = schema.split_admitted(rows, now)
-    duplicated = schema.duplicate_keys(admitted, row_key)
+    on_time = [r for r in admitted
+               if point_in_time_error(r, forecast_ids, require_issue_clocks=require_issue_clocks, grace=grace) is None]
+    duplicated = schema.duplicate_keys(on_time, row_key)
+    on_time_ids = {id(r) for r in on_time}
     scored = []
     for r in admitted:
-        if row_key(r) in duplicated:
+        if id(r) in on_time_ids and row_key(r) in duplicated:
             scored.append({"week": r.get("week"), "asset": r.get("asset"), "day": r.get("day"),
                            "provenance": schema.provenance(r), "forecasts": {}, "paired": False,
                            "y": schema.finite(r.get("y")), "p0": schema.finite(r.get("p0")),

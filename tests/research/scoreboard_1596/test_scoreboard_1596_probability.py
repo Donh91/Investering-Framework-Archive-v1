@@ -31,6 +31,31 @@ def scored_week(week, states, outcomes, basis="NOT_RENEWED"):
     return rows
 
 
+def small_brier(cap=2, n=2, need=2):
+    reg, _ = sup.registration(BRIER)
+    small = copy.deepcopy(reg)
+    small["max_calendar_weeks"] = cap
+    small["looks"] = [{"look": "L1", "valid_weeks": n, "min_wins": need, "final": True}]
+    return small
+
+
+def daily_rows(first, nweeks, state="NORMAL"):
+    start = schema.week_start(first)
+    rows = []
+    for d in range(7 * nweeks):
+        day = start + timedelta(days=d)
+        rows.append({"week": schema.week_key(day), "day": day.strftime("%Y-%m-%d"), "state": state,
+                     "state_basis": "NOT_RENEWED", "start_price": 100.0,
+                     "forecast_clock_utc": sup.z(day + 6 * H - timedelta(minutes=2)),
+                     "source_commit": sup.COMMIT, "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H)})
+    return rows
+
+
+def quiet_bars(first, days):
+    start = schema.week_start(first)
+    return [sup.bar_record(start + i * H, 100.0, 99.0) for i in range(24 * days)]
+
+
 class BrierPrimitiveTests(unittest.TestCase):
     def test_fixed_map_and_comparators(self):
         p = params()
@@ -181,6 +206,59 @@ class BrierRowRuleTests(unittest.TestCase):
                           (schema.UNTESTABLE, "FORECAST_CLOCK_UNKNOWN")])
 
 
+    def test_point_in_time_guards(self):
+        # Round-3 review D2 and U2: the week label and the clock are checked against the day and the commit.
+        p = params()
+        base = scored_week("2026-W50", ["HIGH"], [1])[0]
+        clock = sup.utc(base["forecast_clock_utc"])
+        cases = {
+            "week_of_another_day": ({"week": "2026-W51"}, "WEEK_LABEL_MISMATCH"),
+            "day_not_a_date": ({"day": "2026-12-32"}, "WEEK_LABEL_MISMATCH"),
+            "day_missing": ({"day": None}, "WEEK_LABEL_MISMATCH"),
+            "clock_on_the_next_day": ({"forecast_clock_utc": "2026-12-08T00:00:00Z",
+                                       "committed_at_utc": "2026-12-08T00:10:00Z"}, "FORECAST_CLOCK_OUTSIDE_DAY"),
+            "clock_far_in_the_future": ({"forecast_clock_utc": "2099-01-01T06:00:00Z"}, "FORECAST_CLOCK_OUTSIDE_DAY"),
+            "clock_on_the_day_before": ({"forecast_clock_utc": "2026-12-06T23:59:59Z"}, "FORECAST_CLOCK_OUTSIDE_DAY"),
+            "clock_after_its_commit": ({"committed_at_utc": sup.z(clock - timedelta(seconds=1))},
+                                       "FORECAST_CLOCK_AFTER_COMMIT"),
+            "clock_at_its_commit": ({"committed_at_utc": sup.z(clock)}, None),
+            "clock_at_midnight": ({"forecast_clock_utc": "2026-12-07T00:00:00Z",
+                                   "committed_at_utc": "2026-12-07T00:30:00Z"}, None),
+            "clock_last_second": ({"forecast_clock_utc": "2026-12-07T23:59:59Z",
+                                   "committed_at_utc": "2026-12-08T00:30:00Z"}, None),
+        }
+        for label, (change, reason) in cases.items():
+            with self.subTest(label=label):
+                [row], _ = pf.score_rows([{**base, **change}], p, sup.utc("2027-01-20T00:00:00Z"))
+                want = (schema.SCORED, None) if reason is None else (schema.UNTESTABLE, reason)
+                self.assertEqual((row["status"], row["reason"]), want)
+
+    def test_late_rows_never_count_as_duplicates(self):
+        # Round-3 review MAJOR: a row failing a point-in-time guard never poisons an on-time row of its day.
+        p = params()
+        rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7)
+        late = [dict(rows[1], state="HIGH", committed_at_utc="2027-01-02T12:00:00Z"),        # LATE_FORECAST_COMMIT
+                dict(rows[2], forecast_clock_utc=None),                                       # FORECAST_CLOCK_UNKNOWN
+                dict(rows[3], forecast_clock_utc="2026-12-22T06:00:00Z"),                     # outside its day
+                dict(rows[4], week="2026-W51")]                                               # wrong week label
+        out, _ = pf.score_rows(rows + late, p, sup.utc("2027-01-03T00:00:00Z"))
+        self.assertEqual(sum(r["status"] == schema.SCORED for r in out), 7)
+        self.assertEqual(sorted(r["reason"] for r in out if r["status"] == schema.UNTESTABLE),
+                         sorted(["LATE_FORECAST_COMMIT", "FORECAST_CLOCK_UNKNOWN", "FORECAST_CLOCK_OUTSIDE_DAY",
+                                 "WEEK_LABEL_MISMATCH"]))
+        out, _ = pf.score_rows(rows + [dict(rows[1], state="HIGH")], p, sup.utc("2027-01-03T00:00:00Z"))
+        self.assertEqual([r["reason"] for r in out if r["day"] == rows[1]["day"]], [schema.DUPLICATE_ROW] * 2)
+
+    def test_only_on_time_rows_name_the_monday_state(self):
+        p = params()
+        rows = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7, basis=pf.RENEWAL_BASIS)
+        late_monday = dict(rows[0], state="CONFIRMED", state_basis="NOT_RENEWED",
+                           committed_at_utc="2027-01-02T12:00:00Z")
+        out, _ = pf.score_rows(rows + [late_monday], p, sup.utc("2027-01-03T00:00:00Z"))
+        [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual((week["monday_state"], week["renewal_week"]), ("NORMAL", True))
+
+
 class BrierWeekAndKillTests(unittest.TestCase):
     def test_week_validity_needs_six_testable_days(self):
         p = params()
@@ -224,6 +302,20 @@ class BrierWeekAndKillTests(unittest.TestCase):
         weeks, p = self.kill_weeks(["HIGH", "CONFIRMED"] * 4, subject_state="HIGH")
         out = pf.renewal_kill(weeks, p)
         self.assertEqual((out["status"], out["no_gain"]), ("KILLED", True))
+
+    def test_renewal_kill_waits_for_an_unsettled_week(self):
+        # Round-3 review: the kill never skips a week that still holds PENDING rows (probe r3c).
+        weeks, p = self.kill_weeks(["HIGH"] + ["NORMAL", "BUILDING"] * 4)
+        self.assertEqual(len(weeks), 9)
+        settled_kill = pf.renewal_kill(weeks, p)
+        self.assertEqual(settled_kill["status"], "NOT_KILLED")
+        held = copy.deepcopy(weeks)
+        held[0].update(valid=False, pending_rows=1)
+        self.assertEqual(pf.renewal_kill(held, p), {"status": "NOT_EVALUABLE", "renewal_weeks": 0})
+        held = copy.deepcopy(weeks)
+        held[4].update(valid=False, pending_rows=1)
+        self.assertEqual(pf.renewal_kill(held, p)["renewal_weeks"], 4)
+        self.assertEqual(pf.renewal_kill(list(reversed(weeks)), p), settled_kill)
 
     def test_renewal_kill_uses_vdr_when_paired_for_all_eight_weeks(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
@@ -309,16 +401,66 @@ class BrierRunnerTests(unittest.TestCase):
         bars = [sup.bar_record(t, 100.0, 99.0) for t in opens if t != gap]
         run = lambda extra: runner.run(reg, {"rows": [row], "bars": bars + extra}, sup.utc("2026-12-30T00:00:00Z"),
                                        registration_sha256=digest, lock_commit_utc=sup.LOCK)["rows"][0]["outcome"]
-        null_first = sup.record({"bar_open_utc": sup.z(gap), "close": None, "low": None}, "2026-12-09T09:00:00Z")
-        self.assertEqual(run([null_first]), pf.UNTESTABLE)
-        fill = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-14T12:10:00Z")
-        self.assertEqual(run([null_first, fill]), pf.NOT_TOUCHED)  # at the cutoff: read
-        fill["committed_at_utc"] = "2026-12-14T12:10:01Z"
-        self.assertEqual(run([null_first, fill]), pf.UNTESTABLE)  # after the cutoff: ignored
+        # Round-3 review M9: no close that is not finite and > 0 holds the bar (mirrors the F-EVT test).
+        for close in (None, 0.0, -1.0, "100", True):
+            with self.subTest(first_close=close):
+                null_first = sup.record({"bar_open_utc": sup.z(gap), "close": close, "low": 99.0}, "2026-12-09T09:00:00Z")
+                self.assertEqual(run([null_first]), pf.UNTESTABLE)
+                fill = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-14T12:10:00Z")
+                self.assertEqual(run([null_first, fill]), pf.NOT_TOUCHED)  # at the cutoff: read
+                fill["committed_at_utc"] = "2026-12-14T12:10:01Z"
+                self.assertEqual(run([null_first, fill]), pf.UNTESTABLE)  # after the cutoff: ignored
+        fill = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": 99.0}, "2026-12-14T12:10:01Z")
         # A held record with a close but no low is not repaired: the full bar stays missing, never quiet.
         close_only = sup.record({"bar_open_utc": sup.z(gap), "close": 100.0, "low": None}, "2026-12-09T09:00:00Z")
         fill["committed_at_utc"] = "2026-12-10T09:00:00Z"
         self.assertEqual(run([close_only, fill]), pf.UNTESTABLE)
+
+    def test_probe_d1_late_duplicate_rows_never_change_a_given_pass(self):
+        # Round-3 review MAJOR (F-PRB): PASS used to become INSUFFICIENT_EVIDENCE after two late duplicates.
+        reg, rows, bars = small_brier(), daily_rows("2026-W50", 2), quiet_bars("2026-W50", 30)
+        given = runner.run_probability(reg, {"rows": rows, "bars": bars}, sup.utc("2026-12-29T07:00:00Z"))
+        self.assertEqual((given["verdict"], given["decisive_weeks"]), (schema.PASS, ["2026-W50", "2026-W51"]))
+        late = [dict(next(r for r in rows if r["day"] == day), state="HIGH", committed_at_utc="2027-01-02T12:00:00Z")
+                for day in ("2026-12-08", "2026-12-09")]
+        mislabelled = {**rows[0], "week": "2026-W50", "day": "2027-01-04", "forecast_clock_utc": "2027-01-04T06:00:00Z",
+                       "committed_at_utc": "2027-01-04T06:05:00Z"}  # probe D2
+        future_clock = dict(rows[13], day="2026-12-20", forecast_clock_utc="2099-01-01T06:00:00Z")  # probe U2
+        for now in ("2027-01-03T00:00:00Z", "2027-01-04T07:00:00Z", "2030-01-01T00:00:00Z"):
+            with self.subTest(now=now):
+                out = runner.run_probability(reg, {"rows": rows + late + [mislabelled, future_clock],
+                                                   "bars": quiet_bars("2026-W50", 60)}, sup.utc(now))
+                self.assertEqual((out["verdict"], out["decisive_weeks"], out["unsettled_weeks"]),
+                                 (schema.PASS, ["2026-W50", "2026-W51"], []))
+
+    def test_malformed_rows_and_non_finite_numbers_never_crash_or_pass(self):
+        # Round-3 review: non-object rows and NaN or Infinity inputs.
+        reg, digest = sup.registration(BRIER)
+        rows, bars = daily_rows("2026-W50", 1), quiet_bars("2026-W50", 16)
+        run = lambda inputs: runner.run(reg, inputs, sup.utc("2026-12-22T12:00:00Z"), registration_sha256=digest,
+                                        lock_commit_utc=sup.LOCK)
+        good = run({"rows": rows, "bars": bars})
+        self.assertEqual(sum(r["status"] == schema.SCORED for r in good["rows"]), 7)
+        for junk in ("garbage", 7, None, ["x"]):
+            with self.subTest(junk=junk):
+                out = run({"rows": rows + [junk], "bars": bars + [junk]})
+                self.assertEqual(out["rows"], good["rows"])
+                self.assertEqual(out["excluded"][schema.EXCLUDED_PROVENANCE], 1)
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                nan_rows = [dict(rows[0], start_price=value), *rows[1:]]
+                nan_bars = [sup.bar_record(schema.week_start("2026-W50") + 30 * H, value, value),
+                            *[b for b in bars if b["doc"]["bar_open_utc"] != sup.z(schema.week_start("2026-W50") + 30 * H)]]
+                out = run({"rows": nan_rows, "bars": nan_bars})
+                self.assertNotEqual(out["verdict"], schema.PASS)
+                statuses = [(r["status"], r["reason"]) for r in out["rows"]]
+                self.assertEqual(statuses[0], (schema.UNTESTABLE, "OUTCOME_UNTESTABLE"))
+                self.assertIn((schema.UNTESTABLE, "OUTCOME_UNTESTABLE"), statuses[1:])  # a row over the NaN bar
+                self.assertEqual(runner.render(out), runner.render(run({"rows": nan_rows, "bars": nan_bars})))
+        out = run({"rows": "not-a-list", "bars": {"not": "a list"}})
+        self.assertEqual((out["verdict"], out["rows"], out["excluded"][schema.EXCLUDED_PROVENANCE]), (schema.RUNNING, [], 1))
+        out = run(["inputs", "not", "an", "object"])
+        self.assertEqual((out["verdict"], out["rows"]), (schema.RUNNING, []))
 
     def test_probe_q5_the_calendar_cap_never_ends_a_registration_with_pending_rows(self):
         # Round-2 review MAJOR: the last calendar week stays PENDING for 168 h + grace after its days.

@@ -12,6 +12,17 @@ forecast first committed more than knowledge_max_commit_lag_minutes after its
 clock is UNTESTABLE (LATE_FORECAST_COMMIT); two rows for one day are both
 UNTESTABLE (DUPLICATE_ROW).
 
+Point-in-time guards come first (point_in_time_error): a row is UNTESTABLE when
+its week label is not the ISO week of its day (WEEK_LABEL_MISMATCH), its
+forecast clock is unknown, outside its UTC day (the clock is that day's first
+Official Daily Compass) or after its commit, or its commit is late. Only rows
+that pass them are counted for DUPLICATE_ROW, so a late row never makes an
+on-time row UNTESTABLE. A row passing them was committed by its day end plus
+the lag, before its week is first scored at week end plus the grace, and its
+barrier window closes before the next week is scored: so only the latest
+scored week can hold PENDING rows, and every row that can count is visible the
+first time its week is scored.
+
 Input contract: a row's ``committed_at_utc`` is the first main commit that
 holds the day's forecast state (not the commit that scores it), and a bar's
 ``committed_at`` is the first main commit that holds the bar. The knowledge
@@ -29,12 +40,13 @@ budget (owner 2026-12-03 D4). This module makes no call of any kind.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Sequence
 
 from scripts.research.scoreboard_1596 import schema
 
 TOUCHED, NOT_TOUCHED, UNTESTABLE, PENDING = 1, 0, "UNTESTABLE", "PENDING"
+DAY = timedelta(days=1)
 RENEWAL_BASIS = "RENEWED_BY_WEEKLY_RISK_ASSESSMENT"
 
 
@@ -123,23 +135,58 @@ def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapp
     return UNTESTABLE if missing or not opens else NOT_TOUCHED
 
 
+ARRIVAL_REASONS = ("WEEK_LABEL_MISMATCH", "FORECAST_CLOCK_UNKNOWN", "FORECAST_CLOCK_OUTSIDE_DAY",
+                   "FORECAST_CLOCK_AFTER_COMMIT", "LATE_FORECAST_COMMIT")
+
+
+def day_start(value: Any) -> datetime | None:
+    """00:00Z of a YYYY-MM-DD day, or None."""
+    if not isinstance(value, str) or len(value) != 10:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None) -> str | None:
+    """The first point-in-time guard the row fails (one of ARRIVAL_REASONS), or None."""
+    day = day_start(row.get("day"))
+    if day is None or row.get("week") != schema.week_key(day):
+        return "WEEK_LABEL_MISMATCH"
+    if lag is None:
+        return None
+    clock = schema.parse_utc(row.get("forecast_clock_utc"))
+    if clock is None:
+        return "FORECAST_CLOCK_UNKNOWN"
+    if not day <= clock < day + DAY:
+        return "FORECAST_CLOCK_OUTSIDE_DAY"
+    committed = schema.committed_at(row)
+    if committed < clock:
+        return "FORECAST_CLOCK_AFTER_COMMIT"
+    if committed - clock > lag:
+        return "LATE_FORECAST_COMMIT"
+    return None
+
+
 def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: datetime) -> tuple[list[dict], dict]:
-    """Each input row: day, week, state, state_basis, outcome (1, 0, UNTESTABLE or PENDING) and provenance."""
+    """Each input row: day, week, state, state_basis, outcome (1, 0, UNTESTABLE or PENDING) and provenance.
+
+    Point-in-time guards run first; DUPLICATE_ROW counts only rows that pass them.
+    """
     admitted, excluded = schema.split_admitted(rows, now)
-    duplicated = schema.duplicate_keys(admitted, lambda r: str(r.get("day")))
     lag = p.get("knowledge_lag")
+    guard = {id(row): point_in_time_error(row, lag) for row in admitted}
+    duplicated = schema.duplicate_keys([r for r in admitted if guard[id(r)] is None], lambda r: str(r.get("day")))
     out = []
     for row in admitted:
         state, outcome = row.get("state"), row.get("outcome")
         item = {"day": row.get("day"), "week": row.get("week"), "state": state, "state_basis": row.get("state_basis"),
                 "outcome": outcome, "provenance": schema.provenance(row)}
-        clock = schema.parse_utc(row.get("forecast_clock_utc"))
-        if str(row.get("day")) in duplicated:
+        if guard[id(row)] is not None:
+            item.update(status=schema.UNTESTABLE, reason=guard[id(row)])
+        elif str(row.get("day")) in duplicated:
             item.update(status=schema.UNTESTABLE, reason=schema.DUPLICATE_ROW)
-        elif lag is not None and clock is None:
-            item.update(status=schema.UNTESTABLE, reason="FORECAST_CLOCK_UNKNOWN")
-        elif lag is not None and schema.committed_at(row) - clock > lag:
-            item.update(status=schema.UNTESTABLE, reason="LATE_FORECAST_COMMIT")
         elif state not in p["map"]:
             item.update(status=schema.UNTESTABLE, reason="STATE_OUTSIDE_MAP")
         elif outcome == PENDING:
@@ -178,7 +225,8 @@ def week_table(scored: Iterable[Mapping[str, Any]], comparators: Sequence[str], 
         results = {c: (compare(means["SUBJECT"], means[c], tie_epsilon) if valid else None) for c in comparators}
         states = sorted({str(r["state"]) for r in ok})
         monday_day = schema.week_start(week).strftime("%Y-%m-%d")
-        monday = next((r for r in rows if r["day"] == monday_day), None)
+        # Only rows that pass the point-in-time guards can name the week's Monday state.
+        monday = next((r for r in rows if r["day"] == monday_day and r.get("reason") not in ARRIVAL_REASONS), None)
         out.append({
             "week": week, "rows": len(rows), "testable_rows": len(ok),
             "pending_rows": sum(r["status"] == PENDING for r in rows), "valid": valid,
@@ -201,6 +249,11 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     paired). The echo compares each renewal week's Monday state with the Monday
     state of the calendar week before it; an unknown previous Monday is not an echo.
     """
+    # Unsettled prefix (as in verdict.decide_looks): a week still holding PENDING rows, and every later
+    # week, waits; so the kill never skips a week that could later become a valid renewal week.
+    ordered = sorted(weeks, key=lambda w: w["week"])
+    cut = next((i for i, w in enumerate(ordered) if int(w.get("pending_rows") or 0) > 0), len(ordered))
+    weeks = ordered[:cut]
     renewal = [w for w in weeks if w["valid"] and w["renewal_week"]][:8]
     if len(renewal) < 8:
         return {"status": "NOT_EVALUABLE", "renewal_weeks": len(renewal)}

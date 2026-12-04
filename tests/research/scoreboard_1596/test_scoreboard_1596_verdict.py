@@ -106,6 +106,7 @@ class LookTests(unittest.TestCase):
     def test_method_change_ends_the_registration(self):
         out = self.decide(weeks([res("W")] * 8), method_changed=True)
         self.assertEqual(out["verdict"], schema.ENDED_METHOD_CHANGED)
+        self.assertEqual(out["calendar_cap_end_utc"], self.decide(weeks([res("W")] * 8))["calendar_cap_end_utc"])
 
     def test_an_unsettled_week_holds_itself_and_every_later_week(self):
         # Round-2 review: a week still holding PENDING rows is not settled, so no look may skip over it.

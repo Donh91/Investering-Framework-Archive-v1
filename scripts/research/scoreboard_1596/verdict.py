@@ -1,13 +1,24 @@
 """Look-based verdicts for F-INT and F-PRB registrations (section 3.1 of the spec).
 
-Only decisive valid weeks of completed ISO weeks (end plus the arrival grace) enter the look sequence; a tie
-against any comparator, or an invalid week, is skipped. A week that still holds
-PENDING rows (an F-PRB barrier window not yet closed plus the grace) is not
-settled: it and every later week stay out of the sequence until it settles, and
-the calendar cap cannot end the registration (INSUFFICIENT_EVIDENCE) while any
-week up to the cap is unsettled. So a verdict never changes after the fact once
-it is given. REVERSED is checked before PASS. The exact one-sided sign test is the existing Challenger A one
-(AGENTS section 5: reuse existing scorers).
+Only decisive valid weeks of completed ISO weeks (end plus the arrival grace)
+enter the look sequence; a tie against any comparator, or an invalid week, is
+skipped. A week that still holds PENDING rows (an F-PRB barrier window not yet
+closed plus the grace) is not settled: it and every later week stay out of the
+sequence until it settles, and the calendar cap cannot end the registration
+(INSUFFICIENT_EVIDENCE) while any week up to the cap is unsettled.
+
+Scope of "never changes after the fact": a completed look and a terminal
+verdict (PASS, REVERSED, NOT_SUPPORTED, INSUFFICIENT_EVIDENCE) do not change as
+later rows or bars arrive, provided committed_at_utc follows each family's input
+contract. That holds because every row that can count passes the family's
+point-in-time guards and is therefore committed by its week end plus the grace
+(when the week is first scored), a row failing them is UNTESTABLE on its own and
+never counts toward DUPLICATE_ROW, and only the latest scored week can hold
+PENDING rows. INCONCLUSIVE at a non-final look is not terminal: a later look
+may decide. ENDED_METHOD_CHANGED comes from an explicit input, not from data.
+
+REVERSED is checked before PASS. The exact one-sided sign test is the existing
+Challenger A one (AGENTS section 5: reuse existing scorers).
 """
 from __future__ import annotations
 
@@ -60,7 +71,8 @@ def decide_looks(weeks: Sequence[Mapping[str, Any]], registration: Mapping[str, 
     band = rule.get("coverage_band")
     if method_changed:
         return {"verdict": schema.ENDED_METHOD_CHANGED, "looks": [], "decisive_weeks": [w["week"] for w in sequence],
-                "complete_weeks": len(complete), "unsettled_weeks": pending_weeks}
+                "complete_weeks": len(complete), "unsettled_weeks": pending_weeks,
+                "calendar_cap_end_utc": schema.iso(cap_end)}
     verdict = schema.RUNNING
     looks_out = []
     for look in registration["looks"]:

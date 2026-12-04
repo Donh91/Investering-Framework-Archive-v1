@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -55,6 +56,41 @@ def _base(registration: Mapping[str, Any], registration_sha256: str, now: dateti
         "authority": {"research_only": True, "verdict_is_record_not_action": True, "dispatch": False,
                       "trading": False, "paid_call": False},
     }
+
+
+RECORD_LISTS = ("rows", "bars", "receipts", "ledger")
+
+
+def _finite_only(value: Any) -> Any:
+    """A copy where every NaN or infinite float becomes the string "NaN", "Infinity" or "-Infinity".
+
+    Strict JSON has no such numbers; as strings they are non-numeric, so a price,
+    band or outcome carrying one is missing (UNTESTABLE), never a crash or a pass.
+    """
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+    if isinstance(value, Mapping):
+        return {k: _finite_only(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_only(v) for v in value]
+    return value
+
+
+def normalize_inputs(inputs: Any) -> dict:
+    """Inputs as read by the families: non-finite floats as strings, and each record list a list.
+
+    A record list given as anything but a list is read as a one-record list, so
+    a malformed value is one malformed record (excluded or UNTESTABLE), never
+    silently iterated. Inputs that are not an object are kept under
+    ``inputs_not_an_object`` and nothing else is read.
+    """
+    if not isinstance(inputs, Mapping):
+        return {"inputs_not_an_object": _finite_only(inputs)}
+    out = _finite_only(dict(inputs))
+    for key in RECORD_LISTS:
+        if key in out and out[key] is not None and not isinstance(out[key], list):
+            out[key] = [out[key]]
+    return out
 
 
 def _canonical_inputs(inputs: Mapping[str, Any]) -> dict:
@@ -89,11 +125,15 @@ def _bars(records: Sequence[Mapping[str, Any]], now: datetime) -> dict[datetime,
 
 
 def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    inputs = normalize_inputs(inputs)
     p = interval_family.family_params(registration)
     subject, comparators = p["subject"], p["comparators"]
     derived = [c for c in comparators if p["constructions"][c] == interval_family.EQUAL_WIDTH_AROUND_P0]
     rows = []
     for row in inputs.get("rows") or []:
+        if not isinstance(row, Mapping):
+            rows.append(row)  # score_rows excludes it (EXCLUDED_PROVENANCE_MISSING)
+            continue
         row = dict(row)
         forecasts = dict(row.get("forecasts") or {})
         clocks = dict(row.get("issue_clocks") or {})
@@ -106,7 +146,8 @@ def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now
         rows.append(row)
     calendar = set(verdict.calendar_weeks(registration))
     # arrival_rule: a week is scored only after its end plus the grace.
-    rows = [r for r in rows if r.get("week") in calendar and schema.week_end(str(r["week"])) + p["grace"] <= now]
+    rows = [r for r in rows if not isinstance(r, Mapping)
+            or (r.get("week") in calendar and schema.week_end(str(r["week"])) + p["grace"] <= now)]
     scored, excluded = interval_family.score_rows(rows, [subject, *comparators], p["alpha"], now,
                                                   require_issue_clocks=True, grace=p["grace"])
     weeks = interval_family.week_table(scored, subject, comparators, p["min_rows"], p["tie_epsilon"])
@@ -119,11 +160,15 @@ def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now
 
 
 def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+    inputs = normalize_inputs(inputs)
     p = probability_family.params(registration)
     bars = _bars(inputs.get("bars") or [], now)
     calendar = set(verdict.calendar_weeks(registration))
     rows = []
     for row in inputs.get("rows") or []:
+        if not isinstance(row, Mapping):
+            rows.append(row)  # score_rows excludes it (EXCLUDED_PROVENANCE_MISSING)
+            continue
         if row.get("week") not in calendar or schema.week_end(str(row["week"])) + p["grace"] > now:
             continue
         outcome = probability_family.barrier_outcome(row.get("start_price"), schema.parse_utc(row.get("forecast_clock_utc")),
@@ -140,6 +185,7 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
 
 def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registration_sha256: str,
         lock_commit_utc: datetime | None) -> dict[str, Any]:
+    inputs = normalize_inputs(inputs)
     doc = _base(registration if isinstance(registration, Mapping) else {}, registration_sha256, now, inputs)
     errors = schema.validate_registration(registration, lock_commit_utc=lock_commit_utc)
     if errors:

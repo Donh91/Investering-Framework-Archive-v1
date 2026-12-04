@@ -205,6 +205,70 @@ class E1RunnerTests(unittest.TestCase):
                     out = interval_family.score_row(row, ids, 0.2, require_issue_clocks=clocks, grace=grace)
                     self.assertEqual((out["status"], out["reason"]), (schema.UNTESTABLE, "OUTCOME_BAR_UNKNOWN"))
 
+    def test_probe_d3_reissued_or_late_rows_never_change_a_given_pass(self):
+        # Round-3 review MAJOR (F-INT): an L1 PASS used to become RUNNING after re-issued rows arrived.
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        given = run_e1(rows, "2027-02-01T07:00:00Z")
+        self.assertEqual((given["verdict"], len(given["decisive_weeks"])), (schema.PASS, 8))
+        late = []
+        for r in e1_rows(WEEKS8[0])[:7]:
+            reissued = copy.deepcopy(r)
+            reissued["forecasts"][SUBJECT] = [95.0, 105.0]
+            reissued["issue_clocks"][SUBJECT] = "2027-02-02T09:00:00Z"  # ISSUED_AFTER_OUTCOME_BAR on its own
+            late.append(reissued)
+        for r in e1_rows(WEEKS8[1])[7:]:
+            backfill = dict(r, y=90.0, committed_at_utc="2027-02-02T09:00:00Z")  # after its arrival cutoff
+            late.append(backfill)
+        for r in e1_rows(WEEKS8[2])[:2]:
+            late.append(dict(r, week=WEEKS8[3]))  # its y bar is not a bar of that week
+        doc = run_e1(rows + late, "2027-02-02T10:00:00Z")
+        self.assertEqual((doc["verdict"], doc["decisive_weeks"]), (schema.PASS, given["decisive_weeks"]))
+        self.assertEqual([lk["wins"] for lk in doc["looks"]], [lk["wins"] for lk in given["looks"]])
+        reasons = sorted(r["reason"] for r in doc["rows"] if r["status"] == schema.UNTESTABLE)
+        self.assertEqual(reasons, sorted(["ISSUED_AFTER_OUTCOME_BAR"] * 7
+                                         + ["OUTCOME_COMMITTED_AFTER_ARRIVAL_CUTOFF"] * 7
+                                         + ["OUTCOME_BAR_NOT_ROW_DAY"] * 2))
+
+    def test_the_y_bar_must_be_the_23z_bar_of_the_rows_week_and_day(self):
+        base = e1_rows(WEEKS8[0])[2]  # BTC day 3
+        ids = list(base["forecasts"])
+        bar = sup.utc(base["y_bar_open_utc"])
+        grace = dt.timedelta(hours=6)
+        for label, change, reason in (
+                ("own_bar", {}, None),
+                ("next_day_bar", {"y_bar_open_utc": sup.z(bar + dt.timedelta(days=1)),
+                                  "committed_at_utc": sup.z(bar + dt.timedelta(days=1, hours=2))},
+                 "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("22z_bar", {"y_bar_open_utc": sup.z(bar - dt.timedelta(hours=1))}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("day_out_of_range", {"day": 8}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("day_is_a_bool", {"day": True}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("day_is_a_string", {"day": "3"}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("week_malformed", {"week": "2026-50"}, "OUTCOME_BAR_NOT_ROW_DAY"),
+                ("week_not_a_string", {"week": None}, "OUTCOME_BAR_NOT_ROW_DAY")):
+            with self.subTest(label=label):
+                out = interval_family.score_row({**base, **change}, ids, 0.2, require_issue_clocks=True, grace=grace)
+                want = (schema.SCORED, None) if reason is None else (schema.UNTESTABLE, reason)
+                self.assertEqual((out["status"], out["reason"]), want)
+
+    def test_malformed_rows_and_non_finite_numbers_never_crash_or_pass(self):
+        rows = e1_rows(WEEKS8[0])
+        good = run_e1(rows, "2026-12-14T07:00:00Z")
+        for junk in ("garbage", 7, None, ["x"]):
+            with self.subTest(junk=junk):
+                out = run_e1(rows + [junk], "2026-12-14T07:00:00Z")
+                self.assertEqual((out["rows"], out["excluded"][schema.EXCLUDED_PROVENANCE]), (good["rows"], 1))
+        for value in (float("nan"), float("inf")):
+            with self.subTest(value=value):
+                bad = copy.deepcopy(rows)
+                bad[0]["y"] = value
+                bad[1]["forecasts"][SUBJECT] = [value, 101.5]
+                out = run_e1(bad, "2026-12-14T07:00:00Z")
+                reasons = {(r["asset"], r["day"]): r["reason"] for r in out["rows"]}
+                self.assertEqual((reasons[("BTC", 1)], reasons[("BTC", 2)]), ("OUTCOME_MISSING", "FORECAST_MISSING"))
+                self.assertEqual(out["weeks"][0]["paired_rows"], 12)
+        out = run_e1("not-a-list", "2026-12-14T07:00:00Z")
+        self.assertEqual((out["verdict"], out["rows"]), (schema.RUNNING, []))
+
     def test_duplicate_asset_days_are_untestable_never_extra_rows(self):
         # Probe P5: 4 asset-days, each twice, used to give paired_rows=8 and a valid week.
         rows = e1_rows(WEEKS8[0])[:4]
