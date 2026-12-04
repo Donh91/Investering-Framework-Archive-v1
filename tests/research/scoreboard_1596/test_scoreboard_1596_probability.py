@@ -817,5 +817,234 @@ class SweepProbabilityTests(unittest.TestCase):
         self.assertEqual((week["results"], week["decisive"]), ({"CONSTANT_ELEVATED": "L", "CLIMATOLOGY": "L"}, True))
 
 
+class Round7ProbabilityTests(unittest.TestCase):
+    """Round-7 union mutation sweep: barrier clock, renewal-kill scope and runner record lists (F-PRB)."""
+
+    K0 = sup.utc("2026-12-08T06:00:00Z")
+    WEEKS = schema.weeks_from("2026-W50", 12)
+    NOW = sup.utc("2027-03-31T00:00:00Z")
+
+    def touch_bars(self):
+        bars = {self.K0 + i * H: {"close": 100.0, "low": 99.0} for i in range(170)}
+        bars[self.K0 + 50 * H] = {"close": 100.0, "low": 85.0}  # a touch at hour 50
+        return bars
+
+    def test_a_forecast_clock_with_seconds_or_microseconds_reads_the_hourly_bars(self):
+        # Real compass clocks carry seconds (06:21:22Z): the straddling bar still opens on the hour.
+        mature = self.K0 + 200 * H
+        for clock in ("2026-12-08T06:21:22Z", "2026-12-08T06:21:00.250Z", "2026-12-08T06:21:00Z"):
+            with self.subTest(clock=clock):
+                self.assertEqual(pf.barrier_outcome(100.0, sup.utc(clock), self.touch_bars(), 168, -10.0, mature, 6 * H),
+                                 pf.TOUCHED)
+
+    def test_a_missing_or_late_hour_before_a_touch_does_not_lose_the_touch(self):
+        mature = self.K0 + 200 * H
+        gap = self.touch_bars()
+        del gap[self.K0 + 20 * H]
+        self.assertEqual(pf.barrier_outcome(100.0, self.K0, gap, 168, -10.0, mature, 6 * H), pf.TOUCHED)
+        late = self.touch_bars()
+        late[self.K0 + 20 * H] = {**late[self.K0 + 20 * H], "committed_at": mature + timedelta(days=30)}
+        self.assertEqual(pf.barrier_outcome(100.0, self.K0, late, 168, -10.0, mature, 6 * H), pf.TOUCHED)
+        # Without the touch the same gap leaves the row UNTESTABLE, never NOT_TOUCHED.
+        del gap[self.K0 + 50 * H]
+        self.assertEqual(pf.barrier_outcome(100.0, self.K0, gap, 168, -10.0, mature, 6 * H), pf.UNTESTABLE)
+
+    def two_week_registration(self):
+        reg = copy.deepcopy(sup.registration(BRIER)[0])
+        reg["max_calendar_weeks"] = 2
+        reg["looks"] = [{"look": "L1", "valid_weeks": 1, "min_wins": 1},
+                        {"look": "L2", "valid_weeks": 2, "min_wins": 2, "final": True}]
+        reg["prereg_sha256"] = schema.prereg_digest(reg)
+        return reg
+
+    def two_week_doc(self, clock_offset, price):
+        rows = []
+        for week in schema.weeks_from("2026-W50", 2):
+            for d in range(7):
+                day = schema.week_start(week) + timedelta(days=d)
+                clock = day + clock_offset
+                rows.append({"week": week, "day": day.strftime("%Y-%m-%d"), "state": "NORMAL",
+                             "state_basis": "NOT_RENEWED", "start_price": price, "forecast_clock_utc": sup.z(clock),
+                             "source_commit": sup.COMMIT, "source_sha256": "e" * 64,
+                             "committed_at_utc": sup.z(clock + timedelta(minutes=3))})
+        tape = [sup.bar_record(schema.week_start("2026-W50") + k * H, price, price - 1)
+                for k in range(24 * 7 * 4)]
+        return runner.run(self.two_week_registration(), {"rows": rows, "bars": tape}, sup.utc("2027-01-05T00:00:00Z"),
+                          registration_sha256="0" * 64, lock_commit_utc=sup.LOCK)
+
+    def test_clocks_with_seconds_and_integer_prices_score_through_the_runner(self):
+        for label, offset, price in (("clock_with_seconds", timedelta(hours=6, seconds=37), 100.0),
+                                     ("integer_prices", timedelta(hours=6), 100)):
+            with self.subTest(label=label):
+                doc = self.two_week_doc(offset, price)
+                self.assertEqual(doc["verdict"], schema.PASS)
+                self.assertEqual([(w["week"], w["valid"], w["testable_rows"]) for w in doc["weeks"]],
+                                 [("2026-W50", True, 7), ("2026-W51", True, 7)])
+        self.assertEqual(schema.finite(100), 100.0)
+
+    def kill_weeks(self, n):
+        return [{"week": week, "valid": True, "renewal_week": True, "pending_rows": 0,
+                 "monday_state": ("NORMAL", "BUILDING")[i % 2],
+                 "mean_brier": {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196}}
+                for i, week in enumerate(schema.weeks_from("2026-W50", n))]
+
+    def test_the_tie_epsilon_is_read_from_the_registration(self):
+        reg = copy.deepcopy(sup.registration(BRIER)[0])
+        self.assertEqual(pf.params(reg)["tie_epsilon"], 1e-09)
+        reg["tie_epsilon"] = 0.25
+        self.assertEqual(pf.params(reg)["tie_epsilon"], 0.25)
+        del reg["tie_epsilon"]
+        self.assertEqual(pf.params(reg)["tie_epsilon"], 0.0)
+
+    def test_an_invalid_renewal_week_is_skipped_by_the_kill(self):
+        weeks = self.kill_weeks(9)
+        weeks[0].update(valid=False, mean_brier={"SUBJECT": 0.5, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196})
+        out = pf.renewal_kill(weeks, params())
+        self.assertEqual((out["status"], out["no_gain"]), ("NOT_KILLED", False))
+        self.assertEqual(out["mean_brier_6"]["SUBJECT"], 0.01)
+
+    def rows(self, weeks, monday_state):
+        rows = []
+        for i, week in enumerate(weeks):
+            for d in range(7):
+                day = schema.week_start(week) + timedelta(days=d)
+                rows.append({"week": week, "day": day.strftime("%Y-%m-%d"),
+                             "state": monday_state(i) if d == 0 else "NORMAL",
+                             "state_basis": pf.RENEWAL_BASIS if d == 0 else "NOT_RENEWED", "start_price": 100.0,
+                             "forecast_clock_utc": sup.z(day + 6 * H), "source_commit": sup.COMMIT,
+                             "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H + timedelta(minutes=5))})
+        return rows
+
+    def alternating(self):
+        return self.rows(self.WEEKS, lambda i: "NORMAL" if i % 2 == 0 else "BUILDING")
+
+    def bars_from(self, first, weeks):
+        return [sup.bar_record(schema.week_start(first) + k * H, 100.0, 99.0) for k in range(24 * 7 * weeks)]
+
+    def brier(self, inputs):
+        reg, digest = sup.registration(BRIER)
+        doc = runner.run(reg, inputs, self.NOW, registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        kill = doc["renewal_kill"]
+        return doc, (doc["verdict"], kill["status"], kill.get("second_comparator"), kill.get("echo_weeks"))
+
+    def test_vdr_weeks_reach_the_kill_through_the_runner(self):
+        rows, bars = self.alternating(), self.bars_from("2026-W50", 14)
+        self.assertEqual(self.brier({"rows": rows, "bars": bars})[1], ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+        vdr = {w: 0.0 for w in self.WEEKS}  # a perfect VDR second comparator: no gain over it
+        self.assertEqual(self.brier({"rows": rows, "bars": bars, "vdr_weeks": vdr})[1],
+                         ("PASS", "KILLED", "VDR_v1", 0))
+
+    def test_rows_before_the_first_week_never_reach_the_kill(self):
+        pre = self.rows(schema.weeks_from("2026-W42", 8), lambda i: "ELEVATED")
+        doc, out = self.brier({"rows": pre + self.alternating(), "bars": self.bars_from("2026-W42", 22)})
+        self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+        self.assertEqual([w["week"] for w in doc["weeks"]], self.WEEKS)
+
+    def test_a_malformed_first_row_or_bar_is_one_bad_record(self):
+        rows, bars = self.alternating(), self.bars_from("2026-W50", 14)
+        for label, inputs in (("row", {"rows": [None, *rows], "bars": bars}),
+                              ("bar", {"rows": rows, "bars": [None, *bars]})):
+            with self.subTest(first=label):
+                doc, out = self.brier(inputs)
+                self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+                self.assertEqual([w["week"] for w in doc["weeks"]], self.WEEKS)
+                self.assertTrue(all(w["valid"] for w in doc["weeks"]))
+
+    def test_bars_given_as_one_record_object_are_one_bar(self):
+        rows = self.rows(["2026-W50"], lambda i: "NORMAL")
+        bar = sup.bar_record(sup.utc("2026-12-07T06:00:00Z"), 100.0, 80.0)  # a touch in the first full bar
+        reg, digest = sup.registration(BRIER)
+        doc = runner.run(reg, {"rows": rows[:1], "bars": bar}, sup.utc("2026-12-20T00:00:00Z"),
+                         registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual([r.get("outcome") for r in doc["rows"]], [1])
+
+    def test_twin_bar_records_at_one_commit_time_do_not_depend_on_input_order(self):
+        k = sup.utc("2026-12-08T06:00:00Z")
+        tape = [sup.bar_record(k + i * H, 100.0, 99.0) for i in range(170)]
+        touch = copy.deepcopy(tape[50])
+        touch["doc"]["low"] = 85.0
+        outcomes = set()
+        for label, records in (("quiet_first", [*tape, touch]), ("touch_first", [touch, *tape])):
+            with self.subTest(order=label):
+                bars = runner._bars(records, k + 300 * H)
+                outcomes.add(pf.barrier_outcome(100.0, k, bars, 168, -10.0, k + 300 * H, 6 * H))
+        self.assertEqual(len(outcomes), 1)
+
+
+class Round7ProbabilityMissingFieldTests(unittest.TestCase):
+    """Round-7: a row or bar missing any one field is excluded or UNTESTABLE, never a crash (F-PRB)."""
+
+    NOW = sup.utc("2026-12-30T00:00:00Z")
+
+    def run_brier(self, inputs):
+        doc = runner.run_probability(sup.registration(BRIER)[0], inputs, self.NOW)
+        self.assertIn(doc["verdict"], schema.VERDICTS)
+        return doc
+
+    def test_every_row_and_bar_field_may_be_missing(self):
+        rows, bars = daily_rows("2026-W50", 2), quiet_bars("2026-W50", 21)
+        rows[0]["state_basis"] = pf.RENEWAL_BASIS
+        for key in sorted(rows[0]):
+            for scope in ("every_row", "first_row"):
+                with self.subTest(row_without=key, scope=scope):
+                    changed = copy.deepcopy(rows)
+                    for row in changed if scope == "every_row" else changed[:1]:
+                        row.pop(key)
+                    doc = self.run_brier({"rows": changed, "bars": bars})
+                    # A row without a week label is outside every calendar week, so the runner never reads it.
+                    dropped = (len(rows) if scope == "every_row" else 1) if key == "week" else 0
+                    self.assertEqual(len(doc["rows"]) + sum(doc["excluded"].values()), len(rows) - dropped)
+        fields = {("record", k) for k in bars[0]} | {("doc", k) for k in bars[0]["doc"]}
+        for where, key in sorted(fields):
+            with self.subTest(bar_without=key, where=where):
+                changed = copy.deepcopy(bars)
+                for bar in changed:
+                    (bar if where == "record" else bar["doc"]).pop(key)
+                doc = self.run_brier({"rows": rows, "bars": changed})
+                self.assertEqual({r.get("outcome") for r in doc["rows"]} - {0, 1, "UNTESTABLE", "PENDING", None}, set())
+        for absent in ("rows", "bars"):
+            with self.subTest(absent=absent):
+                inputs = {"rows": rows, "bars": bars}
+                del inputs[absent]
+                self.run_brier(inputs)
+
+
+class Round7ProbabilityAbsentValueTests(unittest.TestCase):
+    """Round-7 union mutation sweep: an absent value is never read as 0, '', True, False or []."""
+
+    def test_a_scored_row_without_an_outcome_or_a_state_is_untestable(self):
+        p, now = params(), sup.utc("2027-01-31T00:00:00Z")
+        for key, reason in (("outcome", "OUTCOME_UNTESTABLE"), ("state", "STATE_OUTSIDE_MAP")):
+            with self.subTest(absent=key):
+                rows = scored_week("2026-W50", ["NORMAL"] * 7, [pf.NOT_TOUCHED] * 7)
+                del rows[0][key]
+                out, _ = pf.score_rows(rows, p, now)
+                first = next(r for r in out if r["day"] == "2026-12-07")
+                self.assertEqual((first["status"], first["reason"], first[key]), (schema.UNTESTABLE, reason, None))
+
+    def test_the_monday_of_an_iso_week_starting_in_december_is_found(self):
+        # 2025-W01 starts on Monday 2024-12-30: its Monday date carries the calendar year, not the ISO year.
+        p = params()
+        rows = scored_week("2025-W01", ["NORMAL"] * 7, [pf.NOT_TOUCHED] * 7, basis=pf.RENEWAL_BASIS)
+        self.assertEqual(rows[0]["day"], "2024-12-30")
+        out, _ = pf.score_rows(rows, p, sup.utc("2025-01-31T00:00:00Z"))
+        [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual((week["monday_state"], week["renewal_week"]), ("NORMAL", True))
+
+    def test_a_first_renewal_week_without_a_previous_monday_never_echoes(self):
+        for first in (0, "", True, False, []):
+            with self.subTest(first_monday_state=first):
+                weeks = [{"week": week, "valid": True, "renewal_week": True, "pending_rows": 0,
+                          "monday_state": first if i == 0 else ("ELEVATED" if i % 2 else "NORMAL"),
+                          "mean_brier": {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196}}
+                         for i, week in enumerate(schema.weeks_from("2026-W50", 8))]
+                self.assertEqual(pf.renewal_kill(weeks, params())["echo_weeks"], 0)
+
+    def test_an_absent_tie_epsilon_is_zero(self):
+        reg = copy.deepcopy(sup.registration(BRIER)[0])
+        del reg["tie_epsilon"]
+        self.assertEqual(pf.params(reg)["tie_epsilon"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

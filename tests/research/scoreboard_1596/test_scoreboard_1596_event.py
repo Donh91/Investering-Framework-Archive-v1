@@ -5,6 +5,7 @@ committed fixture of tests/data_ping/fixtures/compass_p1_shadow_20261203 and
 scores its receipts and ledger rows. 3 December stays a development fixture.
 """
 import copy
+import itertools
 import json
 import random
 import sys
@@ -1061,6 +1062,464 @@ class EventRunnerTests(unittest.TestCase):
     def test_a_late_lock_is_an_invalid_registration(self):
         doc = self.run_gate(good_book().inputs(), lock=sup.utc("2026-12-07T00:00:00Z"))
         self.assertEqual((doc["verdict"], doc["errors"]), (schema.INVALID_REGISTRATION, ["LOCKED_TOO_LATE"]))
+
+
+class Round7EventTests(unittest.TestCase):
+    """Round-7 union mutation sweep: ledger order, first-record handling, week validity, G4 and the KILL window."""
+
+    KILL_NOW = "2027-02-10T00:00:00Z"
+
+    def gate_summary(self, book, now=GATE_NOW):
+        doc = gate(book, now)
+        return (doc["verdict"], doc["reason"], doc["gates"]["G3"], doc["gates"]["G3_short_leads"],
+                doc["valid_weeks"], doc["gates"]["G4"]["violations"])
+
+    def kill_summary(self, book, now):
+        doc = kill(book, now)
+        return (doc["verdict"], doc["reason"], doc["clauses"]["a_weeks"],
+                [w["unconfirmed_firings"] for w in doc["weeks"]][:2])
+
+    def plain_good(self):
+        book = Book(GATE_WEEKS)
+        for week in GATE_WEEKS:
+            book.fire_week(week, [(True, None)])
+        return book
+
+    # ---- ledger order and heat entries
+    def heat_book(self, weeks):
+        """Three W51 firings, each followed by a live HOT run (+10, +70, +130 min) then NORMAL: every lead is 10."""
+        book = Book(weeks)
+        bars = schema.week_bars("2026-W51")
+        for k in (10, 40, 70):
+            doc = book.fire(bars[k])
+            t = sup.utc(doc["evaluated_at_utc"])
+            for minutes, heat in ((10, ev.LIVE_HOT), (70, ev.LIVE_HOT), (130, ev.LIVE_HOT), (190, "NORMAL")):
+                at = t + timedelta(minutes=minutes)
+                row = sup.ledger_row(bars[k], status="BAR_ALREADY_EVALUATED", heat=heat, evaluated=at)
+                book.ledger.append(sup.record(row, at + timedelta(minutes=1)))
+        for week in ("2026-W52", "2026-W53"):
+            book.fire_week(week, [(True, None)])
+        return book
+
+    def test_the_heat_entry_is_the_earliest_hot_row_whatever_the_ledger_order(self):
+        for name, now, weeks, want in ((GATE, GATE_NOW, GATE_WEEKS, (schema.FAIL, "G3_SHORT_LEADS")),
+                                       (KILL, KillTests.END, KillTests.FULL, ("KILLED", "CLAUSE_B_SHORT_LEADS"))):
+            reg, digest = sup.registration(name)
+            inputs = self.heat_book(weeks).inputs()
+            for order in ("as_built", "reversed", "shuffled"):
+                with self.subTest(registration=name, ledger=order):
+                    inp = copy.deepcopy(inputs)
+                    if order == "reversed":
+                        inp["ledger"].reverse()
+                    elif order == "shuffled":
+                        random.Random(7).shuffle(inp["ledger"])
+                    doc = runner.run(reg, inp, sup.utc(now), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+                    self.assertEqual((doc["verdict"], doc["reason"]), want)
+                    self.assertEqual([f["lead_minutes"] for f in doc["firings"] if f.get("joint")][:3], [10.0] * 3)
+
+    def test_a_null_market_producer_row_orders_by_its_evaluation_time(self):
+        # Each firing's first HOT row (lead 10 min) is a producer row with no market observation.
+        book = self.plain_good()
+        for week in GATE_WEEKS:
+            bar = schema.week_bars(week)[10]
+            receipt = next(r for r in book.receipts if r["doc"]["bar_open_utc"] == sup.z(bar))
+            t = sup.utc(receipt["doc"]["evaluated_at_utc"])
+            for minutes, heat, market_bar in ((10, ev.LIVE_HOT, None), (70, ev.LIVE_HOT, bar + H),
+                                              (130, "NORMAL", bar + 2 * H)):
+                at = t + timedelta(minutes=minutes)
+                row = sup.ledger_row(market_bar or bar, heat=heat, evaluated=at, market=market_bar is not None,
+                                     status="EVALUATED" if market_bar is None else "BAR_ALREADY_EVALUATED")
+                book.ledger.append(sup.record(row, at + timedelta(minutes=1)))
+        book.rows_by_bar[schema.week_bars("2026-W53")[-1]]["doc"]["heat_state"] = ev.LIVE_HOT
+        self.assertEqual(self.gate_summary(book), (schema.FAIL, "G3_SHORT_LEADS", "FAIL", 4, GATE_WEEKS, 0))
+
+    def test_a_hot_run_that_began_over_a_day_earlier_is_no_heat_entry(self):
+        book = self.plain_good()
+        for week in GATE_WEEKS:
+            bar = schema.week_bars(week)[10]
+            for h in range(-30, 3):
+                row = book.rows_by_bar.get(bar + h * H)
+                if row is not None:
+                    row["doc"]["heat_state"] = ev.LIVE_HOT
+        out = self.gate_summary(book)
+        self.assertEqual(out, (schema.PASS, "G1_G2_G3_G4_HOLD", "NOT_EVALUABLE", 0, GATE_WEEKS, 0))
+        self.assertEqual(gate(book)["gates"]["G3_joint_firings"], 0)
+
+    def twin_book(self, markets, reverse):
+        """Each firing sits in a HOT run that began 30 h earlier (no entry); 10 min after its receipt two producer
+        rows share one evaluation time: NORMAL then HOT would be an entry with a 10-minute (short) lead."""
+        book = self.plain_good()
+        for week in GATE_WEEKS:
+            bar = schema.week_bars(week)[10]
+            for h in range(-30, 3):
+                row = book.rows_by_bar.get(bar + h * H)
+                if row is not None:
+                    row["doc"]["heat_state"] = ev.LIVE_HOT
+            receipt = next(r for r in book.receipts if r["doc"]["bar_open_utc"] == sup.z(bar))
+            at = sup.utc(receipt["doc"]["evaluated_at_utc"]) + timedelta(minutes=10)
+            twins = []
+            for heat, market in zip(("NORMAL", ev.LIVE_HOT), markets):
+                row = sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED", heat=heat, evaluated=at)
+                row["market_observation_open_utc"] = sup.z(bar + market * H)
+                twins.append(sup.record(row, at + timedelta(minutes=1)))
+            book.ledger.extend(reversed(twins) if reverse else twins)
+        return book
+
+    def test_same_instant_ledger_rows_order_by_market_bar_then_bytes_whatever_the_input_order(self):
+        # Same market bar: the canonical bytes decide (HOT sorts before NORMAL), so no entry and the gate holds.
+        # NORMAL on an earlier market bar than HOT: the market bar decides, so the HOT row is an entry (short lead).
+        for label, markets, want in (("same_market_bar", (1, 1), (schema.PASS, "G1_G2_G3_G4_HOLD", 0)),
+                                     ("normal_on_the_earlier_market_bar", (1, 2), (schema.FAIL, "G3_SHORT_LEADS", 4))):
+            for reverse in (False, True):
+                with self.subTest(case=label, reversed_input=reverse):
+                    doc = gate(self.twin_book(markets, reverse))
+                    self.assertEqual((doc["verdict"], doc["reason"], doc["gates"]["G3_short_leads"]), want)
+
+    def test_an_absent_market_bar_sorts_like_a_null_one(self):
+        # Twins at one evaluation time; "absent" drops the key, None writes null. Absent and null both sort after
+        # any market bar and tie with each other, so the canonical bytes decide between them (HOT before NORMAL).
+        def book_for(normal, hot, reverse):
+            book = self.twin_book((1, 1), reverse)
+            for record in book.ledger:
+                doc = record["doc"]
+                if doc["shadow_p1"]["status"] == "BAR_ALREADY_EVALUATED":
+                    bar = sup.utc(doc["shadow_p1"]["bar_open_utc"])
+                    if sup.utc(doc["market_observation_open_utc"]) == bar + H:
+                        market = normal if doc["heat_state"] == "NORMAL" else hot
+                        if market == "absent":
+                            del doc["market_observation_open_utc"]
+                        elif market is None:
+                            doc["market_observation_open_utc"] = None
+            return book
+        for normal, hot, want in (("market", "absent", (schema.FAIL, "G3_SHORT_LEADS", 4)),
+                                  (None, "absent", (schema.PASS, "G1_G2_G3_G4_HOLD", 0)),
+                                  ("absent", None, (schema.PASS, "G1_G2_G3_G4_HOLD", 0))):
+            for reverse in (False, True):
+                with self.subTest(normal=normal, hot=hot, reversed_input=reverse):
+                    doc = gate(book_for(normal, hot, reverse))
+                    self.assertEqual((doc["verdict"], doc["reason"], doc["gates"]["G3_short_leads"]), want)
+
+    # ---- a malformed or late record first
+    def test_a_late_ledger_row_first_is_only_that_row_excluded(self):
+        book = good_book()
+        bar = schema.week_bars("2026-W50")[3]
+        late = sup.record(sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED"), sup.utc("2026-12-20T00:00:00Z"))
+        book.ledger.insert(0, late)
+        self.assertEqual(self.gate_summary(book), (schema.PASS, "G1_G2_G3_G4_HOLD", "PASS", 0, GATE_WEEKS, 0))
+
+    def test_the_first_ledger_row_claiming_a_firing_without_a_receipt_is_missing_evidence(self):
+        book = good_book()
+        first = book.ledger[0]["doc"]["shadow_p1"]
+        first.update(p1_fired=True, receipt_ids=[sup.receipt_id(sup.utc(first["bar_open_utc"]))])
+        self.assertEqual(self.gate_summary(book), (schema.FAIL, "G4_INTEGRITY", "PASS", 0, GATE_WEEKS, 1))
+
+    def test_a_null_receipt_first_does_not_hide_the_kill(self):
+        book = Book(KillTests.FULL, drop={"2026-W49": {88, 118, 148}})
+        for t in ("2026-12-03T16:00:00Z", "2026-12-04T22:00:00Z", "2026-12-06T04:00:00Z"):
+            book.fire(sup.utc(t), confirmed=False)
+        book.receipts.insert(0, None)
+        doc = kill(book, "2026-12-07T12:00:00Z")
+        self.assertEqual((doc["verdict"], doc["reason"], doc["clauses"]["a_weeks"], doc["weeks"][0]["unconfirmed_firings"]),
+                         ("KILLED", "CLAUSE_A_UNCONFIRMED_FIRINGS", ["2026-W49"], 3))
+
+    def test_a_barless_fired_row_first_does_not_hide_the_kill(self):
+        book = Book(KillTests.FULL)
+        row = sup.ledger_row(sup.utc("2026-12-04T09:00:00Z"), fired=True, market=False)
+        row["shadow_p1"].update(bar_open_utc=None, status="HOURLY_SOURCE_STALE")
+        book.ledger.insert(0, sup.record(row, sup.utc("2026-12-04T10:20:00Z")))
+        for t in ("2026-12-04T16:00:00Z", "2026-12-05T10:00:00Z", "2026-12-06T04:00:00Z"):
+            book.rows_by_bar[sup.utc(t)]["doc"]["shadow_p1"].update(p1_fired=True, receipt_ids=[sup.receipt_id(sup.utc(t))])
+        doc = kill(book, "2026-12-07T12:00:00Z")
+        self.assertEqual((doc["verdict"], doc["reason"], doc["clauses"]["a_weeks"], doc["weeks"][0]["unconfirmed_firings"]),
+                         ("KILLED", "CLAUSE_A_UNCONFIRMED_FIRINGS", ["2026-W49"], 3))
+
+    def test_a_barless_fired_row_alone_is_graceful(self):
+        book = Book(KillTests.FULL)
+        book.rows_by_bar[sup.utc("2026-12-10T10:00:00Z")]["doc"]["shadow_p1"].update(p1_fired=True, bar_open_utc=None)
+        self.assertEqual(self.kill_summary(book, self.KILL_NOW),
+                         ("PASS", "NEITHER_CLAUSE_ALL_FULL_WEEKS_VALID", [], [0, 0]))
+
+    def test_a_row_without_a_heat_state_before_a_hot_row_is_not_hot(self):
+        book = good_book()
+        for record in book.ledger:
+            if record["doc"].get("heat_state") != ev.LIVE_HOT:
+                del record["doc"]["heat_state"]
+        doc = gate(book)
+        self.assertEqual((doc["verdict"], doc["gates"]["G3_joint_firings"]), (schema.PASS, 4))
+
+    def test_a_byte_identical_receipt_is_one_firing_and_one_duplicate(self):
+        for label, commit_delay in (("same_record", None), ("committed_a_minute_later", 1)):
+            with self.subTest(copy=label):
+                book = good_book()
+                twin = copy.deepcopy(book.receipts[0])
+                if commit_delay is not None:
+                    twin["committed_at_utc"] = sup.z(sup.utc(twin["committed_at_utc"]) + timedelta(minutes=commit_delay))
+                book.receipts.append(twin)
+                doc = gate(book)
+                self.assertEqual((doc["verdict"], doc["gates"]["G4"]["duplicate_receipts"]), (schema.FAIL, 1))
+                self.assertEqual(len(doc["firings"]), 4)
+
+    def test_a_barless_fired_row_without_an_evaluation_time_is_graceful(self):
+        book = Book(KillTests.FULL)
+        row = sup.ledger_row(sup.utc("2026-12-10T09:00:00Z"), fired=True)
+        row["shadow_p1"]["bar_open_utc"] = None
+        del row["evaluated_at_utc"]
+        book.ledger.append(sup.record(row, sup.utc("2026-12-10T10:20:00Z")))
+        self.assertEqual(self.kill_summary(book, self.KILL_NOW),
+                         ("PASS", "NEITHER_CLAUSE_ALL_FULL_WEEKS_VALID", [], [0, 0]))
+
+    # ---- week validity
+    def test_only_evaluated_shadow_bars_make_a_week_valid(self):
+        book = good_book()
+        w50 = schema.week_bars("2026-W50")
+        for k in range(3, 168, 10)[:17]:  # 151 evaluated bars; the other 17 carry bar_open_utc but are not EVALUATED
+            book.rows_by_bar[w50[k]]["doc"]["shadow_p1"]["status"] = "HOURLY_TAPE_INCOMPLETE"
+        self.assertEqual(self.gate_summary(book),
+                         (schema.RUNNING, "WEEK_NOT_COMPLETE", "NOT_EVALUABLE", 0, GATE_WEEKS[1:], 0))
+
+    def test_a_boundary_row_committed_after_the_cutoff_does_not_complete_its_week(self):
+        w50 = schema.week_bars("2026-W50")
+        book = Book(GATE_WEEKS, drop={"2026-W50": set(range(3, 168, 10)[:16]) | {167}})
+        for week in GATE_WEEKS:
+            book.fire_week(week, [(True, 120)])
+        row = sup.ledger_row(w50[167], evaluated=w50[167] + H + timedelta(minutes=5))
+        row["market_observation_open_utc"] = sup.z(w50[167] + H)  # the next week's market bar
+        book.ledger.append(sup.record(row, sup.utc("2026-12-15T00:00:00Z")))
+        self.assertEqual(self.gate_summary(book),
+                         (schema.RUNNING, "WEEK_NOT_COMPLETE", "NOT_EVALUABLE", 0, GATE_WEEKS[1:], 0))
+
+    # ---- G4 integrity
+    def test_an_authority_violation_in_the_first_record_fails_g4(self):
+        def set_flag(value):
+            return lambda authority: authority.__setitem__("paid_call", value)
+        changes = {"true": set_flag(True), "zero": set_flag(0), "null": set_flag(None),
+                   "absent": lambda authority: authority.pop("paid_call")}
+        for kind in ("receipts", "ledger"):
+            for label, change in changes.items():
+                with self.subTest(first=kind, paid_call=label):
+                    book = good_book()
+                    change(getattr(book, kind)[0]["doc"]["authority"])
+                    doc = gate(book)
+                    self.assertEqual((doc["verdict"], doc["reason"], doc["gates"]["G4"]["authority_violations"]),
+                                     (schema.FAIL, "G4_INTEGRITY", 1))
+
+    def test_every_g4_authority_flag_is_checked_in_the_gate_and_the_kill_record(self):
+        # GATE lists its flags; KILL has none and uses the scorer's default list, which must be the same six.
+        flags = ("user_notification", "paid_call", "compass_dispatch", "official_compass_change",
+                 "published_state_change", "portfolio_execution")
+        self.assertEqual(tuple(sup.registration(GATE)[0]["decision_rule"]["G4_authority_flags"]), flags)
+        self.assertNotIn("G4_authority_flags", sup.registration(KILL)[0]["decision_rule"])
+        for flag in flags:
+            with self.subTest(registration=GATE, flag=flag):
+                book = good_book()
+                book.receipts[0]["doc"]["authority"][flag] = True
+                self.assertEqual((gate(book)["verdict"], gate(book)["gates"]["G4"]["authority_violations"]), (schema.FAIL, 1))
+            with self.subTest(registration=KILL, flag=flag):
+                book = Book(KillTests.FULL[:2])
+                doc = book.fire(sup.utc("2026-12-04T10:00:00Z"))
+                doc["authority"][flag] = True
+                self.assertEqual(kill(book, "2026-12-15T12:00:00Z")["integrity"]["authority_violations"], 1)
+
+    def test_a_w53_firing_evaluated_in_w01_is_checked_in_its_bar_week(self):
+        book = good_book()
+        bar = schema.week_bars("2026-W53")[-1]
+        doc = book.fire(bar)
+        doc["authority"]["paid_call"] = True
+        for k in range(1, 13):
+            book.closes[bar + k * H] = 100.0
+        out = gate(book, "2027-01-06T00:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"], out["gates"]["G4"]["authority_violations"]),
+                         (schema.FAIL, "G4_INTEGRITY", 1))
+
+    def test_a_w53_ledger_row_evaluated_in_w01_is_checked_in_its_market_bar_week(self):
+        book = good_book()
+        bar = schema.week_bars("2026-W53")[-1]
+        row = book.rows_by_bar[bar]
+        row["doc"]["authority"]["paid_call"] = True
+        self.assertEqual(schema.week_key(sup.utc(row["doc"]["evaluated_at_utc"])), "2027-W01")
+        out = gate(book, "2027-01-06T00:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"], out["gates"]["G4"]["authority_violations"]),
+                         (schema.FAIL, "G4_INTEGRITY", 1))
+
+    def test_the_replay_attestation_must_pass_with_a_full_commit(self):
+        cases = {"fixture_test_fail": {**ATTESTATION, "replay_fixture_test": "FAIL"},
+                 "short_commit": {**ATTESTATION, "main_commit": "abc"},
+                 "commit_39": {**ATTESTATION, "main_commit": "a" * 39},
+                 "commit_41": {**ATTESTATION, "main_commit": "a" * 41},
+                 "commit_list": {**ATTESTATION, "main_commit": ["a"] * 40},
+                 "no_commit": {"replay_fixture_test": "PASS"},
+                 "no_fixture_test": {"main_commit": "a" * 40},
+                 "not_an_object": "PASS"}
+        for label, value in cases.items():
+            with self.subTest(attestation=label):
+                book = good_book()
+                book.attestation = value
+                self.assertEqual(gate(book)["reason"], "G4_REPLAY_ATTESTATION_MISSING")
+                self.assertEqual(gate(book)["verdict"], schema.FAIL)
+
+    def test_absent_input_keys_are_graceful(self):
+        reg, _ = sup.registration(GATE)
+        for key, want in (("attestation", (schema.FAIL, "G4_REPLAY_ATTESTATION_MISSING")),
+                          ("receipts", (schema.FAIL, "G4_INTEGRITY")),
+                          ("bars", (schema.PASS, "G1_G2_G3_G4_HOLD"))):
+            with self.subTest(absent=key):
+                inputs = good_book().inputs()
+                del inputs[key]
+                doc = ev.evaluate_p1_gate(reg, inputs, sup.utc(GATE_NOW))
+                self.assertEqual((doc["verdict"], doc["reason"]), want)
+
+    # ---- point-in-time confirmation and the KILL window
+    def test_a_confirming_bar_committed_after_the_cutoff_never_confirms_in_the_kill(self):
+        book = Book(KillTests.FULL)
+        late = []
+        for t in ("2026-12-03T16:00:00Z", "2026-12-04T22:00:00Z", "2026-12-06T04:00:00Z"):
+            bar = sup.utc(t)
+            book.fire(bar, confirmed=False)
+            del book.closes[bar + 3 * H]
+            late.append(sup.record({"bar_open_utc": sup.z(bar + 3 * H), "close": 98.0, "low": 98.0}, bar + 30 * H))
+        inputs = book.inputs()
+        inputs["bars"] = inputs["bars"] + late
+        doc = ev.evaluate_p1_kill(sup.registration(KILL)[0], inputs, sup.utc("2026-12-08T12:00:00Z"))
+        self.assertEqual((doc["verdict"], doc["reason"]), ("KILLED", "CLAUSE_A_UNCONFIRMED_FIRINGS"))
+        self.assertEqual([r["confirmation"] for r in doc["firings"]][:3], ["UNTESTABLE"] * 3)
+
+    def test_a_fired_ledger_row_before_the_kill_window_start_is_not_counted(self):
+        # Two UNCONFIRMED W49 firings after start_utc; a producer row at 12-02 10:00 (W49, before start_utc) says
+        # P1 fired without a receipt. Only window firings count: W49 has 2 (not more than 2), so clause A holds off.
+        book = Book(KillTests.FULL)
+        for t in ("2026-12-04T10:00:00Z", "2026-12-05T10:00:00Z"):
+            book.fire(sup.utc(t), confirmed=False)
+        book.rows_by_bar[sup.utc("2026-12-02T10:00:00Z")]["doc"]["shadow_p1"]["p1_fired"] = True
+        self.assertEqual(self.kill_summary(book, self.KILL_NOW),
+                         ("PASS", "NEITHER_CLAUSE_ALL_FULL_WEEKS_VALID", [], [2, 0]))
+
+    # ---- contradictory twins and malformed values
+    def test_contradictory_twin_bars_at_one_instant_do_not_depend_on_input_order(self):
+        p = params()
+        bar = sup.utc("2026-12-08T10:00:00Z")
+        firing = {"bar_open_utc": bar, "close": 100.0}
+        at = bar + 4 * H + timedelta(minutes=8)
+        recs = [sup.record({"bar_open_utc": sup.z(bar + h * H), "close": 100.0}, bar + (h + 1) * H) for h in range(1, 13)]
+        twins = [sup.record({"bar_open_utc": sup.z(bar + 3 * H), "close": close, "src": src}, at)
+                 for close, src in ((98.0, "b"), (100.0, "a"))]
+        for label, order in (("as_given", twins), ("reversed", list(reversed(twins)))):
+            with self.subTest(order=label):
+                closes, commits = ev.bar_closes([*recs[:2], *order, *recs[3:]])
+                self.assertEqual(ev.confirmation(firing, closes, p, sup.utc("2026-12-10T00:00:00Z"), commits),
+                                 "UNCONFIRMED")
+
+    def test_a_non_boolean_fired_flag_is_not_a_firing(self):
+        book = good_book()
+        book.ledger[0]["doc"]["shadow_p1"]["p1_fired"] = 1
+        self.assertEqual(self.gate_summary(book), (schema.PASS, "G1_G2_G3_G4_HOLD", "PASS", 0, GATE_WEEKS, 0))
+
+    # ---- runner record lists
+    def run_gate(self, inputs):
+        reg, digest = sup.registration(GATE)
+        doc = runner.run(reg, inputs, sup.utc(GATE_NOW), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        return (doc["verdict"], doc["reason"], doc["gates"]["G4"]["violations"])
+
+    def test_null_receipts_mean_no_receipts(self):
+        # Q34 correction (round 7): receipts null is read as no receipts, not as one malformed receipt.
+        inputs = Book(GATE_WEEKS).inputs()
+        inputs["receipts"] = None
+        self.assertEqual(self.run_gate(inputs), (schema.PASS, "G1_G2_G3_G4_HOLD", 0))
+        self.assertEqual(runner.normalize_inputs({"receipts": None, "ledger": None})["receipts"], None)
+
+    def test_a_record_list_given_as_one_object_is_one_record(self):
+        book = Book(GATE_WEEKS)
+        book.fire(schema.week_bars("2026-W50")[10])
+        inputs = book.inputs()
+        inputs["receipts"] = inputs["receipts"][0]
+        self.assertEqual(self.run_gate(inputs), (schema.PASS, "G1_G2_G3_G4_HOLD", 0))
+        inputs = good_book().inputs()
+        inputs["ledger"] = inputs["ledger"][0]
+        self.assertEqual(self.run_gate(inputs), (schema.FAIL, "G4_INTEGRITY", 3))
+        # The one ledger row is read as a row, not iterated as its keys (which would be four malformed records).
+        reg, digest = sup.registration(GATE)
+        for key in ("receipts", "ledger"):
+            with self.subTest(one_object=key):
+                one = book.inputs()
+                one[key] = one[key][0]
+                doc = runner.run(reg, one, sup.utc(GATE_NOW), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+                self.assertEqual(doc["excluded"][schema.EXCLUDED_PROVENANCE], 0)
+
+    def test_a_shadow_bar_missing_a_rearm_field_is_no_rearm(self):
+        # The threshold is -5.0, so reading an absent drawdown as 0.0 would make the bar a re-arm.
+        p = params()
+        a, b, c = (schema.week_bars("2026-W50")[k] for k in (20, 22, 24))
+        fired = [{"bar_open_utc": a}, {"bar_open_utc": c}]
+        for key in ("p1_drawdown_from_prior24h_peak_pct", "status", "p1_status", "bar_open_utc"):
+            with self.subTest(absent=key):
+                row = sup.ledger_row(b)
+                del row["shadow_p1"][key]
+                self.assertEqual(len(ev.rearm_violations(fired, [sup.record(row, b + 2 * H)], p)), 1)
+
+
+class Round7MissingFieldTests(unittest.TestCase):
+    """Round-7: a record or input missing any one field is evidence missing, never a crash (F-EVT)."""
+
+    def books(self):
+        kill_book = Book(KillTests.FULL[:2])
+        for t in ("2026-12-04T10:00:00Z", "2026-12-05T10:00:00Z", "2026-12-06T10:00:00Z", "2026-12-08T10:00:00Z"):
+            kill_book.fire(sup.utc(t), confirmed=False)
+        gate_book = Book(GATE_WEEKS[:1])  # one week holds every record shape: joint, unconfirmed and short-lead firings
+        gate_book.fire_week(GATE_WEEKS[0], [(True, 120), (False, None), (True, 10)])
+        return ((GATE, gate_book, GATE_NOW), (KILL, kill_book, "2026-12-15T12:00:00Z"))
+
+    def run_reg(self, name, inputs, now):
+        reg, digest = sup.registration(name)
+        doc = runner.run(reg, inputs, sup.utc(now), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertIn(doc["verdict"], schema.VERDICTS)
+        return doc
+
+    def test_every_record_field_may_be_missing(self):
+        for name, book, now in self.books():
+            base = book.inputs()
+            for kind in ("receipts", "ledger", "bars"):
+                fields = {("record", k) for r in base[kind] for k in r} | {("doc", k) for r in base[kind] for k in r["doc"]}
+                if kind == "ledger":
+                    fields |= {("shadow_p1", k) for r in base[kind] for k in r["doc"]["shadow_p1"]}
+                if kind == "receipts":
+                    fields |= {("triggering_observation", k) for r in base[kind] for k in r["doc"]["triggering_observation"]}
+                for (where, key), scope in itertools.product(sorted(fields), ("every_record", "first_record")):
+                    with self.subTest(registration=name, kind=kind, where=where, key=key, scope=scope):
+                        inputs = {**base, kind: copy.deepcopy(base[kind])}
+                        for record in inputs[kind] if scope == "every_record" else inputs[kind][:1]:
+                            target = {"record": record, "doc": record["doc"]}.get(where) or record["doc"][where]
+                            target.pop(key, None)
+                        self.run_reg(name, inputs, now)
+
+    def test_every_input_and_attestation_key_may_be_missing(self):
+        for name, book, now in self.books():
+            base = book.inputs()
+            for key in sorted(base):
+                with self.subTest(registration=name, absent=key):
+                    inputs = copy.deepcopy(base)
+                    del inputs[key]
+                    self.run_reg(name, inputs, now)
+            for key in sorted(ATTESTATION):
+                with self.subTest(registration=name, attestation_without=key):
+                    inputs = copy.deepcopy(base)
+                    del inputs["attestation"][key]
+                    doc = self.run_reg(name, inputs, now)
+                    record = doc["gates"]["G4"] if name == GATE else doc["integrity"]
+                    self.assertFalse(record["replay_attestation"])
+            for key in ("receipts", "ledger", "bars"):
+                with self.subTest(registration=name, null=key):
+                    inputs = copy.deepcopy(base)
+                    inputs[key] = None
+                    self.run_reg(name, inputs, now)
+
+    def test_an_event_metric_without_a_name_is_an_invalid_registration(self):
+        for name in (GATE, KILL):
+            with self.subTest(registration=name):
+                reg = copy.deepcopy(sup.registration(name)[0])
+                del reg["metric"]["name"]
+                reg["prereg_sha256"] = schema.prereg_digest(reg)
+                doc = runner.run(reg, good_book().inputs(), sup.utc(GATE_NOW), registration_sha256="0" * 64,
+                                 lock_commit_utc=sup.LOCK)
+                self.assertEqual((doc["verdict"], doc["errors"]), (schema.INVALID_REGISTRATION, ["UNKNOWN_EVENT_METRIC"]))
 
 
 if __name__ == "__main__":

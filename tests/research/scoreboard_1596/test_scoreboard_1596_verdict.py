@@ -336,5 +336,158 @@ class SweepVerdictTests(unittest.TestCase):
         self.assertEqual(verdict.decide_looks([], self.reg, cap_end - timedelta(seconds=1))["verdict"], schema.RUNNING)
 
 
+class Round7RegistrationGuardTests(unittest.TestCase):
+    """Round-7 union mutation sweep: every registration guard, one subTest per field or flag."""
+
+    # The locked lists, spelled out here so a shortened list in the scorer cannot shorten the test.
+    REQUIRED = ("contract", "id", "family", "status", "prereg_sha256", "locked_at_utc", "lock_deadline_utc",
+                "lock_effective", "first_week", "subject", "comparators", "metric", "alpha", "week_validity", "looks",
+                "decision_rule", "kill_rule", "max_weeks", "authority", "promotion_rule", "arrival_rule")
+    FALSE_FLAGS = ("official_forecast", "trading", "paid_call", "dispatch", "automatic_promotion")
+
+    def errors(self, reg, change):
+        doc = copy.deepcopy(reg)
+        change(doc)
+        doc["prereg_sha256"] = schema.prereg_digest(doc)
+        return schema.validate_registration(doc, lock_commit_utc=sup.LOCK)
+
+    def test_the_locked_lists(self):
+        self.assertEqual(schema.REQUIRED_FIELDS, self.REQUIRED)
+        self.assertEqual(schema.FALSE_AUTHORITY, self.FALSE_FLAGS)
+
+    def test_each_required_field_is_required(self):
+        for name in IDS:
+            reg = sup.registration(name)[0]
+            self.assertEqual(schema.validate_registration(reg, lock_commit_utc=sup.LOCK), [])
+            for field in self.REQUIRED:
+                with self.subTest(registration=name, field=field):
+                    doc = copy.deepcopy(reg)
+                    del doc[field]
+                    if field != "prereg_sha256":
+                        doc["prereg_sha256"] = schema.prereg_digest(doc)
+                    self.assertEqual(schema.validate_registration(doc, lock_commit_utc=sup.LOCK),
+                                     [f"MISSING_FIELD:{field}"])
+
+    def test_each_false_authority_flag_must_be_false(self):
+        for name in IDS:
+            reg = sup.registration(name)[0]
+            for flag in self.FALSE_FLAGS:
+                for value in (True, 0, None, "false"):
+                    with self.subTest(registration=name, flag=flag, value=value):
+                        self.assertEqual(self.errors(reg, lambda d: d["authority"].__setitem__(flag, value)),
+                                         ["AUTHORITY_NOT_RESEARCH_ONLY"])
+                with self.subTest(registration=name, flag=flag, value="absent"):
+                    self.assertEqual(self.errors(reg, lambda d: d["authority"].pop(flag)), ["AUTHORITY_NOT_RESEARCH_ONLY"])
+
+    def test_research_only_must_be_true(self):
+        for name in IDS:
+            reg = sup.registration(name)[0]
+            for value in (False, 1, None, "true"):
+                with self.subTest(registration=name, value=value):
+                    self.assertEqual(self.errors(reg, lambda d: d["authority"].__setitem__("research_only", value)),
+                                     ["AUTHORITY_NOT_RESEARCH_ONLY"])
+            with self.subTest(registration=name, value="absent"):
+                self.assertEqual(self.errors(reg, lambda d: d["authority"].pop("research_only")),
+                                 ["AUTHORITY_NOT_RESEARCH_ONLY"])
+
+    def test_the_promotion_rule_is_the_owner_d2_amendment(self):
+        def calibration(key, value):
+            return lambda d: d["promotion_rule"]["non_e1_upgrade_calibration"].__setitem__(key, value)
+        cases = {"source_other": lambda d: d["promotion_rule"].__setitem__("source", "someone else"),
+                 "source_absent": lambda d: d["promotion_rule"].pop("source"),
+                 "promotion_allowed_true": lambda d: d["promotion_rule"].__setitem__("promotion_allowed", True),
+                 "promotion_allowed_zero": lambda d: d["promotion_rule"].__setitem__("promotion_allowed", 0),
+                 "official_change_5": calibration("official_output_change_min_valid_scored_weeks", 5),
+                 "official_change_3": calibration("official_output_change_min_valid_scored_weeks", 3),
+                 "official_change_float": calibration("official_output_change_min_valid_scored_weeks", 4.5),
+                 "minor_1": calibration("minor_min_valid_scored_weeks", 1),
+                 "minor_float": calibration("minor_min_valid_scored_weeks", 2.0)}
+        for name in IDS:
+            reg = sup.registration(name)[0]
+            for label, change in cases.items():
+                with self.subTest(registration=name, case=label):
+                    self.assertEqual(self.errors(reg, change), ["PROMOTION_RULE_NOT_OWNER_D2"])
+
+    def test_malformed_values_are_refused(self):
+        reg = sup.registration("E1_CN_DAILY_CLOSE_BAND_v1")[0]
+        cases = {"grace_float": (lambda d: d["arrival_rule"].__setitem__("grace_hours", 6.0), "BAD_ARRIVAL_RULE"),
+                 "grace_bool": (lambda d: d["arrival_rule"].__setitem__("grace_hours", True), "BAD_ARRIVAL_RULE"),
+                 "empty_comparator_id": (lambda d: d["comparators"][0].__setitem__("id", ""), "NO_COMPARATORS"),
+                 "grace_absent": (lambda d: d["arrival_rule"].pop("grace_hours"), "BAD_ARRIVAL_RULE"),
+                 "promotion_allowed_absent": (lambda d: d["promotion_rule"].pop("promotion_allowed"),
+                                              "PROMOTION_RULE_NOT_OWNER_D2"),
+                 "official_change_absent": (lambda d: d["promotion_rule"]["non_e1_upgrade_calibration"].pop(
+                     "official_output_change_min_valid_scored_weeks"), "PROMOTION_RULE_NOT_OWNER_D2"),
+                 "minor_absent": (lambda d: d["promotion_rule"]["non_e1_upgrade_calibration"].pop(
+                     "minor_min_valid_scored_weeks"), "PROMOTION_RULE_NOT_OWNER_D2"),
+                 "comparator_not_an_object": (lambda d: d.__setitem__("comparators", ["B_RW"]), "NO_COMPARATORS"),
+                 "first_week_number": (lambda d: d.__setitem__("first_week", 202650), "BAD_FIRST_WEEK"),
+                 "first_week_null": (lambda d: d.__setitem__("first_week", None), "BAD_FIRST_WEEK")}
+        for label, (change, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertEqual(self.errors(reg, change), [error])
+
+    def test_provenance_must_be_two_non_empty_strings(self):
+        now = sup.utc("2026-12-20T00:00:00Z")
+        good = {"source_commit": "c" * 40, "source_sha256": "e" * 64, "committed_at_utc": "2026-12-10T00:00:00Z"}
+        self.assertIsNone(schema.admit(good, now))
+        for key in ("source_commit", "source_sha256"):
+            for value in ("", 123, None, ["c" * 40]):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(schema.admit({**good, key: value}, now), schema.EXCLUDED_PROVENANCE)
+        admitted, excluded = schema.split_admitted([None, {**good, "source_commit": ""}, good, "x"], now)
+        self.assertEqual(admitted, [good])
+        self.assertEqual(excluded[schema.EXCLUDED_PROVENANCE], 3)
+
+
+class Round7LookTests(unittest.TestCase):
+    """Round-7 union mutation sweep: a decided look is terminal, also in a stateless re-run much later."""
+
+    def test_a_decided_l1_survives_a_rerun_after_sixteen_decisive_weeks(self):
+        reg = sup.registration("RISK_STATE_BRIER_v1")[0]
+        weeks16 = schema.weeks_from(reg["first_week"], 16)
+        now = sup.utc("2027-06-01T00:00:00Z")
+
+        def row(week, const, clim):
+            return {"week": week, "decisive": True, "results": {"CONSTANT_ELEVATED": const, "CLIMATOLOGY": clim},
+                    "pending_rows": 0}
+        # L1 REVERSED (CLIMATOLOGY lost 7 of 8), then 8 winning weeks; L1 PASS, then 8 losing weeks.
+        reversed_then_won = [row(w, "W", "L" if i < 7 else "W") for i, w in enumerate(weeks16)]
+        passed_then_lost = [row(w, "W" if i < 8 else "L", "W") for i, w in enumerate(weeks16)]
+        for label, rows, want in (("reversed", reversed_then_won, schema.REVERSED),
+                                  ("pass", passed_then_lost, schema.PASS)):
+            with self.subTest(l1=label):
+                out = verdict.decide_looks(rows, reg, now)
+                self.assertEqual((out["verdict"], [lk["look"] for lk in out["looks"]]), (want, ["L1"]))
+
+
+class Round7DecisionRecordTests(unittest.TestCase):
+    """Round-7 union mutation sweep: the decision record's fields are pinned by name."""
+
+    def setUp(self):
+        self.reg = sup.registration("RISK_STATE_BRIER_v1")[0]
+        self.late = sup.utc("2027-12-01T00:00:00Z")
+
+    def test_the_calendar_falls_back_to_max_weeks(self):
+        self.assertEqual(verdict.calendar_weeks({"first_week": "2026-W50", "max_weeks": 3}),
+                         ["2026-W50", "2026-W51", "2026-W52"])
+        self.assertEqual(verdict.calendar_weeks({"first_week": "2026-W50", "max_weeks": 3, "max_calendar_weeks": 5}),
+                         schema.weeks_from("2026-W50", 5))
+
+    def test_the_method_change_record_fields(self):
+        ws = weeks([res("W")] * 8)
+        out = verdict.decide_looks(ws, self.reg, self.late, method_changed=True)
+        self.assertEqual(sorted(out), ["calendar_cap_end_utc", "complete_weeks", "decisive_weeks", "looks",
+                                       "unsettled_weeks", "verdict"])
+        self.assertEqual((out["looks"], out["decisive_weeks"], out["complete_weeks"], out["unsettled_weeks"]),
+                         ([], [w["week"] for w in ws], 8, []))
+
+    def test_the_look_entry_fields(self):
+        out = verdict.decide_looks(weeks([res("W")] * 8), self.reg, self.late)
+        look = out["looks"][0]
+        self.assertEqual((look["look"], look["min_wins"], look["wins"], look["losses"]),
+                         ("L1", self.reg["looks"][0]["min_wins"], dict.fromkeys(BOTH, 8), dict.fromkeys(BOTH, 0)))
+
+
 if __name__ == "__main__":
     unittest.main()

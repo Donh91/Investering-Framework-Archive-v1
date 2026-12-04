@@ -639,5 +639,165 @@ class SweepRunnerTests(unittest.TestCase):
         self.assertIn("Scoreboard #1596 runner: one locked registration plus committed inputs", " ".join(out.getvalue().split()))
 
 
+class Round7IntervalTests(unittest.TestCase):
+    """Round-7 union mutation sweep: record lists and band shapes (F-INT)."""
+
+    def test_a_malformed_first_row_is_one_excluded_record(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        for first in (None, "row", 7):
+            with self.subTest(first=first):
+                doc = run_e1([first, *rows], "2027-02-01T07:00:00Z")
+                self.assertEqual(doc["verdict"], schema.PASS)
+                self.assertEqual([(lk["look"], lk["wins"]) for lk in doc["looks"]], [("L1", {"B_EQW": 8, "B_RW": 8})])
+                self.assertEqual(doc["excluded"][schema.EXCLUDED_PROVENANCE], 1)
+
+    def test_rows_before_the_first_week_are_not_scored(self):
+        rows = e1_rows("2026-W48") + [r for w in WEEKS8 for r in e1_rows(w)]
+        doc = run_e1(rows, "2027-02-01T07:00:00Z")
+        self.assertEqual((doc["verdict"], [w["week"] for w in doc["weeks"]]), (schema.PASS, WEEKS8))
+
+    def test_a_band_is_a_two_item_list_or_tuple(self):
+        self.assertEqual(interval_family.as_band([1.0, 2.0]), (1.0, 2.0))
+        self.assertEqual(interval_family.as_band((1, 2)), (1.0, 2.0))
+        for value in ({0: 1.0, 1: 2.0}, 5, None, "12", [1.0], [1.0, 2.0, 3.0]):
+            with self.subTest(value=value):
+                self.assertIsNone(interval_family.as_band(value))
+
+
+class Round7RunnerScriptTests(unittest.TestCase):
+    """Round-7: runner.py run as a script file puts its own repository root first on sys.path."""
+
+    def test_the_script_bootstrap_puts_the_repository_root_on_sys_path_once(self):
+        repo = sup.REPO_ROOT.resolve()
+        script = repo / "scripts/research/scoreboard_1596/runner.py"
+        rows = e1_rows(WEEKS8[0])
+        expected = runner.render(run_e1(rows, "2026-12-14T07:00:00Z"))
+
+        def foreign(entry):
+            return Path(entry or ".").resolve() != repo
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp) / "inputs.json"
+            inputs.write_text(json.dumps({"rows": rows}), encoding="utf-8")
+            argv = [str(script), "--registration", str(sup.REGISTRATIONS / f"{E1}.json"), "--inputs", str(inputs),
+                    "--now", "2026-12-14T07:00:00Z", "--lock-commit-utc", sup.z(sup.LOCK)]
+            for label, tail in (("root_absent", []), ("root_already_last", [str(repo)])):
+                with self.subTest(sys_path=label):
+                    sink = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+                    path = [entry for entry in sys.path if foreign(entry)] + tail
+                    with mock.patch.object(sys, "argv", argv), mock.patch.object(sys, "path", path), \
+                            mock.patch.dict(sys.modules), contextlib.redirect_stdout(sink), \
+                            self.assertRaises(SystemExit) as done:
+                        for name in [m for m in sys.modules if m == "scripts" or m.startswith("scripts.")]:
+                            del sys.modules[name]  # nothing of this repository is importable before the bootstrap
+                        runpy.run_path(str(script), run_name="__main__")
+                    sink.flush()
+                    self.assertEqual((done.exception.code, sink.buffer.getvalue()), (0, expected))
+                    # Inserted first when absent; left alone (never duplicated) when already there.
+                    self.assertEqual(path.count(str(repo)), 1)
+                    self.assertEqual(path.index(str(repo)), len(path) - 1 if tail else 0)
+
+    def test_interval_family_loaded_by_file_path_puts_the_repository_root_on_sys_path_once(self):
+        repo = sup.REPO_ROOT.resolve()
+        module = repo / "scripts/research/scoreboard_1596/interval_family.py"
+
+        def foreign(entry):
+            return Path(entry or ".").resolve() != repo
+        for label, tail in (("root_absent", []), ("root_already_last", [str(repo)])):
+            with self.subTest(sys_path=label):
+                path = [entry for entry in sys.path if foreign(entry)] + tail
+                with mock.patch.object(sys, "path", path), mock.patch.dict(sys.modules):
+                    for name in [m for m in sys.modules if m == "scripts" or m.startswith("scripts.")]:
+                        del sys.modules[name]  # nothing of this repository is importable before the bootstrap
+                    loaded = runpy.run_path(str(module), run_name="_interval_family_by_path")
+                self.assertEqual(Path(loaded["schema"].__file__).resolve().parent, module.parent)
+                self.assertEqual(path.count(str(repo)), 1)
+                self.assertEqual(path.index(str(repo)), len(path) - 1 if tail else 0)
+
+
+class Round7RecordEnvelopeTests(unittest.TestCase):
+    """Round-7: the verdict record's envelope fields are pinned by name and value."""
+
+    AUTHORITY = {"research_only": True, "verdict_is_record_not_action": True, "dispatch": False,
+                 "trading": False, "paid_call": False}
+
+    def test_the_envelope_of_a_scored_record(self):
+        reg, digest = sup.registration(E1)
+        doc = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T07:00:00Z")
+        self.assertEqual(sorted(doc), ["authority", "calendar_cap_end_utc", "complete_weeks", "contract",
+                                       "decisive_weeks", "errors", "evaluated_at_utc", "excluded", "family",
+                                       "inputs_sha256", "looks", "parameters", "prereg_sha256", "registration_id",
+                                       "registration_sha256", "rows", "unsettled_weeks", "verdict", "weeks"])
+        self.assertEqual(schema.VERDICT_CONTRACT, "SCOREBOARD_1596_VERDICT_v1")
+        self.assertEqual({k: doc[k] for k in ("contract", "registration_id", "registration_sha256", "prereg_sha256",
+                                              "family", "evaluated_at_utc", "authority", "parameters", "errors")},
+                         {"contract": "SCOREBOARD_1596_VERDICT_v1", "registration_id": reg["id"],
+                          "registration_sha256": digest, "prereg_sha256": reg["prereg_sha256"], "family": "F-INT",
+                          "evaluated_at_utc": "2026-12-14T07:00:00Z", "authority": self.AUTHORITY,
+                          "parameters": {"alpha": reg["alpha"], "tie_epsilon": reg["tie_epsilon"], "min_rows": 8},
+                          "errors": []})
+
+    def test_the_envelope_of_an_invalid_registration(self):
+        reg, digest = sup.registration(E1)
+        reg = {**reg, "status": "DRAFT"}
+        doc = runner.run(reg, {"rows": []}, sup.utc("2026-12-14T07:00:00Z"), registration_sha256=digest,
+                         lock_commit_utc=sup.LOCK)
+        self.assertEqual((doc["contract"], doc["verdict"], doc["registration_sha256"], doc["authority"]),
+                         ("SCOREBOARD_1596_VERDICT_v1", schema.INVALID_REGISTRATION, digest, self.AUTHORITY))
+        self.assertTrue(doc["errors"])
+
+    def test_absent_optional_parameters_take_their_documented_defaults(self):
+        reg = sup.registration(E1)[0]
+        self.assertEqual(interval_family.family_params(reg)["assets"], ("BTC", "ETH"))
+        for label, change, key, want in (
+                ("no_tie_epsilon", lambda r: r.pop("tie_epsilon"), "tie_epsilon", 0.0),
+                ("no_unit", lambda r: r.pop("unit"), "assets", ()),
+                ("unit_without_assets", lambda r: r["unit"].pop("assets"), "assets", ())):
+            with self.subTest(case=label):
+                changed = copy.deepcopy(reg)
+                change(changed)
+                value = interval_family.family_params(changed)[key]
+                self.assertEqual((value, type(value)), (want, type(want)))
+
+    def test_timestamps_need_an_upper_case_z_or_an_offset(self):
+        utc = dt.timezone.utc
+        for text, expected in (("2026-12-08T06:00:00Z", dt.datetime(2026, 12, 8, 6, tzinfo=utc)),
+                               ("2026-12-08T07:00:00+01:00", dt.datetime(2026, 12, 8, 6, tzinfo=utc)),
+                               ("2026-12-08T06:00:00z", None), ("2026-12-08T06:00:00", None), ("", None)):
+            with self.subTest(text=text):
+                self.assertEqual(schema.parse_utc(text), expected)
+
+
+class Round7IntervalMissingFieldTests(unittest.TestCase):
+    """Round-7: a row missing any one field is excluded or UNTESTABLE, never a crash (F-INT)."""
+
+    def test_every_row_field_may_be_missing(self):
+        rows = [r for w in WEEKS8[:2] for r in e1_rows(w)]
+        nested = {("forecasts", k) for k in rows[0]["forecasts"]} | {("issue_clocks", k) for k in rows[0]["issue_clocks"]}
+        for where, key in sorted({("row", k) for k in rows[0]} | nested):
+            for scope in ("every_row", "first_row"):
+                with self.subTest(where=where, key=key, scope=scope):
+                    changed = copy.deepcopy(rows)
+                    for row in changed if scope == "every_row" else changed[:1]:
+                        (row if where == "row" else row[where]).pop(key, None)
+                    doc = run_e1(changed, "2026-12-30T07:00:00Z")
+                    self.assertIn(doc["verdict"], schema.VERDICTS)
+                    # A row without a week label is outside every calendar week, so the runner never reads it.
+                    dropped = (len(rows) if scope == "every_row" else 1) if key == "week" else 0
+                    self.assertEqual(len(doc["rows"]) + sum(doc["excluded"].values()), len(rows) - dropped)
+        for key in ("y", "p0"):
+            with self.subTest(duplicated_row_without=key):
+                twin = copy.deepcopy(rows[0])
+                twin.pop(key)
+                changed = [twin, copy.deepcopy(twin)] + copy.deepcopy(rows[1:])
+                doc = run_e1(changed, "2026-12-30T07:00:00Z")
+                pair = [r for r in doc["rows"] if r["reason"] == schema.DUPLICATE_ROW]
+                self.assertEqual([(r["status"], r[key]) for r in pair], [(schema.UNTESTABLE, None)] * 2)
+        for absent in ("rows",):
+            with self.subTest(absent=absent):
+                self.assertEqual(run_e1([], "2026-12-30T07:00:00Z")["verdict"], schema.RUNNING)
+                doc = runner.run_interval(sup.registration(E1)[0], {}, sup.utc("2026-12-30T07:00:00Z"))
+                self.assertEqual(doc["verdict"], schema.RUNNING)
+
+
 if __name__ == "__main__":
     unittest.main()
