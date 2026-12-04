@@ -261,10 +261,11 @@ class E1RunnerTests(unittest.TestCase):
         self.assertFalse(run_e1(rows, "2026-12-14T07:00:00Z")["weeks"][0]["valid"])
         for asset in ("btc", "SOL", None, ["BTC"]):
             with self.subTest(asset=asset):
-                doc = run_e1(rows + [dict(rows[0], asset=asset)], "2026-12-14T07:00:00Z")
+                # Two twins: an out-of-unit row keeps its own reason and never counts as a duplicate.
+                doc = run_e1(rows + [dict(rows[0], asset=asset), dict(rows[0], asset=asset)], "2026-12-14T07:00:00Z")
                 week = doc["weeks"][0]
                 self.assertEqual((week["paired_rows"], week["valid"]), (7, False))
-                self.assertEqual([r["reason"] for r in doc["rows"] if r["asset"] == asset], ["ASSET_OUTSIDE_UNIT"])
+                self.assertEqual([r["reason"] for r in doc["rows"] if r["asset"] == asset], ["ASSET_OUTSIDE_UNIT"] * 2)
         doc = run_e1(rows + [copy.deepcopy(rows[0])], "2026-12-14T07:00:00Z")  # a true twin is a duplicate
         self.assertEqual(doc["weeks"][0]["paired_rows"], 6)
 
