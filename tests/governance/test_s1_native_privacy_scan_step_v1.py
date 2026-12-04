@@ -301,6 +301,21 @@ class NativePrivacyScanStep(unittest.TestCase):
         self.assertIsNone(step.original_pr_base(full, "c" * 40, "d" * 40, merge))
         self.assertEqual(full.fetches, [])
 
+    def test_unrecoverable_original_base_is_unknown_end_to_end(self):
+        def advance_main(f):
+            for i in range(80):
+                git(f.repo, "commit", "--allow-empty", "-q", "-m", f"main data tick {i}")
+            f.write("docs/main-only.md", "Independent main data.\n")
+        fx = Fixture(self.tmp, clean_change, main_changes=advance_main)
+        clone = Path(self.tmp) / "runner"
+        git(self.tmp, "clone", "-q", "--depth=2", "--no-tags", fx.repo.as_uri(), str(clone))
+        git(clone, "remote", "remove", "origin")  # every bounded deepen now fails
+        code, out, _ = fx.cli(repo=clone)
+        self.assertEqual((code, out["result"]), (1, "UNKNOWN"), out)
+        self.assertEqual(out["wrapper_reasons"], ["ORIGINAL_PR_MERGE_BASE_UNAVAILABLE"])
+        self.assertIsNone(out["original_pr_merge_base_sha"])
+        self.assertNotIn("scanner_result", out)
+
     def test_missing_base_fails_closed(self):
         fx = Fixture(self.tmp, clean_change)
         clone = self._shallow(fx)
