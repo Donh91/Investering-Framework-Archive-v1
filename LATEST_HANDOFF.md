@@ -1,10 +1,10 @@
 # LATEST HANDOFF
 
-Generated: 2026-12-04T11:27:28.853518Z
-Hash: `42225f76c6005c32e4780edcdde3db105472c7dd4b0556879d1c6057992375ea`
+Generated: 2026-12-04T23:28:17.564836Z
+Hash: `66b0117962f06b052f28b1abfb86a40f76b30118f1336f995c76d994aa3f38b7`
 
 - **latest_capture**: `03_DAILY_CAPTURE_LOGS/captures/LATEST.json`
-- **latest_director_output**: `research/api_agent/outputs/daily/2026/12/04/111303/DAILY_DIRECTOR_OUTPUT.json`
+- **latest_director_output**: `research/api_agent/outputs/daily/2026/12/04/221141/DAILY_DIRECTOR_OUTPUT.json`
 - **latest_weekly_output**: `research/api_agent/outputs/weekly/2026/W48/MASTER_MONDAY_DELIVERY_POINTER.json`
 - **health**: `research/architecture_health/LATEST_ARCHITECTURE_HEALTH.json`
 - **latest_accepted_data_ping**: `UNAVAILABLE`
@@ -21,5 +21,5 @@ Pending forecast candidates: 326 distinct actionable
 Pending candidate files scanned: 460
 Legacy candidates quarantined: 21
 Duplicate candidate files excluded: 113
-Experiment candidates: 864
+Experiment candidates: 866
 Codex-ready tasks: 22
