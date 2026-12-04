@@ -255,8 +255,10 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     VDR_v1 file first committed to main by that week's end plus the grace, when the
     week is first scored; otherwise a VDR week arriving later could flip the kill.
     Entries whose key is not a string or whose value is not a finite number are
-    ignored, so a malformed map never crashes the kill. The echo compares each renewal week's Monday state with the Monday
-    state of the calendar week before it; an unknown previous Monday is not an echo.
+    ignored, so a malformed map never crashes the kill.
+
+    The echo compares each renewal week's Monday state with the Monday state of
+    the calendar week before it; an unknown previous Monday is not an echo.
     """
     # Unsettled prefix (as in verdict.decide_looks): a week still holding PENDING rows, and every later
     # week, waits; so the kill never skips a week that could later become a valid renewal week.
