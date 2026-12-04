@@ -1444,6 +1444,17 @@ class Round7EventTests(unittest.TestCase):
                 doc = runner.run(reg, one, sup.utc(GATE_NOW), registration_sha256=digest, lock_commit_utc=sup.LOCK)
                 self.assertEqual(doc["excluded"][schema.EXCLUDED_PROVENANCE], 0)
 
+    def test_a_ledger_row_without_bars_is_cut_off_by_its_evaluation_week(self):
+        # Neither a shadow bar nor a market bar: the evaluation time (Monday 00:05Z of W51) names the week.
+        p = params()
+        row = sup.ledger_row(schema.week_bars("2026-W50")[-1], market=False)
+        row["shadow_p1"]["bar_open_utc"] = None
+        cutoff = schema.week_end("2026-W51") + p["grace"]
+        for committed, kept_rows in ((cutoff, 1), (cutoff + timedelta(seconds=1), 0)):
+            with self.subTest(committed=sup.z(committed)):
+                kept, excluded = ev.admit_ledger([sup.record(row, committed)], p, cutoff + timedelta(days=1))
+                self.assertEqual((len(kept), excluded[schema.EXCLUDED_AFTER_CUTOFF]), (kept_rows, 1 - kept_rows))
+
     def test_a_shadow_bar_missing_a_rearm_field_is_no_rearm(self):
         # The threshold is -5.0, so reading an absent drawdown as 0.0 would make the bar a re-arm.
         p = params()
