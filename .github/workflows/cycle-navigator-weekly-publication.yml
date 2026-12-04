@@ -301,6 +301,10 @@ jobs:
                   05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json \
                   05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json \
                   04_MARKET_LEARNING/handlekompas/strategic
+          # CN repair item 2: the scored-week self-calibration artifact exists from completed 2026-W49 on.
+          if [ -d 05_CYCLE_NAVIGATOR/self_calibration ]; then
+            git add 05_CYCLE_NAVIGATOR/self_calibration
+          fi
           if [ "${{ steps.graph_history.outcome }}" = "success" ]; then
             git add 05_CYCLE_NAVIGATOR/graph_history/v1
           else
@@ -354,6 +358,10 @@ jobs:
               prior_score=Path('05_CYCLE_NAVIGATOR/range_baselines/scores')/y/f"W{int(w):02d}.json"
               if prior_score.exists():
                   paths.append(prior_score)
+          # CN repair item 2: the scored-week self-calibration artifact (written from completed 2026-W49 on).
+          self_calibration=Path('05_CYCLE_NAVIGATOR/self_calibration')/str(value['completed_source_year'])/f"W{int(value['completed_source_week']):02d}.json"
+          if self_calibration.exists():
+              paths.append(self_calibration)
           rows=[]
           for p in paths:
               path=str(p)
