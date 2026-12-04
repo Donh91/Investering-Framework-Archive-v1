@@ -648,5 +648,62 @@ class BrierRunnerTests(unittest.TestCase):
         self.assertNotIn(schema.INSUFFICIENT_EVIDENCE, verdicts)
 
 
+class BrierRenewalScopeTests(unittest.TestCase):
+    """Round-6 review T1, T4-T4e, T6: which weeks are renewal weeks, and how the echo reads null Mondays."""
+
+    WEEKS = schema.weeks_from("2026-W50", 12)
+    NOW = sup.utc("2027-03-31T00:00:00Z")
+
+    def rows(self, monday_basis, monday_state=lambda i: "ELEVATED"):
+        rows = []
+        for i, week in enumerate(self.WEEKS):
+            for d in range(7):
+                day = schema.week_start(week) + timedelta(days=d)
+                rows.append({"week": week, "day": day.strftime("%Y-%m-%d"),
+                             "state": monday_state(i) if d == 0 else "ELEVATED",
+                             "state_basis": monday_basis(i) if d == 0 else "NOT_RENEWED", "start_price": 100.0,
+                             "forecast_clock_utc": sup.z(day + 6 * H), "source_commit": sup.COMMIT,
+                             "source_sha256": "e" * 64, "committed_at_utc": sup.z(day + 6 * H + timedelta(minutes=5))})
+        return rows
+
+    def run_brier(self, rows):
+        bars = [sup.bar_record(schema.week_start("2026-W50") + k * H, 100.0, 99.0) for k in range(24 * 7 * 14)]
+        return runner.run_probability(sup.registration(BRIER)[0], {"rows": rows, "bars": bars}, self.NOW)
+
+    def test_only_paid_renewal_mondays_make_renewal_weeks(self):
+        # Registration: scoring the kill on inherited pre-renewal weeks would kill the renewal before it ran.
+        for basis in ("NOT_RENEWED", "RENEWED_BY_DETERMINISTIC_RULE", pf.RENEWAL_BASIS.lower(), None):
+            with self.subTest(basis=basis):
+                out = self.run_brier(self.rows(lambda i: basis))
+                self.assertTrue(all(w["valid"] for w in out["weeks"]))
+                self.assertEqual([(w["monday_state"], w["renewal_week"]) for w in out["weeks"]],
+                                 [("ELEVATED", False)] * len(self.WEEKS))
+                self.assertEqual(out["renewal_kill"], {"status": "NOT_EVALUABLE", "renewal_weeks": 0})
+        # A renewal-basis row on a day other than Monday does not make a renewal week either.
+        rows = self.rows(lambda i: "NOT_RENEWED")
+        for r in rows[1::7]:
+            r["state_basis"] = pf.RENEWAL_BASIS
+        self.assertEqual(self.run_brier(rows)["renewal_kill"], {"status": "NOT_EVALUABLE", "renewal_weeks": 0})
+
+    def test_the_renewal_window_starts_at_the_first_paid_renewal_monday(self):
+        out = self.run_brier(self.rows(lambda i: pf.RENEWAL_BASIS if i >= 4 else "NOT_RENEWED"))
+        self.assertEqual([w["renewal_week"] for w in out["weeks"]], [False] * 4 + [True] * 8)
+        kill = out["renewal_kill"]
+        # Week 4 echoes week 3's inherited ELEVATED, so all 8 renewal weeks echo.
+        self.assertEqual((kill["status"], kill["renewal_weeks"], kill["echo_weeks"]), ("KILLED", 8, 8))
+
+    def test_an_unknown_previous_monday_never_echoes_a_null_monday(self):
+        weeks = [{"week": week, "valid": True, "renewal_week": True, "pending_rows": 0,
+                  "monday_state": None if i in (0, 3) else "NORMAL",
+                  "mean_brier": {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196}}
+                 for i, week in enumerate(schema.weeks_from("2026-W50", 8))]
+        # W50 has no previous Monday; W52 -> W53 is NORMAL -> None; W01 follows a null Monday.
+        self.assertEqual(pf.renewal_kill(weeks, params())["echo_weeks"], 4)
+
+    def test_a_null_monday_state_stays_null(self):
+        out = self.run_brier(self.rows(lambda i: pf.RENEWAL_BASIS, lambda i: None if i == 5 else "ELEVATED"))
+        self.assertEqual((out["weeks"][5]["monday_state"], out["weeks"][5]["renewal_week"]), (None, True))
+
+
 if __name__ == "__main__":
     unittest.main()
