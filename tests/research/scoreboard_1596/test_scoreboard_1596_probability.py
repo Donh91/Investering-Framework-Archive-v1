@@ -1046,5 +1046,68 @@ class Round7ProbabilityAbsentValueTests(unittest.TestCase):
         self.assertEqual(pf.params(reg)["tie_epsilon"], 0.0)
 
 
+
+class Round8ProbabilityRecordTests(unittest.TestCase):
+    """Round-8 review: the published per-week Brier means."""
+
+    def test_the_published_week_means(self):
+        inputs = {"rows": daily_rows("2026-W50", 1), "bars": quiet_bars("2026-W50", 9)}
+        out = runner.run_probability(sup.registration(BRIER)[0], inputs, sup.utc("2026-12-20T00:00:00Z"))
+        week = out["weeks"][0]
+        self.assertEqual((week["testable_rows"], week["valid"]), (2, False))
+        self.assertEqual(week["mean_brier_6"], {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196})
+        p = params()
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["HIGH", "HIGH", "NORMAL"], [1, 0, 0]), p,
+                                sup.utc("2026-12-20T00:00:00Z"))
+        [scored] = pf.week_table(rows, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        # SUBJECT maps HIGH to 0.55 and NORMAL to 0.1: (0.45^2 + 0.55^2 + 0.1^2) / 3 = 0.171666...
+        expected = {"SUBJECT": (0.45 ** 2 + 0.55 ** 2 + 0.1 ** 2) / 3,
+                    "CONSTANT_ELEVATED": (0.65 ** 2 + 0.35 ** 2 + 0.35 ** 2) / 3,
+                    "CLIMATOLOGY": (0.86 ** 2 + 0.14 ** 2 + 0.14 ** 2) / 3}
+        self.assertEqual(sorted(scored["mean_brier"]), sorted(expected))
+        for fid, value in expected.items():
+            self.assertAlmostEqual(scored["mean_brier"][fid], value, places=12)
+        self.assertEqual(scored["mean_brier_6"], {"SUBJECT": 0.171667, "CONSTANT_ELEVATED": 0.2225, "CLIMATOLOGY": 0.2596})
+
+
+    def test_the_published_week_entry(self):
+        inputs = {"rows": daily_rows("2026-W50", 1), "bars": quiet_bars("2026-W50", 9)}
+        out = runner.run_probability(sup.registration(BRIER)[0], inputs, sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual(out["weeks"], [{
+            "week": "2026-W50", "rows": 7, "testable_rows": 2, "pending_rows": 1, "valid": False,
+            "mean_brier_6": {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196},
+            "reliability": {"NORMAL": {"n": 2, "touched": 0}},
+            "results": {"CONSTANT_ELEVATED": None, "CLIMATOLOGY": None}, "decisive": False,
+            "renewal_week": False, "monday_state": "NORMAL"}])
+
+    def test_the_kill_publishes_its_means_to_six_decimals(self):
+        weeks = SweepProbabilityTests.kill_weeks(self, 8, subject=0.0123456789, constant=0.1234567891,
+                                                 climatology=0.0234567891)
+        out = pf.renewal_kill(weeks, params())
+        self.assertEqual(out["mean_brier_6"], {"SUBJECT": 0.012346, "CONSTANT_ELEVATED": 0.123457, "CLIMATOLOGY": 0.023457})
+
+    def test_scored_rows_are_listed_by_day(self):
+        rows = scored_week("2026-W50", ["NORMAL", "HIGH", "NORMAL"], [0, 1, 0])
+        for row, sha in zip(rows, ("f" * 64, "e" * 64, "d" * 64)):  # provenance sorts the other way round
+            row["source_sha256"] = sha
+        out, _ = pf.score_rows(list(reversed(rows)), params(), sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual([r["day"] for r in out], ["2026-12-07", "2026-12-08", "2026-12-09"])
+
+    def test_the_runner_reads_the_straddling_bar_close_not_its_low(self):
+        # M6 basis: the bar straddling the knowledge time (05:58Z) contributes its close only.
+        # Its low of 85 is 15 % below the start, its close of 95 only 5 %: the Monday row is not touched.
+        rows = daily_rows("2026-W50", 1)
+        bars = quiet_bars("2026-W50", 9)
+        bars[5] = sup.bar_record(schema.week_start("2026-W50") + 5 * H, 95.0, 85.0)
+        out = runner.run_probability(sup.registration(BRIER)[0], {"rows": rows, "bars": bars},
+                                     sup.utc("2026-12-20T00:00:00Z"))
+        monday = out["rows"][0]
+        self.assertEqual((monday["day"], monday["status"], monday["outcome"]), ("2026-12-07", schema.SCORED, pf.NOT_TOUCHED))
+        bars[6] = sup.bar_record(schema.week_start("2026-W50") + 6 * H, 95.0, 85.0)  # a full bar: its low counts
+        out = runner.run_probability(sup.registration(BRIER)[0], {"rows": rows, "bars": bars},
+                                     sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual(out["rows"][0]["outcome"], pf.TOUCHED)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -489,5 +489,18 @@ class Round7DecisionRecordTests(unittest.TestCase):
                          ("L1", self.reg["looks"][0]["min_wins"], dict.fromkeys(BOTH, 8), dict.fromkeys(BOTH, 0)))
 
 
+class Round8RegistrationShapeTests(unittest.TestCase):
+    """Round-8 review: a looks value that is not a list is NO_LOOKS, never a crash."""
+
+    def test_a_scalar_or_object_looks_is_no_looks(self):
+        for name in IDS:
+            for value in (5, True, 0, "L1", {"look": "L1"}, None):
+                with self.subTest(registration=name, looks=value):
+                    doc = copy.deepcopy(sup.registration(name)[0])
+                    doc["looks"] = value
+                    doc["prereg_sha256"] = schema.prereg_digest(doc)
+                    self.assertEqual(schema.validate_registration(doc, lock_commit_utc=sup.LOCK), ["NO_LOOKS"])
+
+
 if __name__ == "__main__":
     unittest.main()

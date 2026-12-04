@@ -1533,5 +1533,214 @@ class Round7MissingFieldTests(unittest.TestCase):
                 self.assertEqual((doc["verdict"], doc["errors"]), (schema.INVALID_REGISTRATION, ["UNKNOWN_EVENT_METRIC"]))
 
 
+class Round8EventPrecisionTests(unittest.TestCase):
+    """Round-8 review: drawdowns and closes are read exactly (no rounding), and only finite numbers count."""
+
+    REARM_BAR = 15
+
+    def rearm_book(self, value):
+        """The good book plus a second W50 firing at bar 20; bar 15 is the only possible re-arm between the two."""
+        book = good_book()
+        bars = schema.week_bars("2026-W50")
+        book.fire(bars[20])
+        for k in range(11, 20):
+            book.rows_by_bar[bars[k]]["doc"]["shadow_p1"]["p1_drawdown_from_prior24h_peak_pct"] = -6.0
+        book.rows_by_bar[bars[self.REARM_BAR]]["doc"]["shadow_p1"]["p1_drawdown_from_prior24h_peak_pct"] = value
+        return book
+
+    def test_the_rearm_drawdown_is_an_exact_finite_number(self):
+        self.assertEqual(params()["threshold_pct"], -5.0)
+        cases = {"just_above_the_line": (-4.9999996, schema.PASS, "G1_G2_G3_G4_HOLD", 0),
+                 "well_above_the_line": (-1.0, schema.PASS, "G1_G2_G3_G4_HOLD", 0),
+                 "on_the_line": (-5.0, schema.FAIL, "G4_INTEGRITY", 1),
+                 "just_below_the_line": (-5.0000004, schema.FAIL, "G4_INTEGRITY", 1),
+                 "below_the_line": (-6.0, schema.FAIL, "G4_INTEGRITY", 1),
+                 "boolean_true": (True, schema.FAIL, "G4_INTEGRITY", 1),
+                 "boolean_false": (False, schema.FAIL, "G4_INTEGRITY", 1),
+                 "string": ("-4.0", schema.FAIL, "G4_INTEGRITY", 1),
+                 "null": (None, schema.FAIL, "G4_INTEGRITY", 1)}
+        for label, (value, verdict, reason, violations) in cases.items():
+            with self.subTest(case=label):
+                out = gate(self.rearm_book(value))
+                self.assertEqual((out["verdict"], out["reason"]), (verdict, reason))
+                self.assertEqual(out["gates"]["G4"]["rearm_violations"], violations)
+                self.assertEqual(out["gates"]["G4"]["violations"], violations)
+
+    def test_a_trigger_close_is_confirmed_against_its_exact_value(self):
+        # 100.0000004 x 0.985 = 98.500000394; a close of 98.5000002 is below it, so the firing is CONFIRMED.
+        # Rounded to 6 decimals the trigger would be 100.0 and the bar (98.5000002 > 98.5) would not confirm it.
+        for close_3h, confirmation, verdict in ((98.5000002, ev.CONFIRMED, schema.PASS),
+                                                (98.5000005, ev.UNCONFIRMED, schema.FAIL)):
+            with self.subTest(close_3h=close_3h):
+                book = Book(GATE_WEEKS)
+                bars = schema.week_bars("2026-W50")
+                book.fire(bars[40], confirmed=False)
+                book.fire(bars[70], confirmed=False)
+                book.fire(bars[100], confirmed=False)
+                book.receipts[-1]["doc"]["triggering_observation"]["close"] = 100.0000004
+                book.closes[bars[100] + 3 * H] = close_3h
+                out = gate(book)
+                self.assertEqual([f["confirmation"] for f in out["firings"]],
+                                 [ev.UNCONFIRMED, ev.UNCONFIRMED, confirmation])
+                self.assertEqual(out["firings"][2]["close"], 100.0000004)
+                self.assertEqual(out["verdict"], verdict)
+                self.assertEqual(out["reason"], "G1_G2_G3_G4_HOLD" if verdict == schema.PASS else "G2_UNCONFIRMED_FIRINGS")
+
+    def test_a_trigger_close_that_is_not_a_finite_number_is_untestable(self):
+        for value in (True, "100.0", None):
+            with self.subTest(close=value):
+                book = Book(GATE_WEEKS)
+                bars = schema.week_bars("2026-W50")
+                book.fire(bars[40])
+                book.receipts[-1]["doc"]["triggering_observation"]["close"] = value
+                out = gate(book)
+                self.assertEqual((out["firings"][0]["close"], out["firings"][0]["confirmation"]),
+                                 (None, ev.UNTESTABLE))
+
+
+class Round8EventRecordTests(unittest.TestCase):
+    """Round-8 review: the exact field names and values of the GATE and KILL records."""
+
+    def book(self):
+        book = Book(GATE_WEEKS)
+        bars = schema.week_bars("2026-W50")
+        book.fire(bars[10], lead=120)
+        book.fire(bars[40], confirmed=False)
+        book.fire(bars[70], lead=10)
+        book.commits[sup.z(bars[70])] = sup.z(bars[70] + 5 * H)  # the bar reached main after its receipt
+        late = sup.receipt(bars[90])
+        book.receipts.append(sup.record(late, "2027-02-01T00:00:00Z"))  # committed after both evaluation times
+        return book
+
+    INTEGRITY = {"authority_violations": 0, "duplicate_receipts": 0, "rearm_violations": 0,
+                 "bar_committed_after_receipt": ["2026-12-09T22:00:00Z"], "missing_evidence": [],
+                 "replay_attestation": True, "violations": 1}
+
+    def test_the_gate_record(self):
+        out = gate(self.book())
+        self.assertEqual(sorted(out), ["excluded", "firings", "gates", "reason", "valid_weeks", "verdict", "weeks"])
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+        self.assertEqual(out["gates"], {"G1_valid_weeks": 4, "G1_required": 4, "G2_failed_weeks": [],
+                                        "G3": "NOT_EVALUABLE", "G3_joint_firings": 2, "G3_short_leads": 1,
+                                        "G4": self.INTEGRITY})
+        self.assertEqual(out["excluded"], {schema.EXCLUDED_LATE: 1, schema.EXCLUDED_PROVENANCE: 0,
+                                           "EXCLUDED_COMMITTED_AFTER_ARRIVAL_CUTOFF": 0})
+
+    def test_the_firing_rows(self):
+        out = gate(self.book())
+        rows = [{k: v for k, v in f.items() if k != "provenance"} for f in out["firings"]]
+        common = {"week": "2026-W50", "close": 100.0, "delivery_delay_seconds": 720.0}
+        self.assertEqual(rows, [
+            {**common, "bar_open_utc": "2026-12-07T10:00:00Z", "evaluated_at_utc": "2026-12-07T11:12:00Z",
+             "receipt_id": sup.receipt_id(sup.utc("2026-12-07T10:00:00Z")), "confirmation": ev.CONFIRMED,
+             "joint": True, "lead_minutes": 120.0, "short_lead": False, "heat_entry_utc": "2026-12-07T13:12:00Z"},
+            {**common, "bar_open_utc": "2026-12-08T16:00:00Z", "evaluated_at_utc": "2026-12-08T17:12:00Z",
+             "receipt_id": sup.receipt_id(sup.utc("2026-12-08T16:00:00Z")), "confirmation": ev.UNCONFIRMED,
+             "joint": False, "lead_minutes": None, "short_lead": None, "heat_entry_utc": None},
+            {**common, "bar_open_utc": "2026-12-09T22:00:00Z", "evaluated_at_utc": "2026-12-09T23:12:00Z",
+             "receipt_id": sup.receipt_id(sup.utc("2026-12-09T22:00:00Z")), "confirmation": ev.CONFIRMED,
+             "joint": True, "lead_minutes": 10.0, "short_lead": True, "heat_entry_utc": "2026-12-09T23:22:00Z"}])
+        self.assertEqual(sorted(out["firings"][1]["provenance"]), ["committed_at_utc", "source_commit", "source_sha256"])
+
+    def test_the_week_summary_of_the_gate(self):
+        out = gate(self.book())
+        self.assertEqual(out["weeks"][0], {
+            "week": "2026-W50", "ledger_rows": 172, "bars_evaluated": 168, "bars_per_week": 168,
+            "max_consecutive_unevaluated": 0, "unknown_shadow_status_rows": 0, "valid": True, "firings": 3,
+            "unconfirmed_firings": 1, "untestable_firings": 0, "missing_receipt_firings": 0, "pending_firings": 0,
+            "joint_firings": 2, "short_lead_firings": 1, "lead_minutes": [10.0, 120.0]})
+
+    def test_the_failed_g2_weeks_are_named(self):
+        book = Book(GATE_WEEKS)
+        book.fire_week("2026-W50", [(False, None)] * 3)
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["reason"], out["gates"]["G2_failed_weeks"]),
+                         (schema.FAIL, "G2_UNCONFIRMED_FIRINGS", ["2026-W50"]))
+
+    def test_a_heat_entry_at_the_firing_instant_is_a_joint_short_lead(self):
+        # A lead of exactly 0 minutes is joint (within +/-24 h) and short (< 30 min); it is not 'no lead'.
+        book = Book(GATE_WEEKS)
+        for week in GATE_WEEKS:
+            book.fire_week(week, [(True, 0)])
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G3_SHORT_LEADS"))
+        self.assertEqual((out["gates"]["G3_joint_firings"], out["gates"]["G3_short_leads"]), (4, 4))
+        self.assertEqual(out["weeks"][0]["lead_minutes"], [0.0])
+        book = Book(KillTests.FULL)
+        book.fire_week("2026-W51", [(True, 0)])
+        out = kill(book, KillTests.END)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.KILLED, "CLAUSE_B_SHORT_LEADS"))
+        self.assertEqual(out["clauses"], {"a_weeks": [], "b": True, "joint_firings": 1, "short_leads": 1})
+
+    def test_the_kill_row_of_a_missing_receipt(self):
+        book = Book(KillTests.FULL)
+        bar = schema.week_bars("2026-W51")[40]
+        book.rows_by_bar[bar]["doc"]["shadow_p1"]["p1_fired"] = True
+        out = kill(book, KillTests.END)
+        self.assertEqual(out["firings"], [{"week": "2026-W51", "bar_open_utc": "2026-12-15T16:00:00Z",
+                                           "confirmation": ev.MISSING_RECEIPT, "joint": False, "short_lead": None,
+                                           "lead_minutes": None, "receipt_id": None}])
+        self.assertEqual(out["weeks"][2]["missing_receipt_firings"], 1)
+
+    def test_the_missing_evidence_records_and_their_order(self):
+        book = good_book()
+        w50, w51 = schema.week_bars("2026-W50"), schema.week_bars("2026-W51")
+        book.receipts.append(sup.record({"cause_code": 7}, "2026-12-08T00:00:00Z"))  # cause cannot be read
+        book.receipts.append("not a record")
+        other_kind = sup.receipt(w50[60])
+        other_kind["kind"] = "OTHER"
+        book.receipts.append(sup.record(other_kind, w50[60] + 2 * H))
+        for bar in (w50[100], w51[100]):  # the ledger says P1 fired, but there is no receipt
+            book.rows_by_bar[bar]["doc"]["shadow_p1"]["p1_fired"] = True
+        no_bar = book.rows_by_bar[w50[50]]["doc"]["shadow_p1"]
+        no_bar.update(p1_fired=True, bar_open_utc=None)
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G4_INTEGRITY"))
+        # Receipt problems in input order, then the ledger's missing receipts by week, then bar (a missing bar last
+        # within its week, so the W50 row without a bar comes before the W51 row).
+        self.assertEqual(out["gates"]["G4"]["missing_evidence"], [
+            {"kind": "UNPARSEABLE_RECEIPT", "week": None, "bar_open_utc": None},
+            {"kind": "UNPARSEABLE_RECEIPT", "week": None, "bar_open_utc": None},
+            {"kind": "UNPARSEABLE_P1_RECEIPT", "week": "2026-W50", "bar_open_utc": "2026-12-09T12:00:00Z"},
+            {"kind": "P1_RECEIPT_MISSING_FOR_LEDGER_ROW", "week": "2026-W50", "bar_open_utc": "2026-12-11T04:00:00Z"},
+            {"kind": "P1_FIRED_LEDGER_ROW_WITHOUT_BAR", "week": "2026-W50", "bar_open_utc": None},
+            {"kind": "P1_RECEIPT_MISSING_FOR_LEDGER_ROW", "week": "2026-W51", "bar_open_utc": "2026-12-18T04:00:00Z"}])
+        self.assertEqual(out["gates"]["G4"]["violations"], 6)
+
+    def test_a_firing_without_a_heat_entry_is_not_joint(self):
+        firing = {"evaluated_at_utc": sup.utc("2026-12-08T17:12:00Z")}
+        far = [sup.utc("2026-12-09T17:12:01Z"), sup.utc("2026-12-07T17:11:59Z")]
+        self.assertEqual(ev.pair(firing, far, params()),
+                         {"joint": False, "lead_minutes": None, "short_lead": None, "heat_entry_utc": None})
+
+    def test_the_kill_record(self):
+        out = kill(self.book(), "2026-12-15T12:00:00Z")
+        self.assertEqual(sorted(out), ["clauses", "excluded", "firings", "integrity", "reason", "verdict", "weeks"])
+        self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "WINDOW_OPEN"))
+        self.assertEqual(out["clauses"], {"a_weeks": [], "b": None, "joint_firings": 2, "short_leads": 1})
+        self.assertEqual(out["integrity"], self.INTEGRITY)
+        self.assertEqual(out["excluded"], {schema.EXCLUDED_LATE: 939, schema.EXCLUDED_PROVENANCE: 0,
+                                           "EXCLUDED_COMMITTED_AFTER_ARRIVAL_CUTOFF": 0})
+
+
+class Round8RecordListTests(unittest.TestCase):
+    """Round-8 review: a record list given as a Python tuple is read exactly like a list (pinned, not rejected).
+
+    JSON has no tuples, so this matters only to Python callers; normalize_inputs turns every tuple into a list.
+    """
+
+    def test_tuple_record_lists_read_like_lists(self):
+        reg, digest = sup.registration(GATE)
+        base = good_book().inputs()
+        want = runner.run(reg, base, sup.utc(GATE_NOW), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual(want["verdict"], schema.PASS)
+        for key in ("receipts", "ledger", "bars"):
+            with self.subTest(record_list=key):
+                inputs = {**base, key: tuple(base[key])}
+                doc = runner.run(reg, inputs, sup.utc(GATE_NOW), registration_sha256=digest, lock_commit_utc=sup.LOCK)
+                self.assertEqual(doc, want)
+        self.assertEqual(runner.normalize_inputs({"receipts": (1, 2), "ledger": ()}), {"receipts": [1, 2], "ledger": []})
+
+
 if __name__ == "__main__":
     unittest.main()

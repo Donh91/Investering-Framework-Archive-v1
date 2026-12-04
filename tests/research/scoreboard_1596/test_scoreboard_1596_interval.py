@@ -799,5 +799,105 @@ class Round7IntervalMissingFieldTests(unittest.TestCase):
                 self.assertEqual(doc["verdict"], schema.RUNNING)
 
 
+class Round8IntervalPrecisionTests(unittest.TestCase):
+    """Round-8 review: prices are read exactly (no rounding) at any scale, and only finite numbers count."""
+
+    L1_NOW = "2027-02-01T07:00:00Z"
+
+    @staticmethod
+    def scaled(rows, factor):
+        out = copy.deepcopy(rows)
+        for r in out:
+            r["y"] *= factor
+            r["p0"] *= factor
+            r["forecasts"] = {fid: [band[0] * factor, band[1] * factor] for fid, band in r["forecasts"].items()}
+        return out
+
+    def test_scaling_every_price_changes_no_week_and_no_verdict(self):
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        want = run_e1(rows, self.L1_NOW)
+        self.assertEqual(want["verdict"], schema.PASS)
+        for factor in (4e-9, 1e6):
+            with self.subTest(factor=factor):
+                doc = run_e1(self.scaled(rows, factor), self.L1_NOW)
+                self.assertEqual(doc["rows"][0]["p0"], 100.0 * factor)
+                self.assertEqual(doc["verdict"], schema.PASS)
+                self.assertEqual(doc["weeks"], want["weeks"])
+                self.assertEqual((doc["looks"], doc["decisive_weeks"]), (want["looks"], want["decisive_weeks"]))
+                self.assertEqual({r["status"] for r in doc["rows"]}, {schema.SCORED})
+
+    def test_the_eqw_band_is_centred_on_the_exact_p0(self):
+        # A subject band of p0 +/- 1 is exactly the EQW band, so every week ties with B_EQW and no week is decisive.
+        # Centred on p0 rounded to 6 decimals (100.0), B_EQW would lose by 4e-8 > tie_epsilon every week.
+        p0 = 100.0000004
+        rows = [r for w in WEEKS8 for r in e1_rows(w, cn=(p0 - 1, p0 + 1), ys=[102.5] * 14)]
+        for r in rows:
+            r["p0"] = p0
+        doc = run_e1(rows, self.L1_NOW)
+        self.assertEqual(doc["verdict"], schema.RUNNING)
+        self.assertEqual([w["results"] for w in doc["weeks"]], [{"B_EQW": "T", RW: "L"}] * 8)
+        self.assertEqual(doc["decisive_weeks"], [])
+        self.assertEqual(interval_family.eqw_band(p0, [p0 - 1, p0 + 1]), (p0 - 1, p0 + 1))
+        self.assertEqual(interval_family.eqw_band(4e-7, [3e-7, 5e-7]), (3e-7, 5e-7))
+
+    def test_a_price_that_is_not_a_finite_number_is_untestable(self):
+        rows = e1_rows(WEEKS8[0])
+        ids = list(rows[0]["forecasts"])
+        for key, reason in (("y", "OUTCOME_MISSING"), ("p0", "NORMALIZER_MISSING")):
+            for value in ("100.0", True, None, [100.0]):
+                with self.subTest(key=key, value=value):
+                    row = {**rows[0], key: value}
+                    out = interval_family.score_row(row, ids, 0.2)
+                    self.assertEqual((out["status"], out["reason"], out[key]), (schema.UNTESTABLE, reason, None))
+                    doc = run_e1([row, *rows[1:]], "2026-12-14T07:00:00Z")
+                    [bad] = [r for r in doc["rows"] if r["status"] == schema.UNTESTABLE]
+                    self.assertEqual((bad["reason"], bad[key]), (reason, None))
+
+    def test_an_on_time_twin_with_a_price_that_is_not_a_number_is_a_duplicate(self):
+        rows = e1_rows(WEEKS8[0])
+        for key in ("y", "p0"):
+            for value in ("100.0", True):
+                with self.subTest(key=key, value=value):
+                    twin = {**rows[0], key: value}
+                    doc = run_e1([*rows, twin], "2026-12-14T07:00:00Z")
+                    dups = [r for r in doc["rows"] if r["reason"] == schema.DUPLICATE_ROW]
+                    self.assertEqual(len(dups), 2)
+                    self.assertEqual(sorted(str(r[key]) for r in dups), sorted(["None", str(float(rows[0][key]))]))
+
+    def test_the_published_week_entry(self):
+        doc = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T07:00:00Z")
+        self.assertEqual(doc["weeks"], [{
+            "week": "2026-W50", "rows": 14, "untestable_rows": 0, "paired_rows": 14, "valid": True,
+            "mean_interval_score_6": {SUBJECT: round((12 * 0.02 + 2 * 0.07) / 14, 6),
+                                      "B_EQW": round((12 * 0.04 + 2 * 0.12) / 14, 6), RW: 0.08},
+            "covered_count": {SUBJECT: 12, "B_EQW": 0, RW: 14},
+            "coverage": {SUBJECT: round(12 / 14, 6), "B_EQW": 0.0, RW: 1.0},
+            "mean_width_6": {SUBJECT: 0.02, "B_EQW": 0.02, RW: 0.08},
+            "results": {"B_EQW": "W", RW: "W"}, "decisive": True}])
+        self.assertEqual(doc["weeks"][0]["coverage"][SUBJECT], 0.857143)
+
+    def test_the_duplicate_row_record(self):
+        rows = e1_rows(WEEKS8[0])
+        doc = run_e1([*rows, dict(rows[0])], "2026-12-14T07:00:00Z")
+        dup = {"week": "2026-W50", "asset": "BTC", "day": 1,
+               "provenance": {"source_commit": sup.COMMIT, "source_sha256": "d" * 64,
+                              "committed_at_utc": "2026-12-08T00:10:00Z"},
+               "forecasts": {}, "paired": False, "y": 101.2, "p0": 100.0,
+               "status": schema.UNTESTABLE, "reason": schema.DUPLICATE_ROW}
+        self.assertEqual([r for r in doc["rows"] if r["reason"] == schema.DUPLICATE_ROW], [dup, dup])
+
+    def test_scored_rows_are_listed_by_week_asset_and_day(self):
+        rows = [r for w in WEEKS8[:2] for r in e1_rows(w, ys=[101.2 - 0.1 * i for i in range(14)])]
+        random.Random(8).shuffle(rows)
+        doc = run_e1(rows, "2026-12-21T07:00:00Z")
+        want = [(w, a, d) for w in WEEKS8[:2] for a in ("BTC", "ETH") for d in range(1, 8)]
+        self.assertEqual([(r["week"], r["asset"], r["day"]) for r in doc["rows"]], want)
+
+    def test_tuple_record_lists_read_like_lists(self):
+        # Pinned, not rejected: a Python tuple of rows is read exactly like the list (JSON has no tuples).
+        rows = [r for w in WEEKS8 for r in e1_rows(w)]
+        self.assertEqual(run_e1(tuple(rows), self.L1_NOW), run_e1(rows, self.L1_NOW))
+
+
 if __name__ == "__main__":
     unittest.main()
