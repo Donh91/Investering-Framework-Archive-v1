@@ -98,8 +98,11 @@ LADDER_RANK = {"UNAVAILABLE": -1, "HARD_WAIT": 0, "WAIT": 1, "HOLD": 2, "PREPARE
 #   (b) in at least 80 % of joint firings (this cause and the existing heat
 #       gate both fire in the same episode) it leads the existing heat gate by
 #       less than 30 minutes.
-#   The decision ledger (R2) records the live gate next to the shadow on every
-#   new bar so (a) and (b) can be scored from committed rows.
+#   The decision ledger (R2) records the live gate next to the shadow once per
+#   (bar_open, cause), so later live heat transitions within a bar are kept and
+#   (a) and (b) can be scored from committed rows (KOM-01 P2-2, WO-CN2-01).
+#   Locked registrations: 06_RESEARCH_LAB/scoreboard_1596/registrations/
+#   P1_GATE_4W_v1.json (G4 gate) and P1_KILL_8W_v1.json (this kill rule).
 # Rollback: revert the PR that added this block; the shadow files are inert.
 # ---------------------------------------------------------------------------
 HOURLY_ROOT = Path("03_DAILY_CAPTURE_LOGS/hourly")
@@ -1017,6 +1020,31 @@ def run_shadow_p1(
     return result
 
 
+def ledger_cause(row: Mapping[str, Any]) -> str:
+    """Live cause half of the decision-ledger dedupe key (bar_open, cause).
+
+    KOM-01 P2-2 (WO-CN2-01): deduplicating on the bar alone kept only the
+    first decision of a bar, so a live HOT transition or a newly dispatched or
+    suppressed cause on a later evaluation of the same bar never reached the
+    ledger. The live cause is the heat state, the dispatch flag and the sorted
+    union of dispatched and suppressed cause codes. A pure reason change (for
+    example COOLDOWN_ACTIVE after NO_MATERIAL_CHANGE with no cause codes) is
+    not a new cause. Computed from row fields only, so rows written before
+    this change dedupe the same way.
+    """
+    codes = sorted({str(c) for c in list(row.get("cause_codes") or []) + list(row.get("suppressed_cause_codes") or [])})
+    return "|".join((
+        f"heat={row.get('heat_state') or 'UNKNOWN'}",
+        f"dispatch={'1' if row.get('dispatch') is True else '0'}",
+        f"causes={'+'.join(codes) or '-'}",
+    ))
+
+
+def _evaluated_shadow_bar(row: Mapping[str, Any]) -> Any:
+    shadow = row.get("shadow_p1") if isinstance(row.get("shadow_p1"), Mapping) else {}
+    return shadow.get("bar_open_utc") if shadow.get("status") == "EVALUATED" else None
+
+
 def persist_decision_ledger(
     repo_root: Path,
     output_root: Path,
@@ -1025,27 +1053,33 @@ def persist_decision_ledger(
     shadow: Mapping[str, Any] | None,
     now: datetime,
 ) -> bool:
-    """R2: append every decision with new_price_observation=true, once per bar open.
+    """R2: append every decision with new_price_observation=true, once per (bar open, cause).
 
     Includes NO_MATERIAL_CHANGE and suppressed decisions, which the live path
     never commits. Append-only daily JSONL; an existing row is never rewritten.
+    The dedupe key is (market_observation_open_utc, ledger_cause(row)), so a
+    later evaluation of the same bar is recorded only when its cause differs.
+
+    A fresh shadow EVALUATED read is recorded even when the live market state
+    is not a new observation (UNAVAILABLE or UNCHANGED_NO_NEW_OBSERVATION): the
+    row is filed under the shadow bar's date with market_observation_open_utc
+    null. Otherwise G1 would undercount evaluated bars and the G4 re-arm check
+    could miss the only above-line read between two firings (review of #2452).
     """
-    if not isinstance(market, Mapping) or market.get("new_price_observation") is not True:
-        return False
-    bar_open = parse_utc(market.get("market_observation_open_utc"))
-    if bar_open is None:
-        return False
-    bar_key = _z(bar_open)
-    path = (repo_root / output_root / SHADOW_P1_DIR / "decisions" / f"{bar_open:%Y}" / f"{bar_open:%m}"
-            / f"{bar_open:%Y-%m-%d}.jsonl")
-    if path.exists():
-        for line in path.read_text().splitlines():
-            try:
-                if json.loads(line).get("market_observation_open_utc") == bar_key:
-                    return False
-            except (ValueError, AttributeError):
-                continue
     shadow = shadow if isinstance(shadow, Mapping) else {}
+    market = market if isinstance(market, Mapping) else {}
+    market_bar = parse_utc(market.get("market_observation_open_utc"))
+    new_observation = market.get("new_price_observation") is True and market_bar is not None
+    shadow_bar = parse_utc(shadow.get("bar_open_utc")) if shadow.get("status") == "EVALUATED" else None
+    if new_observation:
+        bar_key: str | None = _z(market_bar)
+        file_day = market_bar
+    elif shadow_bar is not None:
+        bar_key, file_day = None, shadow_bar
+    else:
+        return False
+    day_dir = repo_root / output_root / SHADOW_P1_DIR / "decisions"
+    path = day_dir / f"{file_day:%Y}" / f"{file_day:%m}" / f"{file_day:%Y-%m-%d}.jsonl"
     heat = shadow.get("heat") if isinstance(shadow.get("heat"), Mapping) else {}
     p1 = shadow.get("p1") if isinstance(shadow.get("p1"), Mapping) else {}
     row = {
@@ -1054,7 +1088,7 @@ def persist_decision_ledger(
         "market_observation_open_utc": bar_key,
         "predecessor_market_observation_open_utc": market.get("predecessor_market_observation_open_utc"),
         "directional_state": market.get("directional_state"),
-        "new_price_observation": True,
+        "new_price_observation": True if new_observation else market.get("new_price_observation"),
         "dispatch": bool(decision.get("dispatch")),
         "reason": decision.get("reason"),
         "cause_codes": list(decision.get("cause_codes") or []),
@@ -1080,6 +1114,37 @@ def persist_decision_ledger(
         },
         "authority": {"shadow_record_only": True, **SHADOW_AUTHORITY},
     }
+    # The shadow's first EVALUATED read of its bar is its own cause: it is
+    # recorded even when the live cause repeats (the P1 gate counts evaluated
+    # shadow bars from these rows), and only once per shadow bar.
+    cause = ledger_cause(row)
+    row["ledger_cause"] = cause
+    fresh_shadow_bar = _evaluated_shadow_bar(row)
+    live_seen = shadow_seen = False
+    # The shadow bar's EVALUATED read may sit in the market bar's day file or
+    # in the shadow bar's own day file; both are scanned for it.
+    scan = [path]
+    if shadow_bar is not None:
+        shadow_path = day_dir / f"{shadow_bar:%Y}" / f"{shadow_bar:%m}" / f"{shadow_bar:%Y-%m-%d}.jsonl"
+        if shadow_path != path:
+            scan.append(shadow_path)
+    for candidate in scan:
+        if not candidate.exists():
+            continue
+        for line in candidate.read_text().splitlines():
+            try:
+                old = json.loads(line)
+                if (bar_key is not None and candidate == path
+                        and old.get("market_observation_open_utc") == bar_key and ledger_cause(old) == cause):
+                    live_seen = True
+                if fresh_shadow_bar is not None and _evaluated_shadow_bar(old) == fresh_shadow_bar:
+                    shadow_seen = True
+            except (ValueError, AttributeError):
+                continue
+    if bar_key is None and shadow_seen:
+        return False
+    if live_seen and (fresh_shadow_bar is None or shadow_seen):
+        return False
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as fh:
         fh.write(json.dumps(row, sort_keys=True) + "\n")
