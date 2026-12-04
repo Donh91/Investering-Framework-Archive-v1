@@ -255,5 +255,86 @@ class ClockTests(unittest.TestCase):
         self.assertIsNone(schema.parse_utc(None))
 
 
+class SweepSchemaTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: the shared schema."""
+
+    def setUp(self):
+        self.reg = sup.registration("E1_CN_DAILY_CLOSE_BAND_v1")[0]
+
+    def errors(self, **change):
+        doc = copy.deepcopy({**self.reg, **change})
+        doc["prereg_sha256"] = schema.prereg_digest(doc)
+        return schema.validate_registration(doc, lock_commit_utc=sup.LOCK)
+
+    def test_the_published_vocabulary(self):
+        self.assertEqual(schema.VERDICTS, ("RUNNING", "PASS", "FAIL", "INCONCLUSIVE", "REVERSED", "NOT_SUPPORTED",
+                                           "KILLED", "INSUFFICIENT_EVIDENCE", "INVALID_REGISTRATION",
+                                           "ENDED_METHOD_CHANGED"))
+        self.assertEqual((schema.SCORED, schema.UNTESTABLE, schema.DUPLICATE_ROW), ("SCORED", "UNTESTABLE", "DUPLICATE_ROW"))
+        self.assertEqual((schema.EXCLUDED_LATE, schema.EXCLUDED_PROVENANCE, schema.EXCLUDED_AFTER_CUTOFF),
+                         ("EXCLUDED_COMMITTED_AFTER_EVALUATION", "EXCLUDED_PROVENANCE_MISSING",
+                          "EXCLUDED_COMMITTED_AFTER_ARRIVAL_CUTOFF"))
+
+    def test_each_registration_field_check(self):
+        cases = {"unknown_family": ({"family": "F-XYZ"}, "UNKNOWN_FAMILY"),
+                 "not_locked": ({"status": "DRAFT"}, "NOT_LOCKED"),
+                 "arrival_rule_null": ({"arrival_rule": None}, "BAD_ARRIVAL_RULE"),
+                 "arrival_rule_list": ({"arrival_rule": [6]}, "BAD_ARRIVAL_RULE"),
+                 "bad_lock_deadline": ({"lock_deadline_utc": "2026-12-07"}, "BAD_LOCK_DEADLINE"),
+                 "authority_null": ({"authority": None}, "AUTHORITY_NOT_RESEARCH_ONLY"),
+                 "promotion_rule_null": ({"promotion_rule": None}, "PROMOTION_RULE_NOT_OWNER_D2"),
+                 "grace_one_hour": ({"arrival_rule": {**self.reg["arrival_rule"], "grace_hours": 1}}, None),
+                 "grace_one_day": ({"arrival_rule": {**self.reg["arrival_rule"], "grace_hours": 24}}, None),
+                 "calibration_null": ({"promotion_rule": {**self.reg["promotion_rule"],
+                                                          "non_e1_upgrade_calibration": None}},
+                                      "PROMOTION_RULE_NOT_OWNER_D2"),
+                 "one_comparator_without_id": ({"comparators": [self.reg["comparators"][0], {"definition": "x"}]},
+                                               "NO_COMPARATORS"),
+                 "one_look_not_an_object": ({"looks": [self.reg["looks"][0], "L2"]}, "NO_LOOKS"),
+                 "bad_first_week": ({"first_week": "2026-50"}, "BAD_FIRST_WEEK")}
+        for label, (change, error) in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(self.errors(**change), [] if error is None else [error])
+
+    def test_clock_and_canonical_byte_details(self):
+        self.assertIsNone(schema.parse_utc("2026-12-07T00:00:00X"))
+        self.assertEqual(schema.parse_utc("2026-12-07T00:00:00Z"), sup.utc("2026-12-07T00:00:00+00:00"))
+        self.assertIsNone(schema.committed_at("2026-12-07T00:00:00Z"))
+        self.assertEqual(schema.canonical_bytes({"c": "æ", "a": 1}), '{"a":1,"c":"æ"}'.encode())
+        with self.assertRaises(ValueError):
+            schema.canonical_bytes({"x": float("nan")})
+
+
+class SweepVerdictTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: look decisions."""
+
+    def setUp(self):
+        self.reg = sup.registration("RISK_STATE_BRIER_v1")[0]
+        self.late = sup.utc("2027-12-01T00:00:00Z")
+        self.after_l1 = sup.utc("2027-02-10T00:00:00Z")  # eight weeks from W50 complete, before the cap
+
+    def test_pooled_coverage_needs_paired_rows(self):
+        band = (0.7, 1.0)
+        self.assertEqual(verdict.coverage_within(0, 0, band), (None, False))
+        self.assertEqual(verdict.coverage_within(1, 1, band), (1.0, True))
+
+    def test_pass_needs_the_wins_against_every_comparator(self):
+        out = verdict.decide_looks(weeks([res("W")] * 2 + [res("W", "L")] * 2 + [res("W")] * 4), self.reg,
+                                   self.after_l1)
+        self.assertEqual((out["verdict"], out["looks"][0]["wins"]), (schema.INCONCLUSIVE, {BOTH[0]: 8, BOTH[1]: 6}))
+
+    def test_a_look_is_taken_at_exactly_its_earliest_time(self):
+        reg = copy.deepcopy(self.reg)
+        reg["looks"][0]["earliest_utc"] = schema.iso(self.after_l1)
+        self.assertEqual(verdict.decide_looks(weeks([res("W")] * 8), reg, self.after_l1)["verdict"], schema.PASS)
+        before = self.after_l1 - timedelta(seconds=1)
+        self.assertEqual(verdict.decide_looks(weeks([res("W")] * 8), reg, before)["verdict"], schema.RUNNING)
+
+    def test_the_calendar_cap_ends_the_registration_at_exactly_its_end(self):
+        cap_end = sup.utc(verdict.decide_looks([], self.reg, self.late)["calendar_cap_end_utc"])
+        self.assertEqual(verdict.decide_looks([], self.reg, cap_end)["verdict"], schema.INSUFFICIENT_EVIDENCE)
+        self.assertEqual(verdict.decide_looks([], self.reg, cap_end - timedelta(seconds=1))["verdict"], schema.RUNNING)
+
+
 if __name__ == "__main__":
     unittest.main()

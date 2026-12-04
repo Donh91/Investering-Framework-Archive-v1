@@ -700,6 +700,339 @@ class KillTests(unittest.TestCase):
         self.assertEqual(kill(book, self.END)["verdict"], schema.INSUFFICIENT_EVIDENCE)
 
 
+class SweepEventTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: tests for the F-EVT mutants no earlier test killed."""
+
+    def test_the_published_vocabulary(self):
+        self.assertEqual((ev.CONFIRMED, ev.UNCONFIRMED, ev.UNTESTABLE, ev.PENDING, ev.MISSING_RECEIPT, ev.NOT_EVALUABLE),
+                         ("CONFIRMED", "UNCONFIRMED", "UNTESTABLE", "PENDING", "MISSING_RECEIPT", "NOT_EVALUABLE"))
+
+    def test_every_known_shadow_status_keeps_a_week_valid(self):
+        p = params()
+        book = Book(["2026-W50"])
+        for k, status in enumerate(("BAR_ALREADY_EVALUATED", "HOURLY_SOURCE_STALE", "HOURLY_TAPE_INCOMPLETE")):
+            bar = schema.week_bars("2026-W50")[30 + k]
+            book.ledger.append(sup.record(sup.ledger_row(bar, status=status, evaluated=bar + H + timedelta(minutes=30)),
+                                          bar + 2 * H))
+        cov = ev.week_coverage(book.inputs()["ledger"], "2026-W50", p)
+        self.assertEqual((cov["unknown_shadow_status_rows"], cov["valid"]), (0, True))
+
+    def test_only_rows_anchored_inside_the_week_count_for_its_status(self):
+        p = params()
+        start, end = schema.week_start("2026-W50"), schema.week_end("2026-W50")
+        for anchor, unknown in ((start - H, 0), (start, 1), (end - H, 1), (end, 0)):
+            with self.subTest(anchor=sup.z(anchor)):
+                book = Book(["2026-W50"])
+                book.ledger.append(sup.record(sup.ledger_row(anchor, status=None), anchor + 2 * H))
+                cov = ev.week_coverage(book.inputs()["ledger"], "2026-W50", p)
+                self.assertEqual((cov["unknown_shadow_status_rows"], cov["valid"]), (unknown, unknown == 0))
+
+    def test_pairing_is_within_24_hours_inclusive_and_a_30_minute_lead_is_not_short(self):
+        p = params()
+        t = sup.utc("2026-12-08T11:12:00Z")
+        firing = {"evaluated_at_utc": t}
+        for offset, joint in ((timedelta(hours=24), True), (-timedelta(hours=24), True),
+                              (timedelta(hours=24, minutes=1), False), (-timedelta(hours=24, minutes=1), False)):
+            with self.subTest(offset=str(offset)):
+                self.assertEqual(ev.pair(firing, [t + offset], p)["joint"], joint)
+        self.assertFalse(ev.pair(firing, [t + timedelta(minutes=30)], p)["short_lead"])
+        self.assertTrue(ev.pair(firing, [t + timedelta(minutes=29, seconds=59)], p)["short_lead"])
+
+    def test_a_rearm_needs_an_evaluated_usable_above_the_line_bar_in_between(self):
+        p = params()
+        a, b, c = (schema.week_bars("2026-W50")[k] for k in (20, 22, 24))
+        fired = [{"bar_open_utc": a}, {"bar_open_utc": c}]
+        self.assertEqual(ev.rearm_violations(fired, [sup.record(sup.ledger_row(b), b + 2 * H)], p), [])
+        cases = {"drawdown_below_the_line": lambda s: s.update(p1_drawdown_from_prior24h_peak_pct=-6.0),
+                 "drawdown_at_the_line": lambda s: s.update(p1_drawdown_from_prior24h_peak_pct=-5.0),
+                 "drawdown_missing": lambda s: s.update(p1_drawdown_from_prior24h_peak_pct=None),
+                 "status_not_evaluated": lambda s: s.update(status="BAR_ALREADY_EVALUATED"),
+                 "p1_not_usable": lambda s: s.update(p1_status="STALE"),
+                 "bar_unknown": lambda s: s.update(bar_open_utc=None)}
+        for label, change in cases.items():
+            with self.subTest(label=label):
+                row = sup.ledger_row(b)
+                change(row["shadow_p1"])
+                self.assertEqual(len(ev.rearm_violations(fired, [sup.record(row, b + 2 * H)], p)), 1)
+        for edge in (a, c):  # strictly between: a re-arm bar at either firing bar does not count
+            with self.subTest(edge=sup.z(edge)):
+                self.assertEqual(len(ev.rearm_violations(fired, [sup.record(sup.ledger_row(edge), edge + 2 * H)], p)), 1)
+
+    def test_the_ledger_cutoff_week_comes_from_the_shadow_bar_then_the_market_bar(self):
+        p = params()
+        bar = schema.week_bars("2026-W50")[-1]  # Sunday 23:00Z, evaluated Monday 00:05Z of W51
+        late = schema.week_end("2026-W50") + timedelta(hours=6, seconds=1)
+        kept, excluded = ev.admit_ledger([sup.record(sup.ledger_row(bar), late)], p, late + timedelta(days=1))
+        self.assertEqual((kept, excluded[schema.EXCLUDED_AFTER_CUTOFF]), ([], 1))
+        row = sup.ledger_row(bar)
+        row["shadow_p1"]["bar_open_utc"] = None  # no shadow bar: the market bar's week decides
+        kept, excluded = ev.admit_ledger([sup.record(row, late)], p, late + timedelta(days=1))
+        self.assertEqual((kept, excluded[schema.EXCLUDED_AFTER_CUTOFF]), ([], 1))
+
+    def test_malformed_ledger_and_receipt_fields_never_crash(self):
+        bar = schema.week_bars("2026-W51")[60]
+        cases = {
+            "ledger_doc_not_object": lambda b: b.ledger.append(sup.record({}, bar + 2 * H) | {"doc": "garbage"}),
+            "ledger_without_evaluated_at": lambda b: b.rows_by_bar[bar]["doc"].pop("evaluated_at_utc"),
+            "receipt_ids_none": lambda b: b.rows_by_bar[bar]["doc"]["shadow_p1"].update(receipt_ids=None),
+            "receipt_ids_a_string": lambda b: b.rows_by_bar[bar]["doc"]["shadow_p1"].update(
+                receipt_ids=sup.receipt_id(bar)),
+        }
+        for label, change in cases.items():
+            with self.subTest(label=label):
+                book = good_book()
+                change(book)
+                out = gate(book)
+                self.assertEqual((out["verdict"], out["reason"]), (schema.PASS, "G1_G2_G3_G4_HOLD"))
+        book = good_book()
+        book.rows_by_bar[bar]["doc"].pop("shadow_p1")  # a crashed shadow: the row is an unknown status
+        out = gate(book)
+        self.assertEqual((out["weeks"][1]["unknown_shadow_status_rows"], out["weeks"][1]["valid"]), (1, False))
+
+    def test_a_receipt_without_a_close_or_bar_close_is_untestable_never_a_crash(self):
+        for label, change in (("observation_missing", lambda d: d.pop("triggering_observation")),
+                              ("observation_not_object", lambda d: d.update(triggering_observation="x")),
+                              ("close_missing", lambda d: d["triggering_observation"].pop("close"))):
+            with self.subTest(label=label):
+                book = good_book()
+                change(book.receipts[0]["doc"])
+                out = gate(book)
+                self.assertEqual(out["firings"][0]["confirmation"], ev.UNTESTABLE)
+                self.assertEqual((out["weeks"][0]["unconfirmed_firings"], out["weeks"][0]["untestable_firings"],
+                                  out["weeks"][1]["untestable_firings"], out["verdict"]), (1, 1, 0, schema.PASS))
+        book = good_book()
+        book.receipts[0]["doc"].pop("bar_close_utc")
+        out = gate(book)
+        self.assertEqual((out["firings"][0]["delivery_delay_seconds"], out["verdict"]), (None, schema.PASS))
+
+    def test_integrity_counts_only_the_window_weeks_and_a_shadow_only_row(self):
+        book = good_book()
+        for k in (10, 40):  # two W49 firings with no re-arm, a paid-call flag, no bar commit and a duplicate
+            bar = schema.week_bars("2026-W49")[k]
+            doc = sup.receipt(bar, authority={**sup.SHADOW_AUTHORITY, "paid_call": True})
+            book.receipts.extend([sup.record(doc, bar + H + timedelta(minutes=13))] * 2)
+        out = gate(book)
+        self.assertEqual((out["verdict"], out["gates"]["G4"]["violations"]), (schema.PASS, 0))
+        book = good_book()
+        second = schema.week_bars("2026-W51")[11]  # the bar after W51's firing: no re-arm bar in between
+        book.fire(second)
+        out = gate(book)
+        self.assertEqual((out["gates"]["G4"]["rearm_violations"], out["reason"]), (1, "G4_INTEGRITY"))
+        book = good_book()
+        bar = schema.week_bars("2026-W52")[3]
+        row = sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED", market=False,
+                             authority={**sup.SHADOW_AUTHORITY, "paid_call": True})
+        book.ledger.append(sup.record(row, bar + 3 * H))
+        out = gate(book)
+        self.assertEqual((out["gates"]["G4"]["authority_violations"], out["reason"]), (1, "G4_INTEGRITY"))
+
+    def test_a_bar_committed_exactly_at_the_evaluation_is_not_late(self):
+        book = good_book()
+        first = book.receipts[0]["doc"]
+        book.commits[first["bar_open_utc"]] = first["evaluated_at_utc"]
+        self.assertEqual(gate(book)["verdict"], schema.PASS)
+
+    def test_the_violation_total_adds_every_kind(self):
+        def missing(book):
+            other = schema.week_bars("2026-W52")[40]
+            book.rows_by_bar[other]["doc"]["shadow_p1"]["receipt_ids"] = [sup.receipt_id(other)]
+
+        others = {"missing_evidence": missing,
+                  "duplicate": lambda book: book.receipts.append(copy.deepcopy(book.receipts[0])),
+                  "rearm": lambda book: book.fire(schema.week_bars("2026-W51")[11]),
+                  "late_bar": lambda book: book.commits.update({book.receipts[1]["doc"]["bar_open_utc"]: GATE_NOW})}
+        for label, add in others.items():
+            with self.subTest(other=label):
+                book = good_book()
+                bar = schema.week_bars("2026-W52")[3]
+                bad = sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED", evaluated=bar + 2 * H,
+                                     authority={**sup.SHADOW_AUTHORITY, "paid_call": True})
+                book.ledger.append(sup.record(bad, bar + 3 * H))
+                add(book)
+                out = gate(book)
+                self.assertEqual((out["gates"]["G4"]["violations"], out["reason"]), (2, "G4_INTEGRITY"))
+
+    def test_the_gate_stops_at_the_required_valid_weeks(self):
+        book = Book(GATE_WEEKS + ["2027-W01"])
+        for week in GATE_WEEKS:
+            book.fire_week(week, [(True, 120)])
+        book.fire_week("2027-W01", [(False, None)] * 3)  # after the 4th valid week: never considered
+        out = gate(book, now="2027-01-11T12:00:00Z")
+        self.assertEqual((out["verdict"], out["valid_weeks"], len(out["weeks"])), (schema.PASS, GATE_WEEKS, 4))
+
+    def test_a_week_completes_exactly_at_its_end_plus_the_grace(self):
+        self.assertEqual(gate(good_book(), now="2027-01-04T06:00:00Z")["verdict"], schema.PASS)
+        out = gate(good_book(), now="2027-01-04T05:59:59Z")
+        self.assertEqual((out["verdict"], out["reason"]), (schema.RUNNING, "WEEK_NOT_COMPLETE"))
+
+    def test_a_gap_at_the_start_of_the_week_counts_from_its_first_bar(self):
+        p = params()
+        for gap, valid in ((6, True), (7, False)):
+            book = Book(["2026-W50"], drop={"2026-W50": set(range(gap))})
+            cov = ev.week_coverage(book.inputs()["ledger"], "2026-W50", p)
+            self.assertEqual((cov["max_consecutive_unevaluated"], cov["valid"]), (gap, valid))
+
+    def test_g3_is_evaluated_at_exactly_three_joint_firings(self):
+        book = Book(GATE_WEEKS)
+        book.fire_week("2026-W50", [(True, 10)] * 3)
+        out = gate(book)
+        self.assertEqual((out["gates"]["G3_joint_firings"], out["gates"]["G3"]), (3, "FAIL"))
+        self.assertEqual((out["verdict"], out["reason"]), (schema.FAIL, "G3_SHORT_LEADS"))
+
+    def test_g3_counts_joint_firings_of_valid_weeks_only(self):
+        weeks = GATE_WEEKS + ["2027-W01"]
+        book = Book(weeks, drop={"2026-W51": set(range(60, 70))})
+        book.fire_week("2026-W51", [(True, 10)] * 3)  # three short joint firings in the invalid week
+        out = gate(book, now="2027-01-11T12:00:00Z")
+        self.assertEqual((out["gates"]["G3_joint_firings"], out["gates"]["G3_short_leads"]), (0, 0))
+        self.assertEqual((out["gates"]["G3"], out["verdict"]), (ev.NOT_EVALUABLE, schema.PASS))
+
+    def test_firings_are_ordered_by_bar_and_the_earliest_receipt_of_a_bar_is_kept(self):
+        book = good_book()
+        a, b = schema.week_bars("2026-W51")[20], schema.week_bars("2026-W51")[23]
+        late = sup.receipt(a, delay_minutes=300)  # bar a evaluated after bar b
+        book.receipts.append(sup.record(late, a + 6 * H))
+        book.commits[sup.z(a)] = sup.z(a + H + timedelta(minutes=8))
+        book.fire(b)
+        out = gate(book)
+        bars = [f["bar_open_utc"] for f in out["firings"]]
+        self.assertEqual(bars, sorted(bars))
+        self.assertEqual(out["gates"]["G4"]["rearm_violations"], 0)
+        bar = schema.week_bars("2026-W52")[10]
+        first = {**sup.receipt(bar, delay_minutes=12), "_seq": "2"}  # earlier, but larger canonical bytes
+        second = {**sup.receipt(bar, delay_minutes=20), "_seq": "1"}
+        p = params()
+        for order in ((first, second), (second, first)):
+            kept, dups = ev.firings([sup.record(d, bar + 2 * H) for d in order], p)
+            self.assertEqual(([k["evaluated_at_utc"] for k in kept], len(dups)), ([sup.utc(first["evaluated_at_utc"])], 1))
+        twin = {**first, "_seq": "0"}  # same bar and evaluation: the canonically smaller receipt is kept
+        for order in ((first, twin), (twin, first)):
+            kept, dups = ev.firings([sup.record(d, bar + 2 * H) for d in order], p)
+            self.assertEqual((kept[0]["record"]["doc"]["_seq"], len(dups)), ("0", 1))
+
+    def test_a_ledger_row_fired_without_a_bar_is_placed_by_its_evaluation_week(self):
+        for evaluated, verdict in (("2026-11-30T05:00:00Z", schema.PASS), (None, schema.FAIL)):
+            with self.subTest(evaluated=evaluated):
+                book = good_book()
+                bar = schema.week_bars("2026-W51")[30]
+                row = sup.ledger_row(bar, fired=True)
+                row["shadow_p1"]["bar_open_utc"] = None
+                row["evaluated_at_utc"] = evaluated  # the market bar keeps the row admitted in W51
+                book.ledger.append(sup.record(row, bar + H + timedelta(minutes=10)))
+                self.assertEqual(gate(book)["verdict"], verdict)
+
+    def test_bar_closes_hold_the_earliest_committed_positive_close(self):
+        t = sup.utc("2026-12-08T13:00:00Z")
+        first = sup.record({"bar_open_utc": sup.z(t), "close": 95.0}, t + H + timedelta(minutes=8))
+        later = sup.record({"bar_open_utc": sup.z(t), "close": 100.0}, t + 2 * H)  # smaller canonical bytes
+        for order in ((first, later), (later, first)):
+            self.assertEqual(ev.bar_closes(list(order))[0], {t: 95.0})
+        self.assertEqual(ev.bar_closes([sup.record({"bar_open_utc": sup.z(t), "close": 0.5}, t + H)])[0], {t: 0.5})
+
+    def test_the_first_window_bar_confirms_and_heat_entries_follow_the_previous_row(self):
+        p = params()
+        bar = sup.utc("2026-12-08T10:00:00Z")
+        closes = {bar + k * H: 100.0 for k in range(1, 13)}
+        closes[bar + H] = 98.0
+        self.assertEqual(ev.confirmation({"bar_open_utc": bar, "close": 100.0}, closes, p, bar + 2 * H), ev.CONFIRMED)
+        heats = ["NORMAL", "HOT_DOWNSIDE_REASSESSMENT", "NORMAL", "HOT_DOWNSIDE_REASSESSMENT"]
+        rows = [sup.record(sup.ledger_row(bar + k * H, heat=h), bar + (k + 2) * H) for k, h in enumerate(heats)]
+        self.assertEqual(ev.live_heat_entries(rows), [bar + H + timedelta(minutes=5) + k * H for k in (1, 3)])
+
+    def test_excluded_counts_add_the_three_record_kinds(self):
+        book = good_book()
+        bar = schema.week_bars("2026-W50")[10]
+        cutoff = schema.week_end("2026-W50") + timedelta(hours=6)
+        book.ledger.append(sup.record(sup.ledger_row(bar, status="BAR_ALREADY_EVALUATED"), cutoff + timedelta(seconds=1)))
+        out = gate(book)
+        self.assertEqual(out["excluded"], {schema.EXCLUDED_LATE: 0, schema.EXCLUDED_PROVENANCE: 0,
+                                           schema.EXCLUDED_AFTER_CUTOFF: 1})
+
+    def test_the_gate_reads_the_earliest_time_of_its_first_look(self):
+        reg, _ = sup.registration(GATE)
+        first = {"look": "G4_VERDICT", "valid_weeks": 4, "final": True}
+        later = {**first, "look": "LATER", "earliest_utc": "2027-06-01T00:00:00Z"}
+        cases = {"no_earliest": ([first], (schema.PASS, "G1_G2_G3_G4_HOLD")),
+                 "earliest_at_now": ([{**first, "earliest_utc": GATE_NOW}], (schema.PASS, "G1_G2_G3_G4_HOLD")),
+                 "earliest_later": ([later], (schema.RUNNING, "LOOK_NOT_REACHED")),
+                 "only_the_first_look": ([first, later], (schema.PASS, "G1_G2_G3_G4_HOLD"))}
+        for label, (looks, want) in cases.items():
+            with self.subTest(label=label):
+                out = ev.evaluate_p1_gate({**copy.deepcopy(reg), "looks": looks}, good_book().inputs(), sup.utc(GATE_NOW))
+                self.assertEqual((out["verdict"], out["reason"]), want)
+
+    def test_an_event_registration_with_an_unknown_metric_is_invalid(self):
+        reg = copy.deepcopy(sup.registration(GATE)[0])
+        reg["metric"] = {**reg["metric"], "name": "EVENT_OTHER"}
+        reg["prereg_sha256"] = schema.prereg_digest(reg)
+        doc = runner.run(reg, good_book().inputs(), sup.utc(GATE_NOW), registration_sha256="0" * 64,
+                         lock_commit_utc=sup.LOCK)
+        self.assertEqual((doc["verdict"], doc["errors"], doc["registration_id"]),
+                         (schema.INVALID_REGISTRATION, ["UNKNOWN_EVENT_METRIC"], GATE))
+
+    def test_gate_reasons(self):
+        out = gate(Book([]), now="2027-02-01T12:00:00Z")
+        self.assertEqual((out["verdict"], out["reason"]),
+                         (schema.INSUFFICIENT_EVIDENCE, "FEWER_THAN_REQUIRED_VALID_WEEKS_IN_CAP"))
+
+
+class SweepKillTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: P1_KILL_8W_v1."""
+
+    FULL, END = KillTests.FULL, KillTests.END
+
+    def test_the_window_is_start_inclusive_and_end_exclusive(self):
+        start = sup.utc("2026-12-03T15:00:00Z")
+        for via in ("receipt", "ledger"):
+            with self.subTest(via=via):
+                book = Book(self.FULL)
+                for t in (start, start + 7 * H, start + 30 * H):
+                    if via == "receipt":
+                        book.fire(t, confirmed=False)
+                    else:
+                        book.rows_by_bar[t]["doc"]["shadow_p1"]["p1_fired"] = True
+                out = kill(book, "2026-12-07T12:00:00Z")
+                self.assertEqual((out["verdict"], out["clauses"]["a_weeks"]), (schema.KILLED, ["2026-W49"]))
+        book = Book(self.FULL)
+        book.fire_week("2026-W51", [(True, 120)])
+        book.fire(sup.utc("2027-02-01T00:00:00Z"), lead=10)  # at the window end: not in the window
+        out = kill(book, self.END)
+        self.assertEqual((out["clauses"]["joint_firings"], out["verdict"]), (1, schema.PASS))
+        book = Book(self.FULL)
+        end_bar = sup.utc("2027-02-01T00:00:00Z")  # a fired ledger row without its receipt at the window end
+        book.ledger.append(sup.record(sup.ledger_row(end_bar, fired=True), end_bar + H + timedelta(minutes=10)))
+        out = kill(book, "2027-02-09T00:00:00Z")
+        self.assertEqual((out["verdict"], [f["bar_open_utc"] for f in out["firings"]]), (schema.PASS, []))
+
+    def test_clause_b_share_counts_joint_firings_only(self):
+        cases = {"one_short_one_not_joint": ([(True, 15), (True, None)], schema.KILLED),
+                 "two_short_of_four": ([(True, 10), (True, 10), (True, 120), (True, 120)], schema.PASS),
+                 "four_short_of_five": ([(True, 10)] * 4 + [(True, 120)], schema.KILLED)}
+        for label, (specs, verdict) in cases.items():
+            with self.subTest(label=label):
+                book = Book(self.FULL)
+                book.fire_week("2026-W51", specs[:3])
+                book.fire_week("2027-W02", specs[3:])
+                self.assertEqual(kill(book, self.END)["verdict"], verdict)
+
+    def test_kill_reasons_and_week_flags(self):
+        book = Book(self.FULL)
+        book.fire_week("2026-W51", [(True, 120)])
+        out = kill(book, self.END)
+        self.assertEqual((out["verdict"], out["reason"]), (schema.PASS, "NEITHER_CLAUSE_ALL_FULL_WEEKS_VALID"))
+        self.assertEqual(out["weeks"][0], {**out["weeks"][0], "week": "2026-W49", "partial": True, "complete": True})
+        self.assertNotIn("valid", out["weeks"][0])
+        out = kill(Book(self.FULL, drop={"2027-W02": set(range(100, 110))}), self.END)
+        self.assertEqual(out["reason"], "NEITHER_CLAUSE_SOME_FULL_WEEK_INVALID")
+        out = kill(book, "2026-12-14T06:00:00Z")
+        self.assertEqual([w["complete"] for w in out["weeks"][:3]], [True, True, False])
+        out = kill(book, "2026-12-14T05:59:59Z")
+        self.assertEqual([w["complete"] for w in out["weeks"][:3]], [True, False, False])
+        self.assertEqual(kill(book, "2027-01-31T23:00:00Z")["reason"], "WINDOW_OPEN")
+        book.fire(schema.week_bars("2027-W04")[167], confirmed=False)
+        self.assertEqual(kill(book, "2027-02-01T06:00:00Z")["reason"], "PENDING_FIRING")
+
+
 class EventRunnerTests(unittest.TestCase):
     def run_gate(self, inputs, now=GATE_NOW, lock=sup.LOCK):
         reg, digest = sup.registration(GATE)

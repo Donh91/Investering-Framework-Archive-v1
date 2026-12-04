@@ -705,5 +705,117 @@ class BrierRenewalScopeTests(unittest.TestCase):
         self.assertEqual((out["weeks"][5]["monday_state"], out["weeks"][5]["renewal_week"]), (None, True))
 
 
+class SweepProbabilityTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: F-PRB primitives."""
+
+    K = sup.utc("2026-12-08T06:00:00Z")  # on the hour: the last full bar closes exactly at K + 168 h
+
+    def bars(self):
+        return {self.K + i * H: {"close": 100.0, "low": 99.0} for i in range(168)}
+
+    def kill_weeks(self, n, subject=0.01, constant=0.1225, climatology=0.0196):
+        return [{"week": week, "valid": True, "renewal_week": True, "pending_rows": 0,
+                 "monday_state": ("NORMAL", "BUILDING")[i % 2],
+                 "mean_brier": {"SUBJECT": subject, "CONSTANT_ELEVATED": constant, "CLIMATOLOGY": climatology}}
+                for i, week in enumerate(schema.weeks_from("2026-W50", n))]
+
+    def test_the_published_labels(self):
+        self.assertEqual((pf.UNTESTABLE, pf.PENDING, pf.RENEWAL_BASIS),
+                         ("UNTESTABLE", "PENDING", "RENEWED_BY_WEEKLY_RISK_ASSESSMENT"))
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["HIGH"], ["PENDING"]), params(), sup.utc("2026-12-20T00:00:00Z"))
+        self.assertEqual((rows[0]["status"], rows[0]["reason"]), ("PENDING", "OUTCOME_NOT_MATURED"))
+
+    def test_the_start_price_must_be_positive(self):
+        mature = self.K + 168 * H
+        for start in (None, 0, -0.5, "x"):
+            with self.subTest(start=start):
+                self.assertEqual(pf.barrier_outcome(start, self.K, self.bars(), 168, -10.0, mature), "UNTESTABLE")
+        self.assertEqual(pf.barrier_outcome(0.5, self.K, self.bars(), 168, -10.0, mature), pf.NOT_TOUCHED)
+        self.assertEqual(pf.barrier_outcome(100.0, None, self.bars(), 168, -10.0, mature), "UNTESTABLE")
+
+    def test_the_last_bar_closing_at_the_window_end_and_a_touch_at_the_level_count(self):
+        mature = self.K + 168 * H
+        bars = self.bars()
+        bars[self.K + 167 * H]["low"] = 50.0
+        self.assertEqual(pf.barrier_outcome(100.0, self.K, bars, 168, -10.0, mature), pf.TOUCHED)
+        bars = self.bars()
+        bars[self.K + 40 * H]["low"] = 75.0  # exactly -25 %
+        self.assertEqual(pf.barrier_outcome(100.0, self.K, bars, 168, -25.0, mature), pf.TOUCHED)
+        bars[self.K + 40 * H]["low"] = 75.5
+        self.assertEqual(pf.barrier_outcome(100.0, self.K, bars, 168, -25.0, mature), pf.NOT_TOUCHED)
+
+    def test_without_a_knowledge_lag_only_the_week_label_is_checked(self):
+        row = scored_week("2026-W50", ["HIGH"], [1])[0]
+        self.assertIsNone(pf.point_in_time_error({**row, "forecast_clock_utc": None}, None))
+        self.assertEqual(pf.point_in_time_error({**row, "week": "2026-W51"}, None), "WEEK_LABEL_MISMATCH")
+
+    def test_a_monday_failing_any_clock_guard_never_names_the_monday_state(self):
+        p = params()
+        base = scored_week("2026-W50", ["NORMAL"] * 7, [0] * 7, basis=pf.RENEWAL_BASIS)
+        clock = sup.utc(base[0]["forecast_clock_utc"])
+        cases = {"FORECAST_CLOCK_UNKNOWN": {"forecast_clock_utc": None},
+                 "FORECAST_CLOCK_OUTSIDE_DAY": {"forecast_clock_utc": "2026-12-06T23:00:00Z"},
+                 "FORECAST_CLOCK_AFTER_COMMIT": {"committed_at_utc": sup.z(clock - timedelta(seconds=1))},
+                 "LATE_FORECAST_COMMIT": {"committed_at_utc": sup.z(clock + timedelta(minutes=61))}}
+        for reason, change in cases.items():
+            with self.subTest(reason=reason):
+                rows = copy.deepcopy(base)
+                rows[0].update(change)
+                out, _ = pf.score_rows(rows, p, sup.utc("2027-01-03T00:00:00Z"))
+                self.assertEqual(out[0]["reason"], reason)
+                [week] = pf.week_table(out, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+                self.assertEqual((week["monday_state"], week["renewal_week"]), (None, False))
+
+    def test_compare_is_strict_and_names_a_loss(self):
+        for subject, comparator, eps, want in ((0.1, 0.1, 0.0, "T"), (1.0, 1.5, 0.5, "T"), (1.5, 1.0, 0.5, "T"),
+                                               (0.2, 0.1, 0.0, "L"), (0.1, 0.2, 0.0, "W")):
+            with self.subTest(subject=subject, comparator=comparator, eps=eps):
+                self.assertEqual(pf.compare(subject, comparator, eps), want)
+
+    def test_the_kill_reads_the_first_eight_renewal_weeks_only(self):
+        p = params()
+        weeks = self.kill_weeks(9)
+        weeks[8]["mean_brier"] = {"SUBJECT": 1.0, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196}
+        out = pf.renewal_kill(weeks, p)
+        self.assertEqual((out["status"], out["no_gain"], out["echo_weeks"]), ("NOT_KILLED", False, 0))
+        self.assertEqual(out["mean_brier_6"], {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196})
+
+    def test_no_gain_when_the_subject_only_ties_a_comparator(self):
+        p = {**params(), "tie_epsilon": 0.0}
+        for label, weeks in (("ties_the_constant", self.kill_weeks(8, subject=0.1225, climatology=0.2)),
+                             ("ties_the_second", self.kill_weeks(8, subject=0.0196))):
+            with self.subTest(label=label):
+                out = pf.renewal_kill(weeks, p)
+                self.assertEqual((out["status"], out["no_gain"]), ("KILLED", True))
+        self.assertEqual(pf.renewal_kill(self.kill_weeks(8), p)["no_gain"], False)
+        p = {**params(), "tie_epsilon": 0.01}  # a gain within the tie epsilon is no gain
+        for label, weeks in (("within_eps_of_the_constant", self.kill_weeks(8, 0.1, 0.105, 0.5)),
+                             ("within_eps_of_the_second", self.kill_weeks(8, 0.1, 0.5, 0.105))):
+            with self.subTest(label=label):
+                self.assertEqual(pf.renewal_kill(weeks, p)["no_gain"], True)
+
+    def test_prices_below_one_are_observed_and_the_bar_opening_at_k_is_full(self):
+        self.assertEqual(pf.observed({"close": 0.5, "low": 0.4}, True), [0.5, 0.4])
+        bars = self.bars()
+        bars[self.K]["low"] = 50.0
+        self.assertEqual(pf.barrier_outcome(100.0, self.K, bars, 168, -10.0, self.K + 168 * H), pf.TOUCHED)
+
+    def test_unrounded_week_means_stay_internal(self):
+        inputs = {"rows": daily_rows("2026-W50", 1), "bars": quiet_bars("2026-W50", 9)}
+        out = runner.run_probability(sup.registration(BRIER)[0], inputs, sup.utc("2026-12-20T00:00:00Z"))
+        self.assertNotIn("mean_brier", out["weeks"][0])
+        self.assertIn("mean_brier_6", out["weeks"][0])
+
+    def test_reliability_counts_touches_per_state_and_a_week_lost_to_all_is_decisive(self):
+        p = params()
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["HIGH", "HIGH", "NORMAL"], [1, 0, 0]), p,
+                                sup.utc("2026-12-20T00:00:00Z"))
+        [week] = pf.week_table(rows, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual(week["reliability"], {"HIGH": {"n": 2, "touched": 1}, "NORMAL": {"n": 1, "touched": 0}})
+        rows, _ = pf.score_rows(scored_week("2026-W50", ["CONFIRMED"] * 7, [0] * 7), p, sup.utc("2026-12-20T00:00:00Z"))
+        [week] = pf.week_table(rows, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+        self.assertEqual((week["results"], week["decisive"]), ({"CONSTANT_ELEVATED": "L", "CLIMATOLOGY": "L"}, True))
+
+
 if __name__ == "__main__":
     unittest.main()

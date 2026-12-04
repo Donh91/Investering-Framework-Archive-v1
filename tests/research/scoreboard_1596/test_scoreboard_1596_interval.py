@@ -11,10 +11,12 @@ import hashlib
 import io
 import json
 import random
+import runpy
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
@@ -467,6 +469,174 @@ class IntervalPrimitiveTests(unittest.TestCase):
         self.assertIsNone(interval_family.as_band([100.0, 100.0]))  # Challenger A requires lo < hi too
         self.assertIsNone(interval_family.as_band([0.0, 1.0]))
         self.assertIsNone(interval_family.as_band([1.0, float("inf")]))
+
+
+class SweepIntervalTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: F-INT primitives."""
+
+    NOW = sup.utc("2026-12-14T07:00:00Z")
+
+    def setUp(self):
+        self.base = e1_rows(WEEKS8[0])[0]  # BTC day 1: y 101.2, P0 100, CN [99.5, 101.5]
+        self.ids = list(self.base["forecasts"])
+
+    def score(self, **change):
+        return interval_family.score_row({**self.base, **change}, self.ids, 0.2)
+
+    def test_the_published_result_labels_and_strict_comparisons(self):
+        self.assertEqual((interval_family.WIN, interval_family.LOSS, interval_family.TIE), ("W", "L", "T"))
+        for subject, comparator, eps in ((1.0, 1.0, 0.0), (1.0, 1.5, 0.5), (1.5, 1.0, 0.5)):
+            with self.subTest(subject=subject, comparator=comparator, eps=eps):
+                self.assertEqual(interval_family.compare(subject, comparator, eps), "T")
+
+    def test_bands_below_one_are_bands(self):
+        self.assertEqual(interval_family.as_band([0.5, 2.0]), (0.5, 2.0))
+        self.assertEqual(interval_family.eqw_band(1.5, [1.0, 3.0]), (0.5, 2.5))
+        self.assertIsNone(interval_family.eqw_band(1.0, [1.0, 3.0]))  # low at 0 is not a band
+        self.assertIsNone(interval_family.eqw_band(0.5, [1.0, 3.0]))
+
+    def test_alpha_must_lie_strictly_between_zero_and_one(self):
+        reg, _ = sup.registration(E1)
+        for alpha in (None, 0, 1, -0.5, 1.5, "x"):
+            with self.subTest(alpha=alpha):
+                bad = {**copy.deepcopy(reg), "alpha": alpha}
+                with self.assertRaisesRegex(ValueError, "needs 0 < alpha < 1"):
+                    interval_family.family_params(bad)
+        self.assertEqual(interval_family.family_params({**copy.deepcopy(reg), "alpha": 0.5})["alpha"], 0.5)
+
+    def test_a_comparator_without_a_construction_is_a_frozen_band(self):
+        reg, _ = sup.registration(E1)
+        reg = copy.deepcopy(reg)
+        for c in reg["comparators"]:
+            c.pop("construction", None)
+        self.assertEqual(set(interval_family.family_params(reg)["constructions"].values()), {"FROZEN_FORECAST_BAND"})
+
+    def test_malformed_issue_clocks_and_forecasts_never_crash(self):
+        for clocks in (None, ["2026-12-06T08:00:00Z"], "2026-12-06T08:00:00Z"):
+            with self.subTest(issue_clocks=clocks):
+                out = interval_family.score_row({**self.base, "issue_clocks": clocks}, self.ids, 0.2,
+                                                require_issue_clocks=True)
+                self.assertEqual((out["status"], out["reason"]), (schema.UNTESTABLE, "ISSUE_CLOCK_UNKNOWN"))
+        for forecasts in (None, [[99.5, 101.5]]):
+            with self.subTest(forecasts=forecasts):
+                out = self.score(forecasts=forecasts)
+                self.assertEqual((out["status"], out["reason"], out["paired"]), (schema.SCORED, "FORECAST_MISSING", False))
+                self.assertEqual(out["forecasts"], {fid: None for fid in self.ids})
+
+    def test_day_zero_has_no_bar(self):
+        self.assertIsNone(interval_family.row_day_bar({"day": 0, "week": WEEKS8[0]}))
+        self.assertEqual(interval_family.row_day_bar({"day": 1, "week": WEEKS8[0]}), sup.utc("2026-12-07T23:00:00Z"))
+
+    def test_score_row_needs_no_issue_clocks_by_default(self):
+        out = self.score(issue_clocks={})
+        self.assertEqual((out["status"], out["reason"], out["paired"]), (schema.SCORED, None, True))
+
+    def test_outcome_and_normaliser_must_be_positive(self):
+        cases = [("y", None, "OUTCOME_MISSING"), ("y", 0, "OUTCOME_MISSING"), ("y", -0.5, "OUTCOME_MISSING"),
+                 ("y", 0.5, None), ("p0", None, "NORMALIZER_MISSING"), ("p0", 0, "NORMALIZER_MISSING"),
+                 ("p0", -0.5, "NORMALIZER_MISSING"), ("p0", 0.5, None)]
+        for field, value, reason in cases:
+            with self.subTest(field=field, value=value):
+                out = self.score(**{field: value})
+                if reason is None:
+                    self.assertEqual((out["status"], out["paired"]), (schema.SCORED, True))
+                else:
+                    self.assertEqual((out["status"], out["reason"], out["paired"], out["forecasts"]),
+                                     (schema.UNTESTABLE, reason, False, {}))
+
+    def test_width_is_the_band_width_over_p0(self):
+        out = self.score()
+        self.assertAlmostEqual(out["forecasts"][SUBJECT]["width"], 0.02, places=12)
+        self.assertAlmostEqual(out["forecasts"][RW]["width"], 0.08, places=12)
+
+    def test_duplicate_rows_are_unpaired_and_rows_sort_by_padded_day(self):
+        scored, _ = interval_family.score_rows([self.base, copy.deepcopy(self.base)], self.ids, 0.2, self.NOW)
+        self.assertEqual([(r["reason"], r["paired"]) for r in scored], [(schema.DUPLICATE_ROW, False)] * 2)
+        rows = [{**self.base, "day": d} for d in (1000, "abcd", 10000, "abc")]
+        scored, _ = interval_family.score_rows(rows, self.ids, 0.2, self.NOW)
+        self.assertEqual([r["day"] for r in scored], ["abc", 1000, 10000, "abcd"])
+
+
+class SweepRunnerTests(unittest.TestCase):
+    """Round-6 exhaustive mutation sweep: the runner's digest and module entry point."""
+
+    def test_the_inputs_digest_changes_with_the_inputs(self):
+        rows = e1_rows(WEEKS8[0])
+        first = run_e1(rows, "2026-12-14T07:00:00Z")["inputs_sha256"]
+        changed = copy.deepcopy(rows)
+        changed[0]["y"] = 101.3
+        self.assertNotEqual(first, run_e1(changed, "2026-12-14T07:00:00Z")["inputs_sha256"])
+        self.assertEqual(first, run_e1(list(reversed(rows)), "2026-12-14T07:00:00Z")["inputs_sha256"])
+
+    def test_the_module_entry_point_prints_the_verdict(self):
+        rows = e1_rows(WEEKS8[0])
+        expected = runner.render(run_e1(rows, "2026-12-14T07:00:00Z"))
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = Path(tmp) / "inputs.json"
+            inputs.write_text(json.dumps({"rows": rows}))
+            argv = ["runner", "--registration", str(sup.REGISTRATIONS / f"{E1}.json"), "--inputs", str(inputs),
+                    "--now", "2026-12-14T07:00:00Z", "--lock-commit-utc", sup.z(sup.LOCK)]
+            sink = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(sys.modules), \
+                    contextlib.redirect_stdout(sink), self.assertRaises(SystemExit) as done:
+                sys.modules.pop("scripts.research.scoreboard_1596.runner", None)  # run it fresh, as python -m does
+                runpy.run_module("scripts.research.scoreboard_1596.runner", run_name="__main__")
+            sink.flush()
+        self.assertEqual((done.exception.code, sink.buffer.getvalue()), (0, expected))
+
+    def test_non_finite_numbers_become_strings_and_a_non_object_is_kept_aside(self):
+        inputs = {"rows": [{"y": float("nan"), "p0": float("inf"), "forecasts": {"X": [float("-inf"), 1.0]}}]}
+        self.assertEqual(runner.normalize_inputs(inputs),
+                         {"rows": [{"y": "NaN", "p0": "Infinity", "forecasts": {"X": ["-Infinity", 1.0]}}]})
+        self.assertEqual(runner.normalize_inputs([1, float("nan")]), {"inputs_not_an_object": [1, "NaN"]})
+
+    def test_the_record_header_cites_the_preregistration_and_denies_any_action(self):
+        reg, _ = sup.registration(E1)
+        doc = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T07:00:00Z")
+        self.assertEqual((doc["prereg_sha256"], doc["family"]), (reg["prereg_sha256"], "F-INT"))
+        self.assertEqual(doc["authority"], {"research_only": True, "verdict_is_record_not_action": True,
+                                            "dispatch": False, "trading": False, "paid_call": False})
+
+    def test_a_verdict_outside_the_enum_is_refused(self):
+        reg, digest = sup.registration(E1)
+        with mock.patch.object(runner, "run_interval", return_value={"verdict": "BOGUS"}):
+            with self.assertRaisesRegex(AssertionError, "verdict outside the enum: BOGUS"):
+                runner.run(reg, {"rows": []}, sup.utc("2026-12-14T07:00:00Z"), registration_sha256=digest,
+                           lock_commit_utc=sup.LOCK)
+
+    def test_a_registration_that_is_not_an_object_is_invalid_never_a_crash(self):
+        for reg in (None, ["x"]):
+            with self.subTest(reg=reg):
+                doc = runner.run(reg, {}, sup.utc("2026-12-14T07:00:00Z"), registration_sha256="0" * 64,
+                                 lock_commit_utc=sup.LOCK)
+                self.assertEqual((doc["verdict"], doc["errors"], doc["registration_id"], doc["family"]),
+                                 (schema.INVALID_REGISTRATION, ["REGISTRATION_NOT_AN_OBJECT"], None, None))
+
+    def test_unrounded_week_means_stay_internal(self):
+        week = run_e1(e1_rows(WEEKS8[0]), "2026-12-14T07:00:00Z")["weeks"][0]
+        self.assertNotIn("mean_interval_score", week)
+        self.assertIn("mean_interval_score_6", week)
+
+    def test_a_bar_record_without_a_document_holds_no_bar(self):
+        record = {"doc": "2026-12-08T00:00:00Z", "source_commit": sup.COMMIT, "source_sha256": "e" * 64,
+                  "committed_at_utc": "2026-12-08T01:10:00Z"}
+        self.assertEqual(runner._bars([record], sup.utc("2026-12-09T00:00:00Z")), {})
+
+    def test_the_cli_requires_every_argument_and_describes_itself(self):
+        full = {"--registration": "r.json", "--inputs": "i.json", "--now": "2026-12-14T07:00:00Z",
+                "--lock-commit-utc": "2026-12-01T00:00:00Z"}
+        for flag in full:
+            with self.subTest(missing=flag):
+                argv = [x for k, v in full.items() if k != flag for x in (k, v)]
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as done:
+                    runner.main(argv)
+                self.assertEqual(done.exception.code, 2)
+                self.assertIn("the following arguments are required: " + flag, err.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            runner.main(["--help"])
+        self.assertIn("Scoreboard #1596 runner: one locked registration plus committed inputs", " ".join(out.getvalue().split()))
 
 
 if __name__ == "__main__":
