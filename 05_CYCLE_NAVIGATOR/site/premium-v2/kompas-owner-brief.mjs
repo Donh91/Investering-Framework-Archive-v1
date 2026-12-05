@@ -84,7 +84,8 @@ function observedBtcWeeklyBreach(compass,readback,weekly,monday,now){
  if(compass?.contract!=='PUBLIC_COMPASS_PROJECTION_v1'||c?.status!=='ALIGNED'||
     b?.contract!=='CN_BAND_STATUS_v2'||b.authority!=='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION'||
     b.quote!=='USDT'||b.forecast_floor_status!=='BREACHED'||!Number.isSafeInteger(ix)||ix<1||
-    !/^[a-f0-9]{64}$/.test(f?.machine_package_sha256)||f.public_issue_number!==ix||c.public_issue_number!==ix||
+    !/^[a-f0-9]{64}$/.test(f?.machine_package_sha256)||f.machine_package_sha256!==c.machine_package_sha256||
+    f.public_issue_number!==ix||c.public_issue_number!==ix||
     c.forecast_week!==readback.forecast_week||b.forecast_week!==readback.forecast_week||
     weekly?.forecast_week!==readback.forecast_week||!['OK','DEGRADED'].includes(weekly.state))return null;
  const mark=b.first_weekly_floor_breach?.BTC,at=Date.parse(mark?.breach_at_utc);

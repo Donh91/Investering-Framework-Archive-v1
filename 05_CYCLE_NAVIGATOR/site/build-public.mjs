@@ -83,6 +83,7 @@ async function buildCompassSnapshot(weeklyPointer){
         status:aligned?"ALIGNED":"MISMATCH",
         forecast_week:Number.isInteger(weeklyYear)&&Number.isInteger(weeklyWeek)?`${weeklyYear}-W${String(weeklyWeek).padStart(2,"0")}`:null,
         public_issue_number:aligned&&Number.isInteger(Number(weeklyPointer?.public_issue_number))?Number(weeklyPointer.public_issue_number):null,
+        machine_package_sha256:aligned&&/^[a-f0-9]{64}$/.test(machineSha)?machineSha:null,
         authority:false,
         semantics:"DELIVERY_ALIGNMENT_ONLY"
       };
