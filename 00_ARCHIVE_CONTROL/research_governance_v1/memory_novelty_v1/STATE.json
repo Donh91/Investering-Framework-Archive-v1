@@ -3,7 +3,7 @@
   "canonical_effect": false,
   "contract": "RESEARCH_MEMORY_NOVELTY_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "5c1e44c974b4aa1923afaad19da8c1f2e51b85e89d6749edea1e5b56f04197ad",
+  "evidence_fingerprint": "778ac1cc5c24b34bed4a96f748e60ef2ead93b74bf5cc4f9d927b81f48f9b40e",
   "paid_data_authorized": false,
   "portfolio_execution": false,
   "proposal_n": 2,
@@ -13,26 +13,18 @@
       "authority": "RESEARCH_ONLY_NON_CANONICAL",
       "canonical_effect": false,
       "deep_research_authorized": false,
-      "evidence_fingerprint": "b513ebe728151009b0f5cbcecffd05f8dfbb6341e7dc5052141210a6d0eb9395",
+      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
       "external_provider_calls_authorized": false,
       "family": "",
-      "matched_record": {
-        "action": "RESEARCH_NEW_HYPOTHESIS",
-        "evidence_fingerprint": "b513ebe728151009b0f5cbcecffd05f8dfbb6341e7dc5052141210a6d0eb9395",
-        "novelty_verdict": "NOVEL",
-        "reason": "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing.",
-        "record_type": "NOVELTY_LEDGER",
-        "source": "MONTHLY_COUNCIL",
-        "target": "MLC-HYP-957a04507c21def3"
-      },
-      "novelty_reason": "same source/action/target and same evidence fingerprint already passed through novelty gate",
-      "novelty_verdict": "DUPLICATE_EXACT",
+      "matched_record": null,
+      "novelty_reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
+      "novelty_verdict": "NOVEL",
       "paid_data_authorized": false,
       "portfolio_execution": false,
-      "reason": "Conditional research hypothesis, not yet established as novel or preregistered: frozen typed Compass warnings distinguish subsequent 168-hour maximum adverse excursion for BTC or ETH beyond a prespecified, decision-time, same-asset baseline when freezes are grouped into independent prospective episodes and evaluated across separate time blocks. Falsified if the held-out episode-level comparison shows no incremental discrimination. Candidate overlap, baseline availability and independent episode counts must be resolved before testing.",
-      "similarity": 1.0,
+      "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
+      "similarity": 0.0,
       "source": "MONTHLY_COUNCIL",
-      "target": "MLC-HYP-957a04507c21def3"
+      "target": "MLC-HYP-6d984dab3ef166fd"
     },
     {
       "action": "INVESTIGATE_DIVERGENCE",
@@ -61,9 +53,9 @@
       "target": "CORE_C01_C07"
     }
   ],
-  "reason": "proposal is semantically near a prior gated proposal at deterministic token Jaccard 1.000",
-  "selected_action": "INVESTIGATE_DIVERGENCE",
-  "selected_source": "SHARED_ROW",
-  "selected_target": "CORE_C01_C07",
-  "selected_verdict": "DUPLICATE_NEAR"
+  "reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
+  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
+  "selected_source": "MONTHLY_COUNCIL",
+  "selected_target": "MLC-HYP-6d984dab3ef166fd",
+  "selected_verdict": "NOVEL"
 }
