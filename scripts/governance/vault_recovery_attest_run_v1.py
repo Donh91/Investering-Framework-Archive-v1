@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -17,10 +18,21 @@ BASE = "https://api.github.com/repos/"
 COMMENT_PATH = "issues/1593/comments"
 ARCHIVE_ID = 1289482022
 MAX_BYTES = 8 * 1024 * 1024
+REREAD_DELAY_S = 20
+# Bounded, non-secret labels for a RECEIPTS failure. Each names the first failed
+# predicate only and never carries response content. Diagnostic, not authority.
+RECEIPT_DETAILS = frozenset({
+    "TRIGGER_ID", "RETURNED_ID", "NO_FINAL", "BOT_IDENTITY", "APP_IDENTITY", "ISSUE_BINDING",
+    "COMMENT_ID", "EDIT_OR_TIMESTAMP", "BODY_LIMIT", "JSON_BLOCK", "MARKER_SCHEMA", "CORE_SHA",
+    "NATIVE_LINK"})
 
 
 class Failure(Exception):
     """Only a bounded machine reason is retained; never HTTP bodies or tokens."""
+
+    def __init__(self, reason, detail=None):
+        super().__init__(reason)
+        self.detail = detail if detail in RECEIPT_DETAILS else None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -73,9 +85,44 @@ class Client:
         return self.request(repo, path, raw=raw)[0]
 
 
-def require(condition, reason="SCHEMA"):
+def require(condition, reason="SCHEMA", detail=None):
     if not condition:
-        raise Failure(reason)
+        raise Failure(reason, detail)
+
+
+def receipt_detail(comment, marker):
+    """Label the first predicate of v.receipt() that fails, in v.receipt()'s own order.
+
+    Called only after v.receipt() has already rejected the comment. The verdict always
+    comes from v.receipt(); this label only says where to look.
+    """
+    c = v.obj(comment)
+    bot, app = v.obj(c.get("user")), v.obj(c.get("performed_via_github_app"))
+    if (bot.get("id"), bot.get("type"), bot.get("login")) != (v.BOT_ID, "Bot", "framework-vault-receipts[bot]"):
+        return "BOT_IDENTITY"
+    if (app.get("id"), app.get("slug")) != (v.APP_ID, "framework-vault-receipts"):
+        return "APP_IDENTITY"
+    if c.get("issue_url") != v.LINK:
+        return "ISSUE_BINDING"
+    if not v.positive(c.get("id")):
+        return "COMMENT_ID"
+    if not v.iso(c.get("created_at")) or c.get("updated_at") != c.get("created_at"):
+        return "EDIT_OR_TIMESTAMP"
+    body = v.text(c.get("body"))
+    if len(body) > 16000:
+        return "BODY_LIMIT"
+    blocks = re.findall(r"(?ms)^~~~json[ \t]*\n(.*?)\n~~~[ \t]*$", body)
+    if len(blocks) != 1:
+        return "JSON_BLOCK"
+    try:
+        fields = v.obj(json.loads(blocks[0]))
+    except (ValueError, RecursionError):
+        return "JSON_BLOCK"
+    ident = v.text(fields.get("run_id")) + "-" + v.text(fields.get("run_attempt"))
+    if (fields.get("schema") != marker or not re.fullmatch(r"[1-9][0-9]{0,15}-[1-9][0-9]{0,5}", ident)
+            or body.splitlines()[:1] != [f"<!-- {marker}:{ident} -->"]):
+        return "MARKER_SCHEMA"
+    return "CORE_SHA"
 
 
 def newest_final(client):
@@ -104,19 +151,32 @@ def newest_final(client):
                     and v.obj(c.get("performed_via_github_app")).get("id") == v.APP_ID
                     and v.text(c.get("body")).startswith(f"<!-- {v.FINAL}:")):
                 return c
-    raise Failure("RECEIPTS")
+    raise Failure("RECEIPTS", "NO_FINAL")
 
 
-def collect(client, env, payload):
+def read_trigger(client, cid):
+    final = client.get(v.ARCHIVE, "issues/comments/" + cid)
+    require(v.obj(final).get("id") == int(cid), "RECEIPTS", "RETURNED_ID")
+    return final
+
+
+def collect(client, env, payload, sleep=time.sleep):
     if env["GITHUB_EVENT_NAME"] == "issue_comment":
         cid = env.get("TRIGGER_COMMENT_ID", "")
-        require(re.fullmatch(r"[1-9][0-9]{0,19}", cid), "RECEIPTS")
-        final = client.get(v.ARCHIVE, "issues/comments/" + cid)
-        require(v.obj(final).get("id") == int(cid), "RECEIPTS")
+        require(re.fullmatch(r"[1-9][0-9]{0,19}", cid), "RECEIPTS", "TRIGGER_ID")
+        final = read_trigger(client, cid)
+        payload["trigger_reads"] = 1
+        if not v.receipt(final, v.FINAL):
+            # Exactly one bounded re-read: this run starts seconds after the App posts the
+            # comment. The second read faces every predicate unchanged; nothing is relaxed.
+            sleep(REREAD_DELAY_S)
+            final = read_trigger(client, cid)
+            payload["trigger_reads"] = 2
     else:
         final = newest_final(client)
     f = v.receipt(final, v.FINAL)
-    require(f and v.positive(f.get("original_native_comment_id")), "RECEIPTS")
+    require(f, "RECEIPTS", None if f else receipt_detail(final, v.FINAL))
+    require(v.positive(f.get("original_native_comment_id")), "RECEIPTS", "NATIVE_LINK")
     payload.update({k: f[k] for k in v.CORE})
     payload["final_comment_id"] = final["id"]
     native_id = f["original_native_comment_id"]
@@ -153,7 +213,7 @@ def collect(client, env, payload):
                 main=main, comparison=comparison, rulesets=rulesets)
 
 
-def execute(env, now, opener=None):
+def execute(env, now, opener=None, sleep=time.sleep):
     require(env.get("GITHUB_REPOSITORY") == v.ARCHIVE and env.get("GITHUB_REF") == "refs/heads/main"
             and env.get("GITHUB_EVENT_NAME") in ("issue_comment", "workflow_dispatch")
             and v.hexval(env.get("GITHUB_SHA"), 40)
@@ -162,6 +222,7 @@ def execute(env, now, opener=None):
     client = Client(env, opener)
     require(bool(env.get("GH_TOKEN")), "TOKEN_UNAVAILABLE")
     payload = {"verdict": "FAIL", "failure_reasons": [], "final_comment_id": None,
+               "failure_detail": None, "trigger_reads": None,
                "native_comment_id": None, **{k: None for k in v.CORE}, "main_sha": None,
                "snapshot_at_utc": None, "attest_run_id": int(env["GITHUB_RUN_ID"]),
                "attest_run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "attest_workflow_path": v.ATTEST_WORKFLOW,
@@ -169,7 +230,7 @@ def execute(env, now, opener=None):
                "bypass_evidence": None, "release_permission": False, "custody": "CUSTODY_UNATTESTED"}
     try:
         require(bool(env.get("VAULT_ATTEST_READ_TOKEN")), "TOKEN_UNAVAILABLE")
-        evidence = collect(client, env, payload)
+        evidence = collect(client, env, payload, sleep)
         payload["failure_reasons"] = v.verify_pair(evidence, now)
         if not payload["failure_reasons"]:
             payload["verdict"] = "PASS"
@@ -177,6 +238,7 @@ def execute(env, now, opener=None):
                                           else "PINNED_UNCHANGED_NEVER")
     except Failure as exc:
         payload["failure_reasons"] = [str(exc)]
+        payload["failure_detail"] = exc.detail
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
         payload["failure_reasons"] = ["SCHEMA"]
     marker_run = payload["run_id"] or payload["attest_run_id"]
@@ -195,6 +257,8 @@ def main():
         result = execute(os.environ, datetime.now(timezone.utc))
         print("VAULT_ATTEST_POST_v1", result["_post_comment_id"], result["_post_body_sha256"])
         print(result["verdict"], ",".join(result["failure_reasons"]))
+        if result["failure_detail"]:
+            print("FAIL_DETAIL", result["failure_detail"])
         return 0 if result["verdict"] == "PASS" else 1
     except Failure as exc:
         print("FAIL", str(exc))

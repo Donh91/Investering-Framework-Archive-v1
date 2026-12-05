@@ -92,11 +92,136 @@ class FakeHTTP:
         return Response(value)
 
 
+class SequencedHTTP(FakeHTTP):
+    """Serve successive GET responses for one path; later reads repeat the last value."""
+
+    def __init__(self, path, values):
+        super().__init__()
+        self.path, self.values = path, list(values)
+
+    def __call__(self, req, timeout):
+        path = req.full_url.removeprefix("https://api.github.com")
+        if req.get_method() == "GET" and path == self.path:
+            self.data[path] = self.values.pop(0) if len(self.values) > 1 else self.values[0]
+        return super().__call__(req, timeout)
+
+
+def mutated_final(mutate):
+    c = json.loads(json.dumps(fixture()[A + "issues/comments/42"]))
+    mutate(c)
+    return c
+
+
+def body_json(c):
+    return json.loads(c["body"].split("~~~json\n", 1)[1].split("\n~~~", 1)[0])
+
+
+def with_fields(c, **changes):
+    fields = {**body_json(c), **changes}
+    c["body"] = c["body"].split("~~~json\n", 1)[0] + "~~~json\n" + json.dumps(fields) + "\n~~~\n"
+
+
 class RunnerTests(unittest.TestCase):
     def run_case(self, env=None, fake=None):
         fake = fake or FakeHTTP()
-        payload = runner.execute(dict(ENV if env is None else env), NOW, fake)
+        self.sleeps = []
+        payload = runner.execute(dict(ENV if env is None else env), NOW, fake, sleep=self.sleeps.append)
         return payload, fake
+
+    def trigger_reads(self, fake):
+        return sum(path == A + "issues/comments/42" and method == "GET" for path, method, _ in fake.calls)
+
+    def posted(self, fake):
+        self.assertEqual(len(fake.posts), 1)
+        return json.loads(fake.posts[0].split("~~~json\n", 1)[1].split("\n~~~", 1)[0])
+
+    def test_pass_has_no_detail_and_one_trigger_read(self):
+        p, fake = self.run_case()
+        self.assertEqual((p["verdict"], p["failure_detail"], p["trigger_reads"]), ("PASS", None, 1))
+        self.assertEqual(self.sleeps, [])
+        self.assertEqual(self.trigger_reads(fake), 1)
+        self.assertEqual(self.posted(fake)["failure_detail"], None)
+
+    def test_each_receipt_predicate_has_its_own_bounded_label(self):
+        long_body = lambda c: c.update(body=c["body"] + " " * 16001)
+        cases = {
+            "BOT_IDENTITY": [lambda c: c["user"].update(id=1), lambda c: c["user"].update(type="User"),
+                             lambda c: c["user"].update(login="someone[bot]"), lambda c: c.pop("user")],
+            "APP_IDENTITY": [lambda c: c.update(performed_via_github_app=None),
+                             lambda c: c["performed_via_github_app"].update(slug="other"),
+                             lambda c: c["performed_via_github_app"].update(id=1)],
+            "ISSUE_BINDING": [lambda c: c.update(issue_url=c["issue_url"].replace("/1593", "/1156"))],
+            "EDIT_OR_TIMESTAMP": [lambda c: c.update(updated_at="2026-12-03T00:41:00Z"),
+                                  lambda c: c.update(created_at="not-a-time", updated_at="not-a-time")],
+            "BODY_LIMIT": [long_body],
+            "JSON_BLOCK": [lambda c: c.update(body=c["body"] + "\n~~~json\n{}\n~~~\n"),
+                           lambda c: c.update(body=c["body"].replace('{"run_id"', '{"run_id" oops'))],
+            "MARKER_SCHEMA": [lambda c: c.update(body=c["body"].replace(runner.v.FINAL + ":", "OTHER:", 1)),
+                              lambda c: with_fields(c, schema=runner.v.NATIVE),
+                              lambda c: with_fields(c, run_id=int(RUN))],
+            "CORE_SHA": [lambda c: with_fields(c, source_sha="a" * 39),
+                         lambda c: with_fields(c, manifest_sha256="f" * 63)],
+        }
+        for label, mutations in cases.items():
+            for i, mutate in enumerate(mutations):
+                with self.subTest(label=label, case=i):
+                    bad = mutated_final(mutate)
+                    self.assertEqual(runner.v.receipt(bad, runner.v.FINAL), {})
+                    self.assertEqual(runner.receipt_detail(bad, runner.v.FINAL), label)
+                    fake = FakeHTTP()
+                    fake.data[A + "issues/comments/42"] = bad
+                    p, fake = self.run_case(fake=fake)
+                    self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], label))
+                    self.assertEqual((p["trigger_reads"], self.sleeps), (2, [runner.REREAD_DELAY_S]))
+                    self.assertEqual(self.trigger_reads(fake), 2)
+                    self.assertFalse(any(path.startswith(V) for path, _, _ in fake.calls))
+                    self.assertEqual(self.posted(fake)["failure_detail"], label)
+
+    def test_transient_first_read_passes_on_the_single_reread(self):
+        good = fixture()[A + "issues/comments/42"]
+        transient = mutated_final(lambda c: c.update(performed_via_github_app=None))
+        fake = SequencedHTTP(A + "issues/comments/42", [transient, good])
+        p, fake = self.run_case(fake=fake)
+        self.assertEqual((p["verdict"], p["trigger_reads"], p["failure_detail"]), ("PASS", 2, None))
+        self.assertEqual(self.sleeps, [runner.REREAD_DELAY_S])
+        self.assertEqual(self.trigger_reads(fake), 2)
+
+    def test_reread_never_relaxes_and_never_repeats(self):
+        bad = mutated_final(lambda c: c.update(performed_via_github_app=None))
+        fake = SequencedHTTP(A + "issues/comments/42", [bad, bad, fixture()[A + "issues/comments/42"]])
+        p, fake = self.run_case(fake=fake)
+        self.assertEqual((p["verdict"], p["failure_reasons"], p["failure_detail"]), ("FAIL", ["RECEIPTS"], "APP_IDENTITY"))
+        self.assertEqual((self.trigger_reads(fake), self.sleeps), (2, [runner.REREAD_DELAY_S]))
+
+    def test_trigger_and_returned_id_labels_without_reread(self):
+        p, fake = self.run_case({**ENV, "TRIGGER_COMMENT_ID": "0042"})
+        self.assertEqual((p["failure_detail"], self.sleeps), ("TRIGGER_ID", []))
+        self.assertFalse(any(method == "GET" for _, method, _ in fake.calls))
+        fake = FakeHTTP()
+        fake.data[A + "issues/comments/42"] = {**fake.data[A + "issues/comments/42"], "id": 43}
+        p, fake = self.run_case(fake=fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"], self.sleeps), (["RECEIPTS"], "RETURNED_ID", []))
+
+    def test_native_link_label(self):
+        for value in ("41", 0, None):
+            with self.subTest(value=value):
+                fake = FakeHTTP()
+                c = fake.data[A + "issues/comments/42"]
+                with_fields(c, original_native_comment_id=value)
+                p, fake = self.run_case(fake=fake)
+                self.assertEqual((p["failure_reasons"], p["failure_detail"], self.sleeps), (["RECEIPTS"], "NATIVE_LINK", []))
+
+    def test_dispatch_without_final_is_labelled_and_never_sleeps(self):
+        fake = FakeHTTP()
+        fake.data[A + "issues/1593/comments?per_page=100&page=1"] = ([fake.data[A + "issues/comments/41"]], {"Link": ""})
+        p, fake = self.run_case({**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch"}, fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"], p["trigger_reads"], self.sleeps),
+                         (["RECEIPTS"], "NO_FINAL", None, []))
+
+    def test_detail_is_a_closed_enum(self):
+        self.assertIsNone(runner.Failure("RECEIPTS", "free text from a response").detail)
+        self.assertEqual(str(runner.Failure("RECEIPTS", "APP_IDENTITY")), "RECEIPTS")
+        self.assertIsNone(runner.Failure("HTTP_404").detail)
 
     def test_pass_exact_resources_and_token_separation(self):
         p, fake = self.run_case()
