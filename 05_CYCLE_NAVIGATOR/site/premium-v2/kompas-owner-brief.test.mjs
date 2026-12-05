@@ -58,7 +58,7 @@ test('BTC next three days are the original frozen points, starting today (UTC da
  const r=btcNextDays({readback,view,nowUtc:'2026-11-10T09:10:00Z',lang:'da'});
  assert.deepEqual(r.rows.map(x=>x.day),[2,3,4]);
  assert.equal(r.rows[0].range,'73.381–75.130 USDT');
- assert.equal(r.rows[0].close,'forventet luk 74.255');
+ assert.equal(r.rows[0].close,'frosset scenarieluk 74.255');
  assert.match(r.rows[0].label,/^I dag · /);
  assert.equal(r.weekRange,'71.289–76.968 USDT');
  assert.match(r.caption,/Oprindeligt frosset 2026-W46/);
@@ -154,4 +154,45 @@ test('affirmative native posture is suppressed unless producer health is PASS',(
  const wait=structuredClone(base.compass);wait.full_stack.native.data_health='UNAVAILABLE';
  assert.match(importantStatusLine({compass:wait,view:base.view,now,lang:'en'}).text,/Newer check .*: Wait, data unavailable, not aligned/);
  assert.match(importantStatusLine({compass:wait,view:base.view,now,lang:'da'}).text,/Nyere kontrol .*: Afvent, data utilgængelige, ikke afstemt/);
+});
+
+test('W49 known BTC weekly close breach hides current-looking scenario numbers',()=>{
+ const day='2026-12-03',closed='2026-12-04T00:00:00Z',week='2026-W49';
+ const read={...readback,forecast_week:week,public_issue_number:36};
+ const view={weekly:{state:'OK',forecast_week:week,btc_range:{low:53375.34,high:61401.17}}};
+ const first={day_utc:day,breach_at_utc:closed,close:52853.16,floor:53375.34};
+ const compass={contract:'PUBLIC_COMPASS_PROJECTION_v1',issued_at_utc:'2026-12-05T08:20:22Z',
+  weekly_context:{status:'ALIGNED',forecast_week:week,public_issue_number:36},
+  cn_band_status:{contract:'CN_BAND_STATUS_v2',authority:'DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION',
+   forecast_week:week,quote:'USDT',forecast_floor_status:'BREACHED',
+   original_freeze:{public_issue_number:36,machine_package_sha256:'a'.repeat(64)},
+   first_weekly_floor_breach:{BTC:first},days:[{state:'OBSERVED',day_utc:day,candle_close_utc:closed,
+    assets:{BTC:{close:52853.16,weekly_floor:53375.34,close_below_weekly_floor:true}}}]}};
+ const opts={readback:read,view,compass,nowUtc:'2026-12-05T09:00:00Z'};
+ const breached=btcNextDays(opts);
+ assert.equal(breached.state,'WEEKLY_FLOOR_BREACHED');
+ assert.deepEqual(breached.rows,[]); assert.equal(breached.weekRange,null);
+ assert.match(breached.caption,/2026-12-03 UTC/); assert.doesNotMatch(breached.caption,/forventet luk/);
+ assert.match(btcNextDays({...opts,lang:'en'}).caption,/frozen weekly floor was breached/i);
+ for(const mutate of [
+  c=>{c.cn_band_status.quote='USD';},
+  c=>{c.cn_band_status.first_weekly_floor_breach.BTC={...first,close:first.floor};},
+  c=>{c.cn_band_status.original_freeze.public_issue_number=37;},
+  c=>{c.cn_band_status.days[0].state='PENDING';},
+  c=>{c.cn_band_status.days[0].assets.BTC.close+=.01;},
+  c=>{c.issued_at_utc='2026-12-05T10:00:00Z';},
+  c=>{c.cn_band_status.first_weekly_floor_breach={ETH:first};},
+  c=>{c.cn_band_status.forecast_week='2026-W48';}
+ ]){
+  const c=structuredClone(compass); mutate(c);
+  const x=btcNextDays({...opts,compass:c});
+  assert.equal(x.state,'HISTORICAL_ONLY');
+  assert.match(x.caption,/brudstatus ikke verificeret/i);
+  assert.doesNotMatch(x.rows[0].close,/forventet luk/);
+ }
+});
+
+test('owner brief renderer forwards its existing Compass payload to the guard',async()=>{
+ const root=await readFile(new URL('./root-compass-pro.mjs',import.meta.url),'utf8');
+ assert.match(root,/btcNextDays\(\{readback:originalWeekPrice,view,compass:feeds\?\.compass,/);
 });

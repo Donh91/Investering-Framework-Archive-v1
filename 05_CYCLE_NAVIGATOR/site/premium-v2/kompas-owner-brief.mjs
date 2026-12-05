@@ -76,7 +76,32 @@ function isoWeekMondayUtc(week){
  return jan4-dow*86400000+(w-1)*7*86400000;
 }
 
-export function btcNextDays({readback,view,nowUtc,lang='da'}={}){
+// The frozen scenario and the completed-day observation use separate sources.
+function observedBtcWeeklyBreach(compass,readback,weekly,monday,now){
+ const b=compass?.cn_band_status,c=compass?.weekly_context,f=b?.original_freeze;
+ const ix=readback.public_issue_number;
+ const issued=Date.parse(compass?.issued_at_utc);
+ if(compass?.contract!=='PUBLIC_COMPASS_PROJECTION_v1'||c?.status!=='ALIGNED'||
+    b?.contract!=='CN_BAND_STATUS_v2'||b.authority!=='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION'||
+    b.quote!=='USDT'||b.forecast_floor_status!=='BREACHED'||!Number.isSafeInteger(ix)||ix<1||
+    !/^[a-f0-9]{64}$/.test(f?.machine_package_sha256)||f.public_issue_number!==ix||c.public_issue_number!==ix||
+    c.forecast_week!==readback.forecast_week||b.forecast_week!==readback.forecast_week||
+    weekly?.forecast_week!==readback.forecast_week||!['OK','DEGRADED'].includes(weekly.state))return null;
+ const mark=b.first_weekly_floor_breach?.BTC,at=Date.parse(mark?.breach_at_utc);
+ if(!Number.isFinite(at)||!Number.isFinite(issued)||at>issued||issued>now||
+    at<=monday||at>monday+7*86400000||at%86400000!==0||
+    !Number.isFinite(mark.close)||!Number.isFinite(mark.floor)||mark.close<=0||
+    mark.close>=mark.floor||mark.floor!==weekly.btc_range?.low)return null;
+ const day=new Date(at-86400000).toISOString().slice(0,10);
+ const rows=Array.isArray(b.days)?b.days.filter(r=>r?.day_utc===day):[];
+ const btc=rows[0]?.assets?.BTC;
+ if(mark.day_utc!==day||rows.length!==1||rows[0].state!=='OBSERVED'||
+    Date.parse(rows[0].candle_close_utc)!==at||btc?.close_below_weekly_floor!==true||
+    btc.close!==mark.close||btc.weekly_floor!==mark.floor||btc.symbol&&btc.symbol!=='BTCUSDT')return null;
+ return day;
+}
+
+export function btcNextDays({readback,view,compass,nowUtc,lang='da'}={}){
  if(readback?.status!=='SOURCE_ISSUED_BOTH'||readback.quote!=='USDT')return null;
  const days=readback.BTC?.original_daily;
  if(!Array.isArray(days)||days.length!==7)return null;
@@ -85,6 +110,12 @@ export function btcNextDays({readback,view,nowUtc,lang='da'}={}){
  if(!Number.isFinite(monday)||!Number.isFinite(now))return null;
  const today=Math.floor((now-monday)/86400000)+1;
  if(today<1||today>7)return null;
+ const breachDay=observedBtcWeeklyBreach(compass,readback,view?.weekly,monday,now);
+ if(breachDay)return {week:readback.forecast_week,state:'WEEKLY_FLOOR_BREACHED',rows:[],weekRange:null,
+  caption:tr(lang,'BTC lukkede under det frosne ugebånd den '+breachDay+
+   ' UTC. Den oprindelige bane er bevaret i historikken, ikke vist som en aktuel fremskrivning.',
+   'BTC’s frozen weekly floor was breached on '+breachDay+
+   ' UTC at the daily close. The original path is preserved in history, not shown as a current projection.')};
  const fmt=n=>new Intl.NumberFormat(lang==='en'?'en-US':'da-DK',{maximumFractionDigits:0}).format(n);
  const rows=days.filter(d=>d.day>=today&&d.day<=today+2).map(d=>({
   day:d.day,
@@ -92,18 +123,18 @@ export function btcNextDays({readback,view,nowUtc,lang='da'}={}){
    new Date(monday+(d.day-1)*86400000).toLocaleDateString(lang==='en'?'en-GB':'da-DK',
     {timeZone:'UTC',weekday:'short',day:'numeric',month:'short'}),
   range:fmt(d.low)+'–'+fmt(d.high)+' USDT',
-  close:tr(lang,'forventet luk ','expected close ')+fmt(d.expected_close)
+  close:tr(lang,'frosset scenarieluk ','frozen scenario close ')+fmt(d.expected_close)
  }));
  const wk=view?.weekly;
  const r=wk?.forecast_week===readback.forecast_week&&['OK','DEGRADED'].includes(wk.state)?wk.btc_range:null;
  const week=Number.isFinite(r?.low)&&Number.isFinite(r?.high)&&r.low>0&&r.high>r.low?
   fmt(r.low)+'–'+fmt(r.high)+' USDT':null;
  return {
-  week:readback.forecast_week,rows,weekRange:week,
+  week:readback.forecast_week,state:'HISTORICAL_ONLY',rows,weekRange:week,
   caption:tr(lang,'Oprindeligt frosset '+readback.forecast_week+
-   ' · prognose, ikke realiserede kurser · dagens lav/høj pr. UTC-døgn',
+   ' · historisk scenarie, ikke aktuel fremskrivning · brudstatus ikke verificeret her',
    'Originally frozen '+readback.forecast_week+
-   ' · forecast, not realised prices · daily low/high per UTC day')
+   ' · historical scenario, not a current projection · breach status not verified here')
  };
 }
 
