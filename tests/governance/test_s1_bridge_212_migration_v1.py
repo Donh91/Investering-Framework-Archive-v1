@@ -179,6 +179,8 @@ def before_observer_cutover():
     del lane["pins"][".github/workflows/vault-recovery-attest.yml"]
     lane["pins"]["AGENTS.md"] = git_blob(out["AGENTS.md"].encode())
     lane["pins"]["scripts/governance"] = "8dde36d3214582766e99a948a85099871fcc1948"
+    # Reverse the later #2435 health recovery tree before checking historic bytes.
+    lane["pins"]["scripts/health"] = "043efc7782c854d5c3414e7107bf92728fbc06e4"
     # Restore the pre-WO-C8P workflow and isolation pins; still authenticate the original bytes below.
     lane["pins"][".github"] = "c2f13ac4bd5ab2790fd5b3642418cc84e355dfb2"
     lane["pins"]["00_FMOS/S1_WORKFLOW_ISOLATION_V1.json"] = "03986ee7a3a8fd10fd62f9eb6202b7b4b5fcea8c"
