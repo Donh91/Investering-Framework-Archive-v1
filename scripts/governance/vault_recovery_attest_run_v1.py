@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -18,13 +17,14 @@ BASE = "https://api.github.com/repos/"
 COMMENT_PATH = "issues/1593/comments"
 ARCHIVE_ID = 1289482022
 MAX_BYTES = 8 * 1024 * 1024
-REREAD_DELAY_S = 20
-# Bounded, non-secret labels for a RECEIPTS failure. Each names the first failed
+PAGE_WINDOW = 10
+# Bounded, non-secret labels for a RECEIPTS or PAIR failure. Each names the first failed
 # predicate only and never carries response content. Diagnostic, not authority.
+# RECEIPTS labels concern the final receipt, PAIR labels the native receipt.
 RECEIPT_DETAILS = frozenset({
-    "TRIGGER_ID", "RETURNED_ID", "NO_FINAL", "BOT_IDENTITY", "APP_IDENTITY", "ISSUE_BINDING",
+    "TRIGGER_ID", "NOT_IN_PAGES", "NO_FINAL", "BOT_IDENTITY", "APP_IDENTITY", "ISSUE_BINDING",
     "COMMENT_ID", "EDIT_OR_TIMESTAMP", "BODY_LIMIT", "JSON_BLOCK", "MARKER_SCHEMA", "CORE_SHA",
-    "NATIVE_LINK"})
+    "NATIVE_LINK", "CORE_MISMATCH"})
 
 
 class Failure(Exception):
@@ -125,64 +125,75 @@ def receipt_detail(comment, marker):
     return "CORE_SHA"
 
 
-def newest_final(client):
-    """Issue comments are oldest-first. Follow only a validated last-page number."""
-    route = COMMENT_PATH + "?per_page=100&page="
-    rows, link = client.request(v.ARCHIVE, route + "1")
-    require(isinstance(rows, list) and isinstance(link, str))
-    last = re.findall(r'<([^>]+)>;\s*rel="last"', link)
-    if last:
-        require(len(last) == 1)
-        prefixes = (BASE + v.ARCHIVE + "/" + COMMENT_PATH,
-                    f"https://api.github.com/repositories/{ARCHIVE_ID}/{COMMENT_PATH}")
-        match = re.fullmatch("(?:" + "|".join(map(re.escape, prefixes)) + r")\?(?:per_page=100&page=([1-9][0-9]*)|page=([1-9][0-9]*)&per_page=100)", last[0])
-        require(match is not None)
-        page = int(match.group(1) or match.group(2))
-        require(1 <= page <= 100)
-    else:
-        require('rel="next"' not in link)
-        page = 1
-    for n in range(page, max(0, page - 10), -1):
-        candidates = rows if n == 1 else client.get(v.ARCHIVE, route + str(n))
-        require(isinstance(candidates, list))
-        for c in reversed(candidates):
-            c = v.obj(c)
+class Pages:
+    """The #1593 comment list, newest pages first, at most PAGE_WINDOW pages.
+
+    Receipts are read from this list only. With the Actions token, the list returns the
+    App identity that receipt() requires; three native runs (47511900166, 47614703960,
+    47639348446) failed whenever a receipt came from GET issues/comments/{id} instead.
+    """
+
+    def __init__(self, client):
+        self.client = client
+        self.route = COMMENT_PATH + "?per_page=100&page="
+        rows, link = client.request(v.ARCHIVE, self.route + "1")
+        require(isinstance(rows, list) and isinstance(link, str))
+        last = re.findall(r'<([^>]+)>;\s*rel="last"', link)
+        if last:
+            require(len(last) == 1)
+            prefixes = (BASE + v.ARCHIVE + "/" + COMMENT_PATH,
+                        f"https://api.github.com/repositories/{ARCHIVE_ID}/{COMMENT_PATH}")
+            match = re.fullmatch("(?:" + "|".join(map(re.escape, prefixes)) + r")\?(?:per_page=100&page=([1-9][0-9]*)|page=([1-9][0-9]*)&per_page=100)", last[0])
+            require(match is not None)
+            self.last = int(match.group(1) or match.group(2))
+            require(1 <= self.last <= 100)
+        else:
+            require('rel="next"' not in link)
+            self.last = 1
+        self.cache = {1: rows}
+
+    def newest_first(self):
+        for n in range(self.last, max(0, self.last - PAGE_WINDOW), -1):
+            if n not in self.cache:
+                self.cache[n] = self.client.get(v.ARCHIVE, self.route + str(n))
+            require(isinstance(self.cache[n], list))
+            for c in reversed(self.cache[n]):
+                yield v.obj(c)
+
+    def by_id(self, cid, reason):
+        for c in self.newest_first():
+            if c.get("id") == cid:
+                return c
+        raise Failure(reason, "NOT_IN_PAGES")
+
+    def newest_final(self):
+        for c in self.newest_first():
             if (v.obj(c.get("user")).get("id") == v.BOT_ID
                     and v.obj(c.get("performed_via_github_app")).get("id") == v.APP_ID
                     and v.text(c.get("body")).startswith(f"<!-- {v.FINAL}:")):
                 return c
-    raise Failure("RECEIPTS", "NO_FINAL")
+        raise Failure("RECEIPTS", "NO_FINAL")
 
 
-def read_trigger(client, cid):
-    final = client.get(v.ARCHIVE, "issues/comments/" + cid)
-    require(v.obj(final).get("id") == int(cid), "RECEIPTS", "RETURNED_ID")
-    return final
-
-
-def collect(client, env, payload, sleep=time.sleep):
+def collect(client, env, payload):
     if env["GITHUB_EVENT_NAME"] == "issue_comment":
         cid = env.get("TRIGGER_COMMENT_ID", "")
         require(re.fullmatch(r"[1-9][0-9]{0,19}", cid), "RECEIPTS", "TRIGGER_ID")
-        final = read_trigger(client, cid)
-        payload["trigger_reads"] = 1
-        if not v.receipt(final, v.FINAL):
-            # Exactly one bounded re-read: this run starts seconds after the App posts the
-            # comment. The second read faces every predicate unchanged; nothing is relaxed.
-            sleep(REREAD_DELAY_S)
-            final = read_trigger(client, cid)
-            payload["trigger_reads"] = 2
+        pages = Pages(client)
+        final = pages.by_id(int(cid), "RECEIPTS")
     else:
-        final = newest_final(client)
+        pages = Pages(client)
+        final = pages.newest_final()
     f = v.receipt(final, v.FINAL)
     require(f, "RECEIPTS", None if f else receipt_detail(final, v.FINAL))
     require(v.positive(f.get("original_native_comment_id")), "RECEIPTS", "NATIVE_LINK")
     payload.update({k: f[k] for k in v.CORE})
     payload["final_comment_id"] = final["id"]
     native_id = f["original_native_comment_id"]
-    native = client.get(v.ARCHIVE, f"issues/comments/{native_id}")
+    native = pages.by_id(native_id, "PAIR")
     n = v.receipt(native, v.NATIVE)
-    require(n and native["id"] == native_id and all(n[k] == f[k] for k in v.CORE), "PAIR")
+    require(n, "PAIR", None if n else receipt_detail(native, v.NATIVE))
+    require(native["id"] == native_id and all(n[k] == f[k] for k in v.CORE), "PAIR", "CORE_MISMATCH")
     payload["native_comment_id"] = native_id
     stamp = v.iso(n.get("verified_at_utc"))
     require(stamp is not None, "FRESHNESS")
@@ -213,7 +224,7 @@ def collect(client, env, payload, sleep=time.sleep):
                 main=main, comparison=comparison, rulesets=rulesets)
 
 
-def execute(env, now, opener=None, sleep=time.sleep):
+def execute(env, now, opener=None):
     require(env.get("GITHUB_REPOSITORY") == v.ARCHIVE and env.get("GITHUB_REF") == "refs/heads/main"
             and env.get("GITHUB_EVENT_NAME") in ("issue_comment", "workflow_dispatch")
             and v.hexval(env.get("GITHUB_SHA"), 40)
@@ -222,7 +233,7 @@ def execute(env, now, opener=None, sleep=time.sleep):
     client = Client(env, opener)
     require(bool(env.get("GH_TOKEN")), "TOKEN_UNAVAILABLE")
     payload = {"verdict": "FAIL", "failure_reasons": [], "final_comment_id": None,
-               "failure_detail": None, "trigger_reads": None,
+               "failure_detail": None,
                "native_comment_id": None, **{k: None for k in v.CORE}, "main_sha": None,
                "snapshot_at_utc": None, "attest_run_id": int(env["GITHUB_RUN_ID"]),
                "attest_run_attempt": int(env["GITHUB_RUN_ATTEMPT"]), "attest_workflow_path": v.ATTEST_WORKFLOW,
@@ -230,7 +241,7 @@ def execute(env, now, opener=None, sleep=time.sleep):
                "bypass_evidence": None, "release_permission": False, "custody": "CUSTODY_UNATTESTED"}
     try:
         require(bool(env.get("VAULT_ATTEST_READ_TOKEN")), "TOKEN_UNAVAILABLE")
-        evidence = collect(client, env, payload, sleep)
+        evidence = collect(client, env, payload)
         payload["failure_reasons"] = v.verify_pair(evidence, now)
         if not payload["failure_reasons"]:
             payload["verdict"] = "PASS"
