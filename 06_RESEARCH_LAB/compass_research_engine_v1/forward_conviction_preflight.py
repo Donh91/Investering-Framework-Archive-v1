@@ -34,8 +34,8 @@ def identity(target):
             "window", "window_start", "window_end", "semantics")
     if set(target) != set(keys) or target["asset"] not in ("BTC", "ETH") or target["quote"] not in ("USD", "USDT"):
         raise ValueError("TARGET")
-    if not isinstance(target["venue"], str) or not target["venue"].strip() or target["semantics"] != SEMANTICS:
-        raise ValueError("TARGET")
+    if target["venue"] != "SYNTHETIC" or target["semantics"] != SEMANTICS:
+        raise ValueError("SYNTHETIC_TARGET_ONLY")
     finite(target["reference_price"], 1e-12, 1e12)
     if target["window"] not in WINDOWS:
         raise ValueError("TARGET_WINDOW")
@@ -93,9 +93,14 @@ def conviction(target, rows):
         return out
     mean = fsum(scores) / len(FAMILIES)
     bull = min(99, max(1, round(50 + 50 * mean, 1)))
+    gross = fsum(abs(x) for x in scores) / len(FAMILIES)
+    positive, negative = sum(x > 0 for x in scores), sum(x < 0 for x in scores)
     out.update(status="SYNTHETIC_CANDIDATE_ONLY", bull=bull, bear=round(100-bull, 1),
-               signed_strength=mean, supporting_bull=sum(x > 0 for x in scores),
-               supporting_bear=sum(x < 0 for x in scores))
+               signed_strength=mean, gross_strength=gross, supporting_bull=positive,
+               supporting_bear=negative, neutral_families=len(FAMILIES)-positive-negative,
+               evidence_relationship="CONFLICTING" if positive and negative else
+               "ONE_SIDED" if positive or negative else "ALL_NEUTRAL",
+               directional_coherence=abs(mean)/gross if gross else None)
     return out
 
 
@@ -116,6 +121,8 @@ def compare_challenger(target, rows, b1):
             b1["has_directional_view"] is not True):
         return result
     digest(b1["source_sha256"])
+    if not utc(b1["issued_at"]) <= utc(b1["declared_known_at"]) <= utc(target["cutoff_at"]):
+        raise ValueError("B1_SOURCE_CLOCK")
     p = finite(b1["p_up"], 0, 1)
     strength = finite(candidate["signed_strength"], -1, 1)
     sign = lambda x: (x > 0) - (x < 0)

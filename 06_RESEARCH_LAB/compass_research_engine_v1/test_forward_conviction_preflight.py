@@ -24,7 +24,8 @@ def rows(t, scores):
 
 def b1(t, p=.8):
     return dict(target=copy.deepcopy(t), formula_version="B1", semantics=SEMANTICS,
-                applied=True, has_directional_view=True, p_up=p, source_sha256="a"*64)
+                applied=True, has_directional_view=True, p_up=p, source_sha256="a"*64,
+                issued_at=t["cutoff_at"], declared_known_at=t["cutoff_at"])
 
 
 class ForwardConvictionTest(unittest.TestCase):
@@ -43,7 +44,15 @@ class ForwardConvictionTest(unittest.TestCase):
         t = target()
         for scores in [[], [0]*4, [0, 0, None, 0, 0]]:
             self.assertIsNone(conviction(t, rows(t, scores))["bull"])
-        self.assertEqual(conviction(t, rows(t, [-1, 1, 0, 0, 0]))["bull"], 50)
+        conflict = conviction(t, rows(t, [-1, 1, 0, 0, 0]))
+        neutral = conviction(t, rows(t, [0]*5))
+        self.assertEqual(conflict["bull"], 50)
+        self.assertEqual(neutral["bull"], 50)
+        self.assertEqual(conflict["evidence_relationship"], "CONFLICTING")
+        self.assertEqual(neutral["evidence_relationship"], "ALL_NEUTRAL")
+        self.assertEqual(conflict["directional_coherence"], 0)
+        self.assertIsNone(neutral["directional_coherence"])
+        self.assertEqual(conflict["gross_strength"], .4)
 
     def test_horizons_do_not_leak(self):
         for w in WINDOWS:
@@ -99,12 +108,15 @@ class ForwardConvictionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare_challenger(t, views, {**b1(t), "source_sha256": "bad"})
         self.assertEqual(compare_challenger(t, rows(t, [0]*5), b1(t, .5))["relationship"], "AGREE")
+        for field in ("issued_at", "declared_known_at"):
+            with self.assertRaises(ValueError):
+                compare_challenger(t, views, {**b1(t), field: "2026-12-01T00:00:01Z"})
 
     def test_target_clock_and_unknown_window(self):
         t = target()
         for field, value in [("window", "2_3w"), ("reference_at", "2026-12-01T00:00:01Z"),
                              ("cutoff_at", "2026-12-01T00:00:01Z"), ("reference_price", True),
-                             ("semantics", "PATH_RETURN")]:
+                             ("semantics", "PATH_RETURN"), ("venue", "BINANCE")]:
             with self.subTest(field=field):
                 with self.assertRaises(ValueError):
                     conviction({**t, field: value}, [])
