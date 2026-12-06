@@ -1,34 +1,34 @@
 # Daily Machine Throughput
 
-Date: **2026-12-04** (Europe/Copenhagen)
+Date: **2026-12-05** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **928** (71 scheduled)
+- Workflow runs started: **746** (91 scheduled)
 - Scheduled workflow failures: **0**
-- Live-anchor captures: **6**
+- Live-anchor captures: **11**
 - Unique hourly observation rows: **23**
-- Core observation units: **29**
-- Owner collection attempts: **36**
-- Instrumented physical source calls: **207**
-- Instrumented source response bytes: **1344774**
-- Durable evidence bytes at window close: **8587937**
-- Structural normalized values: **161631**
+- Core observation units: **34**
+- Owner collection attempts: **66**
+- Instrumented physical source calls: **243**
+- Instrumented source response bytes: **1580611**
+- Durable evidence bytes at window close: **10679677**
+- Structural normalized values: **191497**
 
 ## AI and learning
 
-- API-agent receipts: **9**
-- Actual model calls: **9**
+- API-agent receipts: **12**
+- Actual model calls: **12**
 - Daily Director model calls: **4**
-- Input/output tokens: **414864 / 18924**
-- Recorded API cost: **$0.550965**
-- New experiment candidates: **5**
-- New experiment observations: **3386**
+- Input/output tokens: **708139 / 25671**
+- Recorded API cost: **$1.209687**
+- New experiment candidates: **8**
+- New experiment observations: **3412**
 - New forecast-memory artifacts: **20**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 207 exact recorded calls; 36 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 243 exact recorded calls; 66 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `b50d440fcd7f61c521b895b413e98ea0309557a3809586605bfba77c6e80c585`
+Receipt SHA-256: `b341f59c6d39d99cd45b1b6e61bfa3ff1cf1d8e91be8f1fba91078949b5ea697`
