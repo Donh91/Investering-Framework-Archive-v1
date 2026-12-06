@@ -17,19 +17,14 @@
   "decision": "FALSIFY",
   "decision_reason": "Resolve deterministic integrity/cohort blockers before scoring or external interpretation.",
   "deltas": [
-    "m6_event_count:553->573",
-    "feature_row_count:579->599",
-    "pit_verified_feature_rows:547->567",
-    "matured_event_counts.14d:342->365",
-    "matured_event_counts.24h:539->558",
-    "matured_event_counts.30d:208->216",
-    "matured_event_counts.72h:512->531",
-    "matured_event_counts.7d:449->473",
-    "unknown_horizon_counts.14d:2->0",
-    "unknown_horizon_counts.24h:1->0",
-    "unknown_horizon_counts.30d:1->0",
-    "unknown_horizon_counts.72h:1->0",
-    "unknown_horizon_counts.7d:3->0",
+    "m6_event_count:573->589",
+    "feature_row_count:599->615",
+    "pit_verified_feature_rows:567->583",
+    "matured_event_counts.14d:365->380",
+    "matured_event_counts.24h:558->573",
+    "matured_event_counts.30d:216->224",
+    "matured_event_counts.72h:531->546",
+    "matured_event_counts.7d:473->489",
     "M6_FAMILY_OR_COHORT_LINEAGE_CHANGED",
     "M6_MATURED_PAYLOAD_INTEGRITY_CHANGED"
   ],
@@ -38,7 +33,7 @@
     "claude_recommended": false,
     "sol_recommended": false
   },
-  "generated_at_utc": "2026-12-05T11:04:30.600260Z",
+  "generated_at_utc": "2026-12-06T10:43:29.883768Z",
   "material_delta": true,
   "prior_false_bootstrap_supersession": null,
   "rules": {
@@ -47,7 +42,7 @@
     "raw_external_output_canonical": false,
     "warning_is_sell": false
   },
-  "semantic_fingerprint": "68103cd1e15cf2eb7aea7207afbfa4469a982e7f336a5508e83fcb0c993fe9f6",
+  "semantic_fingerprint": "08276427bfaf580f0e56ad913a7be5806c066734df8b1c793ce1e509fa67e974",
   "semantic_state": {
     "blockers": [
       "M6_EVENT_CHRONOLOGY_FAMILY_OR_COHORT_INVALID",
@@ -59,33 +54,33 @@
     "distribution_risk": "UNKNOWN",
     "economic_action_edge_claim": "NOT_ESTABLISHED",
     "feature_integrity_revision": "v1.1_PIT_STRICT",
-    "feature_row_count": 599,
+    "feature_row_count": 615,
     "information_edge_claim": "NOT_ESTABLISHED",
     "latest_sol_verdict": "WEAKENED",
-    "m6_event_count": 573,
+    "m6_event_count": 589,
     "m6_family_semantics": "PROVISIONAL_WARNING_OBSERVATION_CLUSTERS_NOT_PEAK_TROUGH_ADVERSE_FAMILIES",
     "m6_integrity": {
       "chronological": true,
       "family_anchor_valid": true,
-      "family_lineage_fingerprint": "1f63e14873838014b85389c950b40fb0446d088751aca89a90f1deec3a3b5434",
+      "family_lineage_fingerprint": "9c3f6f432afab309bfdea09423f0868035b5f87fef84deffb3474b5981e8555d",
       "feature_cohort_parity": false,
       "first_warning_weight_valid": true,
       "status": "BLOCKED"
     },
     "m6_integrity_revision": "v1.3_SOURCE_DATA_STATUS_OK_ONLY",
     "m6_matured_payload_integrity": {
-      "checked": 2143,
+      "checked": 2212,
       "invalid": 0,
       "reasons": [],
       "status": "PASS"
     },
     "m6_provisional_family_count": 2,
     "matured_event_counts": {
-      "14d": 365,
-      "24h": 558,
-      "30d": 216,
-      "72h": 531,
-      "7d": 473
+      "14d": 380,
+      "24h": 573,
+      "30d": 224,
+      "72h": 546,
+      "7d": 489
     },
     "matured_family_counts": {
       "14d": 2,
@@ -95,7 +90,7 @@
       "7d": 2
     },
     "pit_unverified_feature_rows": 32,
-    "pit_verified_feature_rows": 567,
+    "pit_verified_feature_rows": 583,
     "pullback_risk_state": "ELEVATED",
     "task15_research_admission": {
       "automatic_promotion": false,
@@ -118,22 +113,22 @@
   "source_bindings": {
     "calibration": {
       "path": "research/framework_memory/action_compass_calibration/LATEST_EXIT_WARNING_CALIBRATION.json",
-      "sha256": "7f7e10342cd0413b278eaec4fc20d853d788588904df4f981c546f8f0c0a8360",
+      "sha256": "2d750f7fd4e8e483f4f1c55a4b1317502db022e72bbdf6e7ea37bd645ddd06a9",
       "status": "PASS"
     },
     "compass_freeze": {
-      "path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/05/CMP-20261205-a404e44346ed.json",
-      "sha256": "eb9542abcf3b25812ee9767d8b8589f04275d17b8200f35725ceefd935eef9e9",
+      "path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/06/CMP-20261206-04ce66529e57.json",
+      "sha256": "c695b0ed976bc2b41c987480e92b97f3f42ad68ee747bc3f1be089cafb98ffc4",
       "status": "PASS"
     },
     "compass_pointer": {
       "path": "04_MARKET_LEARNING/handlekompas/official/LATEST_COMPASS.json",
-      "sha256": "bc067f870ca53acbc247f0aa6f8193c17d4d57d49b7798be4677200eb4feb6ba",
+      "sha256": "291888bd551fd49f951dea2e89d3cc25ce5f814840a6e432de8ea110f8b06781",
       "status": "PASS"
     },
     "edge_features": {
       "path": "research/framework_memory/edge001_tsunami_features/LATEST.json",
-      "sha256": "9e6a452879ae8f3675326faee979f6dd80ff92a33b8818cb2a7fc295f17b2e68",
+      "sha256": "aeff883d6455689609b7b0a9ec9fa58356997d55e607c5fd9508d2c9b2b46a41",
       "status": "PASS"
     },
     "latest_sol": {
@@ -145,7 +140,7 @@
     },
     "m6_events": {
       "path": "research/framework_memory/m6_warning_events/LATEST.json",
-      "sha256": "be02cf0750d1075ba680c21eec6791a2129671cd314a7c3d1fc579fb46a86d57",
+      "sha256": "0e814125d380a0c6ca22af87a722209ed585c33b448fff82ad9723a4de8632c6",
       "status": "PASS"
     },
     "task15_gate": {

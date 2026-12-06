@@ -16,13 +16,21 @@
       "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
       "external_provider_calls_authorized": false,
       "family": "",
-      "matched_record": null,
-      "novelty_reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
-      "novelty_verdict": "NOVEL",
+      "matched_record": {
+        "action": "RESEARCH_NEW_HYPOTHESIS",
+        "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
+        "novelty_verdict": "NOVEL",
+        "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
+        "record_type": "NOVELTY_LEDGER",
+        "source": "MONTHLY_COUNCIL",
+        "target": "MLC-HYP-6d984dab3ef166fd"
+      },
+      "novelty_reason": "same source/action/target and same evidence fingerprint already passed through novelty gate",
+      "novelty_verdict": "DUPLICATE_EXACT",
       "paid_data_authorized": false,
       "portfolio_execution": false,
       "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
-      "similarity": 0.0,
+      "similarity": 1.0,
       "source": "MONTHLY_COUNCIL",
       "target": "MLC-HYP-6d984dab3ef166fd"
     },
@@ -53,9 +61,9 @@
       "target": "CORE_C01_C07"
     }
   ],
-  "reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
-  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
-  "selected_source": "MONTHLY_COUNCIL",
-  "selected_target": "MLC-HYP-6d984dab3ef166fd",
-  "selected_verdict": "NOVEL"
+  "reason": "proposal is semantically near a prior gated proposal at deterministic token Jaccard 1.000",
+  "selected_action": "INVESTIGATE_DIVERGENCE",
+  "selected_source": "SHARED_ROW",
+  "selected_target": "CORE_C01_C07",
+  "selected_verdict": "DUPLICATE_NEAR"
 }

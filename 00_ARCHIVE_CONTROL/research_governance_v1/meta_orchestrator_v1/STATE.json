@@ -2,18 +2,18 @@
   "active_heavy_workstreams": [
     {
       "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
+      "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
+      "evidence_fingerprint": "4c1b652a80e791aa2a4efc83aff2bdb347889a8d5359685af78117ae2c0dd36c",
       "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "HIGH",
-      "novelty_verdict": "NOVEL",
+      "impact_tier": "MEDIUM",
+      "novelty_verdict": null,
       "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
       "paid_data_authorized": false,
       "portfolio_execution": false,
-      "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-6d984dab3ef166fd"
+      "reason": "registered source material exists but exact evaluator recovery is still required",
+      "source": "SHADOW_REGISTRY",
+      "specialist_action": "RECOVER_EVALUATOR",
+      "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
     }
   ],
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
@@ -83,8 +83,9 @@
   "contract": "RESEARCH_META_ORCHESTRATOR_STATE_v1",
   "controller_conflicts": [],
   "deep_research_authorized": false,
-  "evidence_fingerprint": "17b17ffa346d131b4d63611ea27b036a853a056fa6f19e05092dec13d9d9e2c4",
+  "evidence_fingerprint": "739f26a2eefdaba3036c28e90419063a1427261a5f6b679f901bb1232e87c353",
   "execution_proof": {
+    "action_id": "13d1b85e8767f77d95a3",
     "canonical_effect": false,
     "contract": "RESEARCH_META_EXECUTION_PROOF_v1",
     "independent_review": null,
@@ -93,6 +94,8 @@
     "native_run_id": null,
     "original_owner_pr": null,
     "portfolio_execution": false,
+    "receipt_status": "ABSENT",
+    "receipt_verification": "NOT_VERIFIED",
     "required_next_proof": "ORIGINAL_OWNER_NATIVE_EXECUTION_AND_MATURATION_RECEIPT",
     "reserved_workstream_count": 1,
     "scientific_outcome": null,
@@ -105,24 +108,9 @@
   "portfolio_execution": false,
   "primary_action": "QUEUE_BOUNDED_RESEARCH",
   "primary_execution_mode": "AUTO_LOCAL_RESEARCH",
-  "primary_source": "MONTHLY_COUNCIL",
-  "primary_target": "MLC-HYP-6d984dab3ef166fd",
+  "primary_source": "SHADOW_REGISTRY",
+  "primary_target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY",
   "queue": [
-    {
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
-      "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "HIGH",
-      "novelty_verdict": "NOVEL",
-      "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-6d984dab3ef166fd"
-    },
     {
       "canonical_effect": false,
       "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
@@ -137,6 +125,21 @@
       "source": "SHADOW_REGISTRY",
       "specialist_action": "RECOVER_EVALUATOR",
       "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
+    },
+    {
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
+      "execution_mode": "AUTO_LOCAL_RESEARCH",
+      "impact_tier": "BLOCKED",
+      "novelty_verdict": "DUPLICATE_EXACT",
+      "orchestrator_action": "SUPPRESS_DUPLICATE_RESEARCH",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
+      "target": "MLC-HYP-6d984dab3ef166fd"
     },
     {
       "canonical_effect": false,
@@ -395,7 +398,7 @@
     }
   ],
   "queue_n": 19,
-  "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
+  "reason": "registered source material exists but exact evaluator recovery is still required",
   "sentinel_verdict": "PASS",
   "specialist_intake_handoff": {
     "authority": "RESEARCH_ONLY_NON_CANONICAL",
