@@ -130,3 +130,35 @@ def compare_challenger(target, rows, b1):
                   relationship="AGREE" if sign(strength) == sign(p-.5) else
                   "NEUTRAL_OR_DIFFERENT" if not sign(strength) or p == .5 else "DISAGREE")
     return result
+
+
+def synthetic_path_geometry(target, observations):
+    """Proposed cumulative path target, synthetic counterexamples only.
+
+    This is not a forecast issuer, market-wide label, or registered outcome scorer.
+    Separate path level, terminal level and adverse excursion; no price extrapolation.
+    """
+    from math import log
+    if (set(target) != {"venue", "asset", "quote", "issue_at", "reference_at", "reference_price", "hours"}
+            or target["venue"] != "SYNTHETIC" or target["asset"] not in ("BTC", "ETH")
+            or target["quote"] not in ("USD", "USDT") or type(target["hours"]) is not int
+            or target["hours"] not in (72, 168)):
+        raise ValueError("SYNTHETIC_PATH_TARGET")
+    issue, reference = utc(target["issue_at"]), utc(target["reference_at"])
+    floor = issue.replace(minute=0, second=0, microsecond=0)
+    if reference != floor:
+        raise ValueError("REFERENCE_CLOCK")
+    p0 = finite(target["reference_price"], 1e-12, 1e12)
+    expected = [floor + timedelta(hours=i) for i in range(1, target["hours"]+1)]
+    if not isinstance(observations, list) or len(observations) != len(expected):
+        raise ValueError("PATH_GRID")
+    levels = []
+    for row, end in zip(observations, expected):
+        if set(row) != {"end_utc", "close", "source"} or row["source"] != "SYNTHETIC" or utc(row["end_utc"]) != end:
+            raise ValueError("PATH_GRID")
+        levels.append(log(finite(row["close"], 1e-12, 1e12)/p0))
+    mean = fsum(levels)/len(levels)
+    return {"status": "SYNTHETIC_PATH_GEOMETRY_ONLY", "mean_log_level": mean,
+            "terminal_log_level": levels[-1], "min_log_level": min(0.0, *levels),
+            "max_log_level": max(0.0, *levels), "observations": len(levels),
+            "scientific_admission": False, "production_authority": False}

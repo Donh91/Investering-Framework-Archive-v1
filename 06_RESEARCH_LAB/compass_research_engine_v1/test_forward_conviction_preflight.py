@@ -121,6 +121,46 @@ class ForwardConvictionTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     conviction({**t, field: value}, [])
 
+class SyntheticPathGeometryTest(unittest.TestCase):
+    def inputs(self, hours=72):
+        from forward_conviction_preflight import utc
+        t = dict(venue="SYNTHETIC", asset="BTC", quote="USDT", issue_at="2026-12-01T00:30:00Z",
+                 reference_at="2026-12-01T00:00:00Z", reference_price=100, hours=hours)
+        floor = utc(t["reference_at"])
+        r = [dict(end_utc=(floor+timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  close=110, source="SYNTHETIC") for i in range(1,hours+1)]
+        return t,r
+
+    def test_path_and_terminal_are_different(self):
+        from forward_conviction_preflight import synthetic_path_geometry
+        for h in (72,168):
+            t,r=self.inputs(h);r[-1]["close"]=90
+            x=synthetic_path_geometry(t,r)
+            self.assertGreater(x["mean_log_level"],0)
+            self.assertLess(x["terminal_log_level"],0)
+            self.assertLess(x["min_log_level"],0)
+            self.assertGreater(x["max_log_level"],0)
+            self.assertFalse(x["scientific_admission"])
+            self.assertFalse(x["production_authority"])
+            for row in r: row["close"]=100
+            self.assertEqual(synthetic_path_geometry(t,r)["mean_log_level"],0)
+
+    def test_missing_duplicate_and_future_grid(self):
+        from forward_conviction_preflight import synthetic_path_geometry
+        t,r=self.inputs()
+        for bad in (r[:-1], r+[r[-1]], [r[0]]+r[:-1], r[::-1]):
+            with self.assertRaises(ValueError): synthetic_path_geometry(t,bad)
+        for key,value in (("close",True),("close",0),("close",float("nan")),("source","REAL")):
+            t,r=self.inputs();r[-1][key]=value
+            with self.assertRaises(ValueError): synthetic_path_geometry(t,r)
+
+    def test_reject_real_and_unmatched_targets(self):
+        from forward_conviction_preflight import synthetic_path_geometry
+        t,r=self.inputs()
+        for key,value in (("venue","BINANCE"),("hours",336),("hours",True),("reference_at","2026-12-01T00:30:00Z"),
+                          ("reference_at","2026-11-30T23:00:00Z"),("asset","MARKET"),("reference_price",0)):
+            with self.assertRaises(ValueError): synthetic_path_geometry({**t,key:value},r)
+
 
 if __name__ == "__main__":
     unittest.main()
