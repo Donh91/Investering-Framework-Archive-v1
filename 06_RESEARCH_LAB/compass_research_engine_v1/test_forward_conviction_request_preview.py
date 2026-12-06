@@ -38,12 +38,15 @@ class RequestPreviewTest(unittest.TestCase):
                               bind or self.p['preview_sha256'])
 
     def test_existing_request_and_offline_extension(self):
-        legacy = producer.build_model_payload(self.d, model=CFG['model'], max_output_tokens=4500)
-        self.assertEqual(legacy['text']['format']['schema'], producer.model_schema())
-        self.assertEqual(legacy['input'], self.p['payload']['input'])
-        for k in ('model','reasoning','store','max_output_tokens'):
-            self.assertEqual(legacy[k], self.p['payload'][k])
-        self.assertNotEqual(legacy['text']['format']['name'], self.p['payload']['text']['format']['name'])
+        legacy = producer.model_schema()
+        original_schema = copy.deepcopy(legacy)
+        self.assertEqual(self.p['draft']['schema']['properties']['horizons'], legacy['properties']['horizons'])
+        self.assertEqual(self.p['draft']['input'], self.d)
+        self.assertEqual(self.p['draft']['model'], CFG['model'])
+        self.assertEqual(self.p['draft']['max_output_tokens'], CFG['max_output_tokens'])
+        self.assertEqual(self.p['draft']['schema_name'], 'shadow_forward_conviction_preview_v1')
+        self.assertEqual(producer.model_schema(), original_schema)
+        self.assertNotIn('payload', self.p)
         with patch.object(producer, 'call_model', side_effect=AssertionError('transport')):
             result = self.accept()
         self.assertEqual(result['rows']['72h']['bull'],23)
@@ -54,7 +57,7 @@ class RequestPreviewTest(unittest.TestCase):
 
     def test_wrong_binding_and_resealed_preview(self):
         for path in ('instructions','max_output_tokens'):
-            p = copy.deepcopy(self.p); p['payload'][path] = 'changed'
+            p = copy.deepcopy(self.p); p['draft'][path] = 'changed'
             with self.assertRaises(ValueError): self.accept(p=p)
         p = copy.deepcopy(self.p); p['transport_allowed'] = 0
         with self.assertRaises(ValueError): self.accept(p=p)

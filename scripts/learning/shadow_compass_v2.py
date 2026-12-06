@@ -376,8 +376,10 @@ def write_cost_receipt(repo: Path, receipt: Mapping[str, Any], issued_at_utc: st
     return rel
 
 
-def build_model_payload(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> dict[str, Any]:
-    """Pure legacy request construction; transport and issuance stay separate."""
+def call_model(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> tuple[dict[str, Any], dict[str, Any]]:
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY_missing")
     instructions = (
         "You are the non-binding Shadow Compass v2 market reasoner inside an audited investment framework. "
         "Analyze only the supplied evidence. Produce prospective 12h, 72h and 168h market-direction forecasts. "
@@ -402,14 +404,6 @@ def build_model_payload(input_value: Mapping[str, Any], *, model: str, max_outpu
             }
         },
     }
-    return payload
-
-
-def call_model(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> tuple[dict[str, Any], dict[str, Any]]:
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY_missing")
-    payload = build_model_payload(input_value, model=model, max_output_tokens=max_output_tokens)
     req = urllib.request.Request(
         "https://api.openai.com/v1/responses",
         data=canonical(payload),

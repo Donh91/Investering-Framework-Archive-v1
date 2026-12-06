@@ -200,30 +200,6 @@ class ShadowCompassV2Tests(unittest.TestCase):
         self.assertFalse(forecast["authority"]["automatic_promotion"])
         self.assertEqual(forecast["usage"]["total_tokens"], 1500)
 
-    def test_legacy_request_builder_and_transport_are_byte_identical(self):
-        import json
-        from unittest.mock import patch
-        from scripts.learning import shadow_compass_v2 as original
-        inp = self.input_value()
-        payload = original.build_model_payload(inp, model=MODEL_DEFAULT, max_output_tokens=4500)
-        self.assertEqual(payload["text"]["format"]["name"], "shadow_compass_v2_analysis")
-        self.assertEqual(payload["text"]["format"]["schema"], original.model_schema())
-        self.assertEqual(payload["input"], [{"role": "user", "content": [{"type": "input_text", "text": json.dumps(inp, sort_keys=True)}]}])
-        self.assertEqual(payload["max_output_tokens"], 4500)
-        self.assertEqual(payload["reasoning"], {"effort": "high"})
-        self.assertIs(payload["store"], False)
-        with patch.dict(original.os.environ, {"OPENAI_API_KEY": "offline-test-only"}):
-            with patch.object(original.urllib.request, "urlopen") as mock:
-                mock.return_value.__enter__.return_value.read.return_value = json.dumps(
-                    {"status": "completed", "output_text": json.dumps(self.model_output())}
-                ).encode()
-                value, _ = original.call_model(inp, model=MODEL_DEFAULT, max_output_tokens=4500)
-                req = mock.call_args.args[0]
-                self.assertEqual(req.data, original.canonical(payload))
-                self.assertEqual(req.method, "POST")
-                self.assertEqual(value, self.model_output())
-                self.assertEqual(mock.call_count, 1)
-
 
 if __name__ == "__main__":
     unittest.main()
