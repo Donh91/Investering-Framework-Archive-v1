@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, time, timezone
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,7 @@ def unknown_state(now: datetime, reason: str, snapshot: dict[str, Any] | None = 
         "generated_at_utc": now.isoformat().replace("+00:00", "Z"),
         "state": "UNKNOWN",
         "snapshot_status": reason,
-        "usage_snapshot": snapshot or {},
+        "usage_snapshot": {},
         "usage_pct": None,
         "projected_cycle_minutes": None,
         "projected_cycle_pct": None,
@@ -57,8 +58,14 @@ def unknown_state(now: datetime, reason: str, snapshot: dict[str, Any] | None = 
     }
 
 
-def evaluate(snapshot: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+def evaluate(snapshot: dict[str, Any], now: datetime | None = None, *, source_admitted: bool = False) -> dict[str, Any]:
     now = (now or datetime.now(UTC)).astimezone(UTC)
+    if not isinstance(snapshot, dict):
+        return unknown_state(now, "INVALID_SNAPSHOT_FIELDS")
+    if snapshot.get("contract") == "GITHUB_ACTIONS_USAGE_SNAPSHOT_USD_v2":
+        if source_admitted is not True:
+            return unknown_state(now, "USD_SOURCE_NOT_ADMITTED")
+        return evaluate_usd(snapshot, now)
     if snapshot.get("contract") != "GITHUB_ACTIONS_USAGE_SNAPSHOT_v1":
         return unknown_state(now, "INVALID_CONTRACT", snapshot)
 
@@ -170,6 +177,66 @@ def evaluate(snapshot: dict[str, Any], now: datetime | None = None) -> dict[str,
     }
 
 
+def evaluate_usd(snapshot: dict[str, Any], now: datetime) -> dict[str, Any]:
+    # Input is restricted and must be obtained via the original authorized reader.
+    # Structural validation is not authentication of the evidence or reservation.
+    # Public state intentionally carries no account values, ratios or source refs.
+    def result(reason, state="UNKNOWN"):
+        out = unknown_state(now, reason)
+        out.update(state=state, usage_snapshot={},
+                   billing_contract="GITHUB_ACTIONS_USAGE_SNAPSHOT_USD_v2",
+                   usage_pct=None, projected_cycle_pct=None,
+                   projected_cycle_minutes=None, reset_eta_days=None,
+                   protected_a_blocked=None,
+                   burn_risk={"NORMAL":"LOW","ELEVATED":"MODERATE","CONSERVE":"HIGH","CRITICAL":"CRITICAL","UNKNOWN":"HIGH"}[state],
+                   recommended_behavior=["Revalidate restricted source and current runner scope before any release decision.",
+                                         "No additional paid usage or automatic dispatch is authorized by this status."],
+                   compute_scope="SHARED_PRIVATE_INTERNAL_AND_SANDBOX",
+                   paid_usage_authorized=False, dispatch_authorized=False)
+        return out
+    def ts(v):
+        if not isinstance(v,str): return None
+        try:
+            t=datetime.fromisoformat(v.replace("Z","+00:00"))
+            return t.astimezone(UTC) if t.tzinfo is not None else None
+        except (ValueError, OverflowError): return None
+    def money(k):
+        v=snapshot.get(k)
+        if isinstance(v,bool) or not isinstance(v,(str,int,float)): raise ValueError(k)
+        try: d=Decimal(str(v))
+        except InvalidOperation: raise ValueError(k) from None
+        if not d.is_finite() or d<0 or d>Decimal("1000000000"): raise ValueError(k)
+        return d
+    # An owner-admitted complete shared-usage snapshot, not gross account discount totals.
+    if snapshot.get("currency")!="USD" or snapshot.get("coverage")!="COMPLETE_SHARED_COMPUTE" or snapshot.get("visibility_basis")!="AT_USAGE_TIME" or snapshot.get("source_status")!="OWNER_ADMITTED":
+        return result("USD_SOURCE_OR_SCOPE_UNVERIFIED")
+    observed=ts(snapshot.get("observed_at_utc")); start=parse_date(snapshot.get("cycle_start_date_utc")); reset=parse_date(snapshot.get("reset_date_utc"))
+    if not observed or not start or not reset: return result("INVALID_SNAPSHOT_FIELDS")
+    start_dt=datetime.combine(start,time.min,tzinfo=UTC); reset_dt=datetime.combine(reset,time.min,tzinfo=UTC)
+    if not start_dt<reset_dt: return result("INVALID_CYCLE_WINDOW")
+    if not start_dt<=observed<reset_dt: return result("SNAPSHOT_OUTSIDE_CYCLE")
+    if now>=reset_dt: return result("SNAPSHOT_PRE_RESET")
+    if observed>now: return result("SNAPSHOT_FROM_FUTURE")
+    # Conservative proposed upper freshness limit; original owner must ratify.
+    if (now-observed).total_seconds()>24*3600: return result("STALE_USAGE_SNAPSHOT")
+    try:
+        allowance=money("included_compute_usd"); shared=money("shared_compute_used_usd")
+        public=money("public_standard_runner_usd"); paid=money("paid_actions_spend_usd"); budget=money("paid_actions_budget_usd")
+        storage=money("paid_actions_storage_spend_usd")
+    except ValueError: return result("INVALID_NUMERIC_FIELDS")
+    if allowance<=0 or storage>paid: return result("INVALID_NUMERIC_FIELDS")
+    # Public standard-runner gross is informational only, never charged to shared quota.
+    # Paid budget is a separate ceiling, never included capacity.
+    if type(snapshot.get("stop_usage")) is not bool: return result("STOP_USAGE_UNVERIFIED")
+    if paid>0 or storage>0: return result("PAID_USAGE_PRESENT","CRITICAL")
+    if shared>=allowance: return result("INCLUDED_COMPUTE_EXHAUSTED","CRITICAL")
+    ratio=shared/allowance
+    elapsed=Decimal(str(max(1.0,(observed-start_dt).total_seconds())))
+    projection=ratio*Decimal(str((reset_dt-start_dt).total_seconds()))/elapsed
+    state="CRITICAL" if ratio>=Decimal('.9') or projection>=Decimal('1.1') else "CONSERVE" if ratio>=Decimal('.8') or projection>=1 else "ELEVATED" if ratio>=Decimal('.65') or projection>=Decimal('.85') else "NORMAL"
+    return result("FRESH_USD_RESTRICTED",state)
+
+
 def render_markdown(state: dict[str, Any]) -> str:
     snap = state.get("usage_snapshot") or {}
     used = snap.get("used_minutes")
@@ -206,7 +273,12 @@ def main() -> int:
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         snapshot = {}
-    state = evaluate(snapshot, now)
+    # The public workflow cannot authenticate a restricted billing source.
+    # Historical v1 remains available only as a direct evaluation regression fixture.
+    if isinstance(snapshot, dict) and snapshot.get("contract") == "GITHUB_ACTIONS_USAGE_SNAPSHOT_v1":
+        state = unknown_state(now, "LEGACY_MINUTE_CONTRACT")
+    else:
+        state = evaluate(snapshot, now)
     args.json_output.parent.mkdir(parents=True, exist_ok=True)
     args.md_output.parent.mkdir(parents=True, exist_ok=True)
     args.json_output.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
