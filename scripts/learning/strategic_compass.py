@@ -308,6 +308,127 @@ def bound_cn_source(repo: Path, cptr: Mapping[str, Any]):
     return path, cn, raw_sha
 
 
+# Detached insertion candidate for scripts/learning/strategic_compass_outcomes.py.
+# Proposed schema/method for review, not a released contract.
+import hashlib
+import json
+import math
+import re
+from datetime import datetime, timezone
+
+STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
+STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
+STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
+
+
+def _bound_strategic_object(raw, expected):
+    if not isinstance(raw, bytes) or not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected) or hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError('STRATEGIC_SOURCE_HASH_MISMATCH')
+    return strict_object(raw)
+
+
+def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, expected_package_sha, expected_freeze_sha, asset, days):
+    """Use independently authenticated original CN pointer digests, NEVER a moving
+    Official Compass anchor ID. Returns identity only; not permission to score.
+    Caller must authenticate pointer/history before entering this function.
+    The freeze's actual target rows must still be validated against this identity.
+    """
+    pkg = _bound_strategic_object(package_raw, expected_package_sha)
+    freeze = _bound_strategic_object(freeze_raw, expected_freeze_sha)
+    manifest = _bound_strategic_object(manifest_raw, pkg.get('source_manifest_sha256'))
+    if (pkg.get('contract') != 'CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1'
+        or manifest.get('contract') != 'CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1'
+        or pkg.get('issuer_method') != STRATEGIC_METHOD_V2
+        or not isinstance(pkg.get('decision_projection'), dict)
+        or pkg['decision_projection'].get('issuer_method') != STRATEGIC_METHOD_V2
+        or manifest.get('issuer_method') != STRATEGIC_METHOD_V2
+        or not isinstance(pkg.get('forecast_freeze'), dict)
+        or (json.dumps(pkg['forecast_freeze'], sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode() != freeze_raw):
+        raise ValueError('STRATEGIC_FREEZE_OR_METHOD_MISMATCH')
+    issue, public, generated = (pkg.get(k) for k in ('issue_number','public_issue_number','generated_unix'))
+    if any(type(x) is not int or x <= 0 for x in (issue, public, generated)) or manifest.get('issue_number') != issue or manifest.get('public_issue_number') != public:
+        raise ValueError('STRATEGIC_ISSUE_IDENTITY_INVALID')
+    if asset not in STRATEGIC_TARGET_QUOTES or type(days) is not int or days not in STRATEGIC_TARGET_DAYS:
+        raise ValueError('STRATEGIC_TARGET_UNSUPPORTED')
+    origin = ((generated + 3599) // 3600) * 3600
+    # The same freeze cannot acquire a different clock via a replacement package.
+    clock = freeze.get('strategic_target_clock')
+    expected_clock = {'contract':'CN_STRATEGIC_TARGET_CLOCK_v2', 'machine_issue_number':issue,
+                      'generated_unix':generated,'origin_unix':origin,
+                      'target_unix':{str(d):origin+d*86400 for d in STRATEGIC_TARGET_DAYS}}
+    if not isinstance(clock,dict) or json.dumps(clock,sort_keys=True) != json.dumps(expected_clock,sort_keys=True):
+        raise ValueError('STRATEGIC_FROZEN_CLOCK_MISMATCH')
+    target = clock['target_unix'][str(days)]
+    # The source freeze digest participates in identity; the Official anchor does not.
+    key = f'CN{issue}-{expected_freeze_sha}-{asset}-{days}d'
+    return {'target_key':key,'machine_issue_number':issue,'public_issue_number':public,
+            'freeze_sha256':expected_freeze_sha,'package_sha256':expected_package_sha,
+            'asset':asset,'days':days,'quote':STRATEGIC_TARGET_QUOTES[asset],
+            'issue_at_utc':datetime.fromtimestamp(generated,timezone.utc).isoformat().replace('+00:00','Z'),
+            'target_at_utc':datetime.fromtimestamp(target,timezone.utc).isoformat().replace('+00:00','Z'),
+            'outcome_path':f'outcomes/exact_targets_v2/{key}.json'}
+
+import json
+import hashlib
+from datetime import datetime, timedelta, timezone
+from math import isfinite
+FIELD='strategic_forward_path_v2'
+
+
+def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_sha,expected_freeze_sha):
+    opts=dict(expected_package_sha=expected_package_sha,expected_freeze_sha=expected_freeze_sha)
+    package=_bound_strategic_object(package_raw,expected_package_sha)
+    freeze=_bound_strategic_object(freeze_raw,expected_freeze_sha)
+    # Call the original target identity seam even if every asset abstains.
+    bind_strategic_target_identity(package_raw,freeze_raw,manifest_raw,asset='BTC',days=28,**opts)
+    block=freeze.get(FIELD)
+    if not isinstance(block,dict) or block.get('contract')!='CN_STRATEGIC_FORWARD_PATH_v2' or block.get('method')!=STRATEGIC_METHOD_V2 or block.get('authority')!={'portfolio_execution':False,'edge_validated':False,'scientific_promotion':False}:
+        raise ValueError('STRATEGIC_PAYLOAD_INVALID')
+    if block.get('semantics')!='TERMINAL_SENSITIVITY_NOT_CALIBRATED_INTERVAL_OR_INTRAPERIOD_EXTREMA' or block.get('reference_semantics')!='PREVIOUS_COMPLETED_WEEK_CLOSE_NOT_ISSUE_PRICE':
+        raise ValueError('STRATEGIC_SEMANTICS_INVALID')
+    manifest=_bound_strategic_object(manifest_raw,package.get('source_manifest_sha256'))
+    payload_sha=hashlib.sha256((json.dumps(block,sort_keys=True,separators=(',',':'),allow_nan=False)+'\n').encode()).hexdigest()
+    if manifest.get(FIELD)!={'payload_sha256':payload_sha,'source_proof':block.get('source_proof')}:
+        raise ValueError('STRATEGIC_MANIFEST_PAYLOAD_MISMATCH')
+    assets=block.get('assets')
+    if not isinstance(assets,dict) or set(assets)!=set(STRATEGIC_TARGET_QUOTES):raise ValueError('STRATEGIC_ASSET_GRID_INVALID')
+    clock=freeze['strategic_target_clock']; result={}
+    for a,quote in STRATEGIC_TARGET_QUOTES.items():
+        row=assets[a]; targets=row.get('targets'); path=row.get('path'); status=row.get('status')
+        if row.get('quote')!=quote or not isinstance(targets,dict) or set(targets)!={str(d) for d in STRATEGIC_TARGET_DAYS} or status not in ('EXPERIMENTAL','UNAVAILABLE') or not isinstance(path,list):raise ValueError('STRATEGIC_ROW_INVALID')
+        if status=='UNAVAILABLE':
+            if path or 'source_reference' in row or any(t!={'status':'UNAVAILABLE','target_unix':clock['target_unix'][d]} for d,t in targets.items()):raise ValueError('STRATEGIC_ABSTENTION_INVALID')
+        else:
+            proof=block.get('source_proof')
+            if not isinstance(proof,dict) or proof.get('contract')!='CN_ORIGINAL_SPOT_OHLC_ATTESTATION_v1' or proof.get('authority')!='PREMODEL_SOURCE_PRICE_AND_UNIT_ONLY_NOT_FORECAST_ACCURACY' or proof.get('forecast_scoring_authority') is not False:
+                raise ValueError('STRATEGIC_PROOF_INVALID')
+            quotes=proof.get('quote') or {}
+            if any(quotes.get(leg)!='USDT' for leg in (('BTC','ETH') if a=='ETHBTC' else (a,))):raise ValueError('STRATEGIC_SOURCE_QUOTE_INVALID')
+            y,w=proof['completed_week'].split('-W')
+            end=datetime.fromisocalendar(int(y),int(w),1).replace(tzinfo=timezone.utc)+timedelta(days=7)
+            if row.get('source_reference_at_utc')!=end.isoformat().replace('+00:00','Z') or not end.timestamp()<=clock['generated_unix']<=end.timestamp()+172800:
+                raise ValueError('STRATEGIC_SOURCE_REFERENCE_CLOCK_INVALID')
+            ref=row.get('source_reference')
+            if type(ref) not in (int,float) or not isfinite(ref) or ref<=0 or len(path)!=30:raise ValueError('STRATEGIC_REFERENCE_INVALID')
+            for i,p in enumerate(path,1):
+                if type(p.get('day')) is not int or p['day']!=i or type(p.get('target_unix')) is not int or p['target_unix']!=clock['origin_unix']+i*86400 or any(type(p.get(k)) not in (int,float) or not isfinite(p[k]) or p[k]<=0 for k in ('bear','base','bull')) or not p['bear']<=p['base']<=p['bull']:raise ValueError('STRATEGIC_PATH_INVALID')
+            for d,t in targets.items():
+                p=path[int(d)-1]
+                direction='UP' if p['base']>ref else 'DOWN' if p['base']<ref else 'SIDEWAYS'
+                if any(type(t.get(k))!=type(v) or t[k]!=v for k,v in p.items()) or t.get('status')!='EXPERIMENTAL' or t.get('direction')!=direction or type(t.get('flat_baseline')) not in (int,float) or t['flat_baseline']!=ref:raise ValueError('STRATEGIC_TARGET_ROW_MISMATCH')
+        result[a]={str(d):{'identity':bind_strategic_target_identity(package_raw,freeze_raw,manifest_raw,asset=a,days=d,**opts),'forecast':targets[str(d)]} for d in STRATEGIC_TARGET_DAYS}
+    status='EXPERIMENTAL' if any(r['status']=='EXPERIMENTAL' for r in assets.values()) else 'UNAVAILABLE'
+    expected={'contract':block['contract'],'status':status,'targets':{a:r['targets'] for a,r in assets.items()},'source':'forecast_freeze.'+FIELD}
+    if block.get('status')!=status or json.dumps(package['decision_projection'].get(FIELD),sort_keys=True)!=json.dumps(expected,sort_keys=True):raise ValueError('STRATEGIC_PROJECTION_MISMATCH')
+    # A cross target is a synchronized ratio, not the native ETHBTC instrument.
+    b,e,c=(assets[a] for a in ('BTC','ETH','ETHBTC'))
+    if c['status']=='EXPERIMENTAL':
+        if b['status']!='EXPERIMENTAL' or e['status']!='EXPERIMENTAL' or c['source_reference']!=e['source_reference']/b['source_reference'] or c['source_reference_at_utc']!=b['source_reference_at_utc'] or c['source_reference_at_utc']!=e['source_reference_at_utc']:raise ValueError('STRATEGIC_CROSS_REFERENCE_INVALID')
+        for bp,ep,cp in zip(b['path'],e['path'],c['path']):
+            if (cp['base'],cp['bull'],cp['bear'])!=(ep['base']/bp['base'],ep['bull']/bp['bear'],ep['bear']/bp['bull']):raise ValueError('STRATEGIC_CROSS_PATH_INVALID')
+    return {'status':status,'forecast':block,'targets':result,'authority':'READBACK_ONLY_NO_OUTCOME_ADMISSION'}
+
+
 def build_anchor(repo: Path, now: datetime) -> dict[str, Any]:
     official_ptr_path = repo / OFFICIAL_PTR
     cn_ptr_path = repo / CN_PTR
@@ -394,6 +515,18 @@ def build_anchor(repo: Path, now: datetime) -> dict[str, Any]:
         month_direction,
         cycle_direction,
     ]
+    forward = None
+    if cn.get("issuer_method") == STRATEGIC_METHOD_V2 and cn_machine_path is not None:
+        try:
+            freeze_path = cn_machine_path.with_name("CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
+            manifest_path = cn_machine_path.with_name("CYCLE_NAVIGATOR_SOURCE_MANIFEST.json")
+            for path in (freeze_path, manifest_path):
+                if path.is_symlink() or not path.resolve().is_relative_to(repo.resolve()):
+                    raise ValueError("STRATEGIC_SOURCE_PATH_INVALID")
+            forward = bind_forward_payload(cn_machine_path.read_bytes(), freeze_path.read_bytes(), manifest_path.read_bytes(),
+                expected_package_sha=cn_raw_sha, expected_freeze_sha=cptr.get("forecast_freeze_sha256"))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            forward = {"status": "UNAVAILABLE", "reason": "STRATEGIC_FORWARD_BINDING_INVALID", "authority": "READBACK_ONLY_NO_OUTCOME_ADMISSION"}
     source_fingerprint = digest({
         "official_compass_sha256": official_raw_sha,
         "cn_machine_package_sha256": expected_cn_sha,
@@ -402,6 +535,7 @@ def build_anchor(repo: Path, now: datetime) -> dict[str, Any]:
         "binding_status": binding_status,
         "reason_code": reason,
         "scoring_contract": SCORING_CONTRACT,
+        **({"strategic_forward_binding": digest(forward)} if forward is not None else {}),
     })
     anchor_id = "SC-" + now.strftime("%Y%m%d") + "-" + source_fingerprint[:12]
 
@@ -472,6 +606,8 @@ def build_anchor(repo: Path, now: datetime) -> dict[str, Any]:
             "model_weight_change": False,
         },
     }
+    if forward is not None:
+        result[FIELD] = forward
     result["anchor_sha256"] = digest({k: v for k, v in result.items() if k != "anchor_sha256"})
     return result
 

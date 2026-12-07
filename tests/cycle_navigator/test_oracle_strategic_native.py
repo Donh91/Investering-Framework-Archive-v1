@@ -3,6 +3,7 @@ import copy
 import hashlib
 import unittest
 from dataclasses import replace
+from scripts.learning.strategic_compass import bind_forward_payload
 from datetime import datetime, timezone
 
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical
@@ -79,6 +80,48 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         self.assertEqual(rows["BTC"]["status"], "EXPERIMENTAL")
         self.assertEqual(rows["ETH"]["status"], "UNAVAILABLE")
         self.assertEqual(rows["ETHBTC"]["status"], "UNAVAILABLE")
+
+    def bind(self, result, *, tamper=None):
+        freeze = result["forecast_freeze"]
+        block = freeze[FIELD]
+        manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                    "issuer_method": STRATEGIC_METHOD_V2, "issue_number": 38,
+                    "public_issue_number": 38,
+                    FIELD: {"payload_sha256": hashlib.sha256(_canonical(block)).hexdigest(),
+                            "source_proof": block["source_proof"]}}
+        package = {**result, "contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
+                   "generated_unix": self.generated,
+                   "source_manifest_sha256": hashlib.sha256(_canonical(manifest)).hexdigest()}
+        if tamper is not None:
+            tamper(package, freeze, manifest)
+        p, f, m = map(_canonical, (package, freeze, manifest))
+        return bind_forward_payload(p, f, m, expected_package_sha=hashlib.sha256(p).hexdigest(),
+                                    expected_freeze_sha=hashlib.sha256(f).hexdigest())
+
+    def test_native_freeze_manifest_consumer_binding(self):
+        result = self.bind(self.run_finalizer(self.proof()))
+        self.assertEqual(result["status"], "EXPERIMENTAL")
+        self.assertEqual(result["authority"], "READBACK_ONLY_NO_OUTCOME_ADMISSION")
+        self.assertEqual(result["targets"]["BTC"]["28"]["identity"]["target_at_utc"],
+                         "2027-01-11T11:00:00Z")
+
+    def test_native_unavailable_round_trip(self):
+        result = self.bind(self.run_finalizer(None))
+        self.assertEqual(result["status"], "UNAVAILABLE")
+        self.assertTrue(all(not row["path"] for row in result["forecast"]["assets"].values()))
+
+    def test_native_projection_tamper_fails_even_with_recomputed_hash(self):
+        def tamper(package, freeze, manifest):
+            package["decision_projection"][FIELD]["status"] = "UNAVAILABLE"
+        with self.assertRaisesRegex(ValueError, "STRATEGIC_PROJECTION_MISMATCH"):
+            self.bind(self.run_finalizer(self.proof()), tamper=tamper)
+
+    def test_native_manifest_tamper_rejected(self):
+        def tamper(package, freeze, manifest):
+            manifest[FIELD]["payload_sha256"] = "b" * 64
+            package["source_manifest_sha256"] = hashlib.sha256(_canonical(manifest)).hexdigest()
+        with self.assertRaisesRegex(ValueError, "STRATEGIC_MANIFEST_PAYLOAD_MISMATCH"):
+            self.bind(self.run_finalizer(self.proof()), tamper=tamper)
 
 
 if __name__ == "__main__":
