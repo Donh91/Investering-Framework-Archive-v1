@@ -16,6 +16,8 @@ from scripts.cycle_navigator import materialize_public_scorecard as public_score
 
 # Reuse the existing CN PR-only pytest gate for the opt-in F5 shadow tests.
 from tests.cycle_navigator.test_range_skill_shadow_v1 import RangeSkillShadowTests as TestRangeSkillShadowV1
+# Run the new ORACLE native proof/binding cases through the same existing PR-only gate.
+from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests as TestOracleStrategicNative
 
 
 class FakeResponse:
