@@ -4,11 +4,26 @@
   "canonical_effect": false,
   "contract": "RESEARCH_DECISION_IMPACT_VOI_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "4ce4e51e07576b83e28425cca319797a45530271a711eb72252dba3776581690",
+  "evidence_fingerprint": "e9d633da539b6a2325f6cef51db6fbecfdb05ad81aff8dc5caafda91c85a27ec",
   "external_provider_calls_authorized": false,
   "paid_data_authorized": false,
   "portfolio_execution": false,
   "queue": [
+    {
+      "action": "RESEARCH_NEW_HYPOTHESIS",
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "deep_research_authorized": false,
+      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+      "impact_tier": "HIGH",
+      "novelty_verdict": "NOVEL",
+      "paid_data_authorized": false,
+      "paid_review_only": false,
+      "portfolio_execution": false,
+      "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
+      "source": "MONTHLY_COUNCIL",
+      "target": "MLC-HYP-b48f43cde9781341"
+    },
     {
       "action": "RECOVER_EVALUATOR",
       "canonical_effect": false,
@@ -29,7 +44,7 @@
       "canonical_effect": false,
       "decision_surface": "RESEARCH_OPERATIONS",
       "deep_research_authorized": false,
-      "evidence_fingerprint": "8ee5f0984a2f67ae50034cd87692c36a6ad8aae66f6fb5325613ef8256c25f7a",
+      "evidence_fingerprint": "0ec6a58b924ccc9e5f53fb44775af85736785d140ec086eb31861d8de26042e3",
       "impact_tier": "LOW",
       "novelty_verdict": null,
       "paid_data_authorized": false,
@@ -85,21 +100,6 @@
       "target": "00_ARCHIVE_CONTROL/research_runtime/CFGI_MARKET_PROVIDER_TERMINAL_RECEIPT.json"
     },
     {
-      "action": "RESEARCH_NEW_HYPOTHESIS",
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "deep_research_authorized": false,
-      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_EXACT",
-      "paid_data_authorized": false,
-      "paid_review_only": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
-      "source": "MONTHLY_COUNCIL",
-      "target": "MLC-HYP-6d984dab3ef166fd"
-    },
-    {
       "action": "INVESTIGATE_DIVERGENCE",
       "canonical_effect": false,
       "decision_surface": "ALTSEASON_ENTRY_ROTATION",
@@ -116,11 +116,11 @@
     }
   ],
   "queue_n": 7,
-  "reason": "registered source material exists but exact evaluator recovery is still required",
+  "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
   "resolved_specialist_state_n": 7,
-  "selected_action": "RECOVER_EVALUATOR",
-  "selected_decision_surface": "SENSOR_PORTFOLIO_QUALITY",
-  "selected_impact_tier": "MEDIUM",
-  "selected_source": "SHADOW_REGISTRY",
-  "selected_target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
+  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
+  "selected_decision_surface": "ALTSEASON_ENTRY_ROTATION",
+  "selected_impact_tier": "HIGH",
+  "selected_source": "MONTHLY_COUNCIL",
+  "selected_target": "MLC-HYP-b48f43cde9781341"
 }
