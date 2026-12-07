@@ -1,15 +1,15 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-06T22:56:25.328430Z",
+    "as_of_utc": "2026-12-07T14:07:24.278809Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "f1f974361c709899094dc845cbb892b1187cbb2c5e33e5753c60386b352c74bb",
+    "context_sha256": "2cde4d9db0cdc29e4df1fc572fc4d69a44931bb64b4a59f1133e70009c0fcf45",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
-      "as_of_utc": "2026-12-06T19:31:47Z",
+      "as_of_utc": "2026-12-07T12:33:36Z",
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "gh-47691856199-1",
-      "context_sha256": "1e7913e9c6757312f7e284b95717eb21b6bfc0f81020ec7ec243afdca3866176",
+      "capture_run_id": "gh-47821141754-1",
+      "context_sha256": "0db32f6865fb95e0ef68ce2d709ab41f56640eb5869d95f2a3e9e8b775114cad",
       "pit_method": "NATIVE_CAPTURE",
       "ratio_change_3_sessions": -0.061,
       "scoring_allowed": false,
@@ -21,25 +21,25 @@
       "vix_3m_ratio": 0.909
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-06T21:16:27.373055Z",
+      "as_of_utc": "2026-12-07T12:33:42.714158Z",
       "assets": {
         "BTC": {
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 4333000,
+            "long_notional_usd": 4750000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 3081000,
+            "short_notional_usd": 3558000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 25891000,
+            "long_notional_usd": 23340000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 15580000,
+            "short_notional_usd": 16839000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         },
@@ -47,31 +47,31 @@
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 1191000,
-            "pressure_class": "HIGH",
+            "long_notional_usd": 2364000,
+            "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 5588000,
+            "short_notional_usd": 3782000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 14967000,
+            "long_notional_usd": 14862000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 15287000,
+            "short_notional_usd": 16100000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-47702726929-1",
-      "context_sha256": "ac7c5f9ba695923c686d293da0c82c9fe069bd57313031e99847378e4f573b92",
+      "capture_run_id": "pfr-47821141754-1",
+      "context_sha256": "44011dda4548891ff9fa26b718f937754858917e3e7e3926ac56f2d0669a5b0a",
       "pit_method": "NATIVE_CAPTURE",
       "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "d9b5e204d66f8360516f6b13fee5fffa91381f9d92c846d1bffe8811cf9bbd9a",
+      "source_sha256": "6f2d46ed3548d4c1682c3c120abdd1c86b6e96cc8fee18d195779a3ad9976172",
       "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
@@ -86,11 +86,11 @@
     "portfolio_execution": false,
     "reason": "WEEKLY_REVIEW_NOT_MERGED_OR_STALE",
     "status": "PENDING_REVIEWED_WEEKLY_SNAPSHOT",
-    "week": "2026-W49"
+    "week": "2026-W50"
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-06T22:56:25.328430Z",
-  "iso_week": 49,
+  "generated_at_utc": "2026-12-07T14:07:24.278809Z",
+  "iso_week": 50,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
@@ -101,17 +101,36 @@
   "skill_calibration_advisory": {
     "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
     "contract": "WEEKLY_SKILL_CALIBRATION_v1",
-    "evaluated_week": "2026-W48",
+    "evaluated_week": "2026-W49",
     "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
     "independent_value_proven": false,
     "live_execution_allowed": false,
     "original_owner": "Framework Learning Supervisor / #1157",
-    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W48.json",
-    "source_scorecard_sha256": "058bd1068edcc0eccadde66f6f85b5cb9670e7b4ea761422ce8ccd0e48c315db",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W49.json",
+    "source_scorecard_sha256": "8dc8321f21f207fc7b6a383f23f4cdec1276d607b8cde854011286f6df0db6d8",
     "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
   },
   "strengthened": [],
   "weakened": [],
   "weekly_forensics_authority": "ADVISORY_ONLY",
-  "weekly_forensics_delta": null
+  "weekly_forensics_delta": {
+    "authority": "ADVISORY_ONLY",
+    "items": [
+      {
+        "module": "PULLBACK_REENTRY",
+        "reason": "pullback episode eligibility is suspended; descriptive learning may continue but episode creation/maturation must remain blocked",
+        "route": "GOVERNANCE_REVIEW",
+        "severity": "HIGH"
+      },
+      {
+        "module": "CONSUMPTION_HEALTH",
+        "reason": "high-value advisory evidence exists but is intentionally/not yet consumed by Master Monday",
+        "route": "SOURCE_OWNER",
+        "severity": "MEDIUM"
+      }
+    ],
+    "source_iso_week": 49,
+    "source_iso_year": 2026,
+    "source_mode": "FINAL"
+  }
 }
