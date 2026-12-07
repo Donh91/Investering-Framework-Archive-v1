@@ -18,6 +18,10 @@ STAGE = f"refs/heads/agent/task-20261203-recovery-{RUN}-{ATTEMPT}"
 FINAL = f"refs/heads/backup/vault-final-20261203-{RUN}-{ATTEMPT}"
 MANIFEST = f"manifests/2026-12-03-run-{RUN}-{ATTEMPT}__snapshot-manifest.json"
 RAW = json.dumps({"source_sha": SRC, "source_tree_sha": TREE}).encode()
+PAGE1 = "/repos/Donh91/Investering-Framework-Archive-v1/issues/1593/comments?per_page=100&page=1"
+PAGE2 = "/repos/Donh91/Investering-Framework-Archive-v1/issues/1593/comments?per_page=100&page=2"
+SINGLE = ("/repos/Donh91/Investering-Framework-Archive-v1/issues/comments/41",
+          "/repos/Donh91/Investering-Framework-Archive-v1/issues/comments/42")
 ENV = {"GH_TOKEN": "archive-fake", "VAULT_ATTEST_READ_TOKEN": "vault-fake",
        "GITHUB_REPOSITORY": runner.v.ARCHIVE, "GITHUB_REF": "refs/heads/main",
        "GITHUB_SHA": MAIN, "GITHUB_RUN_ID": "555", "GITHUB_RUN_ATTEMPT": "1",
@@ -84,6 +88,8 @@ class FakeHTTP:
             self.posts.append(json.loads(req.data)["body"])
             return Response({"id": 88})
         assert method == "GET"
+        if path == PAGE1 and PAGE1 not in self.data:
+            return Response([self.data[A + "issues/comments/41"], self.data[A + "issues/comments/42"]], {"Link": ""})
         value = self.data[path]
         if isinstance(value, int):
             raise HTTPError(url, value, "private secret text", {}, None)
@@ -92,11 +98,148 @@ class FakeHTTP:
         return Response(value)
 
 
+def mutated(cid, mutate):
+    c = json.loads(json.dumps(fixture()[A + f"issues/comments/{cid}"]))
+    mutate(c)
+    return c
+
+
+def body_json(c):
+    return json.loads(c["body"].split("~~~json\n", 1)[1].split("\n~~~", 1)[0])
+
+
+def with_fields(c, **changes):
+    fields = {**body_json(c), **changes}
+    c["body"] = c["body"].split("~~~json\n", 1)[0] + "~~~json\n" + json.dumps(fields) + "\n~~~\n"
+
+
+def token_view(fake):
+    """What the Actions token was observed to get from GET issues/comments/{id}: no App identity."""
+    for path in SINGLE:
+        fake.data[path] = {**fake.data[path], "performed_via_github_app": None}
+    good = [fixture()[SINGLE[0]], fixture()[SINGLE[1]]]
+    fake.data[PAGE1] = (good, {"Link": ""})
+    return fake
+
+
 class RunnerTests(unittest.TestCase):
     def run_case(self, env=None, fake=None):
         fake = fake or FakeHTTP()
         payload = runner.execute(dict(ENV if env is None else env), NOW, fake)
         return payload, fake
+
+    def single_reads(self, fake):
+        return [path for path, method, _ in fake.calls if method == "GET" and path in SINGLE]
+
+    def posted(self, fake):
+        self.assertEqual(len(fake.posts), 1)
+        return json.loads(fake.posts[0].split("~~~json\n", 1)[1].split("\n~~~", 1)[0])
+
+    def test_receipts_come_from_the_list_never_from_single_comment_reads(self):
+        for event in ("issue_comment", "workflow_dispatch"):
+            with self.subTest(event=event):
+                p, fake = self.run_case({**ENV, "GITHUB_EVENT_NAME": event})
+                self.assertEqual((p["verdict"], p["failure_detail"]), ("PASS", None))
+                self.assertEqual(self.single_reads(fake), [])
+                self.assertEqual(self.posted(fake)["failure_detail"], None)
+
+    def test_actions_token_view_passes_on_both_paths(self):
+        # Red-first: the old runner read GET issues/comments/{id} and failed RECEIPTS (event)
+        # or PAIR (dispatch) on exactly this view, as native runs 47511900166, 47639348446 and 47614703960 did.
+        for event in ("issue_comment", "workflow_dispatch"):
+            with self.subTest(event=event):
+                p, fake = self.run_case({**ENV, "GITHUB_EVENT_NAME": event}, token_view(FakeHTTP()))
+                self.assertEqual((p["verdict"], p["failure_reasons"]), ("PASS", []))
+                self.assertEqual((p["final_comment_id"], p["native_comment_id"]), (42, 41))
+
+    def test_each_final_predicate_has_its_own_bounded_label(self):
+        cases = {
+            "BOT_IDENTITY": [lambda c: c["user"].update(id=1), lambda c: c["user"].update(type="User"),
+                             lambda c: c["user"].update(login="someone[bot]")],
+            "APP_IDENTITY": [lambda c: c.update(performed_via_github_app=None),
+                             lambda c: c["performed_via_github_app"].update(slug="other")],
+            "ISSUE_BINDING": [lambda c: c.update(issue_url=c["issue_url"].replace("/1593", "/1156"))],
+            "EDIT_OR_TIMESTAMP": [lambda c: c.update(updated_at="2026-12-03T00:41:00Z"),
+                                  lambda c: c.update(created_at="not-a-time", updated_at="not-a-time")],
+            "BODY_LIMIT": [lambda c: c.update(body=c["body"] + " " * 16001)],
+            "JSON_BLOCK": [lambda c: c.update(body=c["body"] + "\n~~~json\n{}\n~~~\n"),
+                           lambda c: c.update(body=c["body"].replace('{"run_id"', '{"run_id" oops'))],
+            "MARKER_SCHEMA": [lambda c: c.update(body=c["body"].replace(runner.v.FINAL + ":", "OTHER:", 1)),
+                              lambda c: with_fields(c, schema=runner.v.NATIVE),
+                              lambda c: with_fields(c, run_id=int(RUN))],
+            "CORE_SHA": [lambda c: with_fields(c, source_sha="a" * 39),
+                         lambda c: with_fields(c, manifest_sha256="f" * 63)],
+        }
+        for label, mutations in cases.items():
+            for i, mutate in enumerate(mutations):
+                with self.subTest(label=label, case=i):
+                    bad = mutated(42, mutate)
+                    self.assertEqual(runner.v.receipt(bad, runner.v.FINAL), {})
+                    self.assertEqual(runner.receipt_detail(bad, runner.v.FINAL), label)
+                    fake = FakeHTTP()
+                    fake.data[A + "issues/comments/42"] = bad
+                    p, fake = self.run_case(fake=fake)
+                    self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], label))
+                    self.assertFalse(any(path.startswith(V) for path, _, _ in fake.calls))
+                    self.assertEqual(self.posted(fake)["failure_detail"], label)
+
+    def test_each_native_predicate_has_its_own_bounded_label(self):
+        cases = {"APP_IDENTITY": lambda c: c.update(performed_via_github_app=None),
+                 "EDIT_OR_TIMESTAMP": lambda c: c.update(updated_at="2026-12-03T00:41:00Z"),
+                 "MARKER_SCHEMA": lambda c: with_fields(c, schema=runner.v.FINAL),
+                 "CORE_SHA": lambda c: with_fields(c, snapshot_commit="c" * 39)}
+        for label, mutate in cases.items():
+            with self.subTest(label=label):
+                fake = FakeHTTP()
+                fake.data[A + "issues/comments/41"] = mutated(41, mutate)
+                p, fake = self.run_case(fake=fake)
+                self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["PAIR"], label))
+                self.assertFalse(any(path.startswith(V) for path, _, _ in fake.calls))
+        fake = FakeHTTP()
+        with_fields(fake.data[A + "issues/comments/41"], source_tree_sha="e" * 40)
+        p, _ = self.run_case(fake=fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["PAIR"], "CORE_MISMATCH"))
+
+    def test_ids_must_be_in_the_bounded_pages(self):
+        p, fake = self.run_case({**ENV, "TRIGGER_COMMENT_ID": "0042"})
+        self.assertEqual(p["failure_detail"], "TRIGGER_ID")
+        self.assertFalse(any(method == "GET" for _, method, _ in fake.calls))
+        p, _ = self.run_case({**ENV, "TRIGGER_COMMENT_ID": "43"})
+        self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], "NOT_IN_PAGES"))
+        fake = FakeHTTP()
+        with_fields(fake.data[A + "issues/comments/42"], original_native_comment_id=40)
+        p, _ = self.run_case(fake=fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["PAIR"], "NOT_IN_PAGES"))
+
+    def test_native_link_label(self):
+        for value in ("41", 0, None):
+            with self.subTest(value=value):
+                fake = FakeHTTP()
+                with_fields(fake.data[A + "issues/comments/42"], original_native_comment_id=value)
+                p, _ = self.run_case(fake=fake)
+                self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], "NATIVE_LINK"))
+
+    def test_dispatch_without_final_is_labelled(self):
+        fake = FakeHTTP()
+        fake.data[PAGE1] = ([fake.data[A + "issues/comments/41"]], {"Link": ""})
+        p, _ = self.run_case({**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch"}, fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], "NO_FINAL"))
+
+    def test_page_window_is_bounded(self):
+        fake = FakeHTTP()
+        fake.data[PAGE1] = ([], {"Link": f'<https://api.github.com{A}issues/1593/comments?per_page=100&page=30>; rel="last"'})
+        for n in range(2, 31):
+            fake.data[A + f"issues/1593/comments?per_page=100&page={n}"] = []
+        fake.data[A + "issues/1593/comments?per_page=100&page=20"] = [fake.data[A + "issues/comments/41"], fake.data[A + "issues/comments/42"]]
+        p, fake = self.run_case(fake=fake)
+        self.assertEqual((p["failure_reasons"], p["failure_detail"]), (["RECEIPTS"], "NOT_IN_PAGES"))
+        pages = sorted(int(path.rsplit("=", 1)[1]) for path, method, _ in fake.calls if "issues/1593/comments?" in path and method == "GET")
+        self.assertEqual(pages, [1] + list(range(21, 31)))
+
+    def test_detail_is_a_closed_enum(self):
+        self.assertIsNone(runner.Failure("RECEIPTS", "free text from a response").detail)
+        self.assertEqual(str(runner.Failure("RECEIPTS", "APP_IDENTITY")), "RECEIPTS")
+        self.assertIsNone(runner.Failure("HTTP_404").detail)
 
     def test_pass_exact_resources_and_token_separation(self):
         p, fake = self.run_case()
@@ -111,7 +254,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(p["_post_body_sha256"], sha256(fake.posts[0].encode()).hexdigest())
         self.assertNotIn("_post_comment_id", fake.posts[0])
         self.assertEqual(fake.posts[0].splitlines()[0], f"<!-- VAULT_RECOVERY_ATTEST_v1:{RUN}-{ATTEMPT} -->")
-        self.assertEqual({path for path, method, _ in fake.calls if method == "GET"}, set(fixture()))
+        self.assertEqual({path for path, method, _ in fake.calls if method == "GET"},
+                         (set(fixture()) - set(SINGLE)) | {PAGE1})
         for path, method, auth in fake.calls:
             if path.startswith(V):
                 self.assertEqual((method, auth), ("GET", "Bearer vault-fake"))
@@ -163,7 +307,7 @@ class RunnerTests(unittest.TestCase):
         fake = FakeHTTP()
         page1 = A + "issues/1593/comments?per_page=100&page=1"
         page2 = A + "issues/1593/comments?per_page=100&page=2"
-        fake.data[page1] = ([], {"Link": f'<https://api.github.com{page2}>; rel="last"'})
+        fake.data[page1] = ([fake.data[A + "issues/comments/41"]], {"Link": f'<https://api.github.com{page2}>; rel="last"'})
         fake.data[page2] = [fake.data[A + "issues/comments/42"]]
         p, fake = self.run_case({**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch", "TRIGGER_COMMENT_ID": ""}, fake)
         self.assertEqual(p["verdict"], "PASS")
@@ -175,7 +319,7 @@ class RunnerTests(unittest.TestCase):
         for host, verdict in ((f"https://api.github.com/repositories/{runner.ARCHIVE_ID}", "PASS"),
                               ("https://example.invalid/repositories/1289482022", "FAIL")):
             fake = FakeHTTP()
-            fake.data[page1] = ([], {"Link": f'<{host}/issues/1593/comments?page=2&per_page=100>; rel="last"'})
+            fake.data[page1] = ([fake.data[A + "issues/comments/41"]], {"Link": f'<{host}/issues/1593/comments?page=2&per_page=100>; rel="last"'})
             fake.data[page2] = [fake.data[A + "issues/comments/42"]]
             p, fake = self.run_case({**ENV, "GITHUB_EVENT_NAME": "workflow_dispatch"}, fake)
             self.assertEqual(p["verdict"], verdict)
