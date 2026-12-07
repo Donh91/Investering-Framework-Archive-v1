@@ -387,6 +387,8 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     """
     out = deepcopy(value)
     freeze, projection = out['forecast_freeze'],out['decision_projection']
+    if out.get('issuer_method') != METHOD or projection.get('issuer_method') != METHOD:
+        raise ValueError('STRATEGIC_LEGACY_ISSUER_METHOD_MISMATCH')
     for obj in (freeze,projection):
         obj.pop(FIELD,None)
         obj.pop(CLOCK,None)
@@ -424,12 +426,14 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     # Keep the legacy 21–30d/4–8w fields and scorer contract distinct. Never
     # score a 28d terminal forecast on a legacy 7/14/21/30 checkpoint.
     projection[FIELD]={'contract':payload['contract'],'status':payload['status'],'targets':{a:r['targets'] for a,r in assets.items()},'source':'forecast_freeze.'+FIELD}
-    for obj in (out,projection):
-        obj['issuer_method']=STRATEGIC_METHOD_V2
+    # The outer weekly issuer still owns unchanged v1 seven-day and constant
+    # legacy NO_EDGE calls. Version only the additive strategic payload; changing
+    # the outer method would relabel legacy abstentions and risk lineage.
     # Retain exact v1 protection and seven-day data; append explicit lane text.
     for key in ('readable_markdown','x_ready_markdown'):
-        text = out[key].replace('Method: CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1','Method: '+STRATEGIC_METHOD_V2,1)
-        lines=['','## Experimental strategic targets (source reference, not issue-to-target return)']
+        text = out[key]
+        lines=['','## Experimental strategic targets (source reference, not issue-to-target return)',
+               'Strategic method: '+STRATEGIC_METHOD_V2]
         for a,r in assets.items():
             t=r['targets']['28']
             lines.append(f"{a} 28d: {t['direction']} / {t['base']:.6g} {r['quote']}" if t['status']=='EXPERIMENTAL' else f'{a} 28d: UNAVAILABLE')

@@ -2,13 +2,16 @@
 import copy
 import hashlib
 import unittest
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from dataclasses import replace
 from scripts.learning.strategic_compass import bind_forward_payload
 from datetime import datetime, timezone
 
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical
 from scripts.cycle_navigator.weekly_offline_issuer import (
-    CLOCK, FIELD, STRATEGIC_METHOD_V2, finalize_strategic,
+    CLOCK, FIELD, METHOD, STRATEGIC_METHOD_V2, finalize_strategic,
 )
 
 
@@ -29,8 +32,11 @@ class StrategicNativeIssuerTests(unittest.TestCase):
             "issue_number": 38, "public_issue_number": 38,
             "issuer_method": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
             "forecast_freeze": {"daily_price_path": {"unchanged": True}},
-            "decision_projection": {"protection": {"renewal": "NOT_RENEWED"},
-                                    "next_21_30d": {"btc_direction": "NO_EDGE"}},
+            "status": "READY", "status_reason_codes": [],
+            "decision_projection": {"issuer_method": METHOD, "protection": {"renewal": "NOT_RENEWED"},
+                                    "next_21_30d": {"direction": "NO_EDGE", "btc_direction": "NO_EDGE",
+                                                    "eth_direction": "NO_EDGE", "ethbtc_direction": "NO_EDGE",
+                                                    "confidence": "UNKNOWN"}},
             "readable_markdown": "Method: CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
             "x_ready_markdown": "Method: CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
         }
@@ -51,7 +57,9 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         before = copy.deepcopy(self.value)
         result = self.run_finalizer(self.proof())
         self.assertEqual(self.value, before)
-        self.assertEqual(result["issuer_method"], STRATEGIC_METHOD_V2)
+        self.assertEqual(result["issuer_method"], METHOD)
+        self.assertEqual(result["decision_projection"]["issuer_method"], METHOD)
+        self.assertEqual(result["forecast_freeze"][FIELD]["method"], STRATEGIC_METHOD_V2)
         freeze = result["forecast_freeze"]
         self.assertEqual(freeze["daily_price_path"], before["forecast_freeze"]["daily_price_path"])
         self.assertEqual(result["decision_projection"]["protection"], before["decision_projection"]["protection"])
@@ -85,7 +93,7 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         freeze = result["forecast_freeze"]
         block = freeze[FIELD]
         manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
-                    "issuer_method": STRATEGIC_METHOD_V2, "issue_number": 38,
+                    "issuer_method": METHOD, "issue_number": 38,
                     "public_issue_number": 38,
                     FIELD: {"payload_sha256": hashlib.sha256(_canonical(block)).hexdigest(),
                             "source_proof": block["source_proof"]}}
@@ -104,6 +112,32 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         self.assertEqual(result["authority"], "READBACK_ONLY_NO_OUTCOME_ADMISSION")
         self.assertEqual(result["targets"]["BTC"]["28"]["identity"]["target_at_utc"],
                          "2027-01-11T11:00:00Z")
+
+    def test_legacy_abstention_owner_still_labels_constant_rule(self):
+        from scripts.learning.strategic_compass_outcomes import abstention_label, asset_direction_scores
+        result = self.run_finalizer(self.proof())
+        self.assertEqual(result['status'], self.value['status'])
+        self.assertEqual(result['status_reason_codes'], self.value['status_reason_codes'])
+        month = result['decision_projection']['next_21_30d']
+        self.assertEqual(month, self.value['decision_projection']['next_21_30d'])
+        self.assertIn('Method: '+METHOD, result['readable_markdown'])
+        self.assertIn('Strategic method: '+STRATEGIC_METHOD_V2, result['readable_markdown'])
+        with TemporaryDirectory() as d:
+            repo = Path(d)
+            path = repo/'CYCLE_NAVIGATOR_SOURCE_MANIFEST.json'
+            path.write_text(json.dumps({'issuer_method': result['issuer_method']}))
+            anchor = {'source_bindings': {'cycle_navigator': {'path': 'CYCLE_NAVIGATOR_MACHINE_PACKAGE.json'}},
+                      'strategic_21_30d': month}
+            scores = asset_direction_scores(month, '21_30d', 1., -1., 0.)
+            label = abstention_label(repo, anchor, '21_30d', scores)
+            self.assertEqual(label['label'], 'ABSTAIN_BY_CONSTANT_ISSUER_RULE')
+            self.assertTrue(all(x['correct'] is None for x in scores.values()))
+
+    def test_wrong_outer_method_rejected_even_with_recomputed_hash(self):
+        def tamper(package, freeze, manifest):
+            package['issuer_method'] = STRATEGIC_METHOD_V2
+        with self.assertRaisesRegex(ValueError, 'STRATEGIC_FREEZE_OR_METHOD_MISMATCH'):
+            self.bind(self.run_finalizer(self.proof()), tamper=tamper)
 
     def test_native_unavailable_round_trip(self):
         result = self.bind(self.run_finalizer(None))

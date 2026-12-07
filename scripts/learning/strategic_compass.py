@@ -317,6 +317,7 @@ import re
 from datetime import datetime, timezone
 
 STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
+STRATEGIC_LEGACY_ISSUER_METHOD = 'CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1'
 STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
 STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
 
@@ -338,10 +339,12 @@ def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, exp
     manifest = _bound_strategic_object(manifest_raw, pkg.get('source_manifest_sha256'))
     if (pkg.get('contract') != 'CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1'
         or manifest.get('contract') != 'CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1'
-        or pkg.get('issuer_method') != STRATEGIC_METHOD_V2
+        or pkg.get('issuer_method') != STRATEGIC_LEGACY_ISSUER_METHOD
         or not isinstance(pkg.get('decision_projection'), dict)
-        or pkg['decision_projection'].get('issuer_method') != STRATEGIC_METHOD_V2
-        or manifest.get('issuer_method') != STRATEGIC_METHOD_V2
+        or pkg['decision_projection'].get('issuer_method') != STRATEGIC_LEGACY_ISSUER_METHOD
+        or manifest.get('issuer_method') != STRATEGIC_LEGACY_ISSUER_METHOD
+        or not isinstance(freeze.get('strategic_forward_path_v2'), dict)
+        or freeze['strategic_forward_path_v2'].get('method') != STRATEGIC_METHOD_V2
         or not isinstance(pkg.get('forecast_freeze'), dict)
         or (json.dumps(pkg['forecast_freeze'], sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode() != freeze_raw):
         raise ValueError('STRATEGIC_FREEZE_OR_METHOD_MISMATCH')
@@ -516,7 +519,9 @@ def build_anchor(repo: Path, now: datetime) -> dict[str, Any]:
         cycle_direction,
     ]
     forward = None
-    if cn.get("issuer_method") == STRATEGIC_METHOD_V2 and cn_machine_path is not None:
+    cn_freeze, cn_decision = cn.get('forecast_freeze'), cn.get('decision_projection')
+    has_forward = any(isinstance(obj, dict) and FIELD in obj for obj in (cn_freeze, cn_decision))
+    if has_forward and cn_machine_path is not None:
         try:
             freeze_path = cn_machine_path.with_name("CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
             manifest_path = cn_machine_path.with_name("CYCLE_NAVIGATOR_SOURCE_MANIFEST.json")
