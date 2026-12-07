@@ -3,7 +3,7 @@
   "canonical_effect": false,
   "contract": "RESEARCH_MEMORY_NOVELTY_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "778ac1cc5c24b34bed4a96f748e60ef2ead93b74bf5cc4f9d927b81f48f9b40e",
+  "evidence_fingerprint": "7f6fe30ed66bd37065de08edfaf70ad9d1220ac22257dfab2107bf5241f71e24",
   "paid_data_authorized": false,
   "portfolio_execution": false,
   "proposal_n": 2,
@@ -13,26 +13,18 @@
       "authority": "RESEARCH_ONLY_NON_CANONICAL",
       "canonical_effect": false,
       "deep_research_authorized": false,
-      "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
+      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
       "external_provider_calls_authorized": false,
       "family": "",
-      "matched_record": {
-        "action": "RESEARCH_NEW_HYPOTHESIS",
-        "evidence_fingerprint": "ff720a493a18f225dec87c7a01fb99f949d9f7be8d3b5caf3fcf016eab2a0a7a",
-        "novelty_verdict": "NOVEL",
-        "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
-        "record_type": "NOVELTY_LEDGER",
-        "source": "MONTHLY_COUNCIL",
-        "target": "MLC-HYP-6d984dab3ef166fd"
-      },
-      "novelty_reason": "same source/action/target and same evidence fingerprint already passed through novelty gate",
-      "novelty_verdict": "DUPLICATE_EXACT",
+      "matched_record": null,
+      "novelty_reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
+      "novelty_verdict": "NOVEL",
       "paid_data_authorized": false,
       "portfolio_execution": false,
-      "reason": "Research-only: In future policy-eligible freezes, prospectively specified typed warnings distinguish subsequent adverse excursion from comparable no-typed-warning states beyond a same-asset, same-horizon, time/regime-matched baseline. Pre-specify independent market episodes, a primary comparison, and treatment of overlapping assets and horizons; report upside-reference outcomes separately. Falsified if an out-of-sample episode-level comparison shows no incremental distinction. If comparable warning and nonwarning episodes cannot be formed, the test remains unresolved rather than positive.",
-      "similarity": 1.0,
+      "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
+      "similarity": 0.0,
       "source": "MONTHLY_COUNCIL",
-      "target": "MLC-HYP-6d984dab3ef166fd"
+      "target": "MLC-HYP-b48f43cde9781341"
     },
     {
       "action": "INVESTIGATE_DIVERGENCE",
@@ -61,9 +53,9 @@
       "target": "CORE_C01_C07"
     }
   ],
-  "reason": "proposal is semantically near a prior gated proposal at deterministic token Jaccard 1.000",
-  "selected_action": "INVESTIGATE_DIVERGENCE",
-  "selected_source": "SHARED_ROW",
-  "selected_target": "CORE_C01_C07",
-  "selected_verdict": "DUPLICATE_NEAR"
+  "reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
+  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
+  "selected_source": "MONTHLY_COUNCIL",
+  "selected_target": "MLC-HYP-b48f43cde9781341",
+  "selected_verdict": "NOVEL"
 }

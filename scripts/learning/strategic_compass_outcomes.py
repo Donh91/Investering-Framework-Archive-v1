@@ -7,9 +7,18 @@ import csv
 import hashlib
 import io
 import json
+import math
+import os
+import re
+import stat
+import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 ROOT = Path("04_MARKET_LEARNING/handlekompas/strategic")
 HOURLY = Path("03_DAILY_CAPTURE_LOGS/hourly")
@@ -230,6 +239,235 @@ def mature(repo: Path, anchor_path: Path, lane: str, label: str, days: int, now:
     return {"status": "MATURED", "path": str(out.relative_to(repo)), "anchor_id": anchor.get("anchor_id"), "checkpoint": label, "outcome_sha256": value["outcome_sha256"]}
 
 
+
+# ORACLE A5: original settlement-owner adapter, no parallel price collector.
+from scripts.learning.forecast_settlement_price_owner import parse_binance, binance_request
+LEGS = {"BTC": ("BTCUSDT",), "ETH": ("ETHUSDT",), "ETHBTC": ("BTCUSDT", "ETHUSDT")}
+QUOTES = {"BTC": "USDT", "ETH": "USDT", "ETHBTC": "ETHUSDT/BTCUSDT"}
+
+def _oracle_time(value):
+    if not isinstance(value, str) or not value.endswith('Z'):
+        raise ValueError('ORACLE_UTC_REQUIRED')
+    return datetime.fromisoformat(value[:-1] + '+00:00')
+
+def _oracle_positive(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+def preview_exact_target(bound, observations, *, as_of):
+    """Use exact owner-bound CN target and existing settlement raw bytes.
+
+    Caller must independently verify original publication and receipt provenance.
+    No outcome file written, no official/canonical/scientific authority granted.
+    """
+    identity, forecast = bound['identity'], bound['forecast']
+    asset, days = identity['asset'], identity['days']
+    if asset not in LEGS or type(days) is not int or days not in (14,21,28,30):
+        raise ValueError('ORACLE_TARGET_UNSUPPORTED')
+    freeze, package, issue = (identity[k] for k in ('freeze_sha256','package_sha256','machine_issue_number'))
+    if any(not isinstance(x,str) or not re.fullmatch('[0-9a-f]{64}',x) for x in (freeze,package)) or type(issue) is not int or issue <= 0:
+        raise ValueError('ORACLE_TARGET_IDENTITY')
+    key=f'CN{issue}-{freeze}-{asset}-{days}d'
+    if identity.get('target_key') != key or identity.get('quote') != QUOTES[asset] or identity.get('outcome_path') != f'outcomes/exact_targets_v2/{key}.json':
+        raise ValueError('ORACLE_TARGET_IDENTITY')
+    issued, target = map(_oracle_time,(identity['issue_at_utc'],identity['target_at_utc']))
+    issue_s = issued.timestamp()
+    if issue_s != int(issue_s) or target.timestamp() != ((int(issue_s)+3599)//3600)*3600 + days*86400:
+        raise ValueError('ORACLE_TARGET_CLOCK')
+    if type(forecast.get('target_unix')) is not int or forecast['target_unix'] != int(target.timestamp()):
+        raise ValueError('ORACLE_TARGET_CLOCK')
+    base_result={'target_key':key,'authority':'DESCRIPTIVE_PREVIEW_ONLY_NOT_OUTCOME_ADMISSION'}
+    if forecast.get('status') == 'UNAVAILABLE':
+        return {**base_result,'status':'ABSTAINED'}
+    if forecast.get('status') != 'EXPERIMENTAL' or any(not _oracle_positive(forecast.get(k)) for k in ('flat_baseline','base','bear','bull')) or not forecast['bear'] <= forecast['base'] <= forecast['bull']:
+        raise ValueError('ORACLE_FORECAST_INVALID')
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError('ORACLE_ASOF_UNZONED')
+    if as_of < target:
+        return {**base_result,'status':'PENDING_FUTURE_DUE'}
+    if set(observations) != set(LEGS[asset]):
+        return {**base_result,'status':'PENDING_EXACT_EVIDENCE'}
+    prices, receipts = {}, {}
+    expected_open=target-timedelta(minutes=1)
+    expected_close=target-timedelta(milliseconds=1)
+    for symbol in LEGS[asset]:
+        row=observations[symbol]
+        raw=row['raw']
+        if not isinstance(raw,bytes) or not raw or len(raw)>100000 or hashlib.sha256(raw).hexdigest()!=row.get('raw_sha256'):
+            raise ValueError('ORACLE_RAW_HASH_MISMATCH')
+        received=_oracle_time(row['retrieved_at_utc'])
+        if not target <= received <= as_of:
+            raise ValueError('ORACLE_OBSERVATION_CLOCK')
+        expected_url, owner_open = binance_request(symbol,target)
+        if row.get('source_request_url') != expected_url or owner_open != expected_open:
+            raise ValueError('ORACLE_REQUEST_IDENTITY_MISMATCH')
+        obs=parse_binance(raw,symbol,target,expected_open)
+        if (obs['instrument']!=symbol or obs['source']!='BINANCE_SPOT_MARKET_DATA_ONLY_KLINES' or obs['confirmed'] is not True
+            or _oracle_time(obs['candle_open_utc'])!=expected_open or _oracle_time(obs['candle_close_utc'])!=expected_close):
+            raise ValueError('ORACLE_EXACT_CANDLE_MISMATCH')
+        prices[symbol]=obs['close']
+        receipts[symbol]={'raw_sha256':row['raw_sha256'],'retrieved_at_utc':row['retrieved_at_utc'],'source':obs['source'],'source_request_url':expected_url,'instrument':symbol,'candle_close_utc':obs['candle_close_utc']}
+    actual=prices['ETHUSDT']/prices['BTCUSDT'] if asset=='ETHBTC' else prices[LEGS[asset][0]]
+    if not _oracle_positive(actual):
+        raise ValueError('ORACLE_ACTUAL_INVALID')
+    flat=forecast['flat_baseline']
+    result={**base_result,'status':'EXACT_EVIDENCE_PREVIEW','quote':QUOTES[asset],'target_at_utc':identity['target_at_utc'],
+        'forecast_package_sha256':package,'forecast_freeze_sha256':freeze,'source_receipts':receipts,
+        'model_abs_pct_error':abs(forecast['base']/actual-1)*100,
+        'flat_abs_pct_error':abs(flat/actual-1)*100,
+        'terminal_sensitivity_contains_actual':forecast['bear']<=actual<=forecast['bull']}
+    if not all(math.isfinite(result[k]) for k in ('model_abs_pct_error','flat_abs_pct_error')):
+        raise ValueError('ORACLE_ERROR_NONFINITE')
+    return result
+
+# ORACLE A6: write-once storage. Admission belongs to the original owner.
+_KEY = re.compile(r'CN[1-9][0-9]*-[0-9a-f]{64}-(?:BTC|ETH|ETHBTC)-(?:14|21|28|30)d\Z')
+_MAX = 262144
+
+def _canonical(value):
+    return (json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode('utf-8')
+
+def prepare_outcome_bytes(outcome):
+    """Deterministic serialization; the existing owner still owns admission."""
+    if not isinstance(outcome, dict) or not isinstance(outcome.get('target_key'), str) or not _KEY.fullmatch(outcome['target_key']):
+        raise ValueError('ORACLE_STORAGE_TARGET_KEY_INVALID')
+    if 'outcome_sha256' in outcome:
+        raise ValueError('ORACLE_STORAGE_RESERVED_HASH')
+    result = dict(outcome)
+    result['outcome_sha256'] = hashlib.sha256(_canonical(result)).hexdigest()
+    body = _canonical(result)
+    if len(body) > _MAX:
+        raise ValueError('ORACLE_STORAGE_OVERSIZE')
+    return body
+
+def _dir_at(parent, name):
+    try:
+        os.mkdir(name, mode=0o755, dir_fd=parent)
+        os.fsync(parent)
+    except FileExistsError:
+        pass
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+
+def _same_or_conflict(directory, name, body):
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, 'rb') as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size != len(body) or f.read(_MAX + 1) != body:
+            raise FileExistsError('ORACLE_STORAGE_IMMUTABLE_COLLISION')
+    return 'DUPLICATE_NOOP'
+
+def persist_owner_admitted_outcome(root: Path, outcome):
+    """Publish complete bytes once; refuse differing existing content.
+
+    Only called after independently admitted publication and settlement evidence.
+    Preview/pending/abstention results are never admissible storage inputs here.
+    Root is the pre-existing trusted Strategic Compass directory on Ubuntu.
+    """
+    if not isinstance(outcome, dict) or outcome.get('status') != 'MATURED' or outcome.get('authority') != {'portfolio_execution': False, 'scientific_promotion': False, 'canonical_promotion': False}:
+        raise ValueError('ORACLE_STORAGE_NONFINAL_OR_AUTHORITY_INVALID')
+    body = prepare_outcome_bytes(outcome)
+    name = outcome['target_key'] + '.json'
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    root_fd = os.open(os.fspath(root), flags)
+    try:
+        parent_fd = _dir_at(root_fd, 'outcomes')
+        try:
+            directory = _dir_at(parent_fd, 'exact_targets_v2')
+            try:
+                try:
+                    return _same_or_conflict(directory, name, body)
+                except FileNotFoundError:
+                    pass
+                tmp = '.oracle-' + uuid.uuid4().hex + '.tmp'
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
+                try:
+                    with os.fdopen(fd, 'wb') as f:
+                        f.write(body)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    try:
+                        os.link(tmp, name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+                    except FileExistsError:
+                        return _same_or_conflict(directory, name, body)
+                    os.fsync(directory)
+                    return 'CREATED'
+                finally:
+                    os.unlink(tmp, dir_fd=directory)
+                    os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            os.close(parent_fd)
+    finally:
+        os.close(root_fd)
+
+def _oracle_read(repo, path):
+    from scripts.learning.strategic_compass import strict_object
+    if path.is_symlink() or not path.resolve().is_relative_to(repo.resolve()):
+        raise ValueError('ORACLE_SOURCE_PATH_INVALID')
+    raw = path.read_bytes()
+    return strict_object(raw), raw
+
+def _oracle_bound_week(repo, pointer_path):
+    from scripts.learning.strategic_compass import bound_cn_source, bind_forward_payload
+    pointer, _ = _oracle_read(repo, pointer_path)
+    path, package, package_sha = bound_cn_source(repo, pointer)
+    if path.parent != pointer_path.parent:
+        raise ValueError('ORACLE_HISTORICAL_POINTER_PATH_MISMATCH')
+    _, freeze_raw = _oracle_read(repo, path.with_name('CYCLE_NAVIGATOR_FORECAST_FREEZE.json'))
+    _, manifest_raw = _oracle_read(repo, path.with_name('CYCLE_NAVIGATOR_SOURCE_MANIFEST.json'))
+    _, package_raw = _oracle_read(repo, path)
+    bound = bind_forward_payload(package_raw, freeze_raw, manifest_raw,
+        expected_package_sha=package_sha, expected_freeze_sha=pointer.get('forecast_freeze_sha256'))
+    site, _ = _oracle_read(repo, path.with_name('CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json'))
+    if (site.get('contract') != 'CN_SITE_PUBLIC_FREEZE_RECEIPT_v1'
+        or site.get('status') != 'SITE_FROZEN_SOURCE_OF_RECORD'
+        or site.get('machine_issue_number') != package['issue_number']
+        or site.get('public_issue_number') != package['public_issue_number']
+        or site.get('frozen_unix') != package['generated_unix']
+        or site.get('source_forecast_freeze_path') != str(path.with_name('CYCLE_NAVIGATOR_FORECAST_FREEZE.json').relative_to(repo))
+        or site.get('source_forecast_freeze_sha256') != pointer['forecast_freeze_sha256']
+        or site.get('source_manifest_sha256') != package.get('source_manifest_sha256')):
+        raise ValueError('ORACLE_SITE_FREEZE_BINDING_INVALID')
+    return bound
+
+def run_exact_targets(repo, now):
+    """Due-only exact target census on historical CN bindings.
+
+    Pages first-knowledge receipts live in original owner issue #1593, not
+    in independently authenticated local input to this writer. Existing price
+    owner evidence is forecast-bound to its original forecasts, not ORACLE.
+    Until independent target-specific admission, emit status only. Do not
+    synthesize authority from a hash, matching timestamp, or local site freeze.
+    """
+    seen = set()
+    rows = []
+    weekly = repo / '05_CYCLE_NAVIGATOR' / 'weekly'
+    for pointer in sorted(weekly.glob('[0-9][0-9][0-9][0-9]/W[0-9][0-9]/CYCLE_NAVIGATOR_DELIVERY_POINTER.json')):
+        try:
+            path = pointer.with_name('CYCLE_NAVIGATOR_MACHINE_PACKAGE.json')
+            package, _ = _oracle_read(repo, path)
+            if 'strategic_forward_path_v2' not in (package.get('forecast_freeze') or {}):
+                continue
+            bound = _oracle_bound_week(repo, pointer)
+            for targets in bound['targets'].values():
+                for target in targets.values():
+                    identity = target['identity']
+                    key = identity['target_key']
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    if now < _oracle_time(identity['target_at_utc']):
+                        continue
+                    preview = preview_exact_target(target, {}, as_of=now)
+                    if preview['status'] == 'PENDING_FUTURE_DUE':
+                        continue
+                    if preview['status'] == 'PENDING_EXACT_EVIDENCE':
+                        preview['status'] = 'PENDING_ORIGINAL_SOURCE_ADMISSION'
+                    rows.append(preview)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError, RecursionError):
+            rows.append({'status': 'PENDING_ORIGINAL_SOURCE_BINDING', 'week': str(pointer.parent.relative_to(repo))})
+    return rows
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path.cwd())
@@ -248,7 +486,7 @@ def main() -> None:
                     result = mature(repo, anchor, lane, label, days, now)
                     if result:
                         results.append(result)
-    print(json.dumps({"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1", "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results}, sort_keys=True))
+    print(json.dumps({"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1", "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results, "exact_targets_v2": run_exact_targets(repo, now)}, sort_keys=True))
 
 
 if __name__ == "__main__":
