@@ -283,3 +283,156 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
           {"en":medium,"da":"Ingen verificeret 2–3-ugers prissti eller bekræftet bred altcoin-rotation."},
           {"en":long,"da":"4–8-ugers prissti og markedsfase er ikke tilgængelige."}]
     }
+
+# Detached insertion candidate for scripts/cycle_navigator/weekly_offline_issuer.py.
+# Reuses the native OriginalSpotPriceProof type and its exact digest encoding.
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import math
+import re
+from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical, _clock
+
+
+def admit_strategic_source(capture, proof, *, generated_unix, target_year, target_week):
+    """Validate already-attested completed week at actual freeze, not slot time.
+    Only the original publisher may supply the object from attest_completed_week.
+    A Python type check is a guard, not a cryptographic proof of caller identity.
+    Returns qualified per-asset OHLC or raises on a globally invalid source.
+    No model invocation, forecast, publication or trading authority.
+    """
+    if type(proof) is not OriginalSpotPriceProof or type(generated_unix) is not int:
+        raise ValueError('STRATEGIC_TYPED_SOURCE_REQUIRED')
+    if type(target_year) is not int or type(target_week) is not int:
+        raise ValueError('STRATEGIC_TARGET_WEEK_INVALID')
+    end = datetime.combine(date.fromisocalendar(target_year,target_week,1),datetime.min.time(),timezone.utc)
+    prior = (end-timedelta(days=7)).isocalendar()
+    issue = datetime.fromtimestamp(generated_unix,timezone.utc)
+    if not end <= issue <= end+timedelta(hours=48) or not end <= _clock(proof.attested_at_utc) <= issue:
+        raise ValueError('STRATEGIC_SOURCE_CLOCK_INVALID')
+    if proof.completed_week != f'{prior.year:04d}-W{prior.week:02d}' or not isinstance(capture,dict) or (capture.get('iso_year'),capture.get('iso_week')) != (prior.year,prior.week):
+        raise ValueError('STRATEGIC_SOURCE_WEEK_MISMATCH')
+    if hashlib.sha256(_canonical(capture)).hexdigest() != proof.completed_capture_sha256:
+        raise ValueError('STRATEGIC_CAPTURE_HASH_MISMATCH')
+    if not isinstance(proof.weekly_ohlc_sha256,str) or not re.fullmatch(r'[0-9a-f]{64}',proof.weekly_ohlc_sha256) or not proof.source_run_ids or any(type(i) is not int or i<=0 for i in proof.source_run_ids):
+        raise ValueError('STRATEGIC_PROOF_IDENTITY_INVALID')
+    diag = capture.get('hourly_gap_diagnostics') or {}
+    if capture.get('contract') != 'WEEKLY_RAW_CALIBRATION_PACK_v3' or capture.get('readiness') != 'READY' or diag.get('observed_hours') != 168 or diag.get('missing_hour_count') != 0 or not capture.get('source_capture_paths'):
+        raise ValueError('STRATEGIC_SOURCE_INCOMPLETE')
+    assets = {}
+    for asset in ('BTC','ETH'):
+        if proof.quote_for(asset) != 'USDT':
+            continue
+        raw = ((capture.get('hourly_sequence') or {}).get(asset.lower()) or {}).get('week_range') or {}
+        vals = [raw.get(k) for k in ('open','high','low','close')]
+        if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v<=0 for v in vals):
+            continue
+        o,h,l,c = vals
+        if not l<=min(o,c)<=max(o,c)<=h:
+            continue
+        assets[asset] = {'quote':'USDT','open':o,'high':h,'low':l,'close':c}
+    return {'assets':assets,'source_reference_at_utc':end.isoformat().replace('+00:00','Z'),
+            'source_proof':proof.public_summary(),'generated_unix':generated_unix}
+
+
+def build_strategic_target_clock(generated_unix, machine_issue_number):
+    """Store once inside the ORIGINAL freeze before package/manifest serialization.
+    Caller must use the publisher's actual generated_unix, never the slot or anchor clock.
+    """
+    if any(type(x) is not int or x<=0 for x in (generated_unix,machine_issue_number)):
+        raise ValueError('STRATEGIC_CLOCK_IDENTITY_INVALID')
+    origin = ((generated_unix+3599)//3600)*3600
+    return {'contract':'CN_STRATEGIC_TARGET_CLOCK_v2','machine_issue_number':machine_issue_number,
+            'generated_unix':generated_unix,'origin_unix':origin,
+            'target_unix':{str(d):origin+d*86400 for d in (14,21,28,30)}}
+
+STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
+STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
+STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
+
+from copy import deepcopy
+from math import log, exp, sqrt, isfinite
+
+FIELD = 'strategic_forward_path_v2'
+CLOCK = 'strategic_target_clock'
+
+
+def _direction(base, ref):
+    return 'UP' if base > ref else 'DOWN' if base < ref else 'SIDEWAYS'
+
+
+def _asset_path(o):
+    ref = o['close']
+    center = (log(o['high']) + log(o['low'])) / 2
+    width = (log(o['high']) - log(o['low'])) / 2
+    result = []
+    for d in range(1, 31):
+        base_log = log(ref) + (center-log(ref)) * (1-2**(-d/14))
+        base = exp(base_log) if o['low'] != o['high'] else ref
+        sensitivity = width*sqrt(d/7)
+        bull, bear = exp(base_log+sensitivity), exp(base_log-sensitivity)
+        if o['low'] == o['high']:
+            bull = bear = ref
+        result.append({'day':d,'base':base,'bull':bull,'bear':bear})
+    return ref, result, _direction(ref,o['open'])
+
+
+def _cross(btc,eth):
+    return eth[0]/btc[0], [dict(day=b['day'],base=e['base']/b['base'],bull=e['bull']/b['bear'],bear=e['bear']/b['bull']) for b,e in zip(btc[1],eth[1])], None
+
+
+def finalize_strategic(value, capture, proof, *, generated_unix, target_year, target_week):
+    """Original publisher calls once AFTER quarantine and BEFORE serialization.
+    Separate versioned numeric lane; existing legacy checkpoint directions unchanged.
+    No numeric path when source admission fails, even after prior v2 issue.
+    """
+    out = deepcopy(value)
+    freeze, projection = out['forecast_freeze'],out['decision_projection']
+    for obj in (freeze,projection):
+        obj.pop(FIELD,None)
+        obj.pop(CLOCK,None)
+    clock = build_strategic_target_clock(generated_unix,out['issue_number'])
+    source = None
+    try:
+        source = admit_strategic_source(capture,proof,generated_unix=generated_unix,target_year=target_year,target_week=target_week)
+    except (ValueError,TypeError,RuntimeError,OverflowError,OSError):
+        pass
+    paths = {}
+    if source:
+        for a,o in source['assets'].items():
+            try:
+                paths[a] = _asset_path(o)
+            except (ValueError,OverflowError,ZeroDivisionError):
+                pass
+        if 'BTC' in paths and 'ETH' in paths:
+            try:
+                paths['ETHBTC'] = _cross(paths['BTC'],paths['ETH'])
+            except (ValueError,OverflowError,ZeroDivisionError):
+                pass
+    assets = {}
+    for a,quote in STRATEGIC_TARGET_QUOTES.items():
+        result = paths.get(a)
+        valid = result is not None and isfinite(result[0]) and result[0]>0 and len(result[1])==30 and all(all(isfinite(p[k]) and p[k]>0 for k in ('base','bull','bear')) and p['bear']<=p['base']<=p['bull'] for p in result[1])
+        if not valid:
+            assets[a] = {'status':'UNAVAILABLE','quote':quote,'targets':{str(d):{'status':'UNAVAILABLE','target_unix':clock['target_unix'][str(d)]} for d in STRATEGIC_TARGET_DAYS},'path':[]}
+            continue
+        ref, points, momentum = result
+        points = [{**p,'target_unix':clock['origin_unix']+p['day']*86400} for p in points]
+        assets[a] = {'status':'EXPERIMENTAL','quote':quote,'source_reference':ref,'source_reference_at_utc':source['source_reference_at_utc'],'path':points,'targets':{str(d):{**points[d-1],'status':'EXPERIMENTAL','direction':_direction(points[d-1]['base'],ref),'flat_baseline':ref,'prior_week_momentum_direction':momentum} for d in STRATEGIC_TARGET_DAYS}}
+    payload = {'contract':'CN_STRATEGIC_FORWARD_PATH_v2','method':STRATEGIC_METHOD_V2,'status':'EXPERIMENTAL' if any(a['status']=='EXPERIMENTAL' for a in assets.values()) else 'UNAVAILABLE','source_proof':source['source_proof'] if source else None,'semantics':'TERMINAL_SENSITIVITY_NOT_CALIBRATED_INTERVAL_OR_INTRAPERIOD_EXTREMA','reference_semantics':'PREVIOUS_COMPLETED_WEEK_CLOSE_NOT_ISSUE_PRICE','authority':{'portfolio_execution':False,'edge_validated':False,'scientific_promotion':False},'assets':assets}
+    freeze[CLOCK]=clock
+    freeze[FIELD]=payload
+    # Keep the legacy 21–30d/4–8w fields and scorer contract distinct. Never
+    # score a 28d terminal forecast on a legacy 7/14/21/30 checkpoint.
+    projection[FIELD]={'contract':payload['contract'],'status':payload['status'],'targets':{a:r['targets'] for a,r in assets.items()},'source':'forecast_freeze.'+FIELD}
+    for obj in (out,projection):
+        obj['issuer_method']=STRATEGIC_METHOD_V2
+    # Retain exact v1 protection and seven-day data; append explicit lane text.
+    for key in ('readable_markdown','x_ready_markdown'):
+        text = out[key].replace('Method: CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1','Method: '+STRATEGIC_METHOD_V2,1)
+        lines=['','## Experimental strategic targets (source reference, not issue-to-target return)']
+        for a,r in assets.items():
+            t=r['targets']['28']
+            lines.append(f"{a} 28d: {t['direction']} / {t['base']:.6g} {r['quote']}" if t['status']=='EXPERIMENTAL' else f'{a} 28d: UNAVAILABLE')
+        lines.append('Terminal sensitivity scenarios; no calibrated probabilities, regime claim or portfolio authority. Legacy checkpoint lane unchanged.')
+        out[key]=text+'\n'.join(lines)
+    return out
