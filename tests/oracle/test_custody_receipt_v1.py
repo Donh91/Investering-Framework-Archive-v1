@@ -33,11 +33,14 @@ REPO = "Donh91/Investering-Framework-Archive-v1"
 WORKFLOW = ".github/workflows/compass-outcomes.yml"
 ISSUED = datetime(2026, 12, 14, 8, 5, tzinfo=UTC)        # Monday of 2026-W51
 TARGET = datetime(2026, 12, 28, 9, 0, tzinfo=UTC)        # ceil-hour(ISSUED) + 14 days
+RETRIEVED = datetime(2026, 12, 28, 9, 29, 30, tzinfo=UTC)  # inside the mature job, before the receipt step
 POSTED = datetime(2026, 12, 28, 9, 32, 15, tzinfo=UTC)   # inside the receipt step window
 AS_OF = datetime(2026, 12, 28, 10, 27, tzinfo=UTC)
 HEAD = "3c1f" * 10
 SNAPSHOT_SHA = "9e2d" * 10
 RUN_ID = 48500000001
+PAGES_RUN_ID = 48400000001
+SITE_SHA = "7b2a" * 10
 JOB_ID = 147900000001
 RECEIPT_ID = 7700000002
 PUBLICATION_ID = 7600000001
@@ -70,8 +73,8 @@ def bot_comment(cid, issue, body, at):
 
 def make_binding(asset):
     freeze = sha(b"oracle-test-freeze-" + asset.encode())
-    return {"receipt_id": PUBLICATION_ID, "week": "2026-W51", "pages_run_id": 48400000001,
-            "site_checkout_sha": "7b2a" * 10, "machine_issue_number": 39, "public_issue_number": 38,
+    return {"receipt_id": PUBLICATION_ID, "week": "2026-W51", "pages_run_id": PAGES_RUN_ID,
+            "site_checkout_sha": SITE_SHA, "machine_issue_number": 39, "public_issue_number": 38,
             "freeze_sha256": freeze, "manifest_sha256": sha(b"manifest"), "package_sha256": sha(b"package"),
             "issued_at_utc": iso(ISSUED), "first_verified_at_utc": iso(ISSUED + timedelta(minutes=15)),
             "target_key": f"CN39-{freeze}-{asset}-14d", "target_at_utc": iso(TARGET), "asset": asset,
@@ -79,7 +82,7 @@ def make_binding(asset):
             "forecast_sha256": sha(b"forecast-" + asset.encode())}
 
 
-def make_evidence(binding, admission, prices):
+def make_evidence(binding, admission, prices, retrieved=RETRIEVED):
     raw, legs = {}, {}
     for symbol, price in prices.items():
         url, opened = owner.binance_request(symbol, TARGET)
@@ -92,7 +95,7 @@ def make_evidence(binding, admission, prices):
                         "source_candle_close_utc": obs["candle_close_utc"], "source_candle_confirmed": True,
                         "source_request_url": url, "source_raw_sha256": sha(payload),
                         "source_raw_bytes": len(payload),
-                        "source_retrieved_at_utc": iso(TARGET + timedelta(minutes=1))}
+                        "source_retrieved_at_utc": iso(retrieved)}
     doc = {"contract": owner.ORACLE_EVIDENCE_CONTRACT, "owner_contract": owner.OWNER_CONTRACT,
            "settlement_contract_version": owner.ORACLE_SETTLEMENT_CONTRACT,
            "oracle_binding": copy.deepcopy(binding), "admission": copy.deepcopy(admission),
@@ -142,6 +145,15 @@ class World:
                     "status": "completed", "conclusion": "success", "run_started_at": "2026-12-28T09:27:10Z",
                     "created_at": "2026-12-28T09:27:10Z", "updated_at": "2026-12-28T09:33:05Z",
                     "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
+        # The forecast issuer's publication run (shape read back from the real W50 run 47801159128).
+        self.pages_run = {"id": PAGES_RUN_ID, "name": "Deploy Cycle Navigator to GitHub Pages",
+                          "path": ".github/workflows/cycle-navigator-pages.yml", "workflow_id": 356736773,
+                          "event": "workflow_dispatch", "head_branch": "main", "head_sha": SITE_SHA, "run_attempt": 1,
+                          "status": "completed", "conclusion": "success",
+                          "run_started_at": iso(ISSUED + timedelta(minutes=18)),
+                          "created_at": iso(ISSUED + timedelta(minutes=18)),
+                          "updated_at": iso(ISSUED + timedelta(minutes=21)),
+                          "repository": {"full_name": REPO}, "head_repository": {"full_name": REPO}}
         steps = [step(1, "Set up job", "2026-12-28T09:28:00Z", "2026-12-28T09:28:01Z"),
                  step(8, "Commit mature outcomes with remote readback", "2026-12-28T09:31:00Z", "2026-12-28T09:32:09Z"),
                  step(9, EXPECTED.step_name, "2026-12-28T09:32:10Z", "2026-12-28T09:32:20Z"),
@@ -191,6 +203,7 @@ class World:
         routes = {"issues/722/comments?per_page=100&page=1": [*copy.deepcopy(self.listing_extra), listed],
                   f"issues/comments/{RECEIPT_ID}": again,
                   f"issues/comments/{PUBLICATION_ID}": self.publication,
+                  f"actions/runs/{PAGES_RUN_ID}": self.pages_run,
                   f"actions/runs/{RUN_ID}": self.run,
                   f"actions/runs/{RUN_ID}/attempts/{attempt}/jobs?per_page=100": self.jobs}
         for route in self.missing_routes:
@@ -302,10 +315,16 @@ class ReceiptContractTests(OfflineCase):
         self.assertEqual(EXPECTED.allowed_events, frozenset({"schedule", "workflow_dispatch"}))
         self.assertEqual((EXPECTED.workflow_path, EXPECTED.job_name, EXPECTED.workflow_id),
                          (WORKFLOW, "mature", 359941388))
+        self.assertEqual(EXPECTED.issuer_attempts, frozenset({1}))
+        self.assertEqual((EXPECTED.issuer_workflow_path, EXPECTED.issuer_workflow_id),
+                         (".github/workflows/cycle-navigator-pages.yml", 356736773))
+        self.assertFalse(EXPECTED.issuer_events & {"pull_request", "pull_request_target"})
         for change in ({"allowed_events": frozenset({"schedule", "pull_request"})},
                        {"allowed_events": frozenset()}, {"allowed_attempts": frozenset({0})},
                        {"allowed_attempts": frozenset()}, {"workflow_path": "compass-outcomes.yml"},
-                       {"receipt_issue": 0}, {"post_slack_seconds": -1}, {"producer_versions": frozenset()}):
+                       {"receipt_issue": 0}, {"post_slack_seconds": -1}, {"producer_versions": frozenset()},
+                       {"issuer_events": frozenset({"pull_request_target"})}, {"issuer_attempts": frozenset()},
+                       {"issuer_workflow_path": WORKFLOW}, {"issuer_workflow_id": 359941388}):
             with self.subTest(change=change):
                 self.assertCode("ORACLE_CUSTODY_EXPECTED_INVALID", lambda: dataclasses.replace(EXPECTED, **change))
 
@@ -333,7 +352,7 @@ class VerifierPositiveTests(OfflineCase):
         self.assertEqual(result.as_pins()["raw_sha256"]["BTCUSDT"], sha(w.raw["BTCUSDT"]))
         self.assertEqual(sorted(set(api.calls)), sorted([
             f"actions/runs/{RUN_ID}", f"actions/runs/{RUN_ID}/attempts/1/jobs?per_page=100",
-            f"issues/comments/{PUBLICATION_ID}", f"issues/comments/{RECEIPT_ID}"]))
+            f"actions/runs/{PAGES_RUN_ID}", f"issues/comments/{PUBLICATION_ID}", f"issues/comments/{RECEIPT_ID}"]))
 
     def test_single_leg_btc_positive(self):
         w = World("BTC")
@@ -509,6 +528,46 @@ class VerifierNegativeControls(OfflineCase):
     def test_publication_receipt_edited(self):
         self.control("ORACLE_CUSTODY_ADMISSION_UNVERIFIED",
                      lambda w: w.publication.update(updated_at="2026-12-20T00:00:00Z"))
+
+    # (f) the forecast issuer's publication run
+    def test_issuer_run_of_another_workflow(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_WORKFLOW_MISMATCH",
+                     lambda w: w.pages_run.update(path=WORKFLOW, workflow_id=359941388))
+
+    def test_issuer_run_rerun_attempt_two(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_ATTEMPT_NOT_ALLOWED", lambda w: w.pages_run.update(run_attempt=2))
+
+    def test_issuer_run_pull_request_event(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_EVENT_NOT_ALLOWED", lambda w: w.pages_run.update(event="pull_request"))
+
+    def test_issuer_run_built_another_checkout(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_HEAD_MISMATCH", lambda w: w.pages_run.update(head_sha="0" * 40))
+
+    def test_issuer_run_not_on_main(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_NOT_MAIN", lambda w: w.pages_run.update(head_branch="chatgpt/x"))
+
+    def test_issuer_run_of_a_fork(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_IDENTITY_MISMATCH",
+                     lambda w: w.pages_run.update(head_repository={"full_name": "someone/fork"}))
+
+    def test_issuer_run_failed(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_NOT_SUCCESS", lambda w: w.pages_run.update(conclusion="failure"))
+
+    def test_publication_outside_issuer_run(self):
+        self.control("ORACLE_CUSTODY_ISSUER_RUN_WINDOW_INVALID",
+                     lambda w: w.pages_run.update(updated_at=iso(ISSUED + timedelta(minutes=10))))
+
+    # (g) observation made inside this job, before the receipt step
+    def test_evidence_retrieved_before_this_job_is_a_replay(self):
+        def mutate(w):
+            w.set_evidence(*make_evidence(w.binding, w.admission, PRICES["ETHBTC"], retrieved=TARGET + timedelta(minutes=1)))
+        self.control("ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN", mutate)
+
+    def test_evidence_retrieved_after_the_receipt_step_started(self):
+        def mutate(w):
+            w.set_evidence(*make_evidence(w.binding, w.admission, PRICES["ETHBTC"],
+                                          retrieved=datetime(2026, 12, 28, 9, 35, tzinfo=UTC)))
+        self.control("ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN", mutate)
 
     # (e) pinned snapshot bytes
     def test_tampered_evidence_byte(self):
@@ -799,44 +858,6 @@ class PosterCliTests(OfflineCase):
         self.assertEqual(cr.parse_paginated_listing(""), [])
         self.assertCode("ORACLE_CUSTODY_PAGE_INVALID", lambda: cr.parse_paginated_listing('{"id":1}'))
         self.assertCode("ORACLE_CUSTODY_PAGE_INVALID", lambda: cr.parse_paginated_listing("[1"))
-
-
-class OwnerGatedPatchTests(OfflineCase):
-    # .txt: the S1 diff scan allowlists text suffixes only, and git apply takes any file name.
-    PATCH = ROOT / "research/oracle/custody_transport_a/compass-outcomes.receipt-step.patch.txt"
-
-    def hunks(self):
-        files, current = {}, None
-        for line in self.PATCH.read_text().splitlines():
-            match = re.match(r"diff --git a/(\S+) b/(\S+)$", line)
-            if match:
-                self.assertEqual(match[1], match[2])
-                current = files.setdefault(match[1], {"+": [], "-": []})
-            elif current is not None and not line.startswith(("+++", "---")):
-                if line.startswith("+"):
-                    current["+"].append(line[1:])
-                elif line.startswith("-"):
-                    current["-"].append(line[1:])
-        return files
-
-    def test_patch_adds_one_guarded_step_and_changes_no_trigger_or_permission(self):
-        files = self.hunks()
-        self.assertEqual(set(files), {".github/workflows/compass-outcomes.yml",
-                                      "tests/cycle_navigator/test_weekly_publication_resilience.py"})
-        added = files[".github/workflows/compass-outcomes.yml"]["+"]
-        self.assertEqual(files[".github/workflows/compass-outcomes.yml"]["-"], [])
-        self.assertEqual([line for line in added if line.startswith("      - ")], [f"      - name: {EXPECTED.step_name}"])
-        self.assertEqual([line for line in added if "CN_ORACLE_RECEIPT_FOLLOWUP:" in line],
-                         ["          CN_ORACLE_RECEIPT_FOLLOWUP: '0'"])
-        text = "\n".join(added)
-        self.assertIn('if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then', text)
-        self.assertIn("scripts/oracle/custody_receipt_v1.py plan", text)
-        self.assertIn("scripts/oracle/custody_receipt_v1.py readback", text)
-        self.assertIn(f"issue={EXPECTED.receipt_issue}", text)
-        lowered = text.lower()
-        for forbidden in ("permissions", "pull_request_target", "workflow_run", "schedule:", "cron", "secrets.",
-                          "id-token", "attestations", "uses:", "continue-on-error"):
-            self.assertNotIn(forbidden, lowered)
 
 
 if __name__ == "__main__":

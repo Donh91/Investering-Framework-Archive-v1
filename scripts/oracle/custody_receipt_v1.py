@@ -17,6 +17,13 @@ target. A later reader verifies that comment, fail closed:
   (e) the evidence and raw bytes read from a pinned snapshot of main recompute
       to the git blob and SHA-256 the receipt names, and the run head is an
       ancestor of that snapshot;
+  (f) admission: the exact unedited CN publication receipt the binding names,
+      and GET actions/runs/{pages_run_id} of the forecast issuer's Pages run
+      (workflow, head == site_checkout_sha, main, attempt, event, success, the
+      publication comment inside that run);
+  (g) every observation in the evidence was retrieved inside the settlement
+      job, before its receipt step (evidence from another run cannot be
+      re-attested by a later run);
 
 and returns the four pins read_verified_oracle_settlement(...) expects.
 
@@ -59,6 +66,8 @@ ACTIONS_BOT = {"login": "github-actions[bot]", "id": 41898282, "type": "Bot"}
 ACTIONS_APP_SLUG = "github-actions"
 MAIN = "main"
 EVENT_UNIVERSE = frozenset({"schedule", "workflow_dispatch"})
+# Events that may run the forecast issuer's publication workflow. Never a pull_request-family event.
+ISSUER_EVENT_UNIVERSE = frozenset({"push", "repository_dispatch", "workflow_dispatch", "schedule", "workflow_run"})
 
 # Same paths and legs as the original owner (a test pins the equality).
 EVIDENCE_ROOT = "research/framework_memory/settlement_evidence/oracle"
@@ -124,6 +133,15 @@ ERROR_CODES = frozenset({
     "ORACLE_CUSTODY_STEP_WINDOW_INVALID",
     "ORACLE_CUSTODY_ADMISSION_MISMATCH",
     "ORACLE_CUSTODY_ADMISSION_UNVERIFIED",
+    "ORACLE_CUSTODY_ISSUER_RUN_IDENTITY_MISMATCH",
+    "ORACLE_CUSTODY_ISSUER_RUN_WORKFLOW_MISMATCH",
+    "ORACLE_CUSTODY_ISSUER_RUN_NOT_MAIN",
+    "ORACLE_CUSTODY_ISSUER_RUN_HEAD_MISMATCH",
+    "ORACLE_CUSTODY_ISSUER_RUN_ATTEMPT_NOT_ALLOWED",
+    "ORACLE_CUSTODY_ISSUER_RUN_EVENT_NOT_ALLOWED",
+    "ORACLE_CUSTODY_ISSUER_RUN_NOT_SUCCESS",
+    "ORACLE_CUSTODY_ISSUER_RUN_WINDOW_INVALID",
+    "ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN",
     "ORACLE_CUSTODY_SNAPSHOT_INVALID",
     "ORACLE_CUSTODY_SNAPSHOT_READ_FAILED",
     "ORACLE_CUSTODY_SNAPSHOT_BLOB_REPORT_MISMATCH",
@@ -330,7 +348,9 @@ def parse_settlement_receipt(body: Any) -> dict[str, Any]:
 @dataclass(frozen=True)
 class ExpectedCustody:
     """Static verifier policy. Strict by default: attempt 1 only, schedule or
-    workflow_dispatch only (never a pull_request-family event), head on main."""
+    workflow_dispatch only (never a pull_request-family event), head on main.
+    The issuer_* fields name the forecast issuer's publication workflow (the
+    run whose id the binding carries as pages_run_id); attempt 1 only."""
 
     repository: str
     receipt_issue: int
@@ -340,8 +360,13 @@ class ExpectedCustody:
     job_name: str
     step_name: str
     admission_issue: int
+    issuer_workflow_path: str
+    issuer_workflow_id: int
+    issuer_workflow_name: str
     allowed_events: frozenset = frozenset({"schedule", "workflow_dispatch"})
     allowed_attempts: frozenset = frozenset({1})
+    issuer_events: frozenset = frozenset({"push", "repository_dispatch", "workflow_dispatch"})
+    issuer_attempts: frozenset = frozenset({1})
     producer_versions: frozenset = frozenset({PRODUCER_VERSION})
     post_slack_seconds: int = 120
     max_comment_pages: int = 20
@@ -352,6 +377,14 @@ class ExpectedCustody:
         _require(_positive(self.receipt_issue) and _positive(self.admission_issue) and _positive(self.workflow_id), bad)
         _require(isinstance(self.workflow_path, str) and _WORKFLOW_PATH.fullmatch(self.workflow_path), bad)
         _require(isinstance(self.workflow_name, str) and 0 < len(self.workflow_name) <= 200, bad)
+        _require(isinstance(self.issuer_workflow_path, str) and _WORKFLOW_PATH.fullmatch(self.issuer_workflow_path)
+                 and self.issuer_workflow_path != self.workflow_path, bad)
+        _require(_positive(self.issuer_workflow_id) and self.issuer_workflow_id != self.workflow_id, bad)
+        _require(isinstance(self.issuer_workflow_name, str) and 0 < len(self.issuer_workflow_name) <= 200, bad)
+        _require(isinstance(self.issuer_events, frozenset) and self.issuer_events
+                 and self.issuer_events <= ISSUER_EVENT_UNIVERSE, bad)
+        _require(isinstance(self.issuer_attempts, frozenset) and self.issuer_attempts
+                 and all(_positive(a) and a <= 100 for a in self.issuer_attempts), bad)
         _require(isinstance(self.job_name, str) and _JOB.fullmatch(self.job_name), bad)
         _require(isinstance(self.step_name, str) and 0 < len(self.step_name) <= 200, bad)
         _require(isinstance(self.allowed_events, frozenset) and self.allowed_events
@@ -374,6 +407,10 @@ COMPASS_OUTCOMES_RECEIPTS = ExpectedCustody(
     job_name="mature",
     step_name="Post ORACLE settlement custody receipts",
     admission_issue=1593,
+    # Read back 2026-12-08: GET actions/workflows/cycle-navigator-pages.yml and run 47801159128 (W50 publication).
+    issuer_workflow_path=".github/workflows/cycle-navigator-pages.yml",
+    issuer_workflow_id=356736773,
+    issuer_workflow_name="Deploy Cycle Navigator to GitHub Pages",
 )
 
 
@@ -516,11 +553,51 @@ def _pinned(snapshot: PinnedSnapshot, path: str, blob: str, digest: str, limit: 
     return raw
 
 
+def check_publication_admission(publication: Any, expected: ExpectedCustody, binding: Mapping[str, Any]) -> dict:
+    """Admission v1: the exact, unedited CN publication receipt comment the
+    binding names, posted by the Actions bot through the Actions app on the
+    admission issue. Returns {"receipt_id", "receipt_sha256"} (SHA-256 of the
+    UTF-8 body). Shared by the producer and the verifier, so both agree."""
+    bad = "ORACLE_CUSTODY_ADMISSION_UNVERIFIED"
+    rid = binding.get("receipt_id") if isinstance(binding, Mapping) else None
+    _require(_positive(rid) and isinstance(binding.get("week"), str), "ORACLE_CUSTODY_ARGUMENT_INVALID")
+    _require(isinstance(publication, Mapping) and publication.get("id") == rid, bad)
+    _require(_is_bot(publication.get("user")) and _via_actions_app(publication), bad)
+    _time(publication.get("created_at"), bad)
+    _require(publication.get("updated_at") == publication.get("created_at"), bad)
+    _require(publication.get("html_url") == _comment_url(expected.repository, expected.admission_issue, rid), bad)
+    body = publication.get("body")
+    _require(isinstance(body, str) and body.startswith(f"{PUBLICATION_MARKER}{binding['week']} -->"), bad)
+    return {"receipt_id": rid, "receipt_sha256": _sha256(body.encode("utf-8"))}
+
+
+def _verify_issuer_run(api: ReadOnlyApi, expected: ExpectedCustody, binding: Mapping[str, Any],
+                       published: datetime, slack: timedelta) -> None:
+    """The forecast issuer's publication run (the binding's pages_run_id)."""
+    repo, run_id = expected.repository, binding["pages_run_id"]
+    run = api_get(api, f"actions/runs/{run_id}")
+    _require(isinstance(run, Mapping) and run.get("id") == run_id, "ORACLE_CUSTODY_ISSUER_RUN_IDENTITY_MISMATCH")
+    _require(_full_name(run.get("repository")) == repo and _full_name(run.get("head_repository")) == repo,
+             "ORACLE_CUSTODY_ISSUER_RUN_IDENTITY_MISMATCH")
+    _require(run.get("path") == expected.issuer_workflow_path and run.get("workflow_id") == expected.issuer_workflow_id
+             and run.get("name") == expected.issuer_workflow_name, "ORACLE_CUSTODY_ISSUER_RUN_WORKFLOW_MISMATCH")
+    _require(run.get("head_branch") == MAIN, "ORACLE_CUSTODY_ISSUER_RUN_NOT_MAIN")
+    _require(run.get("head_sha") == binding["site_checkout_sha"], "ORACLE_CUSTODY_ISSUER_RUN_HEAD_MISMATCH")
+    _require(run.get("run_attempt") in expected.issuer_attempts, "ORACLE_CUSTODY_ISSUER_RUN_ATTEMPT_NOT_ALLOWED")
+    _require(run.get("event") in expected.issuer_events, "ORACLE_CUSTODY_ISSUER_RUN_EVENT_NOT_ALLOWED")
+    _require(run.get("status") == "completed" and run.get("conclusion") == "success",
+             "ORACLE_CUSTODY_ISSUER_RUN_NOT_SUCCESS")
+    start = _time(run.get("run_started_at"), "ORACLE_CUSTODY_ISSUER_RUN_WINDOW_INVALID")
+    end = _time(run.get("updated_at"), "ORACLE_CUSTODY_ISSUER_RUN_WINDOW_INVALID")
+    _require(_within(published, start, end, slack), "ORACLE_CUSTODY_ISSUER_RUN_WINDOW_INVALID")
+
+
 def _verify(comment, api, expected, binding, snapshot, as_of) -> CustodyResult:
     _require(isinstance(expected, ExpectedCustody), "ORACLE_CUSTODY_EXPECTED_INVALID")
     _require(isinstance(binding, Mapping) and isinstance(binding.get("target_key"), str)
              and isinstance(binding.get("target_at_utc"), str) and _positive(binding.get("receipt_id"))
-             and isinstance(binding.get("week"), str), "ORACLE_CUSTODY_ARGUMENT_INVALID")
+             and isinstance(binding.get("week"), str) and _positive(binding.get("pages_run_id"))
+             and _hex(binding.get("site_checkout_sha"), 40), "ORACLE_CUSTODY_ARGUMENT_INVALID")
     _require(isinstance(as_of, datetime) and as_of.utcoffset() is not None, "ORACLE_CUSTODY_ARGUMENT_INVALID")
     repo, slack = expected.repository, timedelta(seconds=expected.post_slack_seconds)
 
@@ -606,23 +683,14 @@ def _verify(comment, api, expected, binding, snapshot, as_of) -> CustodyResult:
     step_end = _time(receipt_step.get("completed_at"), "ORACLE_CUSTODY_STEP_WINDOW_INVALID")
     _require(_within(posted, step_start, step_end, slack), "ORACLE_CUSTODY_STEP_WINDOW_INVALID")
 
-    # Admission v1: the exact CN publication receipt the binding names, unedited, by the Actions bot.
+    # (f) admission v1: the exact CN publication receipt the binding names, then its issuer's Pages run.
     admission = receipt["admission"]
     _require(admission["receipt_id"] == binding["receipt_id"], "ORACLE_CUSTODY_ADMISSION_MISMATCH")
     publication = api_get(api, f"issues/comments/{admission['receipt_id']}")
-    _require(isinstance(publication, Mapping) and publication.get("id") == admission["receipt_id"],
-             "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    _require(_is_bot(publication.get("user")) and _via_actions_app(publication), "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    _time(publication.get("created_at"), "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    _require(publication.get("updated_at") == publication.get("created_at"), "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    _require(publication.get("html_url") == _comment_url(repo, expected.admission_issue, admission["receipt_id"]),
-             "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    publication_body = publication.get("body")
-    _require(isinstance(publication_body, str)
-             and publication_body.startswith(f"{PUBLICATION_MARKER}{binding['week']} -->"),
-             "ORACLE_CUSTODY_ADMISSION_UNVERIFIED")
-    _require(_sha256(publication_body.encode("utf-8")) == admission["receipt_sha256"],
-             "ORACLE_CUSTODY_ADMISSION_MISMATCH")
+    authenticated = check_publication_admission(publication, expected, binding)
+    _require(authenticated["receipt_sha256"] == admission["receipt_sha256"], "ORACLE_CUSTODY_ADMISSION_MISMATCH")
+    _verify_issuer_run(api, expected, binding, _time(publication["created_at"], "ORACLE_CUSTODY_ADMISSION_UNVERIFIED"),
+                       slack)
 
     # (e) pinned snapshot of main: ancestry and exact bytes.
     _require(getattr(snapshot, "repository", None) == repo and _hex(getattr(snapshot, "commit_sha", None), 40),
@@ -657,6 +725,11 @@ def _verify(comment, api, expected, binding, snapshot, as_of) -> CustodyResult:
     for symbol in symbols:
         _require(legs[symbol].get("source_raw_sha256") == receipt["raw_legs"][symbol]["sha256"],
                  "ORACLE_CUSTODY_EVIDENCE_LEG_MISMATCH")
+        # (g) the observation was made inside THIS job, before its receipt step. Evidence retrieved in
+        # an earlier run (or attempt) cannot be re-attested by a later run that merely posts a receipt.
+        retrieved = legs[symbol].get("source_retrieved_at_utc")
+        _require(isinstance(retrieved, str) and _ORACLE_TIME.fullmatch(retrieved), "ORACLE_CUSTODY_EVIDENCE_CONTENT_INVALID")
+        _require(_within(owner.parse_dt(retrieved), job_start, step_start, slack), "ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN")
 
     return CustodyResult(
         binding_sha256=receipt["binding_sha256"], admission_receipt_id=admission["receipt_id"],

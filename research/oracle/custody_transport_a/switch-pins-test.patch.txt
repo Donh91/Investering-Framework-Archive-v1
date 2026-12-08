@@ -1,0 +1,41 @@
+diff --git a/tests/cycle_navigator/test_weekly_publication_resilience.py b/tests/cycle_navigator/test_weekly_publication_resilience.py
+index 846fdea161e..2f4255e73c3 100644
+--- a/tests/cycle_navigator/test_weekly_publication_resilience.py
++++ b/tests/cycle_navigator/test_weekly_publication_resilience.py
+@@ -478,12 +478,23 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
+ def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
+     # A variable, secret, duplicate, or any other workflow occurrence is not admission.
+     workflows = ROOT / ".github" / "workflows"
++    off = "          {}: '0'".format
++    guard = '          if [ "${}" != "1" ]; then'.format
+     flags = {
+-        "CN_EXPERIMENTAL_STRATEGIC_V2": ("cycle-navigator-weekly-publication.yml",
+-                                         "Build Cycle Navigator from final Master Monday"),
+-        "CN_ORACLE_RECEIPT_FOLLOWUP": ("compass-outcomes.yml", "Mature eligible outcomes only"),
++        "CN_EXPERIMENTAL_STRATEGIC_V2": [("cycle-navigator-weekly-publication.yml",
++                                          "Build Cycle Navigator from final Master Monday",
++                                          off("CN_EXPERIMENTAL_STRATEGIC_V2"))],
++        # One switch, three literal sites that flip together: followup, the ORACLE settlement
++        # producer and its custody receipt step. The two ORACLE steps only read their own literal.
++        "CN_ORACLE_RECEIPT_FOLLOWUP": [
++            ("compass-outcomes.yml", "Mature eligible outcomes only", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
++            ("compass-outcomes.yml", "Produce ORACLE settlement evidence", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
++            ("compass-outcomes.yml", "Produce ORACLE settlement evidence", guard("CN_ORACLE_RECEIPT_FOLLOWUP")),
++            ("compass-outcomes.yml", "Post ORACLE settlement custody receipts", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
++            ("compass-outcomes.yml", "Post ORACLE settlement custody receipts", guard("CN_ORACLE_RECEIPT_FOLLOWUP")),
++        ],
+     }
+-    for flag, (file_name, step) in flags.items():
++    for flag, sites in flags.items():
+         seen = []
+         for path in sorted(workflows.iterdir()):
+             if path.suffix not in (".yml", ".yaml"):
+@@ -494,7 +505,7 @@ def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
+                     current = line[len("      - name: "):]
+                 if flag in line:
+                     seen.append((path.name, current, line))
+-        assert seen == [(file_name, step, f"          {flag}: '0'")]
++        assert seen == sites
+ 
+ 
+ @pytest.mark.parametrize("proof_available", [False, True])

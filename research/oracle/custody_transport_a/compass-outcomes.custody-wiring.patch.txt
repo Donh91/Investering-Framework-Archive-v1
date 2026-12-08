@@ -1,8 +1,47 @@
 diff --git a/.github/workflows/compass-outcomes.yml b/.github/workflows/compass-outcomes.yml
-index f386df4f052..275a98041c6 100644
+index 3bebec11f55..38174675f42 100644
 --- a/.github/workflows/compass-outcomes.yml
 +++ b/.github/workflows/compass-outcomes.yml
-@@ -266,6 +266,47 @@ jobs:
+@@ -228,6 +228,24 @@ jobs:
+               assert pair['integrity']['selection_used_realized_return'] is False
+               assert pair['cautions']['aggregate_winner_authorized'] is False
+           PY
++      - name: Produce ORACLE settlement evidence
++        # PROJECT ORACLE #722 settlement producer (owner-gated draft, Archive PR by Claude).
++        # Writes, once, the ORACLE evidence and raw legs of due targets of receipt-admitted
++        # CN publications, plus the produced list the custody receipt step reads. Literal
++        # '0' keeps it off. Flip it only together with the other two literal sites of this
++        # switch, in one reviewed owner change, after requirements R1-R7 in
++        # research/oracle/custody_transport_a/README.md are met.
++        env:
++          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
++        shell: bash
++        run: |
++          set -euo pipefail
++          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
++            echo "ORACLE_SETTLEMENT_PRODUCER_OFF"; exit 0
++          fi
++          python -m unittest tests.oracle.test_settlement_producer_v1 tests.oracle.test_settlement_chain_v1 -v
++          python scripts/oracle/settlement_producer_v1.py produce --repo-root . \
++            --now-utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --produced /tmp/oracle-settlement-produced.json
+       - name: Commit mature outcomes with remote readback
+         shell: bash
+         run: |
+@@ -253,6 +271,13 @@ jobs:
+           if [ -d 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 ]; then
+             find 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 -type f -name '*.json' -print0 | xargs -0 -r git add --
+           fi
++          # PROJECT ORACLE #722 (owner-gated draft): stage ONLY complete ORACLE evidence and raw
++          # legs. With the switch off the producer writes nothing and these stage nothing.
++          for oracle_dir in research/framework_memory/settlement_evidence/oracle research/framework_memory/settlement_raw/oracle; do
++            if [ -d "$oracle_dir" ]; then
++              find "$oracle_dir" -type f -name '*.json' -print0 | xargs -0 -r git add --
++            fi
++          done
+           if git diff --cached --quiet; then exit 0; fi
+           git commit -m "learning: mature Compass outcomes ${GITHUB_RUN_ID}"
+           pushed=false
+@@ -264,6 +289,47 @@ jobs:
            [ "$pushed" = true ]
            git fetch origin main
            git merge-base --is-ancestor HEAD origin/main
@@ -11,7 +50,7 @@ index f386df4f052..275a98041c6 100644
 +        # One canonical ORACLE_SETTLEMENT_RECEIPT_v1 comment per target whose settlement
 +        # evidence THIS run created, posted only after the commit step above pushed and
 +        # read back main. Literal '0' keeps it off; flip it together with the same switch
-+        # in "Mature eligible outcomes only", in one reviewed owner change.
++        # in "Mature eligible outcomes only" and "Produce ORACLE settlement evidence".
 +        env:
 +          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
 +          GH_TOKEN: ${{ github.token }}
@@ -50,42 +89,3 @@ index f386df4f052..275a98041c6 100644
        - uses: actions/upload-artifact@v4
          if: always()
          with:
-diff --git a/tests/cycle_navigator/test_weekly_publication_resilience.py b/tests/cycle_navigator/test_weekly_publication_resilience.py
-index 846fdea161e..780d38c0210 100644
---- a/tests/cycle_navigator/test_weekly_publication_resilience.py
-+++ b/tests/cycle_navigator/test_weekly_publication_resilience.py
-@@ -478,12 +478,21 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
- def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
-     # A variable, secret, duplicate, or any other workflow occurrence is not admission.
-     workflows = ROOT / ".github" / "workflows"
-+    off = "          {}: '0'".format
-     flags = {
--        "CN_EXPERIMENTAL_STRATEGIC_V2": ("cycle-navigator-weekly-publication.yml",
--                                         "Build Cycle Navigator from final Master Monday"),
--        "CN_ORACLE_RECEIPT_FOLLOWUP": ("compass-outcomes.yml", "Mature eligible outcomes only"),
-+        "CN_EXPERIMENTAL_STRATEGIC_V2": [("cycle-navigator-weekly-publication.yml",
-+                                          "Build Cycle Navigator from final Master Monday",
-+                                          off("CN_EXPERIMENTAL_STRATEGIC_V2"))],
-+        # One switch, two literal sites: followup and its custody receipt step flip together.
-+        # The receipt step may only read its own literal, never set it another way.
-+        "CN_ORACLE_RECEIPT_FOLLOWUP": [
-+            ("compass-outcomes.yml", "Mature eligible outcomes only", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
-+            ("compass-outcomes.yml", "Post ORACLE settlement custody receipts", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
-+            ("compass-outcomes.yml", "Post ORACLE settlement custody receipts",
-+             '          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then'),
-+        ],
-     }
--    for flag, (file_name, step) in flags.items():
-+    for flag, sites in flags.items():
-         seen = []
-         for path in sorted(workflows.iterdir()):
-             if path.suffix not in (".yml", ".yaml"):
-@@ -494,7 +503,7 @@ def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
-                     current = line[len("      - name: "):]
-                 if flag in line:
-                     seen.append((path.name, current, line))
--        assert seen == [(file_name, step, f"          {flag}: '0'")]
-+        assert seen == sites
- 
- 
- @pytest.mark.parametrize("proof_available", [False, True])
