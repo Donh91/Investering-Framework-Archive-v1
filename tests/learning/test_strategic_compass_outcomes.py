@@ -152,11 +152,11 @@ class ExactNativeCallerTests(unittest.TestCase):
             repo = Path(d)
             week = repo/'05_CYCLE_NAVIGATOR/weekly/2026/W50'
             week.mkdir(parents=True)
-            (week/'CYCLE_NAVIGATOR_DELIVERY_POINTER.json').write_text('{}')
+            (week/'CYCLE_NAVIGATOR_DELIVERY_POINTER.json').write_text(json.dumps({'forecast_freeze_sha256':'a'*64}))
             (week/'CYCLE_NAVIGATOR_MACHINE_PACKAGE.json').write_text(json.dumps({'forecast_freeze':{'strategic_forward_path_v2':{}}}))
             with mock.patch('scripts.learning.strategic_compass_outcomes._oracle_bound_week', return_value={'targets':{'BTC':{'14':bound()}}}):
-                self.assertEqual(run_exact_targets(repo, NOW, discover=True)[0]['status'], 'PENDING_ORIGINAL_SOURCE_ADMISSION')
-                self.assertEqual(run_exact_targets(repo, T-timedelta(seconds=1), discover=True), [])
+                self.assertEqual(run_exact_targets(repo, NOW, followup_freezes=['2026-W50:' + 'a'*64])[0]['status'], 'PENDING_ORIGINAL_SOURCE_ADMISSION')
+                self.assertEqual(run_exact_targets(repo, T-timedelta(seconds=1), followup_freezes=['2026-W50:' + 'a'*64]), [])
             self.assertFalse((repo/'04_MARKET_LEARNING').exists())
 
     def test_legacy_week_no_new_outcome_status(self):
@@ -164,9 +164,9 @@ class ExactNativeCallerTests(unittest.TestCase):
             repo = Path(d)
             week = repo/'05_CYCLE_NAVIGATOR/weekly/2026/W49'
             week.mkdir(parents=True)
-            (week/'CYCLE_NAVIGATOR_DELIVERY_POINTER.json').write_text('{}')
+            (week/'CYCLE_NAVIGATOR_DELIVERY_POINTER.json').write_text(json.dumps({'forecast_freeze_sha256':'a'*64}))
             (week/'CYCLE_NAVIGATOR_MACHINE_PACKAGE.json').write_text('{"forecast_freeze":{}}')
-            self.assertEqual(run_exact_targets(repo, NOW, discover=True), [])
+            self.assertEqual(run_exact_targets(repo, NOW, followup_freezes=['2026-W49:' + 'a'*64])[0]['reason'], 'ORACLE_FOLLOWUP_PAYLOAD_MISSING')
 
 
 
@@ -253,6 +253,161 @@ class ExactNativeCallerTests(unittest.TestCase):
             for pins in (['../2026-W50:' + 'a'*64], ['2026-W50:' + 'a'*64, '2026-W50:' + 'b'*64]):
                 with self.assertRaisesRegex(ValueError, 'ORACLE_FOLLOWUP_SELECTOR_'):
                     run_exact_targets(repo, NOW, followup_freezes=pins)
+
+
+
+class ReceiptDrivenFollowupTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.learning import strategic_compass_outcomes as module
+        self.module = module
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name)
+        self.commit = '1'*40
+        self.week = '2026-W51'
+        self.prefix = '05_CYCLE_NAVIGATOR/weekly/2026/W51/'
+        self.directory = self.repo / self.prefix
+        self.directory.mkdir(parents=True)
+        from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+        from scripts.cycle_navigator.price_input_attestation import _canonical
+        fixture = StrategicNativeIssuerTests()
+        fixture.setUp()
+        value = fixture.run_finalizer(fixture.proof())
+        freeze = value['forecast_freeze']
+        block = freeze['strategic_forward_path_v2']
+        self.issued = datetime.fromtimestamp(fixture.generated, timezone.utc)
+        self.checked = self.issued + timedelta(minutes=3)
+        self.posted = self.checked + timedelta(seconds=2)
+        self.now = self.issued + timedelta(days=35)
+        self.freeze_sha = hashlib.sha256(_canonical(freeze)).hexdigest()
+        manifest = {'contract':'CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1',
+                    'issuer_method':value['issuer_method'],'issue_number':38,'public_issue_number':38,
+                    'target_iso_year':2026,'target_iso_week':51,
+                    'strategic_forward_path_v2':{'payload_sha256':hashlib.sha256(_canonical(block)).hexdigest(),
+                                                  'source_proof':block['source_proof']}}
+        self.manifest_sha = hashlib.sha256(_canonical(manifest)).hexdigest()
+        package = {**value,'contract':'CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1','generated_unix':fixture.generated,
+                   'source_manifest_sha256':self.manifest_sha}
+        pointer = {'contract':'CYCLE_NAVIGATOR_DELIVERY_POINTER_v1','issue_number':38,'public_issue_number':38,
+                   'week_dir':self.prefix.rstrip('/'),'iso_year':2026,'iso_week':51,
+                   'machine_package_sha256':hashlib.sha256(_canonical(package)).hexdigest(),
+                   'forecast_freeze_sha256':self.freeze_sha}
+        site = {'contract':'CN_SITE_PUBLIC_FREEZE_RECEIPT_v1','status':'SITE_FROZEN_SOURCE_OF_RECORD',
+                'forecast_week':self.week,'machine_issue_number':38,'public_issue_number':38,
+                'frozen_unix':fixture.generated,'source_forecast_freeze_path':self.prefix+'CYCLE_NAVIGATOR_FORECAST_FREEZE.json',
+                'source_forecast_freeze_sha256':self.freeze_sha,'source_manifest_sha256':self.manifest_sha}
+        self.historical = {}
+        for name, doc in (('FORECAST_FREEZE',freeze),('SOURCE_MANIFEST',manifest),('MACHINE_PACKAGE',package),
+                          ('DELIVERY_POINTER',pointer),('SITE_PUBLIC_FREEZE_RECEIPT',site)):
+            relative = self.prefix+'CYCLE_NAVIGATOR_'+name+'.json'
+            self.historical[relative] = _canonical(doc)
+            (self.repo/relative).write_bytes(self.historical[relative])
+        self.proof = {'contract':module.RECEIPT_CONTRACT,'status':'COMPLETE_VERIFIED',
+                      'week':self.week,'original_issued_at_utc':ISO(self.issued),'cdn_checked_at_utc':ISO(self.checked),
+                      'source_freeze_sha256':self.freeze_sha,'public_issue_number':38,'site_checkout_sha':self.commit,
+                      'pages_run_id':123,'asset_count_verified':28,
+                      'source_to_cdn_sha256':{'data/latest.json':'a'*64,'data/publication-lineage.json':'b'*64,
+                          'data/public-freezes/2026/W51/CN38_PUBLIC_FREEZE.json':'c'*64},
+                      'authority':'PUBLIC_DELIVERY_ONLY_NO_FORECAST_SKILL_OR_PORTFOLIO_AUTHORITY',
+                      'source_owner':'Archive #1516','closure_owner':'Archive #1593'}
+        self.run = {'id':123,'workflow_id':356736773,'path':'.github/workflows/cycle-navigator-pages.yml',
+                    'name':'Deploy Cycle Navigator to GitHub Pages','head_branch':'main','head_sha':self.commit,
+                    'repository':{'full_name':module.CN_RECEIPT_REPO},'head_repository':{'full_name':module.CN_RECEIPT_REPO},
+                    'status':'completed','conclusion':'success','run_started_at':ISO(self.issued+timedelta(minutes=1)),
+                    'updated_at':ISO(self.posted+timedelta(seconds=5))}
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(module,'_receipt_ancestor').start()
+        mock.patch.object(module,'_historical_bytes',side_effect=lambda repo, commit, relative:self.historical[relative]).start()
+        mock.patch.object(module,'_receipt_api',return_value=self.run).start()
+
+    def comment(self, proof=None, *, marker=None, comment_id=1234):
+        proof = self.proof if proof is None else proof
+        return {'id':comment_id,'user':{'login':'github-actions[bot]','id':41898282},
+                'issue_url':'https://api.github.com/repos/'+self.module.CN_RECEIPT_REPO+'/issues/1593',
+                'created_at':ISO(self.posted),'updated_at':ISO(self.posted),
+                'body':'<!-- CN_MONDAY_PAGES_DELIVERY_v1:'+(marker or self.week)+' -->\n\n~~~json\n'+json.dumps(proof)+'\n~~~\n'}
+
+    def test_receipt_selects_exact_published_binding_missing_price_status_only(self):
+        cohort = self.module._receipt_frozen_targets(self.repo,self.comment(),self.now)
+        self.assertEqual(cohort['freeze_sha256'],self.freeze_sha)
+        self.assertEqual(cohort['manifest_sha256'],self.manifest_sha)
+        self.assertEqual(cohort['first_verified_at_utc'],ISO(self.checked))
+        self.assertEqual(cohort['machine_issue_number'],38)
+        with mock.patch.object(self.module,'persist_owner_admitted_outcome',side_effect=AssertionError('unadmitted write')), \
+             mock.patch.object(Path,'glob',side_effect=AssertionError('historical scan')):
+            rows = self.module.receipt_followup(self.repo,self.now,[self.comment()])
+        self.assertEqual(len(rows),12)
+        self.assertTrue(all(x['status']=='PENDING_ORIGINAL_SOURCE_ADMISSION' for x in rows))
+        self.assertTrue(all('model_abs_pct_error' not in x for x in rows))
+        self.assertFalse((self.repo/self.module.ROOT).exists())
+
+    def test_duplicate_receipt_and_rerun_are_identical(self):
+        one = self.module.receipt_followup(self.repo,self.now,[self.comment()])
+        twice = self.module.receipt_followup(self.repo,self.now,[self.comment(),self.comment()])
+        self.assertEqual(one,twice)
+        self.assertEqual(one,self.module.receipt_followup(self.repo,self.now,[self.comment()]))
+        self.assertEqual(len({x['target_key'] for x in one}),len(one))
+        self.assertEqual(self.module.receipt_followup(self.repo,self.now,[self.comment(),self.comment(comment_id=5678)]),[])
+
+    def test_freeze_and_manifest_tamper_fail_closed(self):
+        bad = {**self.proof,'source_freeze_sha256':'f'*64}
+        with self.assertRaisesRegex(ValueError,'FREEZE_HASH_MISMATCH'):
+            self.module._receipt_frozen_targets(self.repo,self.comment(bad),self.now)
+        path = self.directory/'CYCLE_NAVIGATOR_SOURCE_MANIFEST.json'
+        path.write_bytes(path.read_bytes()+b' ')
+        with self.assertRaisesRegex(ValueError,'CURRENT_SOURCE_CHANGED'):
+            self.module._receipt_frozen_targets(self.repo,self.comment(),self.now)
+
+    def test_wrong_week_edited_receipt_and_failed_run_rejected(self):
+        with self.assertRaisesRegex(ValueError,'RECEIPT_CONTRACT_INVALID'):
+            self.module._receipt_frozen_targets(self.repo,self.comment(marker='2026-W50'),self.now)
+        edited = self.comment()
+        edited['updated_at'] = ISO(self.posted+timedelta(seconds=1))
+        with self.assertRaisesRegex(ValueError,'PROVENANCE_INVALID'):
+            self.module._receipt_frozen_targets(self.repo,edited,self.now)
+        self.run['conclusion']='failure'
+        with self.assertRaisesRegex(ValueError,'RUN_MISMATCH'):
+            self.module._receipt_frozen_targets(self.repo,self.comment(),self.now)
+
+    def test_native_entrypoint_issuer_off_uses_receipts_without_scan(self):
+        import contextlib, io, os, sys
+        env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':self.module.CN_RECEIPT_REPO,
+             'GITHUB_WORKFLOW':'Official Compass Outcomes','GITHUB_REF':'refs/heads/main',
+             'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'0'}
+        stdout=io.StringIO()
+        with mock.patch.dict(os.environ,env,clear=True), \
+             mock.patch.object(sys,'argv',['strategic_compass_outcomes.py','--repo-root',str(self.repo),'--now-utc',ISO(self.now)]), \
+             mock.patch.object(self.module,'_receipt_documents',return_value=[self.comment()]), \
+             mock.patch.object(Path,'glob',side_effect=AssertionError('historical scan')), \
+             contextlib.redirect_stdout(stdout):
+            self.module.main()
+        rows=json.loads(stdout.getvalue())['exact_targets_v2']
+        self.assertEqual(len(rows),12)
+        self.assertTrue(all(x['status']=='PENDING_ORIGINAL_SOURCE_ADMISSION' for x in rows))
+
+    def test_actual_w50_frozen_source_is_negative_control(self):
+        # Actual #1593/7479261407 receipt values and byte-pinned repository
+        # freeze, not a synthetic forecast or an actual settlement claim.
+        root=Path(__file__).resolve().parents[2]
+        relative='05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_FORECAST_FREEZE.json'
+        raw=(root/relative).read_bytes()
+        digest='7a98628da6c60472dade05dce680714403cad0b41e818f0201e5a7b9a3d0b290'
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),digest)
+        self.assertNotIn('strategic_forward_path_v2',json.loads(raw))
+        proof={**self.proof,'week':'2026-W50','original_issued_at_utc':'2026-12-07T10:31:01Z',
+               'cdn_checked_at_utc':'2026-12-07T10:34:14.681000Z','source_freeze_sha256':digest,
+               'public_issue_number':37,'site_checkout_sha':'269e92a7f5f351a1186ab8d6ecb9adb10db6417b',
+               'pages_run_id':47801159128,'source_to_cdn_sha256':{
+                   'data/latest.json':'9c44857030f73b5623d0f04895d52a4c39e18cd05851b959dddd5d9493d1e396',
+                   'data/public-freezes/2026/W50/CN37_PUBLIC_FREEZE.json':'528fbb6db96a660c5fdaa8835e89ee176c72e39cf8a017db2995b610bbcfc7a9',
+                   'data/publication-lineage.json':'5e599878fbf4f648a1fec306773c3586edf1e0066986d69fa306c60f9b070791'}}
+        comment=self.comment(proof,marker='2026-W50',comment_id=7479261407)
+        comment['created_at']=comment['updated_at']='2026-12-07T10:34:16Z'
+        with mock.patch.object(self.module,'_historical_bytes',return_value=raw) as read, \
+             mock.patch.object(self.module,'preview_exact_target',side_effect=AssertionError('legacy publication is not ORACLE')), \
+             mock.patch.object(self.module,'_receipt_run',side_effect=AssertionError('legacy candidate not needed')):
+            self.assertEqual(self.module.receipt_followup(root,self.now,[comment]),[])
+        read.assert_called_once_with(root,proof['site_checkout_sha'],relative)
 
 
 if __name__ == "__main__":

@@ -442,23 +442,17 @@ def _pinned_followup(repo, selector):
     return pointer, digest
 
 
-def run_exact_targets(repo, now, *, discover=False, followup_freezes=()):
+def run_exact_targets(repo, now, *, followup_freezes=()):
 
     """Due-only exact target census on historical CN bindings.
 
-    Pages first-knowledge receipts live in original owner issue #1593, not
-    in independently authenticated local input to this writer. Existing price
-    owner evidence is forecast-bound to its original forecasts, not ORACLE.
-    Until independent target-specific admission, emit status only. Do not
-    synthesize authority from a hash, matching timestamp, or local site freeze.
+    Explicit diagnostic pins only, not admission. Automatic follow-up uses
+    original Pages receipts via receipt_followup. Existing settlement evidence
+    is forecast-bound; no invented source authority or score.
     """
     seen = set()
     rows = []
     selected = {}
-    if discover is True:
-        weekly = repo / '05_CYCLE_NAVIGATOR' / 'weekly'
-        selected.update((p, None) for p in weekly.glob(
-            '[0-9][0-9][0-9][0-9]/W[0-9][0-9]/CYCLE_NAVIGATOR_DELIVERY_POINTER.json'))
     for selector in followup_freezes:
         pointer, digest = _pinned_followup(repo, selector)
         if selected.get(pointer) not in (None, digest):
@@ -501,6 +495,244 @@ def run_exact_targets(repo, now, *, discover=False, followup_freezes=()):
                          'reason': code if re.fullmatch(r'ORACLE_[A-Z_]+', code) else 'ORACLE_SOURCE_BINDING_UNAVAILABLE'})
     return rows
 
+
+# Read-only reuse of the original CN Pages receipt owner. Never enumerate
+# historical weekly directories in the native job, or treat a receipt as
+# settlement/scientific authority.
+from scripts.cycle_navigator.attest_weekly_pages_delivery import (
+    REPO as CN_RECEIPT_REPO, ISSUE as CN_RECEIPT_ISSUE, RECEIPT_CONTRACT,
+)
+
+def _receipt_api(path):
+    import urllib.request
+    # Public original repo, no new credential or paid provider. Fixed endpoint;
+    # normal PR/local tests never invoke this native production route.
+    if not re.fullmatch(r'issues/1593/comments\?per_page=100&page=[1-9][0-9]*|actions/runs/[1-9][0-9]*', path):
+        raise ValueError('ORACLE_RECEIPT_API_PATH_INVALID')
+    request = urllib.request.Request(
+        'https://api.github.com/repos/' + CN_RECEIPT_REPO + '/' + path,
+        headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'CN-original-outcome-writer'})
+    with urllib.request.urlopen(request, timeout=8) as response:
+        raw = response.read(4_000_001)
+    if len(raw) > 4_000_000:
+        raise ValueError('ORACLE_RECEIPT_API_OVERSIZE')
+    return json.loads(raw)
+
+
+def _receipt_documents():
+    # The original issue is the index. Bounded pagination, never a partial
+    # successful census if the safety limit or transport fails.
+    rows = []
+    for page in range(1, 21):
+        batch = _receipt_api(f'issues/{CN_RECEIPT_ISSUE}/comments?per_page=100&page={page}')
+        if not isinstance(batch, list) or len(batch) > 100:
+            raise ValueError('ORACLE_RECEIPT_PAGE_INVALID')
+        rows.extend(batch)
+        if len(batch) < 100:
+            return rows
+    raise ValueError('ORACLE_RECEIPT_PAGE_LIMIT')
+
+
+def _receipt_identity(comment, now):
+    from scripts.learning.strategic_compass import strict_object
+    body = comment.get('body')
+    if not isinstance(body, str) or not body.startswith('<!-- ' + RECEIPT_CONTRACT + ':'):
+        return None
+    if (comment.get('user', {}).get('login') != 'github-actions[bot]'
+        or comment.get('user', {}).get('id') != 41898282
+        or comment.get('issue_url') != 'https://api.github.com/repos/' + CN_RECEIPT_REPO + '/issues/' + str(CN_RECEIPT_ISSUE)
+        or type(comment.get('id')) is not int or comment['id'] <= 0
+        or comment.get('created_at') != comment.get('updated_at')):
+        raise ValueError('ORACLE_RECEIPT_PROVENANCE_INVALID')
+    match = re.fullmatch(r'<!-- CN_MONDAY_PAGES_DELIVERY_v1:(20[0-9]{2}-W[0-9]{2}) -->\s+~~~json\s+(\{[^\n]+\})\s+~~~\s*', body)
+    if not match:
+        raise ValueError('ORACLE_RECEIPT_FORMAT_INVALID')
+    week, raw = match.groups()
+    proof = strict_object(raw.encode())
+    if (proof.get('contract') != RECEIPT_CONTRACT or proof.get('status') != 'COMPLETE_VERIFIED'
+        or proof.get('week') != week or proof.get('source_owner') != 'Archive #1516'
+        or proof.get('closure_owner') != 'Archive #1593'
+        or proof.get('authority') != 'PUBLIC_DELIVERY_ONLY_NO_FORECAST_SKILL_OR_PORTFOLIO_AUTHORITY'):
+        raise ValueError('ORACLE_RECEIPT_CONTRACT_INVALID')
+    year, number = map(int, week.split('-W'))
+    monday = datetime.fromisocalendar(year, number, 1).replace(tzinfo=timezone.utc)
+    issued, checked, posted = map(_oracle_time, (proof['original_issued_at_utc'],
+                                                proof['cdn_checked_at_utc'], comment['created_at']))
+    if not (monday <= issued < monday + timedelta(days=1)
+            and issued <= checked <= issued + timedelta(hours=36)
+            and checked <= posted <= now):
+        raise ValueError('ORACLE_RECEIPT_CLOCK_INVALID')
+    for key in ('public_issue_number', 'pages_run_id', 'asset_count_verified'):
+        if type(proof.get(key)) is not int or proof[key] <= 0:
+            raise ValueError('ORACLE_RECEIPT_IDENTITY_INVALID')
+    if proof['asset_count_verified'] < 25 or not re.fullmatch('[0-9a-f]{40}', proof.get('site_checkout_sha') or '') \
+            or not re.fullmatch('[0-9a-f]{64}', proof.get('source_freeze_sha256') or ''):
+        raise ValueError('ORACLE_RECEIPT_HASH_INVALID')
+    public_path = f'data/public-freezes/{year}/W{number:02d}/CN{proof["public_issue_number"]}_PUBLIC_FREEZE.json'
+    cdn = proof.get('source_to_cdn_sha256')
+    if (not isinstance(cdn, dict) or set(cdn) != {'data/latest.json','data/publication-lineage.json',public_path}
+        or any(not isinstance(v,str) or not re.fullmatch('[0-9a-f]{64}', v) for v in cdn.values())):
+        raise ValueError('ORACLE_RECEIPT_CDN_BINDING_INVALID')
+    return proof, issued, checked, posted
+
+
+def _receipt_run(proof, checked, posted):
+    run = _receipt_api('actions/runs/' + str(proof['pages_run_id']))
+    started, ended = map(_oracle_time, (run['run_started_at'], run['updated_at']))
+    if (run.get('id') != proof['pages_run_id'] or run.get('workflow_id') != 356736773
+        or run.get('path') != '.github/workflows/cycle-navigator-pages.yml'
+        or run.get('name') != 'Deploy Cycle Navigator to GitHub Pages'
+        or run.get('head_branch') != 'main' or run.get('head_sha') != proof['site_checkout_sha']
+        or run.get('repository',{}).get('full_name') != CN_RECEIPT_REPO
+        or run.get('head_repository',{}).get('full_name') != CN_RECEIPT_REPO
+        or run.get('status') != 'completed' or run.get('conclusion') != 'success'
+        or not started <= checked <= posted <= ended):
+        raise ValueError('ORACLE_RECEIPT_RUN_MISMATCH')
+
+
+def _historical_bytes(repo, commit, relative):
+    import subprocess
+    # Exact immutable ancestor, no fetch, checkout, credential access, or
+    # working-tree rewrite. Existing outcome workflow checks out full history.
+    if not re.fullmatch('[0-9a-f]{40}', commit) or not re.fullmatch(
+            r'05_CYCLE_NAVIGATOR/weekly/20[0-9]{2}/W[0-9]{2}/CYCLE_NAVIGATOR_[A-Z_]+\.json', relative):
+        raise ValueError('ORACLE_RECEIPT_HISTORY_PATH_INVALID')
+    raw = subprocess.check_output(['git', 'show', commit + ':' + relative], cwd=repo,
+                                  stderr=subprocess.DEVNULL, timeout=5)
+    if len(raw) > 2_000_000:
+        raise ValueError('ORACLE_RECEIPT_HISTORY_OVERSIZE')
+    return raw
+
+
+def _receipt_ancestor(repo, commit):
+    import subprocess
+    if subprocess.run(['git', 'merge-base', '--is-ancestor', commit, 'HEAD'], cwd=repo,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode:
+        raise ValueError('ORACLE_RECEIPT_NOT_MAIN_ANCESTOR')
+
+
+def _receipt_frozen_targets(repo, comment, now):
+    from scripts.learning.strategic_compass import strict_object, bind_forward_payload
+    identity = _receipt_identity(comment, now)
+    if identity is None:
+        return None
+    proof, issued, checked, posted = identity
+    commit = proof['site_checkout_sha']
+    _receipt_ancestor(repo, commit)
+    year, week = proof['week'].split('-W')
+    prefix = f'05_CYCLE_NAVIGATOR/weekly/{year}/W{week}/'
+    def read(name):
+        relative = prefix + 'CYCLE_NAVIGATOR_' + name + '.json'
+        raw = _historical_bytes(repo, commit, relative)
+        return strict_object(raw), raw, relative
+    freeze, freeze_raw, freeze_path = read('FORECAST_FREEZE')
+    # A legitimate ordinary CN publication is not an ORACLE cohort. No
+    # target preview or score, no additional report key for W50.
+    if hashlib.sha256(freeze_raw).hexdigest() != proof['source_freeze_sha256']:
+        raise ValueError('ORACLE_RECEIPT_FREEZE_HASH_MISMATCH')
+    if FIELD not in freeze:
+        return None
+    _receipt_run(proof, checked, posted)
+    pointer, _, _ = read('DELIVERY_POINTER')
+    package, package_raw, package_path = read('MACHINE_PACKAGE')
+    manifest, manifest_raw, manifest_path = read('SOURCE_MANIFEST')
+    site, _, _ = read('SITE_PUBLIC_FREEZE_RECEIPT')
+    freeze_sha = proof['source_freeze_sha256']
+    package_sha = hashlib.sha256(package_raw).hexdigest()
+    manifest_sha = hashlib.sha256(manifest_raw).hexdigest()
+    issue, public = pointer.get('issue_number'), proof['public_issue_number']
+    if (type(issue) is not int or issue <= 0
+        or pointer.get('contract') != 'CYCLE_NAVIGATOR_DELIVERY_POINTER_v1'
+        or pointer.get('week_dir') != prefix.rstrip('/')
+        or (pointer.get('iso_year'), pointer.get('iso_week')) != (int(year), int(week))
+        or pointer.get('public_issue_number') != public
+        or pointer.get('machine_package_sha256') != package_sha
+        or pointer.get('forecast_freeze_sha256') != freeze_sha
+        or package.get('issue_number') != issue or package.get('public_issue_number') != public
+        or package.get('source_manifest_sha256') != manifest_sha
+        or package.get('generated_unix') != int(issued.timestamp())
+        or (manifest.get('target_iso_year'), manifest.get('target_iso_week')) != (int(year), int(week))
+        or manifest.get('issue_number') != issue or manifest.get('public_issue_number') != public
+        or site.get('contract') != 'CN_SITE_PUBLIC_FREEZE_RECEIPT_v1'
+        or site.get('status') != 'SITE_FROZEN_SOURCE_OF_RECORD'
+        or site.get('forecast_week') != proof['week']
+        or site.get('machine_issue_number') != issue or site.get('public_issue_number') != public
+        or site.get('frozen_unix') != int(issued.timestamp())
+        or site.get('source_forecast_freeze_path') != freeze_path
+        or site.get('source_forecast_freeze_sha256') != freeze_sha
+        or site.get('source_manifest_sha256') != manifest_sha):
+        raise ValueError('ORACLE_RECEIPT_SOURCE_BINDING_MISMATCH')
+    # Refuse rewritten current freeze/manifest bytes, even if a replacement
+    # package or pointer supplies a freshly calculated digest.
+    for relative, expected in ((freeze_path, freeze_sha), (manifest_path, manifest_sha)):
+        _, current = _oracle_read(repo, repo / relative)
+        if hashlib.sha256(current).hexdigest() != expected:
+            raise ValueError('ORACLE_RECEIPT_CURRENT_SOURCE_CHANGED')
+    bound = bind_forward_payload(package_raw, freeze_raw, manifest_raw,
+                                 expected_package_sha=package_sha, expected_freeze_sha=freeze_sha)
+    return {'receipt_id': comment['id'], 'week': proof['week'], 'pages_run_id': proof['pages_run_id'],
+            'machine_issue_number': issue, 'public_issue_number': public,
+            'freeze_sha256': freeze_sha, 'manifest_sha256': manifest_sha, 'package_sha256': package_sha,
+            'issued_at_utc': proof['original_issued_at_utc'], 'first_verified_at_utc': proof['cdn_checked_at_utc'],
+            'targets': bound['targets']}
+
+
+def receipt_followup(repo, now, comments):
+    # No new register: immutable receipt ID + original week and freeze.
+    # Conflicting receipts for a week are never resolved by choosing latest.
+    candidates = {}
+    conflicts = set()
+    for comment in comments:
+        try:
+            cohort = _receipt_frozen_targets(repo, comment, now)
+            if cohort is None:
+                continue
+            week = cohort['week']
+            if week in candidates and candidates[week] != cohort:
+                conflicts.add(week)
+            candidates[week] = cohort
+        except Exception as exc:
+            # Isolate all optional source errors from the legacy maturity job.
+            # Do not print response bodies, paths or credentials.
+            print('ORACLE_RECEIPT_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
+    results, seen = [], set()
+    for week, cohort in sorted(candidates.items()):
+        if week in conflicts:
+            print('ORACLE_RECEIPT_CONFLICT', file=sys.stderr)
+            continue
+        for targets in cohort['targets'].values():
+            for target in targets.values():
+                identity = target['identity']
+                key = identity['target_key']
+                if key in seen or now < _oracle_time(identity['target_at_utc']):
+                    continue
+                seen.add(key)
+                preview = preview_exact_target(target, {}, as_of=now)
+                if preview['status'] == 'PENDING_EXACT_EVIDENCE':
+                    # Existing settlement owner receipts are bound to their
+                    # own forecast IDs. Do not invent an ORACLE forecast ID,
+                    # re-label another receipt, or fetch a competing price.
+                    preview['status'] = 'PENDING_ORIGINAL_SOURCE_ADMISSION'
+                preview['publication_binding'] = {k:v for k,v in cohort.items() if k != 'targets'}
+                results.append(preview)
+    return results
+
+
+def _native_receipt_followup(repo, now):
+    # Existing scheduled/manual main job only. No PR-side or local API reads.
+    if not (os.environ.get('GITHUB_ACTIONS') == 'true'
+            and os.environ.get('GITHUB_REPOSITORY') == CN_RECEIPT_REPO
+            and os.environ.get('GITHUB_WORKFLOW') == 'Official Compass Outcomes'
+            and os.environ.get('GITHUB_REF') == 'refs/heads/main'
+            and os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')):
+        return []
+    try:
+        return receipt_followup(repo, now, _receipt_documents())
+    except Exception as exc:
+        print('ORACLE_RECEIPT_FOLLOWUP_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
+        return []
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path.cwd())
@@ -523,13 +755,16 @@ def main() -> None:
                         results.append(result)
     report = {"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1",
               "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results}
-    # The issuer switch permits experimental discovery only, not outcome
-    # authority. Exact-pinned followup is independent so shutdown cannot cancel
-    # a previously frozen obligation. The default existing job supplies neither.
-    discover = os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"
-    if discover or args.followup_freeze:
-        report["exact_targets_v2"] = run_exact_targets(
-            repo, now, discover=discover, followup_freezes=args.followup_freeze)
+    # Receipt-driven followup is independent of new-issuance opt-in.
+    # No historical weekly glob in the native job. Retain the explicit
+    # diagnostic pin interface, but do not grant it publication authority.
+    followup = _native_receipt_followup(repo, now)
+    if args.followup_freeze:
+        explicit = run_exact_targets(repo, now, followup_freezes=args.followup_freeze)
+        known = {row.get("target_key") for row in followup}
+        followup.extend(row for row in explicit if row.get("target_key") not in known)
+    if followup or args.followup_freeze:
+        report["exact_targets_v2"] = followup
     print(json.dumps(report, sort_keys=True))
 
 
