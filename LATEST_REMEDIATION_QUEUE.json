@@ -30,7 +30,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 07f98812e44e77f54fa2 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -112,7 +112,7 @@
         "review-budget threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1623dee92fa97bf2a9bd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -186,7 +186,7 @@
         "workflow schedules unrelated to health observation"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1763b3d77bcf2dca5b37 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -232,6 +232,154 @@
     },
     {
       "allowed_change_scope": [
+        "scripts/governance/s1_standing_policy_v1.py",
+        "scripts/governance/s1_release_evidence_classifier_v1.py",
+        "scripts/governance/s1_native_job_identity_v1.py",
+        ".github/workflows/data-architecture-gate.yml",
+        "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py",
+        "tests/governance/test_s1_native_privacy_scan_step_v1.py",
+        "tests/governance/test_s1_release_evidence_classifier_v1.py"
+      ],
+      "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json",
+      "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-s1-grok187-shadow-path-safety-v1.json",
+      "direct_merge_receipt_sha256": "8993fa5fd9ee142cbb1a1153fb870bf46c8f41807b7fb46788b68c684e9779e1",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "S1_R5RT_F2_F4_N1_N2_RELEASE_PATH_GUARD",
+      "first_observed_at_utc": "2026-11-14T10:46:12.552Z",
+      "forbidden_changes": [
+        "API budget",
+        "activation or expansion of LOW_CODE autonomous merge authority",
+        "canonical authority",
+        "market gates",
+        "model weights",
+        "modification of manifest lane_state or review_optional_classes",
+        "new policy semantics",
+        "new repo/recovery/Vault access, Vault dispatch or source-recovery coupling",
+        "new supervisor, scheduler, queue, native writer, token or credential",
+        "portfolio logic",
+        "private market-data disclosure, trading action, model paid call, and history rewriting"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 185ed5354a79d54ff626 --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "c694bcc499de5e9f08c554d4cdb1eed09fee8f0c",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-12-03T16:38:42Z",
+      "objective": "In the EXISTING S1 #1156 release-safety owner, repair the reproduced class of false LOW/LOW_CODE path dispositions and the native privacy scan import-shadow bypass, preserving the existing policy rather than granting any new autonomy. Consume Grok #187's source-bound proof and scratch-only patch as a proposal, not an approved code transplant. Ensure added tests/__init__.py, root unittest.py, stdlib-named modules adjacent to required scripts and all manifest governance prefixes are consistently release-sensitive across classifier, manifest reader and #2092 native job identity. Run the native privacy step with isolated imports and trustworthy base evidence, preserving fail-closed handling. No new release class, owner waiver, standing decision, scheduler or automated merge. Current Archive main at inspection 61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be; re-read fresh main and exact files before editing. This is a CODE_REMEDIATION_ONLY intake; merging any resulting HIGH_IMPACT governance/workflow PR remains subject to owner-present gates and independent exact-head review.",
+      "observations": 1,
+      "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
+      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
+      "pr_number": 2410,
+      "precondition": "Candidate codex-research-s1-grok187-shadow-path-safety-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json with SHA-256 547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "claude/s1-path-safety-185ed535",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/187",
+        "8a83af3d64a0c3d765cb7f926fec6cfcd85496cd",
+        "61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be",
+        "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
+        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/183",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "EVIDENCE",
+      "signature": "185ed5354a79d54ff626",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "POST_FIX_OBSERVATION",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-11-14T10:46:12.552Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision."
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "766b2401c9d6a504300f84c053fd523ecd44caae7cffb314b6bb12ed5127bfa3",
+      "transition_receipt_path": "research/codex/transitions/185ed5354a79d54ff626.json",
+      "transition_receipt_required": true,
+      "workflow": "research-intake/codex-research-s1-grok187-shadow-path-safety-v1"
+    },
+    {
+      "allowed_change_scope": [
+        "scripts/governance/s1_native_handoff_auth_v1.py",
+        "tests/governance/test_s1_native_handoff_auth_v1.py",
+        "scripts/governance/s1_agent_handoff_receipts_v1.py only if a minimal backward-compatible adapter hook is unavoidable"
+      ],
+      "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json",
+      "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-s1-native-receiver-ack-proof-v1.json",
+      "direct_merge_receipt_sha256": "4c126c2e717bbe594d895b1d8c203a2acf45c256bb388289b365337443f53013",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "S1_G1_NATIVE_ACK_ACTOR_JOB_PROOF_MISSING",
+      "first_observed_at_utc": "2026-11-04T15:12:53.336Z",
+      "forbidden_changes": [
+        "API budget",
+        "Vault/recovery credential changes",
+        "automatic release, auto trading, historical receipt rewrite or scientific promotion",
+        "canonical authority",
+        "market gates",
+        "model weights",
+        "new policy semantics",
+        "new supervisor, schedule, queue or cross-repository writer",
+        "portfolio logic",
+        "private source publication"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 19427e2aa5b87c1b2426 --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "20b2ceb12c32e6501f2f2e7142e25326191b9a2e",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-11-04T16:56:15Z",
+      "objective": "Add the smallest source-bound, read-only native GitHub provenance adapter for the existing S1 handoff chain. The merged shape-only validator reports authenticated_delivery=false and actual_job_execution_proven=false even for structurally complete receipts. Preserve this honest boundary; independently verify real recipient identity, source/head binding, native issue/PR actor, completed specific GitHub run/job and received result before S1 can mark a request delivered. Remain in the existing #1156 owner, without a new transport, supervisor, scheduler, writer, paid API or automatic release authority. This is G1 phase 1, not claim of genuine recipient execution until a natural live cross-repository case is observed.",
+      "observations": 1,
+      "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
+      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
+      "pr_number": 1885,
+      "precondition": "Candidate codex-research-s1-native-receiver-ack-proof-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json with SHA-256 632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "repair/s1-g1-native-ack-proof-20261104",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "6e44070b1bd67eacc6d00dfb7d5ac3cd0cb308a9",
+        "scripts/governance/s1_agent_handoff_receipts_v1.py",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1156#issuecomment-6634161860",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1877",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "EVIDENCE",
+      "signature": "19427e2aa5b87c1b2426",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "POST_FIX_OBSERVATION",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-11-04T15:12:53.336Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED"
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "b8d37224b3ac0b3bcf77d6be90b6421c526bedf1fa6cd1c2c7ec1d1176ece609",
+      "transition_receipt_path": "research/codex/transitions/19427e2aa5b87c1b2426.json",
+      "transition_receipt_required": true,
+      "workflow": "research-intake/codex-research-s1-native-receiver-ack-proof-v1"
+    },
+    {
+      "allowed_change_scope": [
         "scripts/daily_capture/rich_breadth_checkpoint.py",
         ".github/workflows/adaptive-rotation-cadence.yml",
         "scripts/learning/directly related T6 rotation-survival or measurement-validity producer/validator",
@@ -261,7 +409,7 @@
         "sampling schedules"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1bdca0e1db62aaccc292 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -333,7 +481,7 @@
         "workflow/schedule changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1d5785cec4d79c1b314f --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -413,7 +561,7 @@
         "threshold invention"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 29f285578389eca587bd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -483,7 +631,7 @@
         "retrospective uncensoring"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 3ddfccaba4b59ce99cc8 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -556,7 +704,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 4a968f5f8577265ab5fd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -629,7 +777,7 @@
         "private raw data publication"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 4e2c6df9c10d30c4b1d9 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -709,7 +857,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 50b1e1fd5809ae36c2b6 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -777,7 +925,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 560bc131167442101f8b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -858,7 +1006,7 @@
         "review-budget threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5772814fc479a87eb694 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -905,94 +1053,6 @@
     },
     {
       "allowed_change_scope": [
-        "scripts/research/core_shared_row_materializer.py",
-        "scripts/research/prospective_evidence_controller.py",
-        "scripts/research/shared_row_outcome_owner.py",
-        "scripts/research/shared_row_next_action_controller.py",
-        "scripts/research/shared_row_tournament_monitor.py",
-        "scripts/research/validate_core_prospective_freeze.py",
-        "scripts/research/validate_next_action_controller.py",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/04_SHARED_ROW_SCHEMA.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OWNER_BINDING_MATRIX.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OUTCOME_CONTRACT_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RESEARCH_NEXT_ACTION_POLICY_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RUNTIME_STATUS.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/TRANSFORM_FREEZE_REGISTRY.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/OUTCOME_DETAIL_LEDGER.csv",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/PROSPECTIVE_SHARED_ROW_LEDGER.csv",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/monitor/LATEST.json",
-        "tests/research/test_shared_row_p0_integrity.py"
-      ],
-      "candidate_id": "codex-research-prospective-p0-validity-repair-v1",
-      "candidate_path": "research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json",
-      "candidate_sha256": "04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SHARED_ROW_P0_CAUSAL_BINDING_AND_OUTCOME_INTEGRITY",
-      "first_observed_at_utc": "2026-08-23T07:38:07Z",
-      "forbidden_changes": [
-        "API budget",
-        "Cycle Navigator market semantics",
-        "Master Monday semantics",
-        "automatic component promotion or retirement",
-        "canonical authority",
-        "market gates",
-        "model weights",
-        "new policy semantics",
-        "paid data",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5b3f080e7ac85eb04b65 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "merge_commit_sha": "f7de1f0b92278d3d887077d40d61fc453fc9e084",
-      "merge_receipt_path": "research/codex/merges/codex-research-prospective-p0-validity-repair-v1.json",
-      "merge_receipt_sha256": "e1b20fcc8e9c176f975b5ac4b487d6cf672c5cae95144b7a8a61920f78f2298e",
-      "merge_verified_at_utc": "2026-09-13T09:39:30Z",
-      "merged_at_utc": "2026-08-23T08:18:29Z",
-      "objective": "Repair the existing prospective shared-row machine so no row can become eligible without same-cutoff immutable owner evidence, exact frozen core coverage, reproducible source bindings, row-time outcome reconciliation and reachable preregistered robustness gates.",
-      "observations": 1,
-      "post_fix_gate": "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS",
-      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
-      "pr_number": 519,
-      "precondition": "Candidate codex-research-prospective-p0-validity-repair-v1 still exists on main at research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json with SHA-256 04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "remediation_branch": "agent/task-20260823-prospective-p0-implementation",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/30_PROSPECTIVE_EVIDENCE_LOOP_QA.md",
-        "scripts/research/core_shared_row_materializer.py",
-        "scripts/research/shared_row_outcome_owner.py",
-        "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/08/2026-08-23/owner_snapshot.json",
-        "5f7fd82b9a11118c8b49654e12ec10cc57b329ac",
-        "WORK_AUDIT_ZIP_SHA256:4992a8b43f85c629425f334825fefd060f380a10a6306975b5d04143f898b0b5",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "EVIDENCE",
-      "signature": "5b3f080e7ac85eb04b65",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "POST_FIX_OBSERVATION",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-08-23T07:38:07Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS"
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "bdd7a091e3825191abd6db768a809b24a22c7e161bc67f0d97431facaa3e5cba",
-      "transition_receipt_path": "research/codex/transitions/5b3f080e7ac85eb04b65.json",
-      "transition_receipt_required": true,
-      "transition_receipt_sha256": "d6862a6b7c71db38fe7ed973b6433944ea8eb0bbc4fc24c1ac0aa1353b5061f2",
-      "workflow": "research-intake/codex-research-prospective-p0-validity-repair-v1"
-    },
-    {
-      "allowed_change_scope": [
         "scripts/api_agent/directly related Daily Director confidence binding/materialization helper",
         "tests/api_agent/directly related confidence binding tests",
         "research/api_agent/directly related immutable confidence binding root or pointer",
@@ -1019,7 +1079,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 644003823eb58c75eeb1 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1087,7 +1147,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 6b7e494a6dbf5bd9aa46 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1158,7 +1218,7 @@
         "re-enabling retired breadth predictive authority"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 6d300c1feb6603433dca --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1232,7 +1292,7 @@
         "weakening required forecast fields merely to make parsing pass"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 774d6478412574ae9461 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1305,7 +1365,7 @@
         "treating retrieval failure as NO_NEW_MATERIAL_CATALYST"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 794db8bab0e3fe7454f1 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1377,7 +1437,7 @@
         "skill authoring or automatic registry mutation"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 7aca41ad40562550eec9 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1452,7 +1512,7 @@
         "stale threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 7b83701444e991ea1722 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1518,7 +1578,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 90f76bff777fb07fe2c0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1589,7 +1649,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 920994b3a419997af94d --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1662,7 +1722,7 @@
         "rewriting historical research evidence"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 992f7f91fff033487385 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1732,7 +1792,7 @@
         "predecessor selection or time policy"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a2838fc5808208860a9c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1811,7 +1871,7 @@
         "trading or SELL action semantics"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a6e20836103b8e49f4ab --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1883,7 +1943,7 @@
         "timestamp rewriting"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a9f7ba653c7655a20c97 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -1954,7 +2014,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad33f0ed0776e20da9f3 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2029,7 +2089,7 @@
         "private source bytes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad6c41744767265f7c5a --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2100,7 +2160,7 @@
         "retroactive scoring"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad9eb8075d7529802226 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2169,7 +2229,7 @@
         "retrospective row backfill"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature b14f0f264547ba5e6ed0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2240,7 +2300,7 @@
         "workflows, schedulers, new agents or sources"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c643b40c2b89cad6128e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2315,7 +2375,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c767d605f29f7bd2722b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2382,7 +2442,7 @@
         "retrospective timing reconstruction"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c9adb00c6dc0d7daec45 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2454,7 +2514,7 @@
         "weakening pointer hash verification"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature dbafb3a6d059c6375c6e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2530,7 +2590,7 @@
         "weakening scripts/governance/check_append_only_evidence.py"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature e2e06783f79846eceb10 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2602,7 +2662,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature e42a4face457d80066d7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2646,6 +2706,78 @@
     },
     {
       "allowed_change_scope": [
+        "scripts/daily_capture/build_hourly_sequence.py",
+        "tests/daily_capture/test_daily_capture_pipeline.py"
+      ],
+      "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json",
+      "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-hourly-okx-oi-unit-v1.json",
+      "direct_merge_receipt_sha256": "f67c90d521f5818d6431d80ad004570e67baad75f6b918e2f2b4589f6e0144c8",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "HOURLY_OKX_OI_ARRAY_USD_VALUE_IS_BASE_QUANTITY",
+      "first_observed_at_utc": "2026-11-20T11:53:33Z",
+      "forbidden_changes": [
+        "API budget",
+        "automatic live action",
+        "canonical authority",
+        "historical archive or frozen forecasts",
+        "market gates",
+        "model weights",
+        "new policy semantics",
+        "portfolio logic",
+        "unreviewed unit/schema migrations",
+        "workflow scheduling"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f0ef21b76a5f9440135a --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "f341aef2f425b243dd53cd9be382c534e6b8587d",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-11-21T21:58:28Z",
+      "objective": "Correct the verified positional four-field OKX open-interest-history parser defect: a current [ts, contracts, base currency quantity, USD notional] response stores base quantity in the supposed USD value field. Primary target ONLY actual USD value normalization and fail-closed parsing for malformed/ambiguous source shapes. Keep already-defined same-unit amount and price/OI state logic unchanged unless a separately reviewed source contract permits explicit unit conversion. Establish actual quantity unit lineage across shapes; no cross-unit return/delta and no combining pre-fix mislabeled notional and corrected notional as one continuous economic measure. Before code release enumerate existing consumers of *_open_interest_value and check their current source authority and compatibility; a change to a live signal, canonical source selection, output schema/authority, or historic data semantics requires separate source-owner review, not this task. Preserve original archived rows, prior forecasts and evidence. Use existing Hourly owner and tests, no new pipeline, scheduled task or additional model/API spend.",
+      "observations": 1,
+      "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
+      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
+      "pr_number": 2298,
+      "precondition": "Candidate codex-research-hourly-okx-oi-unit-v1 still exists on main at research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json with SHA-256 ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "agent/task-okx-oi-unit-f0ef21b76a5f9440135a-20261121",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1918#issuecomment-7038867976",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/3cd7f638cf4d2a9f9b955f568447fdbf5da106ce",
+        "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-19.csv",
+        "tests/daily_capture/test_daily_capture_pipeline.py",
+        "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&begin=1795046400000&end=1795132800000&limit=100",
+        "https://github.com/okxapi/python-okx/blob/master/okx/TradingData.py",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "EVIDENCE",
+      "signature": "f0ef21b76a5f9440135a",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "POST_FIX_OBSERVATION",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-11-20T11:53:33Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED."
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "3796ae6c6a9b2cb06c61e4bc02d5da32fdfe46b0062826fa3158e0ea034387a1",
+      "transition_receipt_path": "research/codex/transitions/f0ef21b76a5f9440135a.json",
+      "transition_receipt_required": true,
+      "workflow": "research-intake/codex-research-hourly-okx-oi-unit-v1"
+    },
+    {
+      "allowed_change_scope": [
         "scripts/data_ping/accepted_data_ping_bridge.py",
         "scripts/architecture/build_latest_handoff.py",
         "tests directly related to accepted DATA PING bridge and latest handoff behavior",
@@ -2668,7 +2800,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f1a5d4570b28c8325c8b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2740,7 +2872,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f7ca0bb8cce97bea8619 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2812,7 +2944,7 @@
         "suppressing genuinely missed expected runs"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature fc85702034f4024cba02 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2891,7 +3023,7 @@
         "source first-known promotion"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ff1c1d6794fc131c6991 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -2966,7 +3098,7 @@
         "unrelated workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ffa962f667950097668e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -3020,136 +3152,6 @@
   "codex_ready_tasks": [
     {
       "allowed_change_scope": [
-        "scripts/governance/s1_standing_policy_v1.py",
-        "scripts/governance/s1_release_evidence_classifier_v1.py",
-        "scripts/governance/s1_native_job_identity_v1.py",
-        ".github/workflows/data-architecture-gate.yml",
-        "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py",
-        "tests/governance/test_s1_native_privacy_scan_step_v1.py",
-        "tests/governance/test_s1_release_evidence_classifier_v1.py"
-      ],
-      "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json",
-      "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "S1_R5RT_F2_F4_N1_N2_RELEASE_PATH_GUARD",
-      "first_observed_at_utc": "2026-11-14T10:46:12.552Z",
-      "forbidden_changes": [
-        "API budget",
-        "activation or expansion of LOW_CODE autonomous merge authority",
-        "canonical authority",
-        "market gates",
-        "model weights",
-        "modification of manifest lane_state or review_optional_classes",
-        "new policy semantics",
-        "new repo/recovery/Vault access, Vault dispatch or source-recovery coupling",
-        "new supervisor, scheduler, queue, native writer, token or credential",
-        "portfolio logic",
-        "private market-data disclosure, trading action, model paid call, and history rewriting"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 185ed5354a79d54ff626 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "In the EXISTING S1 #1156 release-safety owner, repair the reproduced class of false LOW/LOW_CODE path dispositions and the native privacy scan import-shadow bypass, preserving the existing policy rather than granting any new autonomy. Consume Grok #187's source-bound proof and scratch-only patch as a proposal, not an approved code transplant. Ensure added tests/__init__.py, root unittest.py, stdlib-named modules adjacent to required scripts and all manifest governance prefixes are consistently release-sensitive across classifier, manifest reader and #2092 native job identity. Run the native privacy step with isolated imports and trustworthy base evidence, preserving fail-closed handling. No new release class, owner waiver, standing decision, scheduler or automated merge. Current Archive main at inspection 61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be; re-read fresh main and exact files before editing. This is a CODE_REMEDIATION_ONLY intake; merging any resulting HIGH_IMPACT governance/workflow PR remains subject to owner-present gates and independent exact-head review.",
-      "observations": 1,
-      "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
-      "precondition": "Candidate codex-research-s1-grok187-shadow-path-safety-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json with SHA-256 547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/187",
-        "8a83af3d64a0c3d765cb7f926fec6cfcd85496cd",
-        "61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be",
-        "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
-        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/183",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "185ed5354a79d54ff626",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-14T10:46:12.552Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision."
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "766b2401c9d6a504300f84c053fd523ecd44caae7cffb314b6bb12ed5127bfa3",
-      "transition_receipt_path": "research/codex/transitions/185ed5354a79d54ff626.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-s1-grok187-shadow-path-safety-v1"
-    },
-    {
-      "allowed_change_scope": [
-        "scripts/governance/s1_native_handoff_auth_v1.py",
-        "tests/governance/test_s1_native_handoff_auth_v1.py",
-        "scripts/governance/s1_agent_handoff_receipts_v1.py only if a minimal backward-compatible adapter hook is unavoidable"
-      ],
-      "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json",
-      "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "S1_G1_NATIVE_ACK_ACTOR_JOB_PROOF_MISSING",
-      "first_observed_at_utc": "2026-11-04T15:12:53.336Z",
-      "forbidden_changes": [
-        "API budget",
-        "Vault/recovery credential changes",
-        "automatic release, auto trading, historical receipt rewrite or scientific promotion",
-        "canonical authority",
-        "market gates",
-        "model weights",
-        "new policy semantics",
-        "new supervisor, schedule, queue or cross-repository writer",
-        "portfolio logic",
-        "private source publication"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 19427e2aa5b87c1b2426 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "Add the smallest source-bound, read-only native GitHub provenance adapter for the existing S1 handoff chain. The merged shape-only validator reports authenticated_delivery=false and actual_job_execution_proven=false even for structurally complete receipts. Preserve this honest boundary; independently verify real recipient identity, source/head binding, native issue/PR actor, completed specific GitHub run/job and received result before S1 can mark a request delivered. Remain in the existing #1156 owner, without a new transport, supervisor, scheduler, writer, paid API or automatic release authority. This is G1 phase 1, not claim of genuine recipient execution until a natural live cross-repository case is observed.",
-      "observations": 1,
-      "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
-      "precondition": "Candidate codex-research-s1-native-receiver-ack-proof-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json with SHA-256 632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "6e44070b1bd67eacc6d00dfb7d5ac3cd0cb308a9",
-        "scripts/governance/s1_agent_handoff_receipts_v1.py",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1156#issuecomment-6634161860",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1877",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "19427e2aa5b87c1b2426",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-04T15:12:53.336Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED"
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "b8d37224b3ac0b3bcf77d6be90b6421c526bedf1fa6cd1c2c7ec1d1176ece609",
-      "transition_receipt_path": "research/codex/transitions/19427e2aa5b87c1b2426.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-s1-native-receiver-ack-proof-v1"
-    },
-    {
-      "allowed_change_scope": [
         "Donh91/Investering-Framework-Archive-v1:scripts/research/memes_alpha/**",
         "Donh91/Investering-Framework-Archive-v1:tests/research/memes_alpha/**",
         "Donh91/Investering-Framework-Archive-v1:research/memes_alpha/**",
@@ -3188,7 +3190,7 @@
         "private watchlist publication"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 61b8772f2bc07deba31b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -3260,7 +3262,7 @@
         "rewrite of frozen base candidate"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 923de2eed113038e8a6c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -3321,7 +3323,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a369f29837aa0a0c3c82 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -3381,7 +3383,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c92177f7748b9b84cd33 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -3420,69 +3422,6 @@
     },
     {
       "allowed_change_scope": [
-        "scripts/daily_capture/build_hourly_sequence.py",
-        "tests/daily_capture/test_daily_capture_pipeline.py"
-      ],
-      "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json",
-      "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "HOURLY_OKX_OI_ARRAY_USD_VALUE_IS_BASE_QUANTITY",
-      "first_observed_at_utc": "2026-11-20T11:53:33Z",
-      "forbidden_changes": [
-        "API budget",
-        "automatic live action",
-        "canonical authority",
-        "historical archive or frozen forecasts",
-        "market gates",
-        "model weights",
-        "new policy semantics",
-        "portfolio logic",
-        "unreviewed unit/schema migrations",
-        "workflow scheduling"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f0ef21b76a5f9440135a --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "Correct the verified positional four-field OKX open-interest-history parser defect: a current [ts, contracts, base currency quantity, USD notional] response stores base quantity in the supposed USD value field. Primary target ONLY actual USD value normalization and fail-closed parsing for malformed/ambiguous source shapes. Keep already-defined same-unit amount and price/OI state logic unchanged unless a separately reviewed source contract permits explicit unit conversion. Establish actual quantity unit lineage across shapes; no cross-unit return/delta and no combining pre-fix mislabeled notional and corrected notional as one continuous economic measure. Before code release enumerate existing consumers of *_open_interest_value and check their current source authority and compatibility; a change to a live signal, canonical source selection, output schema/authority, or historic data semantics requires separate source-owner review, not this task. Preserve original archived rows, prior forecasts and evidence. Use existing Hourly owner and tests, no new pipeline, scheduled task or additional model/API spend.",
-      "observations": 1,
-      "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
-      "precondition": "Candidate codex-research-hourly-okx-oi-unit-v1 still exists on main at research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json with SHA-256 ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1918#issuecomment-7038867976",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/3cd7f638cf4d2a9f9b955f568447fdbf5da106ce",
-        "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-19.csv",
-        "tests/daily_capture/test_daily_capture_pipeline.py",
-        "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&begin=1795046400000&end=1795132800000&limit=100",
-        "https://github.com/okxapi/python-okx/blob/master/okx/TradingData.py",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "f0ef21b76a5f9440135a",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-20T11:53:33Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED."
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "3796ae6c6a9b2cb06c61e4bc02d5da32fdfe46b0062826fa3158e0ea034387a1",
-      "transition_receipt_path": "research/codex/transitions/f0ef21b76a5f9440135a.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-hourly-okx-oi-unit-v1"
-    },
-    {
-      "allowed_change_scope": [
         ".github/workflows/shared-row-prospective-evidence-loop.yml",
         "directly related scripts and tests"
       ],
@@ -3498,12 +3437,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 2692d5672c82e38e2389 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47880531382,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47880531382",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for shared-row-prospective-evidence-loop.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 23,
+      "observations": 25,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 2692d5672c82e38e2389 for shared-row-prospective-evidence-loop.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3532,6 +3471,55 @@
     },
     {
       "allowed_change_scope": [
+        ".github/workflows/continuity-learning-maintenance.yml",
+        "directly related scripts and tests"
+      ],
+      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
+      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "SCHEDULE_STALE",
+      "first_observed_at_utc": "2026-12-08T05:34:08Z",
+      "forbidden_changes": [
+        "market gates",
+        "model weights",
+        "canonical authority",
+        "portfolio logic"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 3daf44fe299817b3e50e --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
+      "latest_run_id": 47744794872,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47744794872",
+      "lifecycle_state": "ACTIVE",
+      "objective": "Resolve SCHEDULE_STALE for continuity-learning-maintenance.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
+      "observations": 3,
+      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
+      "precondition": "Fresh Automation Production Health still contains signature 3daf44fe299817b3e50e for continuity-learning-maintenance.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
+      "required_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests"
+      ],
+      "required_observations": 2,
+      "risk_class": "B_CODEX_PR",
+      "route": "CODEX_PR",
+      "signature": "3daf44fe299817b3e50e",
+      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
+      "state": "CODEX_READY",
+      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
+      "success_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests",
+        "3_SUCCESSFUL_EXPECTED_RUNS"
+      ],
+      "success_streak": 20,
+      "task_contract_sha256": "6097c965d3e95f0636992b913aee26717576fc61d50ee7851d360baf2021b3b8",
+      "transition_receipt_path": "research/remediation/transitions/3daf44fe299817b3e50e.json",
+      "transition_receipt_required": true,
+      "workflow": "continuity-learning-maintenance.yml"
+    },
+    {
+      "allowed_change_scope": [
         ".github/workflows/adaptive-rotation-cadence.yml",
         "directly related scripts and tests"
       ],
@@ -3547,12 +3535,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 66e05403a780e4c2b06f --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47915356879,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47915356879",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for adaptive-rotation-cadence.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 2,
+      "observations": 4,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 66e05403a780e4c2b06f for adaptive-rotation-cadence.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3596,12 +3584,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 90386cf337a0366978ad --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47865834100,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47865834100",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for remediation-maturation.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 34,
+      "observations": 36,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 90386cf337a0366978ad for remediation-maturation.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3645,12 +3633,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 9daae3ae1731ce014301 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47712892084,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47712892084",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for backtest-wave1-4-prospective.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 9,
+      "observations": 11,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 9daae3ae1731ce014301 for backtest-wave1-4-prospective.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3679,6 +3667,55 @@
     },
     {
       "allowed_change_scope": [
+        ".github/workflows/adaptive-evidence-gap.yml",
+        "directly related scripts and tests"
+      ],
+      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
+      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "SCHEDULE_STALE",
+      "first_observed_at_utc": "2026-12-08T05:34:08Z",
+      "forbidden_changes": [
+        "market gates",
+        "model weights",
+        "canonical authority",
+        "portfolio logic"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature b7d564e3ef6658cb807c --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
+      "latest_run_id": 47745035006,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47745035006",
+      "lifecycle_state": "ACTIVE",
+      "objective": "Resolve SCHEDULE_STALE for adaptive-evidence-gap.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
+      "observations": 3,
+      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
+      "precondition": "Fresh Automation Production Health still contains signature b7d564e3ef6658cb807c for adaptive-evidence-gap.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
+      "required_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests"
+      ],
+      "required_observations": 2,
+      "risk_class": "B_CODEX_PR",
+      "route": "CODEX_PR",
+      "signature": "b7d564e3ef6658cb807c",
+      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
+      "state": "CODEX_READY",
+      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
+      "success_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests",
+        "3_SUCCESSFUL_EXPECTED_RUNS"
+      ],
+      "success_streak": 7,
+      "task_contract_sha256": "c058280f112a89f97d6d8c17bb3e14f8184e746b5861f0dd28eac48196ce76b4",
+      "transition_receipt_path": "research/remediation/transitions/b7d564e3ef6658cb807c.json",
+      "transition_receipt_required": true,
+      "workflow": "adaptive-evidence-gap.yml"
+    },
+    {
+      "allowed_change_scope": [
         ".github/workflows/operations-dashboard.yml",
         "directly related scripts and tests"
       ],
@@ -3694,12 +3731,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature f9538daacc5d375062e7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47870285265,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47870285265",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for operations-dashboard.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 35,
+      "observations": 37,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature f9538daacc5d375062e7 for operations-dashboard.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3730,34 +3767,33 @@
   "contract": "REMEDIATION_MATURATION_ENGINE_v1",
   "contract_revision": "1.2",
   "framework_state_change": false,
-  "generated_at_utc": "2026-12-08T05:34:09Z",
+  "generated_at_utc": "2026-12-08T14:13:36Z",
   "items": [
     {
       "allowed_change_scope": [
-        ".github/workflows/daily-slow-cycle-shadow.yml",
+        ".github/workflows/adaptive-evidence-gap.yml",
         "directly related scripts and tests"
       ],
       "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-01T23:15:49Z",
+      "first_observed_at_utc": "2026-12-08T05:34:08Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
         "canonical authority",
         "portfolio logic"
       ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature c5d4b004cd85c0ced797 --branch <TASK_BRANCH>",
-      "last_evaluated_at_utc": "2026-12-08T05:34:09Z",
-      "last_observed_at_utc": "2026-12-07T16:27:37Z",
-      "latest_run_id": 47662149259,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47662149259",
+      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature b7d564e3ef6658cb807c --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
+      "latest_run_id": 47745035006,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47745035006",
       "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for daily-slow-cycle-shadow.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 8,
+      "objective": "Resolve SCHEDULE_STALE for adaptive-evidence-gap.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
+      "observations": 3,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature c5d4b004cd85c0ced797 for daily-slow-cycle-shadow.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
+      "precondition": "Fresh Automation Production Health still contains signature b7d564e3ef6658cb807c for adaptive-evidence-gap.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
         "workflow job logs",
         "reproduction or repeated identical signature",
@@ -3765,10 +3801,10 @@
       ],
       "required_observations": 2,
       "risk_class": "B_CODEX_PR",
-      "route": "NONE",
-      "signature": "c5d4b004cd85c0ced797",
-      "source_health_generated_at_utc": "2026-12-07T15:54:28.485432Z",
-      "state": "CLEARED_NO_CHANGE",
+      "route": "CODEX_PR",
+      "signature": "b7d564e3ef6658cb807c",
+      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
+      "state": "CODEX_READY",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
         "workflow job logs",
@@ -3776,63 +3812,11 @@
         "positive and negative acceptance tests",
         "3_SUCCESSFUL_EXPECTED_RUNS"
       ],
-      "success_streak": 20,
-      "task_contract_sha256": "14b811be8c2a265a8ff1964267a78c35517621799a9985cd08a1a20e52abb018",
-      "terminal_reason": "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING",
-      "transition_receipt_path": "research/remediation/transitions/c5d4b004cd85c0ced797.json",
+      "success_streak": 7,
+      "task_contract_sha256": "c058280f112a89f97d6d8c17bb3e14f8184e746b5861f0dd28eac48196ce76b4",
+      "transition_receipt_path": "research/remediation/transitions/b7d564e3ef6658cb807c.json",
       "transition_receipt_required": true,
-      "workflow": "daily-slow-cycle-shadow.yml"
-    },
-    {
-      "allowed_change_scope": [
-        ".github/workflows/monthly-ai-learning-council.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-01T23:15:49Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature dbb38d4f6e5030e721ab --branch <TASK_BRANCH>",
-      "last_evaluated_at_utc": "2026-12-08T05:34:09Z",
-      "last_observed_at_utc": "2026-12-07T16:27:37Z",
-      "latest_run_id": 47660798815,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47660798815",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for monthly-ai-learning-council.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 8,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature dbb38d4f6e5030e721ab for monthly-ai-learning-council.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "NONE",
-      "signature": "dbb38d4f6e5030e721ab",
-      "source_health_generated_at_utc": "2026-12-07T15:54:28.485432Z",
-      "state": "CLEARED_NO_CHANGE",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 20,
-      "task_contract_sha256": "04a0e8f5d758ff89a1659935afa156054bebd0d07dd198786f53aeddfc966a28",
-      "terminal_reason": "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING",
-      "transition_receipt_path": "research/remediation/transitions/dbb38d4f6e5030e721ab.json",
-      "transition_receipt_required": true,
-      "workflow": "monthly-ai-learning-council.yml"
+      "workflow": "adaptive-evidence-gap.yml"
     },
     {
       "allowed_change_scope": [
@@ -3851,12 +3835,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 66e05403a780e4c2b06f --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47915356879,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47915356879",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for adaptive-rotation-cadence.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 2,
+      "observations": 4,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 66e05403a780e4c2b06f for adaptive-rotation-cadence.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3900,12 +3884,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 9daae3ae1731ce014301 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47712892084,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47712892084",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for backtest-wave1-4-prospective.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 9,
+      "observations": 11,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 9daae3ae1731ce014301 for backtest-wave1-4-prospective.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3934,6 +3918,55 @@
     },
     {
       "allowed_change_scope": [
+        ".github/workflows/continuity-learning-maintenance.yml",
+        "directly related scripts and tests"
+      ],
+      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
+      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "SCHEDULE_STALE",
+      "first_observed_at_utc": "2026-12-08T05:34:08Z",
+      "forbidden_changes": [
+        "market gates",
+        "model weights",
+        "canonical authority",
+        "portfolio logic"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 3daf44fe299817b3e50e --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
+      "latest_run_id": 47744794872,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47744794872",
+      "lifecycle_state": "ACTIVE",
+      "objective": "Resolve SCHEDULE_STALE for continuity-learning-maintenance.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
+      "observations": 3,
+      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
+      "precondition": "Fresh Automation Production Health still contains signature 3daf44fe299817b3e50e for continuity-learning-maintenance.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
+      "required_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests"
+      ],
+      "required_observations": 2,
+      "risk_class": "B_CODEX_PR",
+      "route": "CODEX_PR",
+      "signature": "3daf44fe299817b3e50e",
+      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
+      "state": "CODEX_READY",
+      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
+      "success_evidence": [
+        "workflow job logs",
+        "reproduction or repeated identical signature",
+        "positive and negative acceptance tests",
+        "3_SUCCESSFUL_EXPECTED_RUNS"
+      ],
+      "success_streak": 20,
+      "task_contract_sha256": "6097c965d3e95f0636992b913aee26717576fc61d50ee7851d360baf2021b3b8",
+      "transition_receipt_path": "research/remediation/transitions/3daf44fe299817b3e50e.json",
+      "transition_receipt_required": true,
+      "workflow": "continuity-learning-maintenance.yml"
+    },
+    {
+      "allowed_change_scope": [
         ".github/workflows/operations-dashboard.yml",
         "directly related scripts and tests"
       ],
@@ -3949,12 +3982,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature f9538daacc5d375062e7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47870285265,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47870285265",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for operations-dashboard.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 35,
+      "observations": 37,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature f9538daacc5d375062e7 for operations-dashboard.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -3998,12 +4031,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 90386cf337a0366978ad --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47865834100,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47865834100",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for remediation-maturation.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 34,
+      "observations": 36,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 90386cf337a0366978ad for remediation-maturation.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4057,7 +4090,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a369f29837aa0a0c3c82 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -4089,69 +4122,6 @@
       "transition_receipt_path": "research/codex/transitions/a369f29837aa0a0c3c82.json",
       "transition_receipt_required": true,
       "workflow": "research-intake/codex-research-cn-w44-range-bridge-target-mismatch-v1"
-    },
-    {
-      "allowed_change_scope": [
-        "scripts/daily_capture/build_hourly_sequence.py",
-        "tests/daily_capture/test_daily_capture_pipeline.py"
-      ],
-      "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json",
-      "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "HOURLY_OKX_OI_ARRAY_USD_VALUE_IS_BASE_QUANTITY",
-      "first_observed_at_utc": "2026-11-20T11:53:33Z",
-      "forbidden_changes": [
-        "API budget",
-        "automatic live action",
-        "canonical authority",
-        "historical archive or frozen forecasts",
-        "market gates",
-        "model weights",
-        "new policy semantics",
-        "portfolio logic",
-        "unreviewed unit/schema migrations",
-        "workflow scheduling"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f0ef21b76a5f9440135a --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "Correct the verified positional four-field OKX open-interest-history parser defect: a current [ts, contracts, base currency quantity, USD notional] response stores base quantity in the supposed USD value field. Primary target ONLY actual USD value normalization and fail-closed parsing for malformed/ambiguous source shapes. Keep already-defined same-unit amount and price/OI state logic unchanged unless a separately reviewed source contract permits explicit unit conversion. Establish actual quantity unit lineage across shapes; no cross-unit return/delta and no combining pre-fix mislabeled notional and corrected notional as one continuous economic measure. Before code release enumerate existing consumers of *_open_interest_value and check their current source authority and compatibility; a change to a live signal, canonical source selection, output schema/authority, or historic data semantics requires separate source-owner review, not this task. Preserve original archived rows, prior forecasts and evidence. Use existing Hourly owner and tests, no new pipeline, scheduled task or additional model/API spend.",
-      "observations": 1,
-      "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
-      "precondition": "Candidate codex-research-hourly-okx-oi-unit-v1 still exists on main at research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json with SHA-256 ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1918#issuecomment-7038867976",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/3cd7f638cf4d2a9f9b955f568447fdbf5da106ce",
-        "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-19.csv",
-        "tests/daily_capture/test_daily_capture_pipeline.py",
-        "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&begin=1795046400000&end=1795132800000&limit=100",
-        "https://github.com/okxapi/python-okx/blob/master/okx/TradingData.py",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "f0ef21b76a5f9440135a",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-20T11:53:33Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED."
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "3796ae6c6a9b2cb06c61e4bc02d5da32fdfe46b0062826fa3158e0ea034387a1",
-      "transition_receipt_path": "research/codex/transitions/f0ef21b76a5f9440135a.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-hourly-okx-oi-unit-v1"
     },
     {
       "allowed_change_scope": [
@@ -4193,7 +4163,7 @@
         "private watchlist publication"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 61b8772f2bc07deba31b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -4265,7 +4235,7 @@
         "rewrite of frozen base candidate"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 923de2eed113038e8a6c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -4326,7 +4296,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c92177f7748b9b84cd33 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -4365,136 +4335,6 @@
     },
     {
       "allowed_change_scope": [
-        "scripts/governance/s1_standing_policy_v1.py",
-        "scripts/governance/s1_release_evidence_classifier_v1.py",
-        "scripts/governance/s1_native_job_identity_v1.py",
-        ".github/workflows/data-architecture-gate.yml",
-        "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py",
-        "tests/governance/test_s1_native_privacy_scan_step_v1.py",
-        "tests/governance/test_s1_release_evidence_classifier_v1.py"
-      ],
-      "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json",
-      "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "S1_R5RT_F2_F4_N1_N2_RELEASE_PATH_GUARD",
-      "first_observed_at_utc": "2026-11-14T10:46:12.552Z",
-      "forbidden_changes": [
-        "API budget",
-        "activation or expansion of LOW_CODE autonomous merge authority",
-        "canonical authority",
-        "market gates",
-        "model weights",
-        "modification of manifest lane_state or review_optional_classes",
-        "new policy semantics",
-        "new repo/recovery/Vault access, Vault dispatch or source-recovery coupling",
-        "new supervisor, scheduler, queue, native writer, token or credential",
-        "portfolio logic",
-        "private market-data disclosure, trading action, model paid call, and history rewriting"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 185ed5354a79d54ff626 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "In the EXISTING S1 #1156 release-safety owner, repair the reproduced class of false LOW/LOW_CODE path dispositions and the native privacy scan import-shadow bypass, preserving the existing policy rather than granting any new autonomy. Consume Grok #187's source-bound proof and scratch-only patch as a proposal, not an approved code transplant. Ensure added tests/__init__.py, root unittest.py, stdlib-named modules adjacent to required scripts and all manifest governance prefixes are consistently release-sensitive across classifier, manifest reader and #2092 native job identity. Run the native privacy step with isolated imports and trustworthy base evidence, preserving fail-closed handling. No new release class, owner waiver, standing decision, scheduler or automated merge. Current Archive main at inspection 61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be; re-read fresh main and exact files before editing. This is a CODE_REMEDIATION_ONLY intake; merging any resulting HIGH_IMPACT governance/workflow PR remains subject to owner-present gates and independent exact-head review.",
-      "observations": 1,
-      "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
-      "precondition": "Candidate codex-research-s1-grok187-shadow-path-safety-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json with SHA-256 547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/187",
-        "8a83af3d64a0c3d765cb7f926fec6cfcd85496cd",
-        "61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be",
-        "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
-        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/183",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "185ed5354a79d54ff626",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-14T10:46:12.552Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision."
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "766b2401c9d6a504300f84c053fd523ecd44caae7cffb314b6bb12ed5127bfa3",
-      "transition_receipt_path": "research/codex/transitions/185ed5354a79d54ff626.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-s1-grok187-shadow-path-safety-v1"
-    },
-    {
-      "allowed_change_scope": [
-        "scripts/governance/s1_native_handoff_auth_v1.py",
-        "tests/governance/test_s1_native_handoff_auth_v1.py",
-        "scripts/governance/s1_agent_handoff_receipts_v1.py only if a minimal backward-compatible adapter hook is unavoidable"
-      ],
-      "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
-      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json",
-      "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
-      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
-      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "S1_G1_NATIVE_ACK_ACTOR_JOB_PROOF_MISSING",
-      "first_observed_at_utc": "2026-11-04T15:12:53.336Z",
-      "forbidden_changes": [
-        "API budget",
-        "Vault/recovery credential changes",
-        "automatic release, auto trading, historical receipt rewrite or scientific promotion",
-        "canonical authority",
-        "market gates",
-        "model weights",
-        "new policy semantics",
-        "new supervisor, schedule, queue or cross-repository writer",
-        "portfolio logic",
-        "private source publication"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 19427e2aa5b87c1b2426 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
-      "latest_run_id": null,
-      "latest_run_url": null,
-      "lifecycle_state": "ACTIVE",
-      "objective": "Add the smallest source-bound, read-only native GitHub provenance adapter for the existing S1 handoff chain. The merged shape-only validator reports authenticated_delivery=false and actual_job_execution_proven=false even for structurally complete receipts. Preserve this honest boundary; independently verify real recipient identity, source/head binding, native issue/PR actor, completed specific GitHub run/job and received result before S1 can mark a request delivered. Remain in the existing #1156 owner, without a new transport, supervisor, scheduler, writer, paid API or automatic release authority. This is G1 phase 1, not claim of genuine recipient execution until a natural live cross-repository case is observed.",
-      "observations": 1,
-      "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
-      "precondition": "Candidate codex-research-s1-native-receiver-ack-proof-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json with SHA-256 632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "requested_priority": "EXPEDITED",
-      "required_evidence": [
-        "6e44070b1bd67eacc6d00dfb7d5ac3cd0cb308a9",
-        "scripts/governance/s1_agent_handoff_receipts_v1.py",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1156#issuecomment-6634161860",
-        "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1877",
-        "reproduction",
-        "positive and negative acceptance tests"
-      ],
-      "risk_class": "B_CODEX_PR_RESEARCH",
-      "route": "CODEX_PR",
-      "signature": "19427e2aa5b87c1b2426",
-      "source_type": "RESEARCH_INTAKE",
-      "state": "CODEX_READY",
-      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-11-04T15:12:53.336Z",
-      "success_evidence": [
-        "candidate-linked reproduction",
-        "positive and negative acceptance tests",
-        "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED"
-      ],
-      "success_streak": 0,
-      "task_contract_sha256": "b8d37224b3ac0b3bcf77d6be90b6421c526bedf1fa6cd1c2c7ec1d1176ece609",
-      "transition_receipt_path": "research/codex/transitions/19427e2aa5b87c1b2426.json",
-      "transition_receipt_required": true,
-      "workflow": "research-intake/codex-research-s1-native-receiver-ack-proof-v1"
-    },
-    {
-      "allowed_change_scope": [
         ".github/workflows/shared-row-prospective-evidence-loop.yml",
         "directly related scripts and tests"
       ],
@@ -4510,12 +4350,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 2692d5672c82e38e2389 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47880531382,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47880531382",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for shared-row-prospective-evidence-loop.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 23,
+      "observations": 25,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 2692d5672c82e38e2389 for shared-row-prospective-evidence-loop.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4544,104 +4384,6 @@
     },
     {
       "allowed_change_scope": [
-        ".github/workflows/adaptive-evidence-gap.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-08T05:34:08Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature b7d564e3ef6658cb807c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
-      "latest_run_id": 47745035006,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47745035006",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for adaptive-evidence-gap.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature b7d564e3ef6658cb807c for adaptive-evidence-gap.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "b7d564e3ef6658cb807c",
-      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 7,
-      "task_contract_sha256": "c058280f112a89f97d6d8c17bb3e14f8184e746b5861f0dd28eac48196ce76b4",
-      "transition_receipt_path": "research/remediation/transitions/b7d564e3ef6658cb807c.json",
-      "transition_receipt_required": true,
-      "workflow": "adaptive-evidence-gap.yml"
-    },
-    {
-      "allowed_change_scope": [
-        ".github/workflows/continuity-learning-maintenance.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-08T05:34:08Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 3daf44fe299817b3e50e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
-      "latest_run_id": 47744794872,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47744794872",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for continuity-learning-maintenance.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature 3daf44fe299817b3e50e for continuity-learning-maintenance.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "3daf44fe299817b3e50e",
-      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 20,
-      "task_contract_sha256": "6097c965d3e95f0636992b913aee26717576fc61d50ee7851d360baf2021b3b8",
-      "transition_receipt_path": "research/remediation/transitions/3daf44fe299817b3e50e.json",
-      "transition_receipt_required": true,
-      "workflow": "continuity-learning-maintenance.yml"
-    },
-    {
-      "allowed_change_scope": [
         ".github/workflows/shadow-registry-weekly.yml",
         "directly related scripts and tests"
       ],
@@ -4657,12 +4399,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 0949b920c54310425045 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47908236151,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47908236151",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve LATEST_RUN_FAILED for shadow-registry-weekly.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
+      "observations": 3,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 0949b920c54310425045 for shadow-registry-weekly.yml/LATEST_RUN_FAILED, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4706,12 +4448,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 69fcc2d6cfd9ec2f7085 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 37676031230,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/37676031230",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for edge001-t2-registry.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 134,
+      "observations": 136,
       "post_fix_gate": "CI_PLUS_ONE_PRODUCTION_SHAPE_RUN",
       "precondition": "Fresh Automation Production Health still contains signature 69fcc2d6cfd9ec2f7085 for edge001-t2-registry.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4755,12 +4497,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 9647a849c6137484fed0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47988362488,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47988362488",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H for hourly-sequence-capture.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 103,
+      "observations": 105,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 9647a849c6137484fed0 for hourly-sequence-capture.yml/HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4804,12 +4546,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 645585fa96fb9eede1ff --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47992840610,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47992840610",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE for s1-tick-brief.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 39,
+      "observations": 41,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 645585fa96fb9eede1ff for s1-tick-brief.yml/SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4853,12 +4595,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 567527d9b72e9975ed4e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47792455974,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47792455974",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for sunday-market-close-and-cfgi.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 91,
+      "observations": 93,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 567527d9b72e9975ed4e for sunday-market-close-and-cfgi.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -4914,7 +4656,7 @@
         "suppressing genuinely missed expected runs"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature fc85702034f4024cba02 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -4987,7 +4729,7 @@
         "workflow schedules unrelated to health observation"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1763b3d77bcf2dca5b37 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5060,7 +4802,7 @@
         "weakening required forecast fields merely to make parsing pass"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 774d6478412574ae9461 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5134,7 +4876,7 @@
         "weakening pointer hash verification"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature dbafb3a6d059c6375c6e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5206,7 +4948,7 @@
         "workflow/schedule changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1d5785cec4d79c1b314f --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5276,7 +5018,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f1a5d4570b28c8325c8b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5351,7 +5093,7 @@
         "sampling schedules"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1bdca0e1db62aaccc292 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5431,7 +5173,7 @@
         "review-budget threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5772814fc479a87eb694 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5514,7 +5256,7 @@
         "review-budget threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 1623dee92fa97bf2a9bd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5593,7 +5335,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 50b1e1fd5809ae36c2b6 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5663,7 +5405,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 920994b3a419997af94d --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5734,7 +5476,7 @@
         "workflows, schedulers, new agents or sources"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c643b40c2b89cad6128e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5809,7 +5551,7 @@
         "rewriting historical research evidence"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 992f7f91fff033487385 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5881,7 +5623,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 644003823eb58c75eeb1 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -5956,7 +5698,7 @@
         "weakening scripts/governance/check_append_only_evidence.py"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature e2e06783f79846eceb10 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6027,7 +5769,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad33f0ed0776e20da9f3 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6101,7 +5843,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 4a968f5f8577265ab5fd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6164,7 +5906,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 90f76bff777fb07fe2c0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6242,7 +5984,7 @@
         "trading or SELL action semantics"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a6e20836103b8e49f4ab --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6321,7 +6063,7 @@
         "threshold invention"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 29f285578389eca587bd --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6389,7 +6131,7 @@
         "retrospective timing reconstruction"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c9adb00c6dc0d7daec45 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6433,6 +6175,78 @@
     },
     {
       "allowed_change_scope": [
+        "scripts/daily_capture/build_hourly_sequence.py",
+        "tests/daily_capture/test_daily_capture_pipeline.py"
+      ],
+      "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json",
+      "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-hourly-okx-oi-unit-v1.json",
+      "direct_merge_receipt_sha256": "f67c90d521f5818d6431d80ad004570e67baad75f6b918e2f2b4589f6e0144c8",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "HOURLY_OKX_OI_ARRAY_USD_VALUE_IS_BASE_QUANTITY",
+      "first_observed_at_utc": "2026-11-20T11:53:33Z",
+      "forbidden_changes": [
+        "API budget",
+        "automatic live action",
+        "canonical authority",
+        "historical archive or frozen forecasts",
+        "market gates",
+        "model weights",
+        "new policy semantics",
+        "portfolio logic",
+        "unreviewed unit/schema migrations",
+        "workflow scheduling"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f0ef21b76a5f9440135a --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "f341aef2f425b243dd53cd9be382c534e6b8587d",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-11-21T21:58:28Z",
+      "objective": "Correct the verified positional four-field OKX open-interest-history parser defect: a current [ts, contracts, base currency quantity, USD notional] response stores base quantity in the supposed USD value field. Primary target ONLY actual USD value normalization and fail-closed parsing for malformed/ambiguous source shapes. Keep already-defined same-unit amount and price/OI state logic unchanged unless a separately reviewed source contract permits explicit unit conversion. Establish actual quantity unit lineage across shapes; no cross-unit return/delta and no combining pre-fix mislabeled notional and corrected notional as one continuous economic measure. Before code release enumerate existing consumers of *_open_interest_value and check their current source authority and compatibility; a change to a live signal, canonical source selection, output schema/authority, or historic data semantics requires separate source-owner review, not this task. Preserve original archived rows, prior forecasts and evidence. Use existing Hourly owner and tests, no new pipeline, scheduled task or additional model/API spend.",
+      "observations": 1,
+      "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
+      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
+      "pr_number": 2298,
+      "precondition": "Candidate codex-research-hourly-okx-oi-unit-v1 still exists on main at research/codex/intake/2026/11/codex-research-hourly-okx-oi-unit-v1.json with SHA-256 ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "agent/task-okx-oi-unit-f0ef21b76a5f9440135a-20261121",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1918#issuecomment-7038867976",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/3cd7f638cf4d2a9f9b955f568447fdbf5da106ce",
+        "03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-19.csv",
+        "tests/daily_capture/test_daily_capture_pipeline.py",
+        "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&begin=1795046400000&end=1795132800000&limit=100",
+        "https://github.com/okxapi/python-okx/blob/master/okx/TradingData.py",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "EVIDENCE",
+      "signature": "f0ef21b76a5f9440135a",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "POST_FIX_OBSERVATION",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-11-20T11:53:33Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED."
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "3796ae6c6a9b2cb06c61e4bc02d5da32fdfe46b0062826fa3158e0ea034387a1",
+      "transition_receipt_path": "research/codex/transitions/f0ef21b76a5f9440135a.json",
+      "transition_receipt_required": true,
+      "workflow": "research-intake/codex-research-hourly-okx-oi-unit-v1"
+    },
+    {
+      "allowed_change_scope": [
         "scripts/intraday_execution/intraday_execution_research.py",
         "04_MARKET_LEARNING/intraday_execution/config.json",
         "04_MARKET_LEARNING/intraday_execution/PROTOCOL.md only if needed to keep documentation aligned with existing research-only authority",
@@ -6460,7 +6274,7 @@
         "re-enabling retired breadth predictive authority"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 6d300c1feb6603433dca --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6532,7 +6346,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 560bc131167442101f8b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6606,7 +6420,7 @@
         "stale threshold changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 7b83701444e991ea1722 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6679,7 +6493,7 @@
         "retrospective uncensoring"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 3ddfccaba4b59ce99cc8 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6752,7 +6566,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 07f98812e44e77f54fa2 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6798,91 +6612,151 @@
     },
     {
       "allowed_change_scope": [
-        "scripts/research/core_shared_row_materializer.py",
-        "scripts/research/prospective_evidence_controller.py",
-        "scripts/research/shared_row_outcome_owner.py",
-        "scripts/research/shared_row_next_action_controller.py",
-        "scripts/research/shared_row_tournament_monitor.py",
-        "scripts/research/validate_core_prospective_freeze.py",
-        "scripts/research/validate_next_action_controller.py",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/04_SHARED_ROW_SCHEMA.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OWNER_BINDING_MATRIX.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OUTCOME_CONTRACT_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RESEARCH_NEXT_ACTION_POLICY_v1.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RUNTIME_STATUS.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/TRANSFORM_FREEZE_REGISTRY.json",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/OUTCOME_DETAIL_LEDGER.csv",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/PROSPECTIVE_SHARED_ROW_LEDGER.csv",
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/monitor/LATEST.json",
-        "tests/research/test_shared_row_p0_integrity.py"
+        "scripts/governance/s1_standing_policy_v1.py",
+        "scripts/governance/s1_release_evidence_classifier_v1.py",
+        "scripts/governance/s1_native_job_identity_v1.py",
+        ".github/workflows/data-architecture-gate.yml",
+        "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py",
+        "tests/governance/test_s1_native_privacy_scan_step_v1.py",
+        "tests/governance/test_s1_release_evidence_classifier_v1.py"
       ],
-      "candidate_id": "codex-research-prospective-p0-validity-repair-v1",
-      "candidate_path": "research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json",
-      "candidate_sha256": "04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65",
+      "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json",
+      "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
       "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-s1-grok187-shadow-path-safety-v1.json",
+      "direct_merge_receipt_sha256": "8993fa5fd9ee142cbb1a1153fb870bf46c8f41807b7fb46788b68c684e9779e1",
       "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
       "failure_streak": 0,
-      "finding": "SHARED_ROW_P0_CAUSAL_BINDING_AND_OUTCOME_INTEGRITY",
-      "first_observed_at_utc": "2026-08-23T07:38:07Z",
+      "finding": "S1_R5RT_F2_F4_N1_N2_RELEASE_PATH_GUARD",
+      "first_observed_at_utc": "2026-11-14T10:46:12.552Z",
       "forbidden_changes": [
         "API budget",
-        "Cycle Navigator market semantics",
-        "Master Monday semantics",
-        "automatic component promotion or retirement",
+        "activation or expansion of LOW_CODE autonomous merge authority",
+        "canonical authority",
+        "market gates",
+        "model weights",
+        "modification of manifest lane_state or review_optional_classes",
+        "new policy semantics",
+        "new repo/recovery/Vault access, Vault dispatch or source-recovery coupling",
+        "new supervisor, scheduler, queue, native writer, token or credential",
+        "portfolio logic",
+        "private market-data disclosure, trading action, model paid call, and history rewriting"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 185ed5354a79d54ff626 --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "c694bcc499de5e9f08c554d4cdb1eed09fee8f0c",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-12-03T16:38:42Z",
+      "objective": "In the EXISTING S1 #1156 release-safety owner, repair the reproduced class of false LOW/LOW_CODE path dispositions and the native privacy scan import-shadow bypass, preserving the existing policy rather than granting any new autonomy. Consume Grok #187's source-bound proof and scratch-only patch as a proposal, not an approved code transplant. Ensure added tests/__init__.py, root unittest.py, stdlib-named modules adjacent to required scripts and all manifest governance prefixes are consistently release-sensitive across classifier, manifest reader and #2092 native job identity. Run the native privacy step with isolated imports and trustworthy base evidence, preserving fail-closed handling. No new release class, owner waiver, standing decision, scheduler or automated merge. Current Archive main at inspection 61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be; re-read fresh main and exact files before editing. This is a CODE_REMEDIATION_ONLY intake; merging any resulting HIGH_IMPACT governance/workflow PR remains subject to owner-present gates and independent exact-head review.",
+      "observations": 1,
+      "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
+      "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
+      "pr_number": 2410,
+      "precondition": "Candidate codex-research-s1-grok187-shadow-path-safety-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-grok187-shadow-path-safety-v1.json with SHA-256 547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "claude/s1-path-safety-185ed535",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/187",
+        "8a83af3d64a0c3d765cb7f926fec6cfcd85496cd",
+        "61fe4d6ea3a7e7643e77fe0c62dcbc2c568242be",
+        "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
+        "https://github.com/Donh91/Investering-AI-Audit-Bridge/pull/183",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "EVIDENCE",
+      "signature": "185ed5354a79d54ff626",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "POST_FIX_OBSERVATION",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-11-14T10:46:12.552Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision."
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "766b2401c9d6a504300f84c053fd523ecd44caae7cffb314b6bb12ed5127bfa3",
+      "transition_receipt_path": "research/codex/transitions/185ed5354a79d54ff626.json",
+      "transition_receipt_required": true,
+      "workflow": "research-intake/codex-research-s1-grok187-shadow-path-safety-v1"
+    },
+    {
+      "allowed_change_scope": [
+        "scripts/governance/s1_native_handoff_auth_v1.py",
+        "tests/governance/test_s1_native_handoff_auth_v1.py",
+        "scripts/governance/s1_agent_handoff_receipts_v1.py only if a minimal backward-compatible adapter hook is unavoidable"
+      ],
+      "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
+      "candidate_path": "research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json",
+      "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "direct_merge_receipt_path": "research/codex/direct_merges/codex-research-s1-native-receiver-ack-proof-v1.json",
+      "direct_merge_receipt_sha256": "4c126c2e717bbe594d895b1d8c203a2acf45c256bb388289b365337443f53013",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "failure_streak": 0,
+      "finding": "S1_G1_NATIVE_ACK_ACTOR_JOB_PROOF_MISSING",
+      "first_observed_at_utc": "2026-11-04T15:12:53.336Z",
+      "forbidden_changes": [
+        "API budget",
+        "Vault/recovery credential changes",
+        "automatic release, auto trading, historical receipt rewrite or scientific promotion",
         "canonical authority",
         "market gates",
         "model weights",
         "new policy semantics",
-        "paid data",
-        "portfolio logic"
+        "new supervisor, schedule, queue or cross-repository writer",
+        "portfolio logic",
+        "private source publication"
       ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5b3f080e7ac85eb04b65 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 19427e2aa5b87c1b2426 --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
-      "merge_commit_sha": "f7de1f0b92278d3d887077d40d61fc453fc9e084",
-      "merge_receipt_path": "research/codex/merges/codex-research-prospective-p0-validity-repair-v1.json",
-      "merge_receipt_sha256": "e1b20fcc8e9c176f975b5ac4b487d6cf672c5cae95144b7a8a61920f78f2298e",
-      "merge_verified_at_utc": "2026-09-13T09:39:30Z",
-      "merged_at_utc": "2026-08-23T08:18:29Z",
-      "objective": "Repair the existing prospective shared-row machine so no row can become eligible without same-cutoff immutable owner evidence, exact frozen core coverage, reproducible source bindings, row-time outcome reconciliation and reachable preregistered robustness gates.",
+      "merge_commit_sha": "20b2ceb12c32e6501f2f2e7142e25326191b9a2e",
+      "merge_verified_at_utc": "2026-12-08T13:32:27Z",
+      "merged_at_utc": "2026-11-04T16:56:15Z",
+      "objective": "Add the smallest source-bound, read-only native GitHub provenance adapter for the existing S1 handoff chain. The merged shape-only validator reports authenticated_delivery=false and actual_job_execution_proven=false even for structurally complete receipts. Preserve this honest boundary; independently verify real recipient identity, source/head binding, native issue/PR actor, completed specific GitHub run/job and received result before S1 can mark a request delivered. Remain in the existing #1156 owner, without a new transport, supervisor, scheduler, writer, paid API or automatic release authority. This is G1 phase 1, not claim of genuine recipient execution until a natural live cross-repository case is observed.",
       "observations": 1,
-      "post_fix_gate": "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS",
+      "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
       "post_fix_gate_status": "REQUIRED_NOT_YET_VERIFIED",
-      "pr_number": 519,
-      "precondition": "Candidate codex-research-prospective-p0-validity-repair-v1 still exists on main at research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json with SHA-256 04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
-      "remediation_branch": "agent/task-20260823-prospective-p0-implementation",
+      "pr_number": 1885,
+      "precondition": "Candidate codex-research-s1-native-receiver-ack-proof-v1 still exists on main at research/codex/intake/2026/11/codex-research-s1-native-receiver-ack-proof-v1.json with SHA-256 632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "remediation_branch": "repair/s1-g1-native-ack-proof-20261104",
       "requested_priority": "EXPEDITED",
       "required_evidence": [
-        "06_RESEARCH_LAB/shared_row_model_tournament_v1/30_PROSPECTIVE_EVIDENCE_LOOP_QA.md",
-        "scripts/research/core_shared_row_materializer.py",
-        "scripts/research/shared_row_outcome_owner.py",
-        "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/08/2026-08-23/owner_snapshot.json",
-        "5f7fd82b9a11118c8b49654e12ec10cc57b329ac",
-        "WORK_AUDIT_ZIP_SHA256:4992a8b43f85c629425f334825fefd060f380a10a6306975b5d04143f898b0b5",
+        "6e44070b1bd67eacc6d00dfb7d5ac3cd0cb308a9",
+        "scripts/governance/s1_agent_handoff_receipts_v1.py",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1156#issuecomment-6634161860",
+        "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1877",
         "reproduction",
         "positive and negative acceptance tests"
       ],
+      "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
       "risk_class": "B_CODEX_PR_RESEARCH",
       "route": "EVIDENCE",
-      "signature": "5b3f080e7ac85eb04b65",
+      "signature": "19427e2aa5b87c1b2426",
       "source_type": "RESEARCH_INTAKE",
       "state": "POST_FIX_OBSERVATION",
       "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
-      "submitted_at_utc": "2026-08-23T07:38:07Z",
+      "submitted_at_utc": "2026-11-04T15:12:53.336Z",
       "success_evidence": [
         "candidate-linked reproduction",
         "positive and negative acceptance tests",
-        "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS"
+        "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED"
       ],
       "success_streak": 0,
-      "task_contract_sha256": "bdd7a091e3825191abd6db768a809b24a22c7e161bc67f0d97431facaa3e5cba",
-      "transition_receipt_path": "research/codex/transitions/5b3f080e7ac85eb04b65.json",
+      "task_contract_sha256": "b8d37224b3ac0b3bcf77d6be90b6421c526bedf1fa6cd1c2c7ec1d1176ece609",
+      "transition_receipt_path": "research/codex/transitions/19427e2aa5b87c1b2426.json",
       "transition_receipt_required": true,
-      "transition_receipt_sha256": "d6862a6b7c71db38fe7ed973b6433944ea8eb0bbc4fc24c1ac0aa1353b5061f2",
-      "workflow": "research-intake/codex-research-prospective-p0-validity-repair-v1"
+      "workflow": "research-intake/codex-research-s1-native-receiver-ack-proof-v1"
     },
     {
       "allowed_change_scope": [
@@ -6916,7 +6790,7 @@
         "unrelated workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ffa962f667950097668e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -6991,7 +6865,7 @@
         "skill authoring or automatic registry mutation"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 7aca41ad40562550eec9 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7062,7 +6936,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 6b7e494a6dbf5bd9aa46 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7133,7 +7007,7 @@
         "retroactive scoring"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad9eb8075d7529802226 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7202,7 +7076,7 @@
         "retrospective row backfill"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature b14f0f264547ba5e6ed0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7274,7 +7148,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature e42a4face457d80066d7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7344,7 +7218,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f7ca0bb8cce97bea8619 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7419,7 +7293,7 @@
         "private raw data publication"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 4e2c6df9c10d30c4b1d9 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7491,7 +7365,7 @@
         "predecessor selection or time policy"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a2838fc5808208860a9c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7565,7 +7439,7 @@
         "private source bytes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ad6c41744767265f7c5a --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7642,7 +7516,7 @@
         "source first-known promotion"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ff1c1d6794fc131c6991 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7715,7 +7589,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c767d605f29f7bd2722b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7782,7 +7656,7 @@
         "timestamp rewriting"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a9f7ba653c7655a20c97 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7854,7 +7728,7 @@
         "treating retrieval failure as NO_NEW_MATERIAL_CATALYST"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 794db8bab0e3fe7454f1 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -7935,7 +7809,7 @@
         "weakening no-lookahead or terminal provider assertions"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature d6b3315bde4696b62b7b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8016,7 +7890,7 @@
         "weakening the provider-bounded v3.1 no-lookahead contract"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ec5f07ad340fb6efaba7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8089,7 +7963,7 @@
         "rewriting historical W34 artifacts"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 71ee5ee351c3f847b5d4 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8172,7 +8046,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature b62105cfe794e5c80c70 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8257,7 +8131,7 @@
         "weekly owner persistence"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature fcc1788f4f8ef1d1e330 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8334,7 +8208,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 519faf5dbdea209bd86a --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8408,7 +8282,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature a5c6723d706bb2f703bb --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8479,7 +8353,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature ebaa23067c15f9617f44 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8554,7 +8428,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature eb484eb56d9d714de993 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8626,7 +8500,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature c5c44d064aa1c7bcd318 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8700,7 +8574,7 @@
         "workflow changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature b53fa52dc306023f3a12 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8779,7 +8653,7 @@
         "telemetry-driven resolution or post-fix bypass"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f5079796ac4143f9b385 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8855,7 +8729,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 719d63ce62a65a3c08f7 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -8931,7 +8805,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature d5f9cc11d5d7d05418b9 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9006,7 +8880,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature b753d6295680eb62d7a3 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9080,7 +8954,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature f976903834cfe0b49297 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9157,7 +9031,7 @@
         "workflow schedule or trigger changes"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 0d8e569e7924526a7378 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9238,7 +9112,7 @@
         "user alerts"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature fb4a2d5e71b40ba39d61 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9280,6 +9154,97 @@
     },
     {
       "allowed_change_scope": [
+        "scripts/research/core_shared_row_materializer.py",
+        "scripts/research/prospective_evidence_controller.py",
+        "scripts/research/shared_row_outcome_owner.py",
+        "scripts/research/shared_row_next_action_controller.py",
+        "scripts/research/shared_row_tournament_monitor.py",
+        "scripts/research/validate_core_prospective_freeze.py",
+        "scripts/research/validate_next_action_controller.py",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/04_SHARED_ROW_SCHEMA.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OWNER_BINDING_MATRIX.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/OUTCOME_CONTRACT_v1.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RESEARCH_NEXT_ACTION_POLICY_v1.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/RUNTIME_STATUS.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/TRANSFORM_FREEZE_REGISTRY.json",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/OUTCOME_DETAIL_LEDGER.csv",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/PROSPECTIVE_SHARED_ROW_LEDGER.csv",
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/monitor/LATEST.json",
+        "tests/research/test_shared_row_p0_integrity.py"
+      ],
+      "candidate_id": "codex-research-prospective-p0-validity-repair-v1",
+      "candidate_path": "research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json",
+      "candidate_sha256": "04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65",
+      "clean_noop_condition": "The candidate is superseded, already fixed, duplicates a current health task, or fresh evidence no longer reproduces the bounded code defect.",
+      "completion_receipt_path": "research/codex/completions/codex-research-prospective-p0-validity-repair-v1.json",
+      "completion_receipt_sha256": "e1643e7c7a662f026f476aca2a61331d8c21950e3191d6b5198c3359d862a132",
+      "escalation_condition": "Escalate to FRAMEWORK_OWNER if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget or new policy semantics.",
+      "execution_quality": {
+        "contract": "CODEX_EXECUTION_QUALITY_v1",
+        "evidence": [],
+        "failure_attribution": [],
+        "metrics": {},
+        "telemetry_status": "UNAVAILABLE"
+      },
+      "failure_streak": 0,
+      "finding": "SHARED_ROW_P0_CAUSAL_BINDING_AND_OUTCOME_INTEGRITY",
+      "first_observed_at_utc": "2026-08-23T07:38:07Z",
+      "forbidden_changes": [
+        "API budget",
+        "Cycle Navigator market semantics",
+        "Master Monday semantics",
+        "automatic component promotion or retirement",
+        "canonical authority",
+        "market gates",
+        "model weights",
+        "new policy semantics",
+        "paid data",
+        "portfolio logic"
+      ],
+      "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5b3f080e7ac85eb04b65 --branch <TASK_BRANCH>",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
+      "latest_run_id": null,
+      "latest_run_url": null,
+      "lifecycle_state": "ACTIVE",
+      "merge_commit_sha": "f7de1f0b92278d3d887077d40d61fc453fc9e084",
+      "objective": "Repair the existing prospective shared-row machine so no row can become eligible without same-cutoff immutable owner evidence, exact frozen core coverage, reproducible source bindings, row-time outcome reconciliation and reachable preregistered robustness gates.",
+      "observations": 1,
+      "post_fix_gate": "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS",
+      "pr_number": 519,
+      "precondition": "Candidate codex-research-prospective-p0-validity-repair-v1 still exists on main at research/codex/intake/2026/08/codex-research-prospective-p0-validity-repair-v1.json with SHA-256 04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65, status SUBMITTED and authority_boundary CODE_REMEDIATION_ONLY; no superseding fix or duplicate task has made it stale.",
+      "requested_priority": "EXPEDITED",
+      "required_evidence": [
+        "06_RESEARCH_LAB/shared_row_model_tournament_v1/30_PROSPECTIVE_EVIDENCE_LOOP_QA.md",
+        "scripts/research/core_shared_row_materializer.py",
+        "scripts/research/shared_row_outcome_owner.py",
+        "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/08/2026-08-23/owner_snapshot.json",
+        "5f7fd82b9a11118c8b49654e12ec10cc57b329ac",
+        "WORK_AUDIT_ZIP_SHA256:4992a8b43f85c629425f334825fefd060f380a10a6306975b5d04143f898b0b5",
+        "reproduction",
+        "positive and negative acceptance tests"
+      ],
+      "risk_class": "B_CODEX_PR_RESEARCH",
+      "route": "NONE",
+      "signature": "5b3f080e7ac85eb04b65",
+      "source_type": "RESEARCH_INTAKE",
+      "state": "RESOLVED",
+      "stop_condition": "Stop without code changes if candidate hash/status/authority changed, reproduction fails, or the required fix exceeds allowed_change_scope.",
+      "submitted_at_utc": "2026-08-23T07:38:07Z",
+      "success_evidence": [
+        "candidate-linked reproduction",
+        "positive and negative acceptance tests",
+        "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS"
+      ],
+      "success_streak": 0,
+      "task_contract_sha256": "bdd7a091e3825191abd6db768a809b24a22c7e161bc67f0d97431facaa3e5cba",
+      "transition_receipt_path": "research/codex/transitions/5b3f080e7ac85eb04b65.json",
+      "transition_receipt_required": true,
+      "verified_at_utc": "2026-12-08T13:33:42Z",
+      "workflow": "research-intake/codex-research-prospective-p0-validity-repair-v1"
+    },
+    {
+      "allowed_change_scope": [
         "tests/governance/directly related Pullback v0.2 containment tests",
         "scripts/governance/directly related static pullback containment validator if required",
         "01_CORE_FRAMEWORK/directly related non-semantic machine-readable containment status artifact if existing routing requires it"
@@ -9315,7 +9280,7 @@
         "qualitative-label portfolio authority"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 4bc9351c84bc70cb0583 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9390,7 +9355,7 @@
         "retrospective evidence rewrite"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 6574d30a3f1e5cbf9e4d --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9468,7 +9433,7 @@
         "retrospective evidence rewrite"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 0905eced7be72e94f276 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9544,7 +9509,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 49ecf37e76b7834b97a5 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:49Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9620,7 +9585,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 5d77a6e68e092eed1ca3 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9694,7 +9659,7 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_codex_research_transition_receipt.py --signature 8f6171759c38388efd76 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:22Z",
+      "last_observed_at_utc": "2026-12-08T14:13:50Z",
       "latest_run_id": null,
       "latest_run_url": null,
       "lifecycle_state": "ACTIVE",
@@ -9750,12 +9715,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 0949b920c54310425045 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47908236151,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47908236151",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve LATEST_RUN_FAILED for shadow-registry-weekly.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
+      "observations": 3,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 0949b920c54310425045 for shadow-registry-weekly.yml/LATEST_RUN_FAILED, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -9784,55 +9749,6 @@
     },
     {
       "allowed_change_scope": [
-        ".github/workflows/continuity-learning-maintenance.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-08T05:34:08Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 3daf44fe299817b3e50e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
-      "latest_run_id": 47744794872,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47744794872",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for continuity-learning-maintenance.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature 3daf44fe299817b3e50e for continuity-learning-maintenance.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "3daf44fe299817b3e50e",
-      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 20,
-      "task_contract_sha256": "6097c965d3e95f0636992b913aee26717576fc61d50ee7851d360baf2021b3b8",
-      "transition_receipt_path": "research/remediation/transitions/3daf44fe299817b3e50e.json",
-      "transition_receipt_required": true,
-      "workflow": "continuity-learning-maintenance.yml"
-    },
-    {
-      "allowed_change_scope": [
         ".github/workflows/sunday-market-close-and-cfgi.yml",
         "directly related scripts and tests"
       ],
@@ -9848,12 +9764,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 567527d9b72e9975ed4e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:09Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47792455974,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47792455974",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for sunday-market-close-and-cfgi.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 91,
+      "observations": 93,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 567527d9b72e9975ed4e for sunday-market-close-and-cfgi.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -9897,12 +9813,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 645585fa96fb9eede1ff --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47992840610,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47992840610",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE for s1-tick-brief.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 39,
+      "observations": 41,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 645585fa96fb9eede1ff for s1-tick-brief.yml/SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -9946,12 +9862,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 69fcc2d6cfd9ec2f7085 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 37676031230,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/37676031230",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for edge001-t2-registry.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 134,
+      "observations": 136,
       "post_fix_gate": "CI_PLUS_ONE_PRODUCTION_SHAPE_RUN",
       "precondition": "Fresh Automation Production Health still contains signature 69fcc2d6cfd9ec2f7085 for edge001-t2-registry.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -9995,12 +9911,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 9647a849c6137484fed0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
+      "last_observed_at_utc": "2026-12-08T14:13:36Z",
       "latest_run_id": 47988362488,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47988362488",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H for hourly-sequence-capture.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 103,
+      "observations": 105,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 9647a849c6137484fed0 for hourly-sequence-capture.yml/HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -10026,55 +9942,6 @@
       "transition_receipt_path": "research/remediation/transitions/9647a849c6137484fed0.json",
       "transition_receipt_required": true,
       "workflow": "hourly-sequence-capture.yml"
-    },
-    {
-      "allowed_change_scope": [
-        ".github/workflows/adaptive-evidence-gap.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-08T05:34:08Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature b7d564e3ef6658cb807c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-08T05:34:08Z",
-      "latest_run_id": 47745035006,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47745035006",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for adaptive-evidence-gap.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature b7d564e3ef6658cb807c for adaptive-evidence-gap.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "b7d564e3ef6658cb807c",
-      "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 7,
-      "task_contract_sha256": "c058280f112a89f97d6d8c17bb3e14f8184e746b5861f0dd28eac48196ce76b4",
-      "transition_receipt_path": "research/remediation/transitions/b7d564e3ef6658cb807c.json",
-      "transition_receipt_required": true,
-      "workflow": "adaptive-evidence-gap.yml"
     }
   ],
   "portfolio_action": false,
@@ -10301,7 +10168,7 @@
       "candidate_sha256": "04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65",
       "linked_health_signature": null,
       "signature": "5b3f080e7ac85eb04b65",
-      "state": "POST_FIX_OBSERVATION"
+      "state": "RESOLVED"
     },
     {
       "candidate_id": "codex-research-pullback-guidance-containment-guard-v1",
@@ -10629,7 +10496,7 @@
       "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
       "linked_health_signature": null,
       "signature": "f0ef21b76a5f9440135a",
-      "state": "CODEX_READY"
+      "state": "POST_FIX_OBSERVATION"
     },
     {
       "candidate_id": "codex-research-news1888-static-detail-failure-v1",
@@ -10645,7 +10512,7 @@
       "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
       "linked_health_signature": null,
       "signature": "185ed5354a79d54ff626",
-      "state": "CODEX_READY"
+      "state": "POST_FIX_OBSERVATION"
     },
     {
       "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
@@ -10653,7 +10520,7 @@
       "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
       "linked_health_signature": null,
       "signature": "19427e2aa5b87c1b2426",
-      "state": "CODEX_READY"
+      "state": "POST_FIX_OBSERVATION"
     }
   ],
   "research_intake_count": 72,
@@ -10766,12 +10633,12 @@
   ],
   "source_health_generated_at_utc": "2026-12-08T05:17:15.448246Z",
   "summary": {
-    "active_remediation": 41,
-    "codex_ready": 12,
-    "needs_more_evidence": 7,
+    "active_remediation": 43,
+    "codex_ready": 11,
+    "needs_more_evidence": 5,
     "research_intake": 72,
     "research_intake_errors": 11,
-    "total": 86
+    "total": 84
   },
   "transition_receipt_errors": []
 }

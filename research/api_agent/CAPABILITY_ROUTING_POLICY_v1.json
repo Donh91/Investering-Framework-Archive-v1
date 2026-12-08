@@ -17,12 +17,12 @@
     "source": "OPENAI_OFFICIAL_API_PRICING",
     "verified_latest_model_ids": {
       "luna": "gpt-6-luna",
-      "terra": "gpt-5.6-terra",
+      "terra": "gpt-6.1-terra",
       "sol": "gpt-6.1-sol",
       "astra": "gpt-6-astra",
       "legacy_sol": "gpt-6-sol"
     },
-    "terra_note": "NO_OFFICIAL_GPT_6_TERRA_MODEL_ID_VERIFIED_AS_OF_2026-09-27",
+    "terra_note": "GPT_6_1_TERRA_ROUTED_2026-12-08_SAME_CLASS_SUCCESSOR; gpt-5.6-terra KEPT_FOR_COMPAT_READBACK_AND_RECEIPT_REPRICING_ONLY",
     "sol_6_1_note": "GPT-6.1 Sol is the preferred current senior specialist when runtime-qualified; GPT-6 Sol remains a compatibility fallback during staged migration.",
     "sol_upgrade_priority": "Prefer the newest officially verified Sol version with approved capacity/pricing plus project model GET availability. 6.2-sol remains NOT verified as of 2026-11-06. NEVER choose Astra automatically; explicit owner message and approval mandatory."
   },
@@ -55,6 +55,14 @@
   },
   "model_role_policy": {
     "gpt-5.6-terra": {
+      "role": "INTERMEDIATE_SYNTHESIS_AND_CONFLICT_REVIEW",
+      "preferred_for": [
+        "bounded_conflict_review",
+        "intermediate_synthesis",
+        "moderate_multi_source_review"
+      ]
+    },
+    "gpt-6.1-terra": {
       "role": "INTERMEDIATE_SYNTHESIS_AND_CONFLICT_REVIEW",
       "preferred_for": [
         "bounded_conflict_review",
@@ -179,7 +187,7 @@
   "models": {
     "gpt-5.6-terra": {
       "rank": 2,
-      "api_eligible": true,
+      "api_eligible": false,
       "reasoning_efforts": [
         "none",
         "low",
@@ -199,6 +207,31 @@
       "price_per_million": {
         "input": 2,
         "output": 12
+      },
+      "routing_note": "COMPAT_READBACK_ONLY_SUPERSEDED_BY_gpt-6.1-terra"
+    },
+    "gpt-6.1-terra": {
+      "rank": 2,
+      "api_eligible": true,
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "capabilities": [
+        "classification",
+        "conflict_review",
+        "extraction",
+        "structured_output",
+        "summarization",
+        "synthesis"
+      ],
+      "price_per_million": {
+        "input": 1.0,
+        "output": 5.0
       }
     },
     "gpt-6-astra": {
