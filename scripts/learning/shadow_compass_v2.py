@@ -16,7 +16,7 @@ import sys
 import urllib.error
 import urllib.request
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -456,6 +456,21 @@ def validate_model_output(value: Mapping[str, Any]) -> None:
 FORWARD_CONVICTION_CONTRACT = "SHADOW_FORWARD_CONVICTION_STATUS_v1"
 
 
+def _validated_issuance_utc(value: Any) -> datetime:
+    """Require an aware UTC issue clock and representable longest horizon."""
+    if not isinstance(value, str):
+        raise ValueError("ISSUANCE_CLOCK_INVALID")
+    try:
+        issued = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if issued.utcoffset() != timedelta(0):
+            raise ValueError("ISSUANCE_CLOCK_NOT_UTC")
+        issued = issued.astimezone(timezone.utc)
+        issued + timedelta(hours=168)
+    except (ValueError, OverflowError, TypeError) as exc:
+        raise ValueError("ISSUANCE_CLOCK_INVALID") from exc
+    return issued
+
+
 def _conviction_family_readiness(input_value: Mapping[str, Any], issued: datetime) -> dict[str, Any]:
     """CP002 owner-clock diagnostics. A clock PASS is NOT source admission.
 
@@ -539,11 +554,13 @@ def build_forward_conviction_status(input_value: Mapping[str, Any]) -> dict[str,
     Even a perfect local hash, healthy packet or supplied synthetic proof cannot
     lift this HOLD. The legacy transport, model output and scoring stay intact.
     """
-    from datetime import timedelta
-    from scripts.data_ping.native_handlekompas import _parse_utc, owner_freshness
+    from scripts.data_ping.native_handlekompas import owner_freshness
 
     expected = input_value.get("input_sha256")
-    issued = _parse_utc(input_value.get("issued_at_utc"))
+    try:
+        issued = _validated_issuance_utc(input_value.get("issued_at_utc"))
+    except ValueError:
+        issued = None
     reason = "ORIGINAL_SOURCE_PROOF_UNAVAILABLE"
     diagnostics = {f: "NOT_EVALUATED" for f in ("PRICE", "PARTICIPATION", "LIQUIDITY", "POSITIONING", "REGIME")}
     try:
@@ -678,10 +695,17 @@ def main() -> None:
     task_cfg = governed_task_config(registry_path)
     if args.model != MODEL_DEFAULT:
         raise SystemExit("shadow_compass_model_not_allowed")
-    issued = datetime.fromisoformat(args.now_utc.replace("Z", "+00:00")) if args.now_utc else datetime.now(timezone.utc)
-    if issued.utcoffset() is None:
-        issued = issued.replace(tzinfo=timezone.utc)
-    issued = issued.astimezone(timezone.utc).replace(microsecond=0)
+    try:
+        issued = datetime.fromisoformat(args.now_utc.replace("Z", "+00:00")) if args.now_utc else datetime.now(timezone.utc)
+        if issued.utcoffset() is None:
+            if args.call_api and not args.input_only:
+                raise ValueError("ISSUANCE_CLOCK_REQUIRES_TIMEZONE")
+            issued = issued.replace(tzinfo=timezone.utc)
+        issued = issued.astimezone(timezone.utc).replace(microsecond=0)
+        if args.call_api and not args.input_only:
+            _validated_issuance_utc(issued.isoformat())
+    except (ValueError, OverflowError) as exc:
+        ap.error(f"invalid issuance clock: {exc}")
 
     auto_pointer, auto_state, auto_path = load_auto_state_bundle(repo, AUTO_POINTER)
     cn_package, cn_binding = load_cn_context(repo, DEFAULT_CN_POINTER)
@@ -711,6 +735,8 @@ def main() -> None:
             print(json.dumps({"status": "NOOP_SAME_SOURCES", "forecast_id": latest.get("forecast_id"), "source_fingerprint": fingerprint}, sort_keys=True))
             return
 
+    # Validate the actual serialized issue clock before the paid boundary.
+    _validated_issuance_utc(input_value.get("issued_at_utc"))
     model_output, raw = call_model(
         input_value,
         model=MODEL_DEFAULT,
