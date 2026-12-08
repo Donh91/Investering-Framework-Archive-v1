@@ -385,6 +385,25 @@ class ReceiptDrivenFollowupTests(unittest.TestCase):
         self.assertEqual(len(rows),12)
         self.assertTrue(all(x['status']=='PENDING_ORIGINAL_SOURCE_ADMISSION' for x in rows))
 
+    def test_receipt_to_exact_owner_proof_to_immutable_outcome(self):
+        # Full original caller path with fixture-only authenticated owner seam.
+        (self.repo/self.module.ROOT).mkdir(parents=True)
+        def owner_read(repo, binding, *, as_of):
+            if binding['asset'] != 'ETHBTC' or not binding['target_key'].endswith('-14d'):
+                return None
+            return oracle_owner_fixture(self.module, binding, {'BTCUSDT':100,'ETHUSDT':10},
+                self.module._oracle_time(binding['target_at_utc'])+timedelta(minutes=1))
+        with mock.patch.object(self.module,'_read_owner_oracle_settlement',side_effect=owner_read):
+            rows=self.module.receipt_followup(self.repo,self.now,[self.comment()])
+            again=self.module.receipt_followup(self.repo,self.now,[self.comment(),self.comment()])
+        self.assertEqual(len(rows),12)
+        mature=[x for x in rows if x['status']=='MATURED']
+        self.assertEqual(len(mature),1)
+        self.assertEqual(mature[0]['actual_close'],.1)
+        self.assertEqual(mature[0]['storage_status'],'CREATED')
+        self.assertEqual([x['storage_status'] for x in again if x['status']=='MATURED'],['DUPLICATE_NOOP'])
+        self.assertEqual(len(list((self.repo/self.module.ROOT/'outcomes/exact_targets_v2').iterdir())),1)
+
     def test_actual_w50_frozen_source_is_negative_control(self):
         # Actual #1593/7479261407 receipt values and byte-pinned repository
         # freeze, not a synthetic forecast or an actual settlement claim.
@@ -408,6 +427,126 @@ class ReceiptDrivenFollowupTests(unittest.TestCase):
              mock.patch.object(self.module,'_receipt_run',side_effect=AssertionError('legacy candidate not needed')):
             self.assertEqual(self.module.receipt_followup(root,self.now,[comment]),[])
         read.assert_called_once_with(root,proof['site_checkout_sha'],relative)
+
+
+
+def oracle_owner_fixture(module, binding, prices, retrieved):
+    # Synthetic proof, never a production admission or source receipt.
+    target = module._oracle_time(binding['target_at_utc'])
+    raw, legs = {}, {}
+    for symbol, price in prices.items():
+        url, opened = owner.binance_request(symbol, target)
+        payload = json.dumps([[int(opened.timestamp()*1000),'1','1','1',str(price),'1',
+                              int(target.timestamp()*1000)-1]]).encode()
+        raw[symbol] = payload
+        obs = owner.parse_binance(payload, symbol, target, opened)
+        legs[symbol] = {'source_id':obs['source'],'source_instrument':symbol,
+            'source_candle_open_utc':obs['candle_open_utc'],'source_candle_close_utc':obs['candle_close_utc'],
+            'source_candle_confirmed':True,'source_request_url':url,
+            'source_raw_sha256':hashlib.sha256(payload).hexdigest(),
+            'source_raw_bytes':len(payload),'source_retrieved_at_utc':ISO(retrieved)}
+    receipt = {'contract':module.ORACLE_EVIDENCE_CONTRACT,'owner_contract':owner.OWNER_CONTRACT,
+        'settlement_contract_version':module.ORACLE_SETTLEMENT_CONTRACT,'oracle_binding':copy.deepcopy(binding),
+        'admission':{'receipt_id':999,'receipt_sha256':'d'*64},'legs':legs,'authority':owner.AUTHORITY.copy()}
+    receipt['evidence_sha256'] = owner.digest(receipt)
+    return receipt, raw
+
+
+class OracleOwnerSettlementTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.learning import strategic_compass_outcomes as module
+        self.module = module
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name)
+        (self.repo / module.ROOT).mkdir(parents=True)
+        self.bound = bound('ETHBTC')
+        self.bound['identity']['public_issue_number'] = 1
+        self.bound['forecast'].update(base=.1,bear=.08,bull=.12,flat_baseline=.09)
+        identity = self.bound['identity']
+        year, week, _ = ISSUE.isocalendar()
+        self.cohort = {'receipt_id': 123, 'week': f'{year}-W{week:02d}', 'pages_run_id': 456,
+            'site_checkout_sha': '1'*40, 'machine_issue_number': 1, 'public_issue_number': 1,
+            'freeze_sha256': identity['freeze_sha256'], 'manifest_sha256': 'c'*64,
+            'package_sha256': identity['package_sha256'], 'issued_at_utc': identity['issue_at_utc'],
+            'first_verified_at_utc': ISO(ISSUE+timedelta(minutes=3))}
+        self.binding = module.oracle_settlement_binding(self.cohort,self.bound)
+        self.now = NOW
+        self.receipt, self.raw = oracle_owner_fixture(module, self.binding, {'BTCUSDT':100,'ETHUSDT':10}, NOW)
+
+    def proof(self):
+        return copy.deepcopy(self.receipt), copy.deepcopy(self.raw)
+
+    def run_target(self, proof):
+        with mock.patch.object(self.module,'_read_owner_oracle_settlement',return_value=proof) as read:
+            out=self.module.settle_receipt_target(self.repo,self.cohort,self.bound,as_of=self.now)
+            read.assert_called_once_with(self.repo,self.binding,as_of=self.now)
+        return out
+
+    def rehash(self, receipt):
+        receipt['evidence_sha256']=owner.digest({k:v for k,v in receipt.items() if k!='evidence_sha256'})
+        return receipt
+
+    def test_owner_missing_is_pending_and_no_write(self):
+        self.assertEqual(self.run_target(None)['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+        self.assertFalse((self.repo/self.module.ROOT/'outcomes').exists())
+
+    def test_exact_ratio_persist_idempotent(self):
+        a=self.run_target(self.proof()); self.assertEqual(a['storage_status'],'CREATED')
+        self.assertEqual(a['actual_close'],.1);self.assertEqual(a['model_abs_pct_error'],0)
+        p=self.repo/self.module.ROOT/self.bound['identity']['outcome_path']; raw=p.read_bytes();stat=p.stat()
+        b=self.run_target(self.proof()); self.assertEqual(b['storage_status'],'DUPLICATE_NOOP')
+        self.assertEqual((raw,stat.st_ino,stat.st_mtime_ns),(p.read_bytes(),p.stat().st_ino,p.stat().st_mtime_ns))
+        self.assertNotIn('storage_status',json.loads(raw)); self.assertEqual(json.loads(raw)['settlement_evidence_sha256'],self.receipt['evidence_sha256'])
+
+    def test_mismatch_and_tampered_receipt_fail_closed(self):
+        for key,value in [('week','2026-W01'),('target_key','other'),('target_at_utc',ISO(T+timedelta(hours=1))),('freeze_sha256','f'*64),('package_sha256','f'*64),('manifest_sha256','f'*64),('forecast_sha256','f'*64),('receipt_id',9)]:
+            with self.subTest(key=key):
+                r,raw=self.proof();r['oracle_binding'][key]=value
+                self.assertEqual(self.run_target((self.rehash(r),raw))['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+        r,raw=self.proof();r['evidence_sha256']='f'*64
+        self.assertEqual(self.run_target((r,raw))['reason'],'ORACLE_SETTLEMENT_EVIDENCE_HASH_MISMATCH')
+        self.assertFalse((self.repo/self.module.ROOT/'outcomes').exists())
+
+    def test_missing_wrong_leg_hash_clock_and_request_fail_closed(self):
+        for change in ('missing','direct_cross','wrong_hash','wrong_clock','wrong_request','wrong_instrument','raw_tamper'):
+            with self.subTest(change=change):
+                r,raw=self.proof()
+                if change=='missing':raw.pop('ETHUSDT')
+                elif change=='direct_cross':raw['ETHBTC']=raw.pop('ETHUSDT');r['legs']['ETHBTC']=r['legs'].pop('ETHUSDT')
+                elif change=='wrong_hash':r['legs']['ETHUSDT']['source_raw_sha256']='f'*64
+                elif change=='wrong_clock':r['legs']['ETHUSDT']['source_candle_close_utc']=ISO(T)
+                elif change=='wrong_request':r['legs']['ETHUSDT']['source_request_url']=r['legs']['BTCUSDT']['source_request_url']
+                elif change=='wrong_instrument':r['legs']['ETHUSDT']['source_instrument']='ETHBTC'
+                else:raw['ETHUSDT']=raw['ETHUSDT']+b' '
+                self.assertEqual(self.run_target((self.rehash(r),raw))['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+        self.assertFalse((self.repo/self.module.ROOT/'outcomes').exists())
+
+    def test_replacement_receipt_cannot_overwrite(self):
+        self.assertEqual(self.run_target(self.proof())['storage_status'],'CREATED')
+        p=self.repo/self.module.ROOT/self.bound['identity']['outcome_path'];before=p.read_bytes()
+        r,raw=self.proof();r['admission']['receipt_id']=1000
+        self.assertEqual(self.run_target((self.rehash(r),raw))['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+        self.assertEqual(p.read_bytes(),before)
+
+    def test_legacy_contract_or_authority_rejected(self):
+        for change in ('legacy','authority','missing_admission'):
+            r,raw=self.proof()
+            if change=='legacy':r['contract']='FORECAST_SETTLEMENT_EVIDENCE_v1'
+            elif change=='authority':r['authority']['portfolio_action']=True
+            else:r['admission']={}
+            self.assertEqual(self.run_target((self.rehash(r),raw))['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+        self.assertFalse((self.repo/self.module.ROOT/'outcomes').exists())
+
+    def test_absent_accessor_fail_closed(self):
+        # Simulate the current original owner (no ORACLE accessor) even
+        # after a future reviewed extension has landed.
+        with mock.patch.object(owner,'read_verified_oracle_settlement',create=True,new=None):
+            # A present non-callable is invalid, not source admission.
+            with self.assertRaises(TypeError):
+                self.module._read_owner_oracle_settlement(self.repo,self.binding,as_of=self.now)
+        self.assertEqual(self.run_target(None)['status'],'PENDING_ORIGINAL_SOURCE_ADMISSION')
+
 
 
 if __name__ == "__main__":

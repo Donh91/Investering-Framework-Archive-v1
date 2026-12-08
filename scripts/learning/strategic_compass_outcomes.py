@@ -305,13 +305,13 @@ def preview_exact_target(bound, observations, *, as_of):
             or _oracle_time(obs['candle_open_utc'])!=expected_open or _oracle_time(obs['candle_close_utc'])!=expected_close):
             raise ValueError('ORACLE_EXACT_CANDLE_MISMATCH')
         prices[symbol]=obs['close']
-        receipts[symbol]={'raw_sha256':row['raw_sha256'],'retrieved_at_utc':row['retrieved_at_utc'],'source':obs['source'],'source_request_url':expected_url,'instrument':symbol,'candle_close_utc':obs['candle_close_utc']}
+        receipts[symbol]={'raw_sha256':row['raw_sha256'],'retrieved_at_utc':row['retrieved_at_utc'],'source':obs['source'],'source_request_url':expected_url,'instrument':symbol,'candle_open_utc':obs['candle_open_utc'],'candle_close_utc':obs['candle_close_utc'],'close':obs['close'],'raw_bytes':len(raw)}
     actual=prices['ETHUSDT']/prices['BTCUSDT'] if asset=='ETHBTC' else prices[LEGS[asset][0]]
     if not _oracle_positive(actual):
         raise ValueError('ORACLE_ACTUAL_INVALID')
     flat=forecast['flat_baseline']
     result={**base_result,'status':'EXACT_EVIDENCE_PREVIEW','quote':QUOTES[asset],'target_at_utc':identity['target_at_utc'],
-        'forecast_package_sha256':package,'forecast_freeze_sha256':freeze,'source_receipts':receipts,
+        'forecast_package_sha256':package,'forecast_freeze_sha256':freeze,'source_receipts':receipts,'actual_close':actual,
         'model_abs_pct_error':abs(forecast['base']/actual-1)*100,
         'flat_abs_pct_error':abs(flat/actual-1)*100,
         'terminal_sensitivity_contains_actual':forecast['bear']<=actual<=forecast['bull']}
@@ -671,10 +671,131 @@ def _receipt_frozen_targets(repo, comment, now):
     bound = bind_forward_payload(package_raw, freeze_raw, manifest_raw,
                                  expected_package_sha=package_sha, expected_freeze_sha=freeze_sha)
     return {'receipt_id': comment['id'], 'week': proof['week'], 'pages_run_id': proof['pages_run_id'],
+            'site_checkout_sha': proof['site_checkout_sha'],
             'machine_issue_number': issue, 'public_issue_number': public,
             'freeze_sha256': freeze_sha, 'manifest_sha256': manifest_sha, 'package_sha256': package_sha,
             'issued_at_utc': proof['original_issued_at_utc'], 'first_verified_at_utc': proof['cdn_checked_at_utc'],
             'targets': bound['targets']}
+
+
+# Extension of the original price owner, not a second source or forecast cohort.
+from scripts.learning import forecast_settlement_price_owner as settlement_owner
+
+ORACLE_EVIDENCE_CONTRACT = 'FORECAST_SETTLEMENT_ORACLE_EVIDENCE_v1'
+ORACLE_SETTLEMENT_CONTRACT = 'FORECAST_SETTLEMENT_ORACLE_EXACT_TARGET_TIME_v1'
+
+
+def oracle_settlement_binding(cohort, bound):
+    identity = bound['identity']
+    publication = {k: cohort[k] for k in (
+        'receipt_id', 'week', 'pages_run_id', 'site_checkout_sha',
+        'machine_issue_number', 'public_issue_number', 'freeze_sha256',
+        'manifest_sha256', 'package_sha256', 'issued_at_utc', 'first_verified_at_utc')}
+    for key in ('machine_issue_number', 'public_issue_number', 'freeze_sha256', 'package_sha256'):
+        if identity[key] != publication[key]:
+            raise ValueError('ORACLE_SETTLEMENT_PUBLICATION_MISMATCH')
+    if any(type(publication[k]) is not int or publication[k] <= 0 for k in (
+            'receipt_id', 'pages_run_id', 'machine_issue_number', 'public_issue_number')):
+        raise ValueError('ORACLE_SETTLEMENT_PUBLICATION_ID_INVALID')
+    if any(not isinstance(publication[k], str) or not re.fullmatch('[0-9a-f]{64}', publication[k])
+           for k in ('freeze_sha256', 'manifest_sha256', 'package_sha256')):
+        raise ValueError('ORACLE_SETTLEMENT_PUBLICATION_HASH_INVALID')
+    if not re.fullmatch('[0-9a-f]{40}', publication['site_checkout_sha']):
+        raise ValueError('ORACLE_SETTLEMENT_CHECKOUT_INVALID')
+    issued, verified, target = map(_oracle_time, (publication['issued_at_utc'],
+        publication['first_verified_at_utc'], identity['target_at_utc']))
+    year, week, _ = issued.isocalendar()
+    if (publication['week'] != f'{year}-W{week:02d}' or issued != _oracle_time(identity['issue_at_utc'])
+            or not issued <= verified <= issued + timedelta(hours=36) or verified >= target):
+        raise ValueError('ORACLE_SETTLEMENT_PUBLICATION_CLOCK_INVALID')
+    return {**publication, 'target_key': identity['target_key'], 'target_at_utc': identity['target_at_utc'],
+            'asset': identity['asset'], 'quote': identity['quote'],
+            'forecast_sha256': settlement_owner.digest(bound['forecast'])}
+
+
+def _read_owner_oracle_settlement(repo, binding, *, as_of):
+    # The original owner must independently authenticate admission and source
+    # custody, not return a self-hashed JSON file as proof of authorization.
+    # Absent reviewed owner extension means no live settlement, by design.
+    try:
+        from scripts.learning.forecast_settlement_price_owner import read_verified_oracle_settlement
+    except ImportError:
+        return None
+    return read_verified_oracle_settlement(repo, binding, as_of=as_of)
+
+
+def _admitted_oracle_outcome(bound, binding, owner_proof, *, as_of):
+    """Consume only a proof from the original owner's verified accessor.
+
+    This is an integrity/semantic validator, not independent source admission.
+    No caller-controlled path, HTTP request, or legacy forecast-ID relabeling.
+    """
+    receipt, raw_legs = owner_proof
+    fields = {'contract', 'owner_contract', 'settlement_contract_version', 'oracle_binding',
+              'admission', 'legs', 'authority', 'evidence_sha256'}
+    if (not isinstance(receipt, dict) or set(receipt) != fields
+            or receipt['contract'] != ORACLE_EVIDENCE_CONTRACT
+            or receipt['owner_contract'] != settlement_owner.OWNER_CONTRACT
+            or receipt['settlement_contract_version'] != ORACLE_SETTLEMENT_CONTRACT
+            or settlement_owner.digest(receipt['oracle_binding']) != settlement_owner.digest(binding)
+            or receipt['authority'] != settlement_owner.AUTHORITY
+            or any(v is not False for v in receipt['authority'].values())):
+        raise ValueError('ORACLE_SETTLEMENT_RECEIPT_INVALID')
+    if settlement_owner.digest({k:v for k,v in receipt.items() if k != 'evidence_sha256'}) != receipt['evidence_sha256']:
+        raise ValueError('ORACLE_SETTLEMENT_EVIDENCE_HASH_MISMATCH')
+    admission = receipt['admission']
+    if (not isinstance(admission, dict) or set(admission) != {'receipt_id', 'receipt_sha256'}
+            or type(admission['receipt_id']) is not int or admission['receipt_id'] <= 0
+            or not re.fullmatch('[0-9a-f]{64}', admission['receipt_sha256'])):
+        raise ValueError('ORACLE_SETTLEMENT_ADMISSION_INVALID')
+    expected = set(LEGS[binding['asset']])
+    if (not isinstance(raw_legs, dict) or not isinstance(receipt['legs'], dict)
+            or set(raw_legs) != expected or set(receipt['legs']) != expected):
+        raise ValueError('ORACLE_SETTLEMENT_LEG_SET_INVALID')
+    observations = {}
+    target = _oracle_time(binding['target_at_utc'])
+    for symbol in sorted(expected):
+        leg, raw = receipt['legs'][symbol], raw_legs[symbol]
+        if (not isinstance(leg, dict) or set(leg) != {'source_id', 'source_instrument',
+                'source_candle_open_utc', 'source_candle_close_utc', 'source_candle_confirmed',
+                'source_request_url', 'source_raw_sha256', 'source_raw_bytes', 'source_retrieved_at_utc'}
+                or leg['source_id'] != 'BINANCE_SPOT_MARKET_DATA_ONLY_KLINES'
+                or leg['source_instrument'] != symbol or leg['source_candle_confirmed'] is not True
+                or _oracle_time(leg['source_candle_open_utc']) != target - timedelta(minutes=1)
+                or _oracle_time(leg['source_candle_close_utc']) != target - timedelta(milliseconds=1)
+                or not isinstance(raw, bytes) or type(leg['source_raw_bytes']) is not int
+                or len(raw) != leg['source_raw_bytes']):
+            raise ValueError('ORACLE_SETTLEMENT_LEG_INVALID')
+        observations[symbol] = {'raw': raw, 'raw_sha256': leg['source_raw_sha256'],
+            'retrieved_at_utc': leg['source_retrieved_at_utc'], 'source_request_url': leg['source_request_url']}
+    preview = preview_exact_target(bound, observations, as_of=as_of)
+    if preview['status'] != 'EXACT_EVIDENCE_PREVIEW':
+        raise ValueError('ORACLE_SETTLEMENT_PREVIEW_NOT_MATURE')
+    return {**preview, 'contract': 'ORACLE_EXACT_TARGET_OUTCOME_v1', 'status': 'MATURED',
+            'authority': {'portfolio_execution': False, 'scientific_promotion': False, 'canonical_promotion': False},
+            'publication_binding': binding, 'forecast': bound['forecast'],
+            'settlement_evidence_sha256': receipt['evidence_sha256'], 'settlement_admission': admission}
+
+
+def settle_receipt_target(repo, cohort, bound, *, as_of):
+    preview = preview_exact_target(bound, {}, as_of=as_of)
+    publication = {k:v for k,v in cohort.items() if k != 'targets'}
+    if preview['status'] != 'PENDING_EXACT_EVIDENCE':
+        return {**preview, 'publication_binding': publication}
+    pending = {**preview, 'status': 'PENDING_ORIGINAL_SOURCE_ADMISSION', 'publication_binding': publication}
+    try:
+        binding = oracle_settlement_binding(cohort, bound)
+        proof = _read_owner_oracle_settlement(repo, binding, as_of=as_of)
+        if proof is None:
+            return pending
+        outcome = _admitted_oracle_outcome(bound, binding, proof, as_of=as_of)
+        storage = persist_owner_admitted_outcome(repo / ROOT, outcome)
+        return {**outcome, 'storage_status': storage}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError) as exc:
+        # Do not let an optional evidence rejection interrupt legacy maturation.
+        code = str(exc)
+        return {**pending, 'reason': code if re.fullmatch(r'ORACLE_[A-Z_]+', code)
+                else 'ORACLE_OWNER_EVIDENCE_REJECTED'}
 
 
 def receipt_followup(repo, now, comments):
@@ -707,14 +828,7 @@ def receipt_followup(repo, now, comments):
                 if key in seen or now < _oracle_time(identity['target_at_utc']):
                     continue
                 seen.add(key)
-                preview = preview_exact_target(target, {}, as_of=now)
-                if preview['status'] == 'PENDING_EXACT_EVIDENCE':
-                    # Existing settlement owner receipts are bound to their
-                    # own forecast IDs. Do not invent an ORACLE forecast ID,
-                    # re-label another receipt, or fetch a competing price.
-                    preview['status'] = 'PENDING_ORIGINAL_SOURCE_ADMISSION'
-                preview['publication_binding'] = {k:v for k,v in cohort.items() if k != 'targets'}
-                results.append(preview)
+                results.append(settle_receipt_target(repo, cohort, target, as_of=now))
     return results
 
 
