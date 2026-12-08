@@ -331,3 +331,46 @@ def test_site_receipt_symlink_or_non_object_rejected(tmp_path):
     link.write_text("[]")
     with pytest.raises(SystemExit, match="public_scorecard_site_receipt_not_object"):
         public_score.read_site_freeze_receipt(link, 2026, 46)
+
+def test_oracle_builder_default_off_and_binding_failure_isolated(monkeypatch):
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    from scripts.learning import strategic_compass
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    opts = dict(generated_unix=fixture.generated, target_year=2026,
+                target_week=51, public_issue=38)
+    before = mod.canonical_bytes(value)
+    legacy = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(), **opts)
+    assert legacy[0] == value and legacy[1] == manifest
+    assert "strategic_forward_path_v2" not in legacy[2]["forecast_freeze"]
+    enabled = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(),
+                                         strategic_enabled=True, **opts)
+    assert enabled[2]["forecast_freeze"]["strategic_forward_path_v2"]["status"] == "EXPERIMENTAL"
+    assert enabled[0]["readable_markdown"] == value["readable_markdown"]
+    assert enabled[0]["x_ready_markdown"] == value["x_ready_markdown"]
+    def reject(*args, **kwargs):
+        raise ValueError("STRATEGIC_NONFINITE_JSON")
+    monkeypatch.setattr(strategic_compass, "bind_forward_payload", reject)
+    fallback = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(),
+                                          strategic_enabled=True, **opts)
+    assert fallback[0] == value
+    assert fallback[1]["strategic_forward_path_v2_status"]["status"] == "UNAVAILABLE"
+    assert "strategic_forward_path_v2" not in fallback[2]["forecast_freeze"]
+    assert mod.canonical_bytes(value) == before
+    assert "strategic_forward_path_v2_status" not in manifest
+
+
+def test_oracle_builder_invokes_transaction_before_canonical_writes():
+    source = (ROOT / "scripts/cycle_navigator/build_weekly_cycle_navigator.py").read_text()
+    main = next(n for n in ast.parse(source).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and
+             isinstance(n.func, ast.Name) and n.func.id == "assemble_weekly_package"]
+    assert len(calls) == 1
+    assert any(k.arg == "strategic_enabled" for k in calls[0].keywords)
+    assert calls[0].lineno < next(i for i, line in enumerate(source.splitlines(), 1)
+                                if 'target_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").write_bytes' in line)

@@ -121,7 +121,8 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         month = result['decision_projection']['next_21_30d']
         self.assertEqual(month, self.value['decision_projection']['next_21_30d'])
         self.assertIn('Method: '+METHOD, result['readable_markdown'])
-        self.assertIn('Strategic method: '+STRATEGIC_METHOD_V2, result['readable_markdown'])
+        self.assertEqual(result['readable_markdown'], self.value['readable_markdown'])
+        self.assertEqual(result['x_ready_markdown'], self.value['x_ready_markdown'])
         with TemporaryDirectory() as d:
             repo = Path(d)
             path = repo/'CYCLE_NAVIGATOR_SOURCE_MANIFEST.json'
@@ -149,6 +150,29 @@ class StrategicNativeIssuerTests(unittest.TestCase):
             package["decision_projection"][FIELD]["status"] = "UNAVAILABLE"
         with self.assertRaisesRegex(ValueError, "STRATEGIC_PROJECTION_MISMATCH"):
             self.bind(self.run_finalizer(self.proof()), tamper=tamper)
+
+    def test_late_week_admission_reason(self):
+        result = finalize_strategic(self.value, self.capture, self.proof(),
+            generated_unix=self.generated + 3 * 86400, target_year=2026, target_week=51)
+        block = result["forecast_freeze"][FIELD]
+        self.assertEqual(block["status"], "UNAVAILABLE")
+        self.assertEqual(block["admission_reason"], "STRATEGIC_SOURCE_CLOCK_INVALID")
+
+    def test_cross_path_tamper_rejected_after_all_hashes_recomputed(self):
+        result = self.run_finalizer(self.proof())
+        row = result["forecast_freeze"][FIELD]["assets"]["ETHBTC"]
+        row["path"][0]["base"] *= 1.00001
+        with self.assertRaisesRegex(ValueError, "STRATEGIC_CROSS_PATH_INVALID"):
+            self.bind(result)
+
+    def test_receiver_rejects_stale_reference_after_all_hashes_recomputed(self):
+        result = self.run_finalizer(self.proof())
+        block = result["forecast_freeze"][FIELD]
+        block["source_proof"]["completed_week"] = "2026-W49"
+        for row in block["assets"].values():
+            row["source_reference_at_utc"] = "2026-12-07T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "STRATEGIC_SOURCE_REFERENCE_CLOCK_INVALID"):
+            self.bind(result)
 
     def test_native_manifest_tamper_rejected(self):
         def tamper(package, freeze, manifest):

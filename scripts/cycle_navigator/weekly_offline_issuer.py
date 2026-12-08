@@ -394,10 +394,12 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
         obj.pop(CLOCK,None)
     clock = build_strategic_target_clock(generated_unix,out['issue_number'])
     source = None
+    admission_reason = None
     try:
         source = admit_strategic_source(capture,proof,generated_unix=generated_unix,target_year=target_year,target_week=target_week)
-    except (ValueError,TypeError,RuntimeError,OverflowError,OSError):
-        pass
+    except (ValueError,TypeError,RuntimeError,OverflowError,OSError) as exc:
+        code = str(exc)
+        admission_reason = code if re.fullmatch(r"STRATEGIC_[A-Z_]+", code) else "STRATEGIC_SOURCE_UNQUALIFIED"
     paths = {}
     if source:
         for a,o in source['assets'].items():
@@ -421,6 +423,8 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
         points = [{**p,'target_unix':clock['origin_unix']+p['day']*86400} for p in points]
         assets[a] = {'status':'EXPERIMENTAL','quote':quote,'source_reference':ref,'source_reference_at_utc':source['source_reference_at_utc'],'path':points,'targets':{str(d):{**points[d-1],'status':'EXPERIMENTAL','direction':_direction(points[d-1]['base'],ref),'flat_baseline':ref,'prior_week_momentum_direction':momentum} for d in STRATEGIC_TARGET_DAYS}}
     payload = {'contract':'CN_STRATEGIC_FORWARD_PATH_v2','method':STRATEGIC_METHOD_V2,'status':'EXPERIMENTAL' if any(a['status']=='EXPERIMENTAL' for a in assets.values()) else 'UNAVAILABLE','source_proof':source['source_proof'] if source else None,'semantics':'TERMINAL_SENSITIVITY_NOT_CALIBRATED_INTERVAL_OR_INTRAPERIOD_EXTREMA','reference_semantics':'PREVIOUS_COMPLETED_WEEK_CLOSE_NOT_ISSUE_PRICE','authority':{'portfolio_execution':False,'edge_validated':False,'scientific_promotion':False},'assets':assets}
+    if payload["status"] == "UNAVAILABLE":
+        payload["admission_reason"] = admission_reason or "STRATEGIC_NO_VALID_ASSET_PATH"
     freeze[CLOCK]=clock
     freeze[FIELD]=payload
     # Keep the legacy 21–30d/4–8w fields and scorer contract distinct. Never
@@ -429,14 +433,6 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     # The outer weekly issuer still owns unchanged v1 seven-day and constant
     # legacy NO_EDGE calls. Version only the additive strategic payload; changing
     # the outer method would relabel legacy abstentions and risk lineage.
-    # Retain exact v1 protection and seven-day data; append explicit lane text.
-    for key in ('readable_markdown','x_ready_markdown'):
-        text = out[key]
-        lines=['','## Experimental strategic targets (source reference, not issue-to-target return)',
-               'Strategic method: '+STRATEGIC_METHOD_V2]
-        for a,r in assets.items():
-            t=r['targets']['28']
-            lines.append(f"{a} 28d: {t['direction']} / {t['base']:.6g} {r['quote']}" if t['status']=='EXPERIMENTAL' else f'{a} 28d: UNAVAILABLE')
-        lines.append('Terminal sensitivity scenarios; no calibrated probabilities, regime claim or portfolio authority. Legacy checkpoint lane unchanged.')
-        out[key]=text+'\n'.join(lines)
+    # No public 28d direction or alternate public forecast before the original
+    # authority owner explicitly admits it. Preserve both public texts exactly.
     return out
