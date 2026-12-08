@@ -1,0 +1,79 @@
+{
+  "authority": {
+    "automatic_rule_changes": false,
+    "portfolio_execution": false,
+    "shadow_only": true
+  },
+  "calibration_group": "ETH:24H:NO_EDGE:4_of_8",
+  "calibration_key": "4_of_8",
+  "contract": "INTRADAY_DIRECTION_OUTCOME_v1",
+  "due_at_utc": "2026-12-08T07:00:00Z",
+  "evidence_deadline_utc": "2026-12-08T08:30:00Z",
+  "evidence_wait_hours": 1.796628,
+  "frozen_calibrated_probability_pct": null,
+  "horizon_hours": 24,
+  "issued_at_utc": "2026-12-07T07:09:03.021925Z",
+  "measured_at_utc": "2026-12-08T08:47:47.859412Z",
+  "predicted_direction": "NO_EDGE",
+  "prediction_path": "04_MARKET_LEARNING/intraday_execution/direction_predictions/2026/12/07/20261207T070903Z.json",
+  "prediction_sha256": "d2e258c3845cb22ca2df7b7f96f54065956965fb224a517df1c8fcfa138cc1a2",
+  "production_context": {
+    "commit_sha": "c990b38bd939f100dccb351519a68fd1f3beae1f",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "48022535698"
+  },
+  "reason": "EXACT_DUE_OWNER_CANDLE_MISSING_AFTER_GRACE",
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "source_candle_open_utc": "2026-12-07T06:00:00+00:00",
+  "source_price_observation_utc": "2026-12-07T07:00:00Z",
+  "start_value": 1489.8,
+  "status": "CENSORED",
+  "substitute_later_price_forbidden": true,
+  "target": "ETH",
+  "votes": [
+    {
+      "direction": "UP",
+      "family": "return_1h",
+      "value": 0.2800140007
+    },
+    {
+      "direction": "UP",
+      "family": "return_4h",
+      "value": 1.3207470177777125
+    },
+    {
+      "direction": "UP",
+      "family": "session_vwap",
+      "value": 1.8345208722280182
+    },
+    {
+      "direction": "DOWN",
+      "family": "momentum_acceleration",
+      "value": -0.06551379479300001
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_balance",
+      "value": 0.492374911896
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_change",
+      "value": -0.06543635123833336
+    },
+    {
+      "direction": "DOWN",
+      "family": "ethbtc_1h",
+      "value": -0.322061191626
+    },
+    {
+      "direction": "UP",
+      "family": "breadth_balance",
+      "value": 0.81
+    }
+  ]
+}
