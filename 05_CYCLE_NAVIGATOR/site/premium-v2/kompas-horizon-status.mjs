@@ -5,7 +5,7 @@
  * verifier. Unknown/missing source never becomes an affirmative direction.
  */
 import {originalWeekPriceLabel} from './original-week-price-readback.mjs';
-import {verifiedLiveMomentum} from './compass-overview.mjs';
+import {verifiedLiveMomentum,observedMarketClock} from './compass-overview.mjs';
 
 export const KOMPAS_HORIZONS=Object.freeze([
   ['NOW','Nu','Now','OBSERVED'],
@@ -61,6 +61,7 @@ function trustedStrategicContext(trace,strategic){
 export function kompasHorizonStatusRows({compass,view,lang='da',observationCurrent=false,strategic=null,trace=null,originalWeekPrice=null,now=Date.now()}={}){
   const verified=validOfficial(compass,view);
   const independent=verifiedLiveMomentum({compass,view,now});
+  const clock=observedMarketClock({compass,now});
   const weekPriceText=originalWeekPriceLabel(originalWeekPrice,{lang});
   const weekOnly=(row)=>({...row,status:'SOURCE_ISSUED_WEEK_PRICE_ONLY',
     tone:'mixed',sourceStatus:'ORIGINAL_WEEK_PRICE_NOT_DAILY_ACTION',
@@ -100,9 +101,13 @@ export function kompasHorizonStatusRows({compass,view,lang='da',observationCurre
           priceLabel:tr(lang,'BTC-retning · ikke kursmål','BTC direction · not a price target')};
     }
     if(kind==='OBSERVED'&&(verified||independent)){
-      const info=independent?directions[independent.direction]:observationCurrent&&verified?directions[compass.market_now?.directional_state]:null;
-      const v=info?tr(lang,info[0],info[1]):
-        tr(lang,'Måling ikke frisk','Observation not current');
+      const info=independent?directions[independent.direction]:
+        observationCurrent&&verified&&clock.state==='FRESH_OBSERVATION'?directions[compass.market_now?.directional_state]:null;
+      const unavailable=clock.state==='OBSERVATION_DELAYED'?tr(lang,'Måling forsinket','Observation delayed'):
+        clock.state==='NO_NEW_PRICE_OBSERVATION'?tr(lang,'Ingen ny måling','No new observation'):
+        tr(lang,'Ingen gyldig måling','No verified observation');
+      const age=Number.isFinite(clock.ageSeconds)?' · '+Math.floor(clock.ageSeconds/60)+' min': '';
+      const v=info?tr(lang,info[0],info[1]):unavailable+age;
       return {...row,status:info?'CURRENT_OBSERVATION':'OBSERVATION_UNAVAILABLE',
         tone:info?info[2]:'missing',value:v,
         sourceLabel:tr(lang,'Observeret momentum, ikke prognose','Observed momentum, not a forecast'),
@@ -116,6 +121,16 @@ export function kompasHorizonStatusRows({compass,view,lang='da',observationCurre
     if(kind==='OFFICIAL'){
       const h=compass.horizons?.[officialId];
       const info=directions[h?.expected_direction];
+      // A verified abstention is evidence, not a missing source and not
+      // a directional prediction. Reuse the existing nonbinding status.
+      if(h?.expected_direction==='NO_EDGE')
+        return {...row,status:'NONBINDING_CONTEXT',tone:'missing',
+          sourceStatus:'OFFICIAL_SOURCE_NO_EDGE',
+          value:tr(lang,directions.NO_EDGE[0],directions.NO_EDGE[1]),
+          sourceLabel:tr(lang,'Officiel vurdering · ingen dokumenteret fordel',
+            'Official assessment · no proven edge'),
+          priceLabel:id==='H5_7D'&&weekPriceText?weekPriceText:
+            tr(lang,'Ingen retningsprognose eller kursmål','No directional forecast or price target')};
       if(!info||!['UP','DOWN','MIXED','SIDEWAYS','LEAN_BULLISH','LEAN_BEARISH'].includes(h.expected_direction))
         return id==='H5_7D'&&weekPriceText?weekOnly(row):row;
       return {...row,label:tr(lang,da,en),kind,status:'OFFICIAL_DIRECTION_ONLY',
@@ -137,4 +152,51 @@ export function kompasHorizonStatusRows({compass,view,lang='da',observationCurre
   });
   return {contract:'CN_KOMPAS_PRO_14_HORIZON_PRESENTATION_v1',
     officialSourceCurrent:verified,rows:out};
+}
+
+export function forwardPathRows(matrix,{longReading,lang='da'}={}){
+  const say=(da,en)=>tr(lang,da,en);
+  const noSource=say('Ingen kvalificeret offentlig kilde har udstedt denne horisont.',
+    'No qualified public source issued this horizon.');
+  const unavailable=(id,label,sourceLabel=noSource)=>({
+    id,label,sourceLabel,tone:'missing',status:'UNAVAILABLE',
+    value:say('Utilgængelig','Unavailable')
+  });
+  const admitted=new Set(['CURRENT_OBSERVATION','OFFICIAL_DIRECTION_ONLY','NONBINDING_CONTEXT',
+    'VERIFIED_STRATEGIC_CONTEXT_ONLY']);
+  const read=(id,reason)=>{
+    const row=matrix.rows.find(x=>x.id===id);
+    if(!admitted.has(row.status)||
+      (row.status==='NONBINDING_CONTEXT'&&row.sourceStatus!=='OFFICIAL_SOURCE_NO_EDGE'))
+      return unavailable(id,row.label,reason);
+    // The frozen calendar-week close has a different target from a rolling outlook.
+    if(id!=='H5_7D')return row;
+    return {...row,priceLabel:row.sourceStatus==='OFFICIAL_SOURCE_NO_EDGE'?
+      say('Ingen retningsprognose eller kursmål','No directional forecast or price target'):
+      say('Retning, ikke kursmål','Direction, not a price target')};
+  };
+  const longLabel=say('4–8 uger · altcoins','4–8 weeks · altcoins');
+  const long=longReading?.current&&longReading.hasDirection?{
+    id:'H4_8W',label:longLabel,sourceLabel:say('Officiel altcoin-vurdering','Official altcoin assessment'),
+    value:longReading.direction,tone:'mixed',status:'OFFICIAL_ALTCOIN_CONTEXT',
+    priceLabel:say('Ingen udstedt BTC/ETH-kurssti','No issued BTC/ETH price path')
+  }:unavailable('H4_8W',longLabel);
+  const tactical=say('En frisk, afstemt officiel Kompas-udstedelse med retningsvurdering mangler.',
+    'A fresh, aligned Official Compass issue with a directional assessment is unavailable.');
+  return [
+    read('NOW',say('Ingen frisk kildeverificeret momentumobservation.','No fresh source-verified momentum observation.')),
+    unavailable('H0_12H',say('Frem til 12 timer','Next 12 hours'),
+      say('Den korte kilde leverer målt momentum. Der er ingen separat 12-timersprognose.',
+        'The short-term source provides observed momentum. No separate 12-hour forecast is issued.')),
+    read('H1_3D',tactical),read('H5_7D',tactical),read('H8_14D'),read('H15_21D'),read('H2_3W',tactical),
+    unavailable('H22_30D',say('22–30 dage','22–30 days'),
+      say('Den strategiske kilde udsteder kun kontekst for 21–30 dage.',
+        'The strategic source only issues context for 21–30 days.')),
+    read('H21_30D',say('En afstemt og kildeverificeret strategisk udstedelse mangler.',
+      'An aligned, source-verified strategic issue is unavailable.')),
+    unavailable('H4_6W',say('4–6 uger','4–6 weeks'),
+      say('Den eksisterende længere kilde dækker altcoins over 4–8 uger.',
+        'The existing longer-horizon source covers altcoins over 4–8 weeks.')),
+    long
+  ];
 }

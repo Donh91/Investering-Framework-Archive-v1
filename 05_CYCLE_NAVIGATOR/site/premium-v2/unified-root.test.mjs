@@ -162,7 +162,7 @@ test('design keeps W44 without invented daily forecast, and source-issued 7d pat
  assert.match(style,/#variant-panel #range-band/);
  assert.match(style,/#variant-panel \.alt-token \{display:none!important\}/);
  assert.match(runtime,/renderQuickDecision\(\)/);
- assert.match(runtime,/renderRiskQuick\(\)/);
+ assert.match(runtime,/renderRiskQuick\(protectionReadback\)/);
  assert.match(runtime,/renderAltMilestone\(\)/);
  assert.match(runtime,/altseasonDisplay\(feeds\?\.latest,feeds\?\.compass/);
  const alt=await import('../cycle-participation.mjs');
@@ -264,15 +264,21 @@ test('pullback first fold mirrors only eligible official PRO stages, never raise
   'cn-risk-quick-onset','cn-risk-quick-state','cn-risk-quick-steps'
  ])assert.equal(id(html,marker),1,'missing or duplicate source-bound risk field '+marker);
  const runtime=await read('./root-compass-pro.mjs');
- assert.match(runtime,/view\.compass\.permit_path_live_gates===true/);
- assert.match(runtime,/feeds\.compass\.data_status==='OK'/);
- assert.match(runtime,/feeds\.compass\.compass_id===view\.compass\.compass_id/);
- assert.match(runtime,/feeds\.compass\.weekly_context\?\.status==='ALIGNED'/);
+ const upstream=await read('../vnext-live/compass-pro-readback.mjs');
+ assert.match(upstream,/view\?\.compass\?\.permit_path_live_gates!==true/);
+ assert.match(upstream,/official\?\.data_status!=='OK'/);
+ assert.match(upstream,/view\.compass\.compass_id!==official\.compass_id/);
+ assert.match(upstream,/official\.weekly_context\?\.status!=='ALIGNED'/);
  assert.match(runtime,/copy\?\.action_authority===false/);
  assert.match(runtime,/copy\?\.risk_state===p\?\.pullback_risk_state/);
- assert.match(runtime,/\$\('pro-risk-stage'\)\?\.textContent/);
- assert.match(runtime,/\$\('pro-guidance'\)\?\.textContent/);
+ assert.match(runtime,/const protectionReadback=renderProductExperience\(view,feeds,lang\)/);
+ assert.match(runtime,/renderRiskQuick\(protectionReadback\)/);
+ assert.match(runtime,/stage\?pro\.guidance/);
  assert.match(runtime,/surface\.dataset\.current=stage\?'true':'false'/);
+ assert.match(runtime,/const stage=pro\.severity===null\?null/);
+ assert.match(runtime,/if\(!stage\)\{copy\.dataset\.current='false';copy\.dataset\.prior='false';copy\.removeAttribute\('aria-current'\);\}/);
+ assert.equal(id(html,'cn-forward-path-rows'),1);
+ assert.match(runtime,/renderHorizonRows\(host,forwardPathRows\(matrix,\{longReading,lang\}\),lang\)/);
  assert.doesNotMatch(runtime,/const\s+pullbackThreshold\s*=/);
  assert.doesNotMatch(html,/eventProbability\s*:\s*\d/);
  const css=await read('./premium-tabs.css');
@@ -386,6 +392,9 @@ test('Kompas WAIT is a contextual answer with horizon, distinct review window an
  assert.match(explainPosture(reading,'da'),/Intet nyt køb eller salg er bekræftet/);
  assert.equal(sourceWatch({latest,compass,view,lang:'da',now})?.text,
    'Hold øje med, om ETH/BTC og markedsbredden forbedres.');
+ assert.equal(sourceWatch({latest:{},compass,view,lang:'da',now}),null);
+ assert.equal(sourceWatch({latest:{},compass,view,lang:'en',now})?.text,'Watch whether ETH/BTC and breadth recover.');
+ assert.equal(sourceWatch({latest,compass:{...compass,full_stack:{...compass.full_stack,truth_banner:{inherited:true}}},view,lang:'da',now}),null);
  assert.match(explainPosture(reading,'en'),/Wait = evidence points both ways/);
  const down={...compass,horizons:{NEXT_1_3D:{
    ...compass.horizons.NEXT_1_3D,expected_direction:'DOWN'}}};
@@ -688,7 +697,7 @@ test('source-trace status and research horizon use the original owner, never a f
  assert.equal(displayPublicStatus('INVALID_SOURCE_ENUM','da'),'Ukendt kildestatus');
  const root=await read('./root-compass-pro.mjs');
  assert.match(root,/displayLongDirection\(item,lang\)/);
- assert.match(root,/displayPublicStatus\(item.status,lang\)/);
+ assert.match(root,/displaySourceRow\(item,lang\)/);
  assert.doesNotMatch(root,/row\('long-horizon-body',\[periods\[item.id\]\|\|safe\(item.id\),safe\(item.direction\),owner\]\)/);
 });
 
@@ -787,7 +796,7 @@ test('Kompas v2 14-horizon status is subordinate and cannot overwrite Graph B',a
  assert.equal(id(html,'variant-panel'),1);
  const runtime=await read('./root-compass-pro.mjs');
  const css=await read('./premium-tabs.css');
- assert.match(runtime,/import \{kompasHorizonStatusRows\}/);
+ assert.match(runtime,/import \{forwardPathRows,kompasHorizonStatusRows\}/);
  assert.match(runtime,/renderHorizonStatus\(\)/);
  assert.match(runtime,/host\.replaceChildren\(fragment\)/);
  assert.match(css,/cn-horizon-status-rows/);
@@ -888,4 +897,65 @@ test('single source participation readback is wired into the actual public cycle
  assert.match(html,/id="cn-map-participation" hidden/);
  const runtime=await read('./root-compass-pro.mjs');
  assert.ok(runtime.includes('renderCycleParticipation(document,feeds?.latest,feeds?.compass,{lang})'));
+});
+
+
+test('Official identity cannot be established by matching missing, empty or malformed values',()=>{
+ const now=Date.parse('2026-11-26T19:35:00Z');
+ const expiredAt=Date.parse('2026-11-26T22:00:00Z');
+ const c={contract:'PUBLIC_COMPASS_PROJECTION_v1',data_status:'OK',compass_id:'CMP-20261126-fixture',
+  issued_at_utc:'2026-11-26T19:17:53Z',
+  weekly_context:{status:'ALIGNED',forecast_week:'2026-W48'},
+  full_stack:{official_freshness:{valid_until_utc:'2026-11-26T21:00:00Z'}},
+  action_now:'HOLD_WAIT',horizons:{NEXT_1_3D:{expected_direction:'DOWN'}}};
+ const v={compass:{state:'FRESH',permit_path_live_gates:true,compass_id:c.compass_id},
+  weekly:{forecast_week:'2026-W48'}};
+ assert.equal(currentCompass({compass:c,view:v,now}),true);
+ assert.equal(expiredOfficial({compass:c,view:v,now:expiredAt}),true);
+ assert.equal(currentCompass({compass:c,view:v,now:Date.parse(c.full_stack.official_freshness.valid_until_utc)}),false);
+ for(const value of [undefined,null,'',' ',0,123,' CMP-1','CMP-1 ']){
+  const compass={...c,compass_id:value},view={...v,compass:{...v.compass,compass_id:value}};
+  assert.equal(currentCompass({compass,view,now}),false);
+  assert.equal(expiredOfficial({compass,view,now:expiredAt}),false);
+  assert.equal(readHorizon({compass,view,now}).current,false);
+ }
+ for(const value of [undefined,null,'',' ',48,'W48','2026-W00','2026-W54','2026-W8']){
+  const compass={...c,weekly_context:{...c.weekly_context,forecast_week:value}},
+   view={...v,weekly:{forecast_week:value}};
+  assert.equal(currentCompass({compass,view,now}),false);
+  assert.equal(expiredOfficial({compass,view,now:expiredAt}),false);
+  assert.equal(readHorizon({compass,view,now}).hasDirection,false);
+ }
+ for(const badNow of [String(now),String(expiredAt),Infinity,NaN,null]){
+  assert.equal(currentCompass({compass:c,view:v,now:badNow}),false);
+  assert.equal(expiredOfficial({compass:c,view:v,now:badNow}),false);
+ }
+});
+
+// Root wiring of the two CN site part-2 changes. The modules are unit-tested on their own; these
+// pin the call sites in the root runtime so that dropping either one fails a gate.
+const fnBody=(source,name)=>{
+ const start=source.indexOf('\nfunction '+name+'(');
+ assert.ok(start>=0,'ROOT_FUNCTION_MISSING:'+name);
+ const end=source.indexOf('\nfunction ',start+1);
+ return source.slice(start,end<0?undefined:end);
+};
+test('root wiring: section 02 follows the PATH runtime through renderCyclePhaseSection inside the real section',async()=>{
+ const runtime=await read('./root-compass-pro.mjs');
+ assert.match(runtime,/^import \{renderCyclePhaseSection\} from '\.\/cycle-phase-section\.mjs';$/m);
+ const body=fnBody(runtime,'renderCycleSource');
+ const map=body.indexOf('renderCycleMap(document,'),call=body.indexOf('renderCyclePhaseSection(document,{latest:feeds?.latest,lang});');
+ assert.ok(map>=0&&call>map,'SECTION_02_NOT_APPLIED_AFTER_THE_RUNTIME_PAINT');
+ // The module finds the section through the rail; both must exist in the shipped root markup.
+ const html=buildUnifiedRootHtml(original,pro);
+ const section=html.indexOf('class="section path-cycle-section"'),rail=html.indexOf('id="premium-path-rail"');
+ assert.ok(section>=0&&rail>section&&html.indexOf('</section>',section)>rail,'RAIL_NOT_INSIDE_PATH_CYCLE_SECTION');
+});
+test('root wiring: the pullback headline names the last renewal date once the carried assessment is stale',async()=>{
+ const body=fnBody(await read('./root-compass-pro.mjs'),'renderRiskQuick');
+ assert.match(body,/const since=truth\.renewal\?\.state==='STALE'\?truth\.renewal\.since_label:null;/);
+ assert.match(body,/\(since\?\(en\?'— \/ 5 · not updated since '\+since:'— \/ 5 · ikke opdateret siden '\+since\):/);
+ assert.ok(body.indexOf('const truth=kompasTruthBanner(')<body.indexOf('const since='),'SINCE_READ_BEFORE_THE_BANNER');
+ assert.ok(body.indexOf('const since=')<body.indexOf("set('cn-risk-quick-state'"),'HEADLINE_SET_BEFORE_SINCE');
+ assert.match(body,/state\.dataset\.renewal=stage\?'CURRENT':since\?'STALE':inherited\?'NOT_RENEWED':'MISSING';/);
 });

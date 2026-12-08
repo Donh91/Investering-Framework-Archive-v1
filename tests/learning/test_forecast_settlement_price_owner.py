@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import importlib.util
+import copy
 import json
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,6 +130,206 @@ class SettlementOwnerTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "UNSUPPORTED_SETTLEMENT_METRIC"):
             owner.validate_forecast(forecast)
+
+
+
+class OracleSettlementReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name)
+        self.issued = owner.parse_dt("2026-12-14T10:31:01Z")
+        self.target = owner.parse_dt("2026-12-28T11:00:00Z")
+        self.now = self.target + timedelta(minutes=3)
+        self.binding = {
+            "receipt_id": 123, "week": "2026-W51", "pages_run_id": 456,
+            "site_checkout_sha": "1"*40, "machine_issue_number": 38,
+            "public_issue_number": 37, "freeze_sha256": "a"*64,
+            "manifest_sha256": "b"*64, "package_sha256": "c"*64,
+            "issued_at_utc": owner.iso(self.issued),
+            "first_verified_at_utc": owner.iso(self.issued+timedelta(minutes=3)),
+            "target_key": "CN38-"+"a"*64+"-ETHBTC-14d",
+            "target_at_utc": owner.iso(self.target), "asset": "ETHBTC",
+            "quote": "ETHUSDT/BTCUSDT", "forecast_sha256": "d"*64,
+        }
+        self.fixture_dir = self.repo / "fixtures"
+        self.fixture_dir.mkdir()
+        self.raw_legs = {}
+        self.legs = {}
+        for symbol, price in (("BTCUSDT", 100), ("ETHUSDT", 10)):
+            opened = owner.unix_ms(self.target-timedelta(minutes=1))
+            (self.fixture_dir/f"BINANCE_SPOT_1M__{symbol}.json").write_text(
+                json.dumps([[opened,"1","1","1",str(price),"1",opened+59999,"0",1,"0","0","0"]]))
+            raw, url, obs = owner.source_observation(
+                owner.SUPPORTED["spot."+symbol+".close"], self.target, self.fixture_dir)
+            self.raw_legs[symbol] = raw
+            self.legs[symbol] = {
+                "source_id": obs["source"], "source_instrument": obs["instrument"],
+                "source_candle_open_utc": obs["candle_open_utc"],
+                "source_candle_close_utc": obs["candle_close_utc"],
+                "source_candle_confirmed": obs["confirmed"], "source_request_url": url,
+                "source_raw_sha256": owner.digest_bytes(raw), "source_raw_bytes": len(raw),
+                "source_retrieved_at_utc": owner.iso(self.target+timedelta(minutes=1)),
+            }
+        self.admission = {"receipt_id": 999, "receipt_sha256": "e"*64}
+        self.receipt = {
+            "contract": owner.ORACLE_EVIDENCE_CONTRACT, "owner_contract": owner.OWNER_CONTRACT,
+            "settlement_contract_version": owner.ORACLE_SETTLEMENT_CONTRACT,
+            "oracle_binding": copy.deepcopy(self.binding), "admission": self.admission.copy(),
+            "legs": copy.deepcopy(self.legs), "authority": owner.AUTHORITY.copy(),
+        }
+        self.write_fixture()
+
+    def write_fixture(self):
+        key = self.binding["target_key"]
+        self.evidence = self.repo / owner._ORACLE_EVIDENCE_ROOT / (key+".json")
+        self.raw_dir = self.repo / owner._ORACLE_RAW_ROOT / key
+        self.evidence.parent.mkdir(parents=True, exist_ok=True)
+        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        self.receipt.pop("evidence_sha256", None)
+        self.receipt["evidence_sha256"] = owner.digest(self.receipt)
+        self.evidence.write_bytes(owner.canon(self.receipt))
+        for symbol, raw in self.raw_legs.items():
+            (self.raw_dir/(symbol+".json")).write_bytes(raw)
+        # Represents independent authenticated pins in this fixture ONLY.
+        self.pins = {"binding_sha256": owner.digest(self.binding), "admission": self.admission.copy(),
+                     "evidence_bytes_sha256": owner.digest_bytes(self.evidence.read_bytes()),
+                     "raw_sha256": {symbol: owner.digest_bytes(raw) for symbol, raw in self.raw_legs.items()}}
+
+    def trusted_fixture(self, repo, binding, *, as_of):
+        self.assertEqual(repo, self.repo)
+        self.assertEqual(binding, self.binding)
+        self.assertEqual(as_of, self.now)
+        return copy.deepcopy(self.pins)
+
+    def read(self):
+        return owner.read_verified_oracle_settlement(
+            self.repo, self.binding, as_of=self.now, authenticated_custody=self.trusted_fixture)
+
+    def test_missing_authority_never_reads_or_fetches_even_with_valid_self_hashes(self):
+        with patch.object(owner, "_oracle_pinned_bytes", side_effect=AssertionError("unapproved read")), \
+             patch.object(owner, "fetch_bytes", side_effect=AssertionError("unexpected network")):
+            self.assertIsNone(owner.read_verified_oracle_settlement(self.repo,self.binding,as_of=self.now))
+            self.assertIsNone(owner.read_verified_oracle_settlement(
+                self.repo,self.binding,as_of=self.now,authenticated_custody=lambda *a, **k: None))
+            self.assertIsNone(owner.read_verified_oracle_settlement(
+                self.repo,self.binding,as_of=self.target-timedelta(seconds=1),
+                authenticated_custody=lambda *a, **k: self.fail("premature admission lookup")))
+
+    def test_original_fixture_exact_cross_and_idempotent_read(self):
+        before = {p: (p.read_bytes(),p.stat().st_ino,p.stat().st_mtime_ns)
+                  for p in (self.evidence, *self.raw_dir.iterdir())}
+        with patch.object(owner,"fetch_bytes",side_effect=AssertionError("unexpected network")):
+            receipt, raw = self.read()
+            self.assertEqual((receipt,raw),self.read())
+        self.assertEqual(receipt,self.receipt)
+        self.assertEqual(raw,self.raw_legs)
+        self.assertEqual(set(raw),{"BTCUSDT","ETHUSDT"})
+        prices = {symbol: owner.parse_binance(payload,symbol,self.target,
+                  self.target-timedelta(minutes=1))["close"] for symbol,payload in raw.items()}
+        self.assertEqual(prices["ETHUSDT"]/prices["BTCUSDT"],.1)
+        self.assertEqual(before,{p:(p.read_bytes(),p.stat().st_ino,p.stat().st_mtime_ns) for p in before})
+
+    def test_single_asset_original_source(self):
+        for asset,symbol in (("BTC","BTCUSDT"),("ETH","ETHUSDT")):
+            with self.subTest(asset=asset):
+                self.binding.update(asset=asset,quote="USDT",
+                    target_key="CN38-"+"a"*64+"-"+asset+"-14d")
+                self.raw_legs = {symbol: (self.fixture_dir/f"BINANCE_SPOT_1M__{symbol}.json").read_bytes()}
+                self.receipt["oracle_binding"] = copy.deepcopy(self.binding)
+                self.receipt["legs"] = {symbol:copy.deepcopy(self.legs[symbol])}
+                self.write_fixture()
+                self.assertEqual(set(self.read()[1]),{symbol})
+
+    def test_wrong_week_key_quote_and_target_rejected_before_authority(self):
+        for field,value in (("week","2026-W50"),("target_key","../bad"),
+                            ("quote","ETHBTC"),("target_at_utc",owner.iso(self.target+timedelta(minutes=1))),
+                            ("freeze_sha256","f"*64),("first_verified_at_utc",owner.iso(self.target))):
+            with self.subTest(field=field):
+                binding = {**self.binding,field:value}
+                with self.assertRaises(ValueError):
+                    owner.read_verified_oracle_settlement(
+                        self.repo,binding,as_of=self.now,
+                        authenticated_custody=lambda *a, **k: self.fail("invalid binding reached custody"))
+
+    def test_external_pins_cannot_be_replaced_by_self_hash(self):
+        before = self.pins.copy()
+        self.receipt["admission"]["receipt_id"] = 1000
+        self.write_fixture()
+        self.pins = before
+        with self.assertRaisesRegex(ValueError,"CUSTODY_HASH_MISMATCH"):
+            self.read()
+
+    def test_recomputed_receipt_wrong_target_or_old_contract_rejected(self):
+        for field,value in (("package_sha256","f"*64),("forecast_sha256","f"*64),("public_issue_number",99)):
+            with self.subTest(field=field):
+                self.receipt["oracle_binding"] = {**self.binding,field:value}
+                self.write_fixture()
+                with self.assertRaisesRegex(ValueError,"RECEIPT_INVALID"):
+                    self.read()
+        self.receipt["oracle_binding"] = copy.deepcopy(self.binding)
+        self.receipt["contract"] = owner.EVIDENCE_CONTRACT
+        self.write_fixture()
+        with self.assertRaisesRegex(ValueError,"RECEIPT_INVALID"):
+            self.read()
+
+    def test_missing_wrong_and_direct_cross_legs_rejected(self):
+        for legs in ({"BTCUSDT":self.legs["BTCUSDT"]},
+                     {"ETHBTC":self.legs["ETHUSDT"]},
+                     {**self.legs,"ETHBTC":self.legs["ETHUSDT"]}):
+            self.receipt["legs"] = legs
+            self.write_fixture()
+            with self.assertRaisesRegex(ValueError,"RECEIPT_INVALID"):
+                self.read()
+        self.receipt["legs"] = copy.deepcopy(self.legs)
+        self.write_fixture()
+        (self.raw_dir/"ETHUSDT.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.read()
+
+    def test_wrong_raw_hash_clock_request_and_instrument_rejected(self):
+        for field,value in (("source_raw_sha256","f"*64),
+                            ("source_candle_close_utc",owner.iso(self.target)),
+                            ("source_retrieved_at_utc",owner.iso(self.now+timedelta(seconds=1))),
+                            ("source_request_url",self.legs["BTCUSDT"]["source_request_url"]),
+                            ("source_instrument","ETHBTC")):
+            with self.subTest(field=field):
+                self.receipt["legs"] = copy.deepcopy(self.legs)
+                self.receipt["legs"]["ETHUSDT"][field] = value
+                self.write_fixture()
+                with self.assertRaises(ValueError):
+                    self.read()
+        self.receipt["legs"] = copy.deepcopy(self.legs)
+        self.write_fixture()
+        (self.raw_dir/"ETHUSDT.json").write_bytes(self.raw_legs["ETHUSDT"]+b" ")
+        with self.assertRaisesRegex(ValueError,"CUSTODY_HASH_MISMATCH"):
+            self.read()
+
+    def test_rehashed_wrong_actual_candle_rejected(self):
+        raw = json.loads(self.raw_legs["ETHUSDT"])
+        raw[0][6] -= 1
+        self.raw_legs["ETHUSDT"] = json.dumps(raw).encode()
+        self.receipt["legs"]["ETHUSDT"]["source_raw_sha256"] = owner.digest_bytes(self.raw_legs["ETHUSDT"])
+        self.receipt["legs"]["ETHUSDT"]["source_raw_bytes"] = len(self.raw_legs["ETHUSDT"])
+        self.write_fixture()
+        with self.assertRaisesRegex(ValueError,"EXACT_CANDLE_INVALID"):
+            self.read()
+
+    def test_symlink_and_duplicate_json_rejected(self):
+        p = self.raw_dir/"ETHUSDT.json"
+        alternative = self.repo/"outside.json"
+        alternative.write_bytes(p.read_bytes())
+        p.unlink()
+        p.symlink_to(alternative)
+        with self.assertRaises(OSError):
+            self.read()
+        p.unlink()
+        self.write_fixture()
+        raw = self.evidence.read_bytes().replace(b'{"admission":',b'{"contract":"duplicate","admission":',1)
+        self.evidence.write_bytes(raw)
+        self.pins["evidence_bytes_sha256"] = owner.digest_bytes(raw)
+        with self.assertRaisesRegex(ValueError,"DUPLICATE_JSON_KEY"):
+            self.read()
 
 
 if __name__ == "__main__":

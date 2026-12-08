@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,6 +36,14 @@ def event(path: Path, marker: str, association="OWNER", actor="Donh91"):
 
 
 class NativeSolDispatchTests(unittest.TestCase):
+    def setUp(self):
+        # Clock-independent tests (2026-12-05): the runtime pricing guard is unchanged.
+        # Tests pin the recheck deadline into the future; the stale-price branch is
+        # tested explicitly by patching the deadline into the past.
+        pricing_clock = patch.object(t, "PRICING_RECHECK_AFTER", date(2099, 12, 31))
+        pricing_clock.start()
+        self.addCleanup(pricing_clock.stop)
+
     def test_exact_owner_comment_only(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, ENV):
             p = Path(td) / "event.json"

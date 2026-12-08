@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_executor_v1.py",
+    "tests/governance/test_s1_review_dispatch_gates_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-e73273d31f39a0ac",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Carries the exact code and tests of #2456 (9b2d07a5) onto current main. Neither file changed on main since that branch's base fc2500d6. Rechains the scripts/governance pin and the contract's lane_switch_blob. Claude-Session: https://claude.ai/code/session_0174j3zx4EKfi7LqJFokxZUk Co-authored-by: Claude <noreply@anthropic.com>",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "26b0259f01ad690286c354188f9c61743755bca8",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "222cf50700c42882dadc6d3fb9afebec43740261",
+    "scripts/governance/s1_executor_v1.py": "9c03e30b8ee7eb64db7cf81e19f87bcf24164ecc",
+    "tests/governance/test_s1_review_dispatch_gates_v1.py": "f39a6dc5b2ffa56bb33bd57b3f3c25a005943e9f"
+  },
+  "source_commit_sha": "e73273d31f39a0ac8b6742f8d42b06d3ba7df114",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-07T21:21:07Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1-02 / WO-04B: bound review probe under merge-only scope (successor to #2456) (#2466)"
+}

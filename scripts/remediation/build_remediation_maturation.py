@@ -3,10 +3,16 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
+import os
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 UTC = timezone.utc
 STATES = {
@@ -18,6 +24,19 @@ IMMEDIATE = {"HASH_MISMATCH", "FALSE_PASS", "SECURITY", "DATA_LOSS", "CANONICAL_
 TRANSIENT = {"RATE_LIMIT", "TIMEOUT", "SCHEDULE_DELAY", "SOURCE_UNAVAILABLE", "PUSH_CONFLICT"}
 CLASS_C_MARKERS = {"MODEL_WEIGHT", "CANONICAL_PREDECESSOR", "PORTFOLIO", "AUTHORITY_BOUNDARY", "API_BUDGET"}
 NON_ACTIONABLE_FINDINGS = {"EXPECTED_BLOCK", "PENDING_FIRST_EXPECTED_RUN", "RETIRED_WORKFLOW_LOCAL_FILE_PRESENT"}
+# A generic job failure whose failing step ended on the monthly API cost guard's
+# fail-closed exit is a deliberate budget hold, not a code defect. It is routed
+# under the existing API_BUDGET class-C marker (framework owner), never to Codex.
+GENERIC_FAILURE_FINDINGS = ("REPEATED_CONSECUTIVE_FAILURES", "LATEST_RUN_FAILED")
+API_BUDGET_HOLD_FINDING = "API_BUDGET_HOLD"
+MONTHLY_GUARD_BLOCK_MARKER = "monthly_api_cost_guard_blocked"
+# Job conclusions the budget-hold evidence can account for: "failure" jobs (their logs
+# are read and must each prove the guard) and the health GOOD_CONCLUSIONS. Any other
+# conclusion is an unsuccessful job no log can attribute to the guard (Codex P2 4739179258).
+_ATTRIBUTABLE_JOB_CONCLUSIONS = frozenset({"failure", "success", "neutral", "skipped"})
+ROUTING_LOCKED_STATES = {"IN_REMEDIATION", "POST_FIX_OBSERVATION", "REOPENED", "RESOLVED"}
+_LOG_TS = re.compile(r"^\ufeff?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?")
+FailureLogProvider = Callable[[str, Any], "list[str] | None"]
 
 
 def now_iso() -> str:
@@ -198,7 +217,235 @@ def _carry_prior_on_blind_health(prior: dict[str, Any], health: dict[str, Any], 
     return carried
 
 
-def build(repo: Path) -> dict[str, Any]:
+def failing_step_lines(job_log: str) -> list[str]:
+    """Return the lines of the step that failed first in a GitHub Actions job log.
+
+    The failing step is the last ``##[group]Run`` section that starts before the
+    first ``##[error]`` line, up to and including that error line. A log with no
+    error line has no failing step.
+    """
+    lines = [_LOG_TS.sub("", line, count=1) for line in str(job_log).splitlines()]
+    error_at = next((i for i, line in enumerate(lines) if line.startswith("##[error]")), None)
+    if error_at is None:
+        return []
+    start = next((i for i in range(error_at, -1, -1) if lines[i].startswith("##[group]Run ")), None)
+    if start is None:
+        return []
+    return lines[start:error_at + 1]
+
+
+def error_steps(job_log: str) -> list[list[str]]:
+    """Return every step section of a job log that ends on an ``##[error]`` line.
+
+    A step with ``continue-on-error: true`` still prints ``##[error]``, so a log can
+    hold several failed steps; only looking at the first one would let a tolerated
+    failure hide the step that actually decides the job conclusion.
+    """
+    lines = [_LOG_TS.sub("", line, count=1) for line in str(job_log).splitlines()]
+    steps: list[list[str]] = []
+    start: int | None = None
+    for i, line in enumerate(lines):
+        if line.startswith("##[group]Run "):
+            start = i
+        elif line.startswith("##[error]"):
+            steps.append(lines[start:i + 1] if start is not None else [line])
+            start = None
+    return steps
+
+
+_SYSTEM_STEP_NAMES = frozenset({"Set up job", "Complete job"})
+
+
+def error_sections_bound_to_failed_steps(job_log: str, steps: list[dict[str, Any]]) -> bool:
+    """True only when the log's error sections are exactly the jobs API ``failure`` steps.
+
+    A ``continue-on-error`` step prints ``##[error]`` yet the API reports it
+    ``conclusion: "success"``, so it never decides the job conclusion. Each executed
+    main step (not skipped, not set-up/complete/post) opens one ``##[group]Run`` section
+    in order; the i-th section is bound to the i-th such step. Any mismatch (header
+    count, an error outside a section, a second error in one section, a tolerated
+    error, or a failed step with no error) is unbound evidence.
+    """
+    executed = [s for s in steps if s.get("conclusion") != "skipped"
+                and s.get("name") not in _SYSTEM_STEP_NAMES and not str(s.get("name", "")).startswith("Post ")]
+    failed_positions = [i for i, s in enumerate(executed) if s.get("conclusion") == "failure"]
+    headers = 0
+    current: int | None = None
+    error_positions: list[int] = []
+    for line in str(job_log).splitlines():
+        line = _LOG_TS.sub("", line, count=1)
+        if line.startswith("##[group]Run "):
+            current, headers = headers, headers + 1
+        elif line.startswith("##[error]"):
+            if current is None:
+                return False
+            error_positions.append(current)
+            current = None
+    return bool(failed_positions) and headers == len(executed) and error_positions == failed_positions
+
+
+def monthly_guard_budget_block(job_logs: list[str] | None) -> bool:
+    """True only when every failed job carries affirmative, causal monthly-guard evidence.
+
+    Fail-safe: any other failed step (a genuine code failure after a tolerated budget
+    step, or a second failing job) keeps the run on the generic failure path.
+    """
+    logs = list(job_logs or [])
+    if not logs:
+        return False
+    for job_log in logs:
+        # Every supplied log is a failed job. A job with no recognised failed step is
+        # unknown evidence, not a clean job, so it can never support a budget hold.
+        steps = error_steps(job_log)
+        if not steps or not all(_guard_caused_step_exit(step) for step in steps):
+            return False
+    return True
+
+
+def _guard_caused_step_exit(step: list[str]) -> bool:
+    """True only when the guard marker is the last output before the step's error.
+
+    A marker followed by any other output (a handled rejection, then a later
+    command that fails in the same step) does not prove the guard caused the exit.
+    """
+    output = [line.strip() for line in step[:-1] if line.strip()]
+    return bool(output) and output[-1] == MONTHLY_GUARD_BLOCK_MARKER
+
+
+def _routing_locked(sig: str, prior_by_sig: dict[Any, Any], transition_by_sig: dict[str, Any]) -> bool:
+    old = prior_by_sig.get(sig) or {}
+    return sig in transition_by_sig or old.get("state") in ROUTING_LOCKED_STATES
+
+
+def route_findings(
+    name: str,
+    findings: list[str],
+    budget_hold: bool,
+    prior_by_sig: dict[Any, Any],
+    transition_by_sig: dict[str, Any],
+) -> list[tuple[str, list[str]]]:
+    """Map raw health findings to routed findings for one workflow's latest run.
+
+    Returns ``(routed_finding, source_findings)`` pairs. A generic failure finding
+    whose signature is already bound to remediation keeps its own row, so a
+    post-fix gate is never advanced by a rename.
+    """
+    routed: list[tuple[str, list[str]]] = []
+    generic = [f for f in findings if f in GENERIC_FAILURE_FINDINGS
+               and not _routing_locked(signature(name, f), prior_by_sig, transition_by_sig)]
+    if budget_hold and generic:
+        routed.append((API_BUDGET_HOLD_FINDING, sorted(generic)))
+    for finding in findings:
+        if finding in generic and budget_hold:
+            continue
+        if (finding == "LATEST_RUN_FAILED" and finding in generic
+                and "REPEATED_CONSECUTIVE_FAILURES" in findings):
+            # Both findings describe the same latest run; REPEATED is the stronger one.
+            continue
+        routed.append((finding, [finding]))
+    return routed
+
+
+def _read_complete(resp: Any, max_bytes: int) -> bytes | None:
+    """Read a bounded body and prove it is complete, or return None (unknown evidence).
+
+    A server that closes a Content-Length response early makes a bounded ``read(n)``
+    return the available prefix without raising, so the advertised length is checked.
+    """
+    body = resp.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        return None
+    headers = getattr(resp, "headers", None)
+    advertised = headers.get("Content-Length") if headers is not None else None
+    if advertised is not None:
+        try:
+            expected = int(str(advertised).strip())
+        except ValueError:
+            return None
+        if expected != len(body):
+            return None
+    return body
+
+
+def github_failure_log_provider(repository: str, token: str, timeout: float = 30.0,
+                                max_jobs: int = 5, max_bytes: int = 5_000_000) -> FailureLogProvider:
+    """Read-only provider of failed-job logs for one run (latest attempt).
+
+    Returns ``None`` (unknown, generic routing kept) whenever the evidence is not
+    complete: more failed jobs than ``max_jobs``, a job list beyond one page, a
+    log longer than ``max_bytes``, or any job concluded other than failure/success/
+    neutral/skipped (timed_out, cancelled, ...), or a failed job whose log error sections
+    are not one-to-one with its API ``failure`` steps (a tolerated continue-on-error error).
+    The bounds stay; incomplete evidence never becomes a budget hold.
+    """
+    api = "https://api.github.com"
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "remediation-maturation"}
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
+
+    def load(workflow: str, run_id: Any) -> list[str] | None:
+        try:
+            run = int(run_id)
+        except (TypeError, ValueError):
+            return None
+        try:
+            url = f"{api}/repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+                page = json.loads(resp.read().decode("utf-8"))
+            jobs = page.get("jobs", [])
+            total = page.get("total_count")
+            if not isinstance(jobs, list) or (total is not None and (not isinstance(total, int) or total > len(jobs))):
+                return None  # job list not complete in one page: evidence unknown
+            if any(not isinstance(j, dict) or j.get("conclusion") not in _ATTRIBUTABLE_JOB_CONCLUSIONS
+                   for j in jobs):
+                # timed_out, cancelled, startup_failure, null, ...: no log can attribute it to the guard.
+                return None
+            failed = [j for j in jobs if j.get("conclusion") == "failure"]
+            if len(failed) > max_jobs:
+                return None  # bounded fetch would skip failed jobs: evidence unknown
+            logs: list[str] = []
+            for job in failed:
+                # A continue-on-error step prints ``##[error]`` yet the jobs API reports it
+                # ``conclusion: "success"``; only API ``failure`` steps decide the job
+                # conclusion. Each failed step must account for exactly one log error
+                # section, so a tolerated guard error can never stand in for the step that
+                # actually failed the job (Codex P2 4731257152 / 4736323135).
+                steps = job.get("steps")
+                if not isinstance(steps, list) or any(
+                        not isinstance(s, dict) or s.get("conclusion") not in _ATTRIBUTABLE_JOB_CONCLUSIONS
+                        for s in steps):
+                    return None
+                log_url = f"{api}/repos/{repository}/actions/jobs/{int(job['id'])}/logs"
+                try:
+                    resp = opener.open(urllib.request.Request(log_url, headers=headers), timeout=timeout)
+                    body = _read_complete(resp, max_bytes)
+                except urllib.error.HTTPError as exc:
+                    location = exc.headers.get("Location") if exc.code in {301, 302, 303, 307, 308} else None
+                    if not location or urllib.parse.urlparse(location).scheme != "https":
+                        return None
+                    # The signed log URL must not receive the API token.
+                    with urllib.request.urlopen(location, timeout=timeout) as signed:
+                        body = _read_complete(signed, max_bytes)
+                if body is None:
+                    return None  # oversized or incomplete log: a later failure may be hidden
+                text = body.decode("utf-8", errors="replace")
+                if not error_sections_bound_to_failed_steps(text, steps):
+                    return None  # a tolerated error section, or a failed step without one: unbound
+                logs.append(text)
+            return logs
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            # IncompleteRead and other protocol errors are not OSError: treat as unknown evidence.
+            return None
+
+    return load
+
+
+def build(repo: Path, failure_log_provider: FailureLogProvider | None = None) -> dict[str, Any]:
     health = read_json(repo / "research/architecture_health/LATEST_AUTOMATION_HEALTH.json", {})
     prior = read_json(repo / "research/remediation/LATEST_REMEDIATION_QUEUE.json", {})
     usable, refusal_reason = _health_live_input_status(health if isinstance(health, dict) else {})
@@ -211,6 +458,7 @@ def build(repo: Path) -> dict[str, Any]:
     prior_by_sig = {x.get("signature"): x for x in prior.get("items", []) if isinstance(x, dict)}
     transition_by_sig, transition_errors = load_transition_receipts(repo)
     current_signatures: set[str] = set()
+    rerouted_signatures: set[str] = set()
     items: list[dict[str, Any]] = []
 
     for workflow in health.get("workflows", []):
@@ -221,10 +469,12 @@ def build(repo: Path) -> dict[str, Any]:
         failure_streak = int(live.get("failure_streak") or 0)
         success_streak = int(live.get("success_streak") or 0)
         latest = live.get("latest_run") if isinstance(live.get("latest_run"), dict) else {}
-        for finding in workflow.get("findings", []):
-            finding = str(finding)
-            if finding in NON_ACTIONABLE_FINDINGS:
-                continue
+        raw_findings = [str(f) for f in workflow.get("findings", []) if str(f) not in NON_ACTIONABLE_FINDINGS]
+        budget_hold = False
+        if failure_log_provider is not None and latest.get("id") is not None and any(
+                f in GENERIC_FAILURE_FINDINGS for f in raw_findings):
+            budget_hold = monthly_guard_budget_block(failure_log_provider(name, latest.get("id")))
+        for finding, source_findings in route_findings(name, raw_findings, budget_hold, prior_by_sig, transition_by_sig):
             sig = signature(name, finding)
             current_signatures.add(sig)
             old = prior_by_sig.get(sig, {})
@@ -284,6 +534,15 @@ def build(repo: Path) -> dict[str, Any]:
                 "source_health_generated_at_utc": health.get("generated_at_utc"),
                 **contract,
             }
+            if finding == API_BUDGET_HOLD_FINDING:
+                row["budget_hold_evidence"] = {
+                    "marker": MONTHLY_GUARD_BLOCK_MARKER,
+                    "source": "FAILING_STEP_JOB_LOG",
+                    "run_id": latest.get("id"),
+                    "source_findings": source_findings,
+                    "source_signatures": [signature(name, f) for f in source_findings],
+                }
+                rerouted_signatures.update(row["budget_hold_evidence"]["source_signatures"])
             if transition is not None:
                 row["transition_receipt"] = transition
             row["task_contract_sha256"] = canonical_hash({k: row[k] for k in (
@@ -320,7 +579,8 @@ def build(repo: Path) -> dict[str, Any]:
                 "state": "CLEARED_NO_CHANGE",
                 "route": "NONE",
                 "last_evaluated_at_utc": now_iso(),
-                "terminal_reason": "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING",
+                "terminal_reason": ("REROUTED_TO_API_BUDGET_HOLD" if sig in rerouted_signatures
+                                    else "FINDING_ABSENT_BEFORE_REMEDIATION_BINDING"),
             })
             items.append(row)
 
@@ -366,7 +626,10 @@ def main() -> None:
     p.add_argument("--repo-root", type=Path, required=True)
     p.add_argument("--output-dir", type=Path, required=True)
     args = p.parse_args()
-    write_outputs(build(args.repo_root), args.output_dir)
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    token = os.environ.get("GH_TOKEN", "")
+    provider = github_failure_log_provider(repository, token) if repository and token else None
+    write_outputs(build(args.repo_root, failure_log_provider=provider), args.output_dir)
 
 
 if __name__ == "__main__":

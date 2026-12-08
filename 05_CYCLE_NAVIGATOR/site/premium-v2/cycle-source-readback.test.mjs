@@ -76,6 +76,13 @@ test('actual orientation model remains live with unavailable weekly data, never 
  v.live_observation.direction='BULLISH';
  assert.match(read(v,'en').weekLabel,/rising/);
 });
+test('observed-momentum label shows a readable UTC hour, never a raw ISO timestamp',()=>{
+ const v=independentlyObserved();
+ const da=read(v).weekLabel,en=read(v,'en').weekLabel;
+ assert.match(da,/25\. nov\., 10\.00 UTC/);
+ assert.match(en,/25 Nov, 10:00 UTC/);
+ for(const label of [da,en])assert.doesNotMatch(label,/T\d\d:\d\d:\d\dZ/);
+});
 test('orientation model rejects stale, mismatched, malformed or action-bearing observations',()=>{
  for(const mutate of [v=>v.delivery_health='STALE',v=>v.live_observation.compass_id='other',
   v=>v.live_observation.authority='TRADE',v=>v.live_observation.direction='ROTATION',

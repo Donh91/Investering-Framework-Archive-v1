@@ -16,6 +16,8 @@ from scripts.cycle_navigator import materialize_public_scorecard as public_score
 
 # Reuse the existing CN PR-only pytest gate for the opt-in F5 shadow tests.
 from tests.cycle_navigator.test_range_skill_shadow_v1 import RangeSkillShadowTests as TestRangeSkillShadowV1
+# Run the new ORACLE native proof/binding cases through the same existing PR-only gate.
+from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests as TestOracleStrategicNative
 
 
 class FakeResponse:
@@ -329,3 +331,248 @@ def test_site_receipt_symlink_or_non_object_rejected(tmp_path):
     link.write_text("[]")
     with pytest.raises(SystemExit, match="public_scorecard_site_receipt_not_object"):
         public_score.read_site_freeze_receipt(link, 2026, 46)
+
+def test_oracle_builder_default_off_and_binding_failure_isolated(monkeypatch):
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    from scripts.learning import strategic_compass
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    opts = dict(generated_unix=fixture.generated, target_year=2026,
+                target_week=51, public_issue=38)
+    before = mod.canonical_bytes(value)
+    legacy = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(), **opts)
+    assert legacy[0] == value and legacy[1] == manifest
+    assert "strategic_forward_path_v2" not in legacy[2]["forecast_freeze"]
+    enabled = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(),
+                                         strategic_enabled=True, **opts)
+    assert enabled[2]["forecast_freeze"]["strategic_forward_path_v2"]["status"] == "EXPERIMENTAL"
+    assert enabled[0]["readable_markdown"] == value["readable_markdown"]
+    assert enabled[0]["x_ready_markdown"] == value["x_ready_markdown"]
+    def reject(*args, **kwargs):
+        raise ValueError("STRATEGIC_NONFINITE_JSON")
+    monkeypatch.setattr(strategic_compass, "bind_forward_payload", reject)
+    fallback = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(),
+                                          strategic_enabled=True, **opts)
+    assert fallback[0] == value
+    assert fallback[1]["strategic_forward_path_v2_status"] == {"status": "UNAVAILABLE", "reason": "STRATEGIC_NONFINITE_JSON"}
+    assert "strategic_forward_path_v2" not in fallback[2]["forecast_freeze"]
+    assert mod.canonical_bytes(value) == before
+    assert "strategic_forward_path_v2_status" not in manifest
+
+
+def test_oracle_builder_invokes_transaction_before_canonical_writes():
+    source = (ROOT / "scripts/cycle_navigator/build_weekly_cycle_navigator.py").read_text()
+    main = next(n for n in ast.parse(source).body
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and
+             isinstance(n.func, ast.Name) and n.func.id == "assemble_weekly_package"]
+    assert len(calls) == 1
+    switches = [k.value for k in calls[0].keywords if k.arg == "strategic_enabled"]
+    assert len(switches) == 1
+    expected = ast.parse('os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"', mode="eval").body
+    assert ast.dump(switches[0]) == ast.dump(expected), "publisher call must remain explicitly default-off"
+    assert calls[0].lineno < next(i for i, line in enumerate(source.splitlines(), 1)
+                                if 'target_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").write_bytes' in line)
+
+def test_oracle_default_off_does_not_invoke_optional_finalizer(monkeypatch):
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    def unexpected(*args, **kwargs):
+        pytest.fail("default-off attempted strategic issuance")
+    monkeypatch.setattr(mod, "finalize_strategic", unexpected)
+    v, m, p = mod.assemble_weekly_package(value, manifest, None, None,
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38)
+    assert v == value and m == manifest
+    assert p["source_manifest_sha256"] == mod.sha256_bytes(mod.canonical_bytes(manifest))
+    assert p["forecast_freeze"] == value["forecast_freeze"]
+
+
+def test_oracle_actual_nonfinite_freeze_fallback_without_public_text_change():
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    fixture.value["forecast_freeze"]["unrelated_legacy_field"] = float("nan")
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": fixture.value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    before = mod.canonical_bytes(fixture.value)
+    v, m, p = mod.assemble_weekly_package(fixture.value, manifest, fixture.capture, fixture.proof(),
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38,
+        strategic_enabled=True)
+    assert mod.canonical_bytes(v) == before
+    assert "strategic_forward_path_v2" not in p["forecast_freeze"]
+    assert m["strategic_forward_path_v2_status"] == {
+        "status": "UNAVAILABLE", "reason": "STRATEGIC_NONFINITE_JSON"}
+    assert p["source_manifest_sha256"] == mod.sha256_bytes(mod.canonical_bytes(m))
+
+
+def test_oracle_builder_wiring_mutants_are_killed(monkeypatch):
+    # Negative controls at the original call sites, without dynamic code
+    # execution or source rewriting in the native test process.
+    from scripts.learning import strategic_compass
+
+    with monkeypatch.context() as mp:
+        test_oracle_builder_default_off_and_binding_failure_isolated(mp)
+    with monkeypatch.context() as mp:
+        mp.setattr(mod, "finalize_strategic", lambda value, *args, **kwargs: value)
+        with pytest.raises(KeyError):
+            test_oracle_builder_default_off_and_binding_failure_isolated(mp)
+
+    # A bypass that ignores the real binder's rejection must be caught by
+    # the existing integration regression. Patch the assembly function's
+    # dependency at its native import, not the production source bytes.
+    original = strategic_compass.bind_forward_payload
+    with monkeypatch.context() as mp:
+        def ignore_bind_failure(*args, **kwargs):
+            return None
+        mp.setattr(strategic_compass, "bind_forward_payload", ignore_bind_failure)
+        # Test the actual assembler with the bypass installed. A corrupted
+        # freeze would otherwise be rejected by the real binding function.
+        from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+        fixture = StrategicNativeIssuerTests()
+        fixture.setUp()
+        fixture.value["forecast_freeze"]["unrelated_legacy_field"] = float("nan")
+        manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                    "issuer_method": fixture.value["issuer_method"], "issue_number": 38,
+                    "public_issue_number": 38}
+        v, m, p = mod.assemble_weekly_package(fixture.value, manifest, fixture.capture, fixture.proof(),
+            generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38,
+            strategic_enabled=True)
+        assert "strategic_forward_path_v2" in p["forecast_freeze"]
+        with pytest.raises(AssertionError):
+            test_oracle_actual_nonfinite_freeze_fallback_without_public_text_change()
+    assert strategic_compass.bind_forward_payload is original
+
+
+def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38, "weekly_self_calibration": {"status": "UNCHANGED"}}
+    # Exact pre-ORACLE package envelope, independently constructed.
+    expected = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
+                "generated_unix": fixture.generated, "public_issue_number": 38,
+                "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY",
+                "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED",
+                "source_manifest_sha256": mod.sha256_bytes(mod.canonical_bytes(manifest)), **value}
+    before = tuple(mod.canonical_bytes(x) for x in (value, manifest, expected))
+    result = mod.assemble_weekly_package(value, manifest, None, None,
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38)
+    assert tuple(mod.canonical_bytes(x) for x in result) == before
+    assert result[0]["readable_markdown"] == value["readable_markdown"]
+    assert result[0]["x_ready_markdown"] == value["x_ready_markdown"]
+
+
+def test_oracle_native_workflows_do_not_enable_issuer_or_receipt_followup():
+    # The reviewed opt-ins are not set by a repository workflow. A later
+    # authorized activation must change this contract and review its evidence.
+    workflows = ROOT / ".github" / "workflows"
+    files = sorted(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
+    assert files
+    for path in files:
+        text = path.read_text()
+        assert "CN_EXPERIMENTAL_STRATEGIC_V2" not in text, path.name
+        assert "CN_ORACLE_RECEIPT_FOLLOWUP" not in text, path.name
+
+
+@pytest.mark.parametrize("proof_available", [False, True])
+@pytest.mark.parametrize("flag,expected", [(None,False),("0",False),("true",False),("1",True)])
+def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path,flag,expected,proof_available):
+    # Execute the real production entry point up to its assembly boundary,
+    # using the frozen W50 legacy payload as an inert input fixture. Stub
+    # upstream dependencies unrelated to the switch; no price/API calls,
+    # no actual publication, no writing to the original repository.
+    from copy import deepcopy
+    from scripts.cycle_navigator import publication_slot, weekly_self_calibration
+    fixture = json.loads((ROOT / "05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").read_text())
+    fixture["evaluation"]["parameter_scores"] = []
+    mm = tmp_path / "research/api_agent/outputs/weekly/2026/W49"
+    mm.mkdir(parents=True)
+    pointer = mm / "MASTER_MONDAY_DELIVERY_POINTER.json"
+    pointer.write_text('{"iso_year":2026,"iso_week":49}')
+    for name in ("MASTER_MONDAY_MACHINE_PACKAGE.json","MASTER_MONDAY_REPORT.md",
+                 "MASTER_MONDAY_CALIBRATION_SCORECARD.json","MASTER_MONDAY_OPERATIONAL_TRANSLATION.json"):
+        (mm/name).write_text("{}")
+    monkeypatch.setattr(sys,"argv",["build_weekly_cycle_navigator.py","--repo-root",str(tmp_path),
+        "--master-monday-pointer",str(pointer.relative_to(tmp_path))])
+    monkeypatch.setenv("CN_PUBLICATION_SLOT_CREATED_AT","2026-12-07T10:30:00Z")
+    if flag is None:
+        monkeypatch.delenv("CN_EXPERIMENTAL_STRATEGIC_V2",raising=False)
+    else:
+        monkeypatch.setenv("CN_EXPERIMENTAL_STRATEGIC_V2",flag)
+    monkeypatch.setattr(publication_slot,"verify",lambda *a,**k:None)
+    monkeypatch.setattr(weekly_self_calibration,"publish_for_issue",lambda *a,**k:(None,None))
+    monkeypatch.setattr(mod,"latest_previous_cn",lambda *a,**k:(37,None,None))
+    monkeypatch.setattr(mod,"latest_published_public_issue",lambda *a,**k:36)
+    monkeypatch.setattr(mod,"latest_site_public_issue",lambda *a,**k:36)
+    monkeypatch.setattr(mod,"build_baseline",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"load_bridge",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"expected_score_parameter_ids",lambda *a,**k:[])
+    class SentinelProof:
+        def public_summary(self):
+            return {"status": "TEST_SENTINEL"}
+    sentinel = SentinelProof()
+    def attest(*a, **k):
+        if not proof_available:
+            raise mod.PriceEvidenceError("TEST_NO_SOURCE")
+        return sentinel
+    monkeypatch.setattr(mod,"attest_completed_week",attest)
+    monkeypatch.setattr(mod,"build_offline_value",lambda *a,**k:deepcopy(fixture))
+    monkeypatch.setattr(mod,"validate_status_reason_codes",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validate_daily_path",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validate_daily_range_plan",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validated_public_copy",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"reject_unverified_initial_daily_quotes",lambda v,*a,**k:v)
+    monkeypatch.setattr(mod,"recover_daily_path",lambda v,*a,**k:(v,{}))
+    monkeypatch.setattr(mod,"quarantine_late_daily_issuance",lambda v,*a,**k:v)
+    monkeypatch.setattr(mod,"estimate_cost",lambda *a,**k:0)
+    monkeypatch.setattr(mod,"daily_path_issue_summary",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"daily_product_acceptance",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"build_weekly_price_product_diagnostic",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"freeze_baselines",lambda *a,**k:{})
+    def forbid(*a,**k):
+        pytest.fail("actual provider call in entry point test")
+    monkeypatch.setattr(mod,"call_openai",forbid)
+    monkeypatch.setattr(mod.urllib.request,"urlopen",forbid)
+    class ReachedAssembly(Exception):
+        pass
+    observed=[]
+    def capture(*a,**kwargs):
+        observed.append((kwargs["strategic_enabled"], a[3]))
+        raise ReachedAssembly()
+    monkeypatch.setattr(mod,"assemble_weekly_package",capture)
+    with pytest.raises(ReachedAssembly):
+        mod.main()
+    assert len(observed) == 1
+    assert observed[0][0] is expected
+    assert observed[0][1] is (sentinel if proof_available else None)
+    assert not (tmp_path/"05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_FORECAST_FREEZE.json").exists()
+
+
+def test_oracle_publisher_guard_removal_negative_control():
+    source=(ROOT/"scripts/cycle_navigator/build_weekly_cycle_navigator.py").read_text()
+    main=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="main")
+    call=next(n for n in ast.walk(main) if isinstance(n,ast.Call)
+              and isinstance(n.func,ast.Name) and n.func.id=="assemble_weekly_package")
+    guard=next(k.value for k in call.keywords if k.arg=="strategic_enabled")
+    expected=ast.parse('os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"',mode="eval").body
+    def check(node):
+        assert ast.dump(node)==ast.dump(expected)
+    check(guard)
+    # Mutate only AST nodes, never compile or execute generated source.
+    for mutant in (ast.Constant(value=True),ast.Constant(value=False),
+                   ast.parse('bool(os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2"))',mode="eval").body):
+        with pytest.raises(AssertionError):
+            check(mutant)

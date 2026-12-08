@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/vault_recovery_attest_run_v1.py",
+    "tests/governance/test_vault_recovery_attest_run_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-b196bcbc724cb5eb",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "HIGH_IMPACT, owner present. Codex exact-head review clean (#2458/7462041320). One-case C1 waiver by the owner, 2026-12-07 (Bridge messages/claude/2026/12/OWNER_DECISION_C1_WAIVER_2458-20261207.md). Not transferable.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "59ed9c734c8fc40b692e957fada19fdb9b618c84",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "2350ab8984c9f43bd6024d64170a0900b6e8c81b",
+    "scripts/governance/vault_recovery_attest_run_v1.py": "a4e4099292118893d5f3e8d8a38fe194b956e559",
+    "tests/governance/test_vault_recovery_attest_run_v1.py": "b98a4ee6241110b5a121f278d3b098ce7189ba6b"
+  },
+  "source_commit_sha": "b196bcbc724cb5ebe825fbb37fac3341a41e6991",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-07T13:45:38Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "C1 attester: read receipts from the #1593 list; bounded RECEIPTS/PAIR sub-reasons (#2458)"
+}
