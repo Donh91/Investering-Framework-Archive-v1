@@ -191,41 +191,26 @@ class StrategicNativeIssuerTests(unittest.TestCase):
 
 
     def test_safety_gate_mutants_are_killed_by_regressions(self):
-        # Compile exact native functions in a detached test namespace; never
-        # modify source files, global production constants, or market data.
-        import inspect
+        # Static negative controls of the real native functions. No dynamically
+        # compiled or executed source in a privileged workflow's test closure.
+        from datetime import timedelta
         from unittest.mock import patch
         from scripts.learning import strategic_compass as receiver
         from scripts.cycle_navigator import weekly_offline_issuer as issuer
 
-        def mutant(fn, old, new):
-            source = inspect.getsource(fn)
-            self.assertEqual(source.count(old), 1, "mutation anchor must be unique")
-            namespace = dict(fn.__globals__)
-            exec(compile(source.replace(old, new), "<ORACLE_TEST_MUTANT>", "exec"), namespace)
-            return namespace[fn.__name__]
-
-        # Each original regression must pass before its negative-control run.
         self.test_cross_path_tamper_rejected_after_all_hashes_recomputed()
-        cross = mutant(receiver.bind_forward_payload,
-            "if (cp['base'],cp['bull'],cp['bear'])!=(ep['base']/bp['base'],ep['bull']/bp['bear'],ep['bear']/bp['bull']):",
-            "if False:")
-        with patch.dict(globals(), {"bind_forward_payload": cross}):
+        with patch.object(receiver, "_strategic_cross_path_matches", return_value=True) as bypass:
             with self.assertRaisesRegex(AssertionError, "ValueError not raised"):
                 self.test_cross_path_tamper_rejected_after_all_hashes_recomputed()
+            self.assertTrue(bypass.called)
 
         self.test_receiver_rejects_stale_reference_after_all_hashes_recomputed()
-        stale = mutant(receiver.bind_forward_payload,
-            " or not end.timestamp()<=clock['generated_unix']<=(end+STRATEGIC_ADMISSION_WINDOW).timestamp()", "")
-        with patch.dict(globals(), {"bind_forward_payload": stale}):
+        with patch.object(receiver, "STRATEGIC_ADMISSION_WINDOW", timedelta(days=365)):
             with self.assertRaisesRegex(AssertionError, "ValueError not raised"):
                 self.test_receiver_rejects_stale_reference_after_all_hashes_recomputed()
 
         self.test_late_week_admission_reason()
-        late = mutant(issuer.admit_strategic_source,
-            "end+STRATEGIC_ADMISSION_WINDOW", "end+timedelta(days=365)")
-        # The real finalizer must consume the mutated admission function.
-        with patch.object(issuer, "admit_strategic_source", late):
+        with patch.object(issuer, "STRATEGIC_ADMISSION_WINDOW", timedelta(days=365)):
             with self.assertRaisesRegex(AssertionError, "EXPERIMENTAL.*UNAVAILABLE"):
                 self.test_late_week_admission_reason()
 

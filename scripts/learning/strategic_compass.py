@@ -369,6 +369,12 @@ def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, exp
 
 
 
+def _strategic_cross_path_matches(btc, eth, cross):
+    """Synchronized ratio; separate pure predicate for negative-control tests."""
+    return (cross['base'], cross['bull'], cross['bear']) == (
+        eth['base']/btc['base'], eth['bull']/btc['bear'], eth['bear']/btc['bull'])
+
+
 def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_sha,expected_freeze_sha):
     opts=dict(expected_package_sha=expected_package_sha,expected_freeze_sha=expected_freeze_sha)
     package=_bound_strategic_object(package_raw,expected_package_sha)
@@ -421,7 +427,7 @@ def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_
     if c['status']=='EXPERIMENTAL':
         if b['status']!='EXPERIMENTAL' or e['status']!='EXPERIMENTAL' or c['source_reference']!=e['source_reference']/b['source_reference'] or c['source_reference_at_utc']!=b['source_reference_at_utc'] or c['source_reference_at_utc']!=e['source_reference_at_utc']:raise ValueError('STRATEGIC_CROSS_REFERENCE_INVALID')
         for bp,ep,cp in zip(b['path'],e['path'],c['path']):
-            if (cp['base'],cp['bull'],cp['bear'])!=(ep['base']/bp['base'],ep['bull']/bp['bear'],ep['bear']/bp['bull']):raise ValueError('STRATEGIC_CROSS_PATH_INVALID')
+            if not _strategic_cross_path_matches(bp, ep, cp):raise ValueError('STRATEGIC_CROSS_PATH_INVALID')
     return {'status':status,'forecast':block,'targets':result,'authority':'READBACK_ONLY_NO_OUTCOME_ADMISSION'}
 
 

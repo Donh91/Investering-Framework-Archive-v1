@@ -413,38 +413,41 @@ def test_oracle_actual_nonfinite_freeze_fallback_without_public_text_change():
 
 
 def test_oracle_builder_wiring_mutants_are_killed(monkeypatch):
-    # Mutate only isolated copies of the actual native assembly function.
-    # Run the existing integration regression against each negative control.
-    import inspect
+    # Negative controls at the original call sites, without dynamic code
+    # execution or source rewriting in the native test process.
+    from scripts.learning import strategic_compass
 
-    class RemoveSafetyCall(ast.NodeTransformer):
-        def __init__(self, target):
-            self.target = target
-            self.count = 0
-
-        def visit_Call(self, node):
-            if isinstance(node.func, ast.Name) and node.func.id == self.target:
-                self.count += 1
-                replacement = (ast.Call(func=ast.Name(id="deepcopy", ctx=ast.Load()),
-                                        args=[ast.Name(id="value", ctx=ast.Load())], keywords=[])
-                               if self.target == "finalize_strategic" else ast.Constant(value=None))
-                return ast.copy_location(replacement, node)
-            return self.generic_visit(node)
-
-    original = mod.assemble_weekly_package
     with monkeypatch.context() as mp:
         test_oracle_builder_default_off_and_binding_failure_isolated(mp)
-    for target, expected in (("finalize_strategic", KeyError), ("bind_forward_payload", AssertionError)):
-        tree = ast.parse(inspect.getsource(original))
-        transform = RemoveSafetyCall(target)
-        tree = ast.fix_missing_locations(transform.visit(tree))
-        assert transform.count == 1, "mutation anchor must be unique"
-        namespace = dict(original.__globals__)
-        exec(compile(tree, "<ORACLE_BUILDER_TEST_MUTANT>", "exec"), namespace)
-        with monkeypatch.context() as mp:
-            mp.setattr(mod, "assemble_weekly_package", namespace[original.__name__])
-            with pytest.raises(expected):
-                test_oracle_builder_default_off_and_binding_failure_isolated(mp)
+    with monkeypatch.context() as mp:
+        mp.setattr(mod, "finalize_strategic", lambda value, *args, **kwargs: value)
+        with pytest.raises(KeyError):
+            test_oracle_builder_default_off_and_binding_failure_isolated(mp)
+
+    # A bypass that ignores the real binder's rejection must be caught by
+    # the existing integration regression. Patch the assembly function's
+    # dependency at its native import, not the production source bytes.
+    original = strategic_compass.bind_forward_payload
+    with monkeypatch.context() as mp:
+        def ignore_bind_failure(*args, **kwargs):
+            return None
+        mp.setattr(strategic_compass, "bind_forward_payload", ignore_bind_failure)
+        # Test the actual assembler with the bypass installed. A corrupted
+        # freeze would otherwise be rejected by the real binding function.
+        from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+        fixture = StrategicNativeIssuerTests()
+        fixture.setUp()
+        fixture.value["forecast_freeze"]["unrelated_legacy_field"] = float("nan")
+        manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                    "issuer_method": fixture.value["issuer_method"], "issue_number": 38,
+                    "public_issue_number": 38}
+        v, m, p = mod.assemble_weekly_package(fixture.value, manifest, fixture.capture, fixture.proof(),
+            generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38,
+            strategic_enabled=True)
+        assert "strategic_forward_path_v2" in p["forecast_freeze"]
+        with pytest.raises(AssertionError):
+            test_oracle_actual_nonfinite_freeze_fallback_without_public_text_change()
+    assert strategic_compass.bind_forward_payload is original
 
 
 def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
