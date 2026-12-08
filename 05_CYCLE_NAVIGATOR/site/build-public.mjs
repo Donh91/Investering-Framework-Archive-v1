@@ -56,6 +56,7 @@ async function buildCompassSnapshot(weeklyPointer){
     if(projection?.contract!=="PUBLIC_COMPASS_PROJECTION_v1") throw new Error("Unexpected public Compass projection contract");
     if(projection?.compass_id!==pointer?.compass_id) throw new Error("Public Compass pointer/projection id mismatch");
     projection.weekly_context={contract:"CN_COMPASS_WEEKLY_ALIGNMENT_v1",status:"UNVERIFIED",forecast_week:null,public_issue_number:null,authority:false,semantics:"DELIVERY_ALIGNMENT_ONLY"};
+    let bandSourceBound=false;
     try{
       const internalPointer=await readJson(INTERNAL_COMPASS_POINTER_PATH);
       if(internalPointer?.contract!=="OFFICIAL_DAILY_COMPASS_LATEST_POINTER_v1") throw new Error("Unexpected internal Compass pointer contract");
@@ -78,6 +79,8 @@ async function buildCompassSnapshot(weeklyPointer){
       const boundYear=Number(cnBinding?.iso_year),boundWeek=Number(cnBinding?.iso_week),boundIssue=Number(cnBinding?.issue_number);
       const machineSha=String(cnBinding?.machine_package?.content_sha256||"");
       const aligned=cnBinding?.status==="PASS"&&Number.isInteger(weeklyYear)&&Number.isInteger(weeklyWeek)&&Number.isInteger(weeklyIssue)&&boundYear===weeklyYear&&boundWeek===weeklyWeek&&boundIssue===weeklyIssue&&machineSha!==""&&machineSha===String(weeklyPointer?.machine_package_sha256||"");
+      bandSourceBound=aligned&&/^[a-f0-9]{64}$/.test(machineSha)&&
+        projection.cn_band_status?.original_freeze?.machine_package_sha256===machineSha;
       projection.weekly_context={
         contract:"CN_COMPASS_WEEKLY_ALIGNMENT_v1",
         status:aligned?"ALIGNED":"MISMATCH",
@@ -90,6 +93,9 @@ async function buildCompassSnapshot(weeklyPointer){
       // Preserve the independently verified public Compass for NOW. Only PATH
       // live gates will fail closed when weekly lineage cannot be proven.
     }
+    // Do not publish floor evidence from another weekly package. Keep NOW
+    // and the frozen weekly scenario independent from this optional evidence.
+    if(!bandSourceBound) delete projection.cn_band_status;
     const [hourlyPointer,nativePointer]=await Promise.all([
       readJson(HOURLY_POINTER_PATH).catch(()=>null),
       readJson(NATIVE_COMPASS_POINTER_PATH).catch(()=>null)
