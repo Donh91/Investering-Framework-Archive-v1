@@ -445,6 +445,61 @@ class ReceiptDrivenFollowupTests(unittest.TestCase):
         expected={'contract':'STRATEGIC_COMPASS_MATURITY_RUN_v1','generated_at_utc':ISO(self.now),'results':[]}
         self.assertEqual(stdout.getvalue(),json.dumps(expected,sort_keys=True)+'\n')
 
+    def test_native_cli_passes_only_injected_pins_to_real_owner_reader(self):
+        import contextlib, io, os, sys
+        cohort = self.module._receipt_frozen_targets(self.repo, self.comment(), self.now)
+        bound = cohort['targets']['BTC']['14']
+        binding = self.module.oracle_settlement_binding(cohort, bound)
+        due = self.module._oracle_time(binding['target_at_utc'])
+        receipt, raw = oracle_owner_fixture(self.module, binding, {'BTCUSDT':100},
+                                             due + timedelta(minutes=1))
+        key = binding['target_key']
+        evidence = self.repo / owner._ORACLE_EVIDENCE_ROOT / (key + '.json')
+        evidence.parent.mkdir(parents=True)
+        evidence.write_bytes(json.dumps(receipt).encode())
+        raw_path = self.repo / owner._ORACLE_RAW_ROOT / key / 'BTCUSDT.json'
+        raw_path.parent.mkdir(parents=True)
+        raw_path.write_bytes(raw['BTCUSDT'])
+        custody = mock.Mock(return_value={
+            'binding_sha256':owner.digest(binding), 'admission':receipt['admission'],
+            'evidence_bytes_sha256':hashlib.sha256(evidence.read_bytes()).hexdigest(),
+            'raw_sha256':{'BTCUSDT':hashlib.sha256(raw_path.read_bytes()).hexdigest()},
+        })
+        env = {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':self.module.CN_RECEIPT_REPO,
+               'GITHUB_WORKFLOW':'Official Compass Outcomes','GITHUB_REF':'refs/heads/main',
+               'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'0',
+               'CN_ORACLE_RECEIPT_FOLLOWUP':'1'}
+
+        def run(at, flag, injected=None):
+            stdout = io.StringIO()
+            with mock.patch.dict(os.environ,{**env,'CN_ORACLE_RECEIPT_FOLLOWUP':flag},clear=True), \
+                 mock.patch.object(sys,'argv',['strategic_compass_outcomes.py','--repo-root',str(self.repo),'--now-utc',ISO(at)]), \
+                 mock.patch.object(self.module,'_receipt_documents', return_value=[self.comment()]) as discover, \
+                 mock.patch('socket.socket.connect',side_effect=AssertionError('unexpected network')), \
+                 contextlib.redirect_stdout(stdout):
+                self.module.main(authenticated_custody=injected)
+            if flag == '0':
+                discover.assert_not_called()
+            return json.loads(stdout.getvalue()).get('exact_targets_v2', [])
+
+        (self.repo/self.module.ROOT).mkdir(parents=True)
+        self.assertEqual(run(due+timedelta(minutes=2),'0',custody),[])
+        self.assertEqual(run(due-timedelta(seconds=1),'1',custody),[])
+        custody.assert_not_called()
+        rows = run(due+timedelta(minutes=2),'1')
+        self.assertTrue(all(x['status']=='PENDING_ORIGINAL_SOURCE_ADMISSION' for x in rows))
+        self.assertFalse((self.repo/self.module.ROOT/'outcomes').exists())
+        rows = run(due+timedelta(minutes=2),'1',custody)
+        self.assertEqual([x['storage_status'] for x in rows if x['status']=='MATURED'], ['CREATED'])
+        self.assertEqual([x['storage_status'] for x in run(due+timedelta(minutes=2),'1',custody)
+                          if x['status']=='MATURED'], ['DUPLICATE_NOOP'])
+        outcome, = (self.repo/self.module.ROOT/'outcomes/exact_targets_v2').iterdir()
+        before = outcome.read_bytes()
+        raw_path.write_bytes(raw_path.read_bytes()+b' ')
+        rows = run(due+timedelta(minutes=2),'1',custody)
+        self.assertEqual([x['reason'] for x in rows if x['target_key']==key], ['ORACLE_OWNER_CUSTODY_HASH_MISMATCH'])
+        self.assertEqual(outcome.read_bytes(), before)
+
     def test_receipt_to_exact_owner_proof_to_immutable_outcome(self):
         # Full original caller path with fixture-only authenticated owner seam.
         (self.repo/self.module.ROOT).mkdir(parents=True)
