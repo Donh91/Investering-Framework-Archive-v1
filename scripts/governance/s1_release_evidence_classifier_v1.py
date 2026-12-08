@@ -447,7 +447,7 @@ def _changed_test_execution_issue(record, current):
     return None
 
 
-def classify_pr_disposition(record):
+def classify_pr_disposition(record, *, vault_readers=None):
     """Classify supplied evidence for ONE PR; never grant release authority.
 
     No supplied boolean, URL or hash authenticates an issuer. The existing
@@ -455,11 +455,14 @@ def classify_pr_disposition(record):
     custody separately and enforce platform rules immediately before merging.
     READY_TO_MERGE and MERGED_VERIFIED are advisory dispositions of the supplied
     record, not authenticated claims or an executable merge permission.
-    Missing telemetry is local to this PR. No I/O, provider call or writer.
+    Missing telemetry is local to this PR. No provider call or writer. The optional
+    WO-VA1 Part B path invokes only the existing integrator's authenticated Archive
+    GET/log and independent owner/scope readers; ordinary JSON remains pure.
     """
     r = record if isinstance(record, dict) else {}
     current = r.get("current") if isinstance(r.get("current"), dict) else {}
     evaluated = r.get("evaluated") if isinstance(r.get("evaluated"), dict) else {}
+    part_b = None
 
     def finish(disposition, reason, requirement, owner, trigger):
         # Observation clocks cannot create a new receipt on every tick. A
@@ -478,7 +481,7 @@ def classify_pr_disposition(record):
                   "owner_physical_review_waiver", "recovery", "release_assessment", "recovery_max_age_seconds",
                   "safepoint_source", "owner_authorized",
                   "s1_general_preflight_required", "s1_general_preflight",
-                  "governance_paths_from_main_manifest")
+                  "governance_paths_from_main_manifest", "vault_part_b")
         def material_value(value):
             if isinstance(value, dict):
                 return {k: material_value(v) for k, v in value.items()
@@ -488,6 +491,9 @@ def classify_pr_disposition(record):
                 return [material_value(v) for v in value]
             return value
         material = {k: material_value(r[k]) for k in fields if k in r}
+        if part_b is not None:
+            material["native_part_b"] = {"attest_comment_id": part_b.attest_comment_id,
+                                         "scope_ref": part_b.scope_ref}
         try:
             encoded = json.dumps([material, disposition, reason], sort_keys=True,
                                  separators=(",", ":"), allow_nan=False)
@@ -514,6 +520,19 @@ def classify_pr_disposition(record):
 
     if not r or not all(_sha(current.get(k)) for k in ("head", "main", "policy", "source")):
         return blocked("INTERNAL_REPAIRABLE", "CURRENT_BINDING_MISSING", "Current exact HEAD/main/policy/source SHA census")
+    # WO-VA1 Part B is an alternate, owner-present recovery evidence path, not
+    # an independent custody flag. Native readers cannot be supplied by JSON.
+    if "vault_part_b" in r and r.get("merged") is not True and r.get("closed") is not True:
+        from scripts.governance.vault_release_readback_v1 import Hold, readback
+        if not isinstance(vault_readers, tuple) or len(vault_readers) != 3:
+            return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "PART_B_NATIVE_READERS_REQUIRED",
+                           "Authenticated Archive readback and independent owner/scope evidence")
+        try:
+            part_b = readback(r, *vault_readers, datetime.now(timezone.utc))
+        except Hold as exc:
+            return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "PART_B_" + str(exc),
+                           "Current sealed pair, native attester job, ancestry, safepoint and owner/scope proof",
+                           "EXISTING_RECOVERY_CUSTODIAN")
     # Opt-in adapter for the existing S1 General source-bound preflight.
     # Existing historical callers remain compatible. A declared S1 General
     # release cannot silently omit the supplementary evidence guard.
@@ -527,7 +546,7 @@ def classify_pr_disposition(record):
     if general_required is True:
         from scripts.governance.s1_general_release_evidence_v1 import classify as classify_general
         snapshot = r.get("s1_general_preflight")
-        advisory = classify_general(snapshot)
+        advisory = classify_general(snapshot, part_b=part_b)
         if advisory["status"] != "EVIDENCE_COMPLETE_RECHECK_NATIVE":
             return blocked("EXTERNAL_DEPENDENCY",
                            "S1_GENERAL_" + advisory["reason"],
@@ -683,7 +702,7 @@ def classify_pr_disposition(record):
         return blocked("EXTERNAL_DEPENDENCY", "PHYSICAL_REVIEW_REQUIRED", "Applicable physical SITE review policy", "EXISTING_SITE_OWNER")
     if r.get("risk") not in ("LOW", "HIGH"):
         return blocked("INTERNAL_REPAIRABLE", "RISK_CLASSIFICATION_MISSING", "Changed-file/domain risk classification")
-    if r["risk"] == "HIGH":
+    if r["risk"] == "HIGH" and part_b is None:
         recovery = r.get("recovery") or {}
         if not isinstance(recovery, dict) or recovery.get("technical_recovery") is not True:
             return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "TECHNICAL_RECOVERY_MISSING", "High-impact independently verified recovery", "EXISTING_RECOVERY_CUSTODIAN")

@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/cycle-navigator-weekly-publication.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "tests/cycle_navigator/test_weekly_self_calibration.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-8db0d12996006574",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "CN: persist and read back self-calibration artifact together before W50 (#2451)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/cycle-navigator-weekly-publication.yml": "c10dd136837fb87bdd7c8b573565cc685fd8ad67",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "85e33ded913ec63cfaf466996fd06b594c38d1a0",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "df0f83f19d0065fd278e90c77071692ec3d9f9c6",
+    "tests/cycle_navigator/test_weekly_self_calibration.py": "645b5da9f94af6519be805d72e3a28c19195c13d"
+  },
+  "source_commit_sha": "8db0d12996006574e107ec5a51ce52b2e69766a5",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-04T10:48:25+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "CN: persist and read back self-calibration artifact together before W50 (#2451)"
+}

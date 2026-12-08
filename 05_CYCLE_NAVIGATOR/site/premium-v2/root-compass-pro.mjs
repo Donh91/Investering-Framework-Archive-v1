@@ -636,8 +636,8 @@ function renderOwnerBrief(matrix,originalWeekPrice,lang){
  set('cn-overview-c38-label',lang==='en'?'4–8 weeks · altcoins':'4–8 uger · altcoins');
  const host=$('cn-btc-days');
  if(!host)return;
- const days=btcNextDays({readback:originalWeekPrice,view,nowUtc:new Date().toISOString(),lang});
- set('cn-btc-days-heading',lang==='en'?'BTC · next three days':'BTC · de næste tre dage');
+ const days=btcNextDays({readback:originalWeekPrice,view,compass:feeds?.compass,nowUtc:new Date().toISOString(),lang});
+ set('cn-btc-days-heading',lang==='en'?'BTC · frozen weekly scenario':'BTC · frosset ugescenarie');
  const list=$('cn-btc-days-rows');
  if(list){
   const fragment=document.createDocumentFragment();

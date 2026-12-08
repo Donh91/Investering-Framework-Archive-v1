@@ -370,5 +370,26 @@ class IssuerAndPublisherWiringTest(unittest.TestCase):
         self.assertIn("self_calibration_section_missing", source)
 
 
+
+class WorkflowSelfCalibrationWiringTest(unittest.TestCase):
+    def test_self_calibration_is_staged_before_commit(self):
+        workflow = (ROOT / ".github/workflows/cycle-navigator-weekly-publication.yml").read_text()
+        guard = "if [ -d 05_CYCLE_NAVIGATOR/self_calibration ]; then"
+        stage = "git add 05_CYCLE_NAVIGATOR/self_calibration"
+        self.assertIn(guard, workflow)
+        self.assertIn(stage, workflow)
+        self.assertLess(workflow.index(guard), workflow.index(stage))
+        self.assertLess(workflow.index(stage), workflow.index("git diff --cached --quiet"))
+
+    def test_self_calibration_is_read_back_for_completed_source_week(self):
+        workflow = (ROOT / ".github/workflows/cycle-navigator-weekly-publication.yml").read_text()
+        readback = workflow.split("Durable readback of complete Cycle Navigator package", 1)[1]
+        artifact = "self_calibration=Path('05_CYCLE_NAVIGATOR/self_calibration')/str(value['completed_source_year'])/f\"W{int(value['completed_source_week']):02d}.json\""
+        self.assertIn(artifact, readback)
+        self.assertIn("if self_calibration.exists():\n              paths.append(self_calibration)", readback)
+        self.assertLess(readback.index(artifact), readback.index("rows=[]"))
+        self.assertLess(readback.index("paths.append(self_calibration)"), readback.index("origin/main:{path}"))
+
+
 if __name__ == "__main__":
     unittest.main()

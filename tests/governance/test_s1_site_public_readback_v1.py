@@ -354,7 +354,7 @@ class PagesRecipe(unittest.TestCase):
             "another if form": t.replace("if: steps.graph_history.outcome == 'failure'", "if: always()"),
             "if on an unknown step": t.replace("if: steps.graph_history.outcome == 'failure'",
                                                "if: steps.nope.outcome == 'failure'"),
-            "unknown action before upload": t.replace("        uses: actions/configure-pages@v5", "        uses: evil/action@v1"),
+            "unknown action before upload": t.replace("        uses: actions/configure-pages@v6", "        uses: evil/action@v1"),
             "other upload action version": t.replace(rb.UPLOAD_ACTION, "actions/upload-pages-artifact@v3"),
             "upload option that changes the set": t.replace("          path: 05_CYCLE_NAVIGATOR/site/dist\n",
                                                             "          path: 05_CYCLE_NAVIGATOR/site/dist\n          include-hidden-files: true\n"),
@@ -383,7 +383,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: main
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: {node-version: '22'}
       - name: Build
         run: |
@@ -398,7 +398,7 @@ __EXTRA__      - name: Optional step that may fail
         if: steps.optional.outcome == 'failure'
         run: printf '{"optional":"UNAVAILABLE"}\\n' > site/dist/data/optional.json
       - name: Upload
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site/dist
       - name: Deploy

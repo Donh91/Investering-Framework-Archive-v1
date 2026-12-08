@@ -51,3 +51,35 @@ class LaterBotRequestRemovesFinality(unittest.TestCase):
         bot = {"id": 4, "user": dict(B.ACTIONS_BOT), "body": "@codex review", "created_at": "2026-11-18T10:00:00Z", "updated_at": "2026-11-18T10:00:00Z"}
         self.assertIs(F.decision(head, rows, [], []).get("technical_review_accepted"), True)
         self.assertIsNot(F.decision(head, rows + [bot], [], []).get("technical_review_accepted"), True)
+
+
+def merge_only_scope(w):
+    w["switch"]["live_scope"] = "MERGE_LOW_NORMAL_REVIEWED"
+
+
+class NarrowScopeProbe(unittest.TestCase):
+    def test_exact_low_probe_under_current_merge_scope_writes_only_review_sequence(self):
+        out, gh, _ = R._probe("LIVE", extra=merge_only_scope)
+        self.assertTrue(out["result"].startswith("REQUESTED_REVIEW"), out)
+        self.assertEqual(T.tokens(gh)[::2], [B.REVIEW_INTENT, B.REVIEW_RECEIPT])
+        self.assertEqual(len(gh.writes), 3)
+        self.assertEqual(gh.writes[1][1], "issues/7/comments")
+        self.assertIn(B.REVIEW_REQUEST, gh.writes[1][2]["body"])
+
+    def test_normal_shadow_still_posts_no_review(self):
+        out, gh, _ = R._probe("LIVE", route="SHADOW", extra=merge_only_scope)
+        self.assertTrue(out["result"].startswith("WOULD_REQUEST_REVIEW"), out)
+        self.assertNotIn("issues/7/comments", [row[1] for row in gh.writes])
+
+    def test_wrong_probe_head_cannot_write(self):
+        def wrong(w):
+            merge_only_scope(w)
+            w["switch"]["review_dispatch_probe"]["head"] = "a" * 40
+        _, gh, _ = R._probe("LIVE", extra=wrong)
+        self.assertNotIn("issues/7/comments", [row[1] for row in gh.writes])
+
+    def test_owner_gated_change_remains_excluded_from_probe(self):
+        _, gh, lines = R._probe("LIVE", extra=merge_only_scope,
+                                live=with_path(".github/workflows/test.yml"))
+        self.assertNotIn("issues/7/comments", [row[1] for row in gh.writes])
+        self.assertIn("S1_EXECUTOR_REVIEW SKIPPED(review_owner_gated)", lines)

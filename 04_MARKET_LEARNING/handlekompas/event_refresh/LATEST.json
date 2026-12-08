@@ -6,7 +6,8 @@
     "purpose": "EVENT_DRIVEN_REASSESSMENT_ADMISSION_ONLY"
   },
   "cause_codes": [
-    "MARKET_STATE_CHANGED"
+    "MARKET_STATE_CHANGED",
+    "CAPITALIZATION_LADDER_CHANGED"
   ],
   "contract": "COMPASS_EVENT_REFRESH_DECISION_v1",
   "cooldown_seconds": 10800,
@@ -23,19 +24,19 @@
     ],
     [
       "LARGE_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MID_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "SMALL_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MICROCAPS",
-      "HARD_WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MEMES",
@@ -44,16 +45,16 @@
   ],
   "current_market_state": {
     "action_permission": "HOLD_WAIT",
-    "btc_delta_pct": -2.31092545786028,
-    "directional_state": "BEARISH",
-    "eth_delta_pct": -0.9850629758814344,
+    "btc_delta_pct": -0.3146877455699859,
+    "directional_state": "MIXED",
+    "eth_delta_pct": 0.1871883072927405,
     "eth_relative_state": "STRENGTHENING",
-    "ethbtc_delta_pct": 1.3056578506863037,
-    "market_observation_open_utc": "2026-12-03T17:00:00Z",
+    "ethbtc_delta_pct": 0.4588659455916133,
+    "market_observation_open_utc": "2026-12-07T17:00:00Z",
     "new_price_observation": true,
-    "predecessor_market_observation_open_utc": "2026-12-03T16:00:00Z",
-    "regime": "BEARISH",
-    "summary": "BTC and ETH are both declining over the latest governed comparison interval; this does not create sell authority."
+    "predecessor_market_observation_open_utc": "2026-12-07T16:00:00Z",
+    "regime": "MIXED",
+    "summary": "BTC/ETH direction is conflicting or incomplete; action authority remains separate."
   },
   "current_protection_tracker": {
     "authority": {
@@ -70,11 +71,11 @@
     "distribution_risk": "UNKNOWN",
     "eta_window": "UNAVAILABLE",
     "invalidation": "Source-bound recovery and durable improved breadth weaken downside concern.",
-    "last_material_change_at": "2026-12-02T18:31:02Z",
+    "last_material_change_at": "2026-12-03T23:17:14Z",
     "public_explanation": {
       "action_authority": false,
       "contract": "CN_PUBLIC_PROTECTION_COPY_v1",
-      "forecast_week": "2026-W49",
+      "forecast_week": "2026-W50",
       "method": "EXISTING_WEEKLY_LLM_PUBLIC_LANGUAGE_FILTER",
       "onset_end_utc": null,
       "onset_start_utc": null,
@@ -90,31 +91,31 @@
     "reentry_state": "INACTIVE"
   },
   "dispatch": true,
-  "evaluated_at_utc": "2026-12-03T18:18:20Z",
+  "evaluated_at_utc": "2026-12-07T18:18:51Z",
   "heat_detail": {
-    "btc_return_24h_pct": -11.54867,
+    "btc_return_24h_pct": 2.75202,
     "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
-    "eth_return_24h_pct": -4.1675,
+    "eth_return_24h_pct": 2.23283,
     "existing_entry_temperature": "NORMAL",
-    "median_return_24h_pct": -5.133555
+    "median_return_24h_pct": 0.03459
   },
-  "heat_state": "HOT_DOWNSIDE_REASSESSMENT",
-  "last_request_age_seconds": 3584.0,
-  "last_requested_source_sha": "2af9c08838937718e4ba1fdb63871fe47762769705687c72780f8000c29a790d",
-  "latest_compass_source_packet_sha256": "2af9c08838937718e4ba1fdb63871fe47762769705687c72780f8000c29a790d",
+  "heat_state": "NORMAL",
+  "last_request_age_seconds": 3105.0,
+  "last_requested_source_sha": "a1975aac62f10ec9024766f78ca19578af27b61c4d6bea5e7dcde611230a3bb9",
+  "latest_compass_source_packet_sha256": "a1975aac62f10ec9024766f78ca19578af27b61c4d6bea5e7dcde611230a3bb9",
   "missing_freeze_observation_only": true,
   "missing_scheduled_freeze": null,
   "protective_bypass": true,
   "reason": "MATERIAL_REASSESSMENT_REQUIRED",
   "request_retry_seconds": 1200,
   "scheduled_slot_proximity_seconds": 1800,
-  "seconds_to_next_scheduled_compass": 3520.0,
-  "source_packet_sha256": "f8c2a6d48713204f96e2181c33a941703e44008c76abdcfb971b9ebb2877f44e",
+  "seconds_to_next_scheduled_compass": 3489.0,
+  "source_packet_sha256": "0663fca53426e7a30dbe572abb96836f6bdcf0cb1d621ca842574499210f1471",
   "suppressed_cause_codes": [],
   "temporary_source_continuity": {
     "active": true,
     "expires_local_date": null,
-    "expiry_at_utc": "2026-12-03T20:00:00Z",
+    "expiry_at_utc": "2026-12-07T20:00:00Z",
     "policy": "STANDING_UNTIL_REBOUNDED",
     "refresh_admitted": false,
     "semantics": "SOURCE_FRESHNESS_MAINTENANCE_ONLY_NO_MARKET_OR_PORTFOLIO_ACTION"

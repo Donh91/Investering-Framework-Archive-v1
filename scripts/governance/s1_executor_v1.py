@@ -400,6 +400,23 @@ class Run:
                  and (token == NATIVE_HEARTBEAT or self.decision.get("action") == "HALT"),
                  "native_clock:scope")
             return
+        # A reviewed single-candidate probe may use only the existing review
+        # sequence while the normal merge scope stays narrow. This is not a
+        # BOT_VERIFIED rollout, a merge capability, or an owner-gated review.
+        if (name == "MERGE_LOW_NORMAL_REVIEWED"
+                and (kind == "review" or (kind == "comment" and token in (B.REVIEW_INTENT, B.REVIEW_RECEIPT)))
+                and self.files["switch"].get("review_dispatch") == "BOT_PROBE"):
+            probe = self.files["switch"].get("review_dispatch_probe")
+            plan = self.review_plan
+            need(isinstance(probe, dict) and type(probe.get("pr")) is int
+                 and isinstance(plan, tuple) and len(plan) == 4
+                 and type(plan[0]) is int and plan[0] > 0 and isinstance(plan[1], str) and D.SHA40.fullmatch(plan[1])
+                 and (probe.get("pr"), probe.get("head")) == plan[:2]
+                 and (self.decision or {}).get("action") == "NOOP"
+                 and not self.reconciling and not any(w[0] == "merge" for w in self.writes)
+                 and (kind != "review" or (kw.get("pr"), kw.get("head")) == plan[:2]),
+                 "live_scope:review_probe_not_bound")
+            return  # write() still checks provenance, intent, reservation, and readback
         if spec is None:
             return
         merged = any(w[0] == "merge" for w in self.writes)

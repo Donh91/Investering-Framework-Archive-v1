@@ -87,8 +87,11 @@ test('NEXT staging is isolated and sequenced after canonical builders and before
   last=at;
  }
  assert.equal((pages.match(/stage-next\.mjs/g)||[]).length,1);
- assert.equal((pages.match(/upload-pages-artifact@v4/g)||[]).length,1);
- assert.equal((pages.match(/deploy-pages@v4/g)||[]).length,1);
+ // Exactly one upload and one deploy step, on the Node 24 majors (v4 ran Node 20).
+ assert.equal((pages.match(/upload-pages-artifact@/g)||[]).length,1);
+ assert.equal((pages.match(/deploy-pages@/g)||[]).length,1);
+ assert.equal((pages.match(/upload-pages-artifact@v5\n/g)||[]).length,1);
+ assert.equal((pages.match(/deploy-pages@v5\n/g)||[]).length,1);
  assert.match(pages,/path: 05_CYCLE_NAVIGATOR\/site\/dist/);
  assert.doesNotMatch(builder,/premium-v2/);
  assert.ok(gate.includes('Prove isolated NEXT Vite build'));

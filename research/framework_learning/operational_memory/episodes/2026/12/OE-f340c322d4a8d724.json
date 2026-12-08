@@ -1,0 +1,56 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/research/scoreboard_1596/event_family.py",
+    "scripts/research/scoreboard_1596/interval_family.py",
+    "scripts/research/scoreboard_1596/probability_family.py",
+    "scripts/research/scoreboard_1596/runner.py",
+    "scripts/research/scoreboard_1596/schema.py",
+    "scripts/research/scoreboard_1596/verdict.py",
+    "tests/research/scoreboard_1596/fixtures/challenger_a_w47_w48.json",
+    "tests/research/scoreboard_1596/scoreboard_support.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_event.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_interval.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_probability.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_verdict.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-f340c322d4a8d724",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* WO-CN2-01: lock scoreboard #1596 registrations; dedupe P1 decision ledger on (bar_open, cause) Preregistration lock before the first scored week (2026-W50): - 06_RESEARCH_LAB/scoreboard_1596/registrations/: E1_CN_DAILY_CLOSE_BAND_v1, P1_GATE_4W_v1 (owner G4), P1_KILL_8W_v1 and RISK_STATE_BRIER_v1, each with a self-verifying prereg_sha256, plus REGISTRY_INDEX.json (file sha256) and the common REGISTRATION_SCHEMA_v1.json (JSON Schema 2020-12). P1 evidence hygiene (KOM-01 P2-2): - compass_event_refresh.persist_decision_ledger dedupes on (market bar open, live cause) instead of the bar alone, so",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/research/scoreboard_1596/event_family.py": "d2b86d4ecde2136930e3e7067d611426663025e0",
+    "scripts/research/scoreboard_1596/interval_family.py": "24dfa1fae0fc2681bd2a04b6efc3e53f3ff868a1",
+    "scripts/research/scoreboard_1596/probability_family.py": "6eb8cd3839319c5c10fa2733f1d7994511d245cb",
+    "scripts/research/scoreboard_1596/runner.py": "9f987564d8ed6a3d13f6e91a82d7161f4eca9ca2",
+    "scripts/research/scoreboard_1596/schema.py": "73cd93929f22968ea19b30db0f53d8b805afd14b",
+    "scripts/research/scoreboard_1596/verdict.py": "fe4b092af107be55ca17b86a4bdf3037553822a5",
+    "tests/research/scoreboard_1596/fixtures/challenger_a_w47_w48.json": "d18d96ddbb02dacb33cd866be8650a59ad6b57ae",
+    "tests/research/scoreboard_1596/scoreboard_support.py": "591536ecb800162c3dbbc37d3ff8b70092670ea8",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_event.py": "8194410fd695451e7983fe825af871a65147a0cf",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_interval.py": "1538b27f9b2dc8b483fee4a3d3cabfa6d5957b00",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_probability.py": "d0ab637e3deddcf4fd93aef56f80b3ac0dc5597c",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_verdict.py": "916365e75c9cd63d8e78fda22379d1f604822b1b"
+  },
+  "source_commit_sha": "f340c322d4a8d724ec307aae938c48201de57b1b",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-04T17:28:10Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "WO-CN2-02: scoreboard #1596 shared scorer core (F-INT, F-EVT, F-PRB), stacked on #2452 (#2453)"
+}
