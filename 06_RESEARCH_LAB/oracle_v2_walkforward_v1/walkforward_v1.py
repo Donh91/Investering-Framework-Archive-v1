@@ -6,6 +6,11 @@ Round 1/2 price file, makes no network call, writes no outcome row and changes n
 PREREGISTRATION.md in this directory; every constant below is fixed there.
 
 Usage: python 06_RESEARCH_LAB/oracle_v2_walkforward_v1/walkforward_v1.py [--check]
+
+Reproduction binding: the official run (`run()`, so both `--check` and the default write of RESULTS.json) refuses to
+start, exit code 2, unless the tape is the pre-registered file (path, sha256 and blob from PREREGISTRATION.md section 2)
+and the imported issuer is the pre-registered blob (PREREGISTRATION.md section 1). Synthetic fixtures go through
+`evaluate()` only and can never produce official RESULTS.
 """
 from __future__ import annotations
 
@@ -37,6 +42,9 @@ CONTRACT = "ORACLE_V2_WALKFORWARD_RESULTS_v1"
 PREREG_COMMIT = "b1a6b2adb71e5492047839db5c12bc8c6aa4f64d"
 BASE_COMMIT = "67e0644689934f9035dfcd594e89ddb05e9baa5d"
 DATA_SHA256 = "f3adc5716343c3a6e7dca812f4ca2d607abb5dd37495a7fa268ab41e5e889bd8"
+DATA_GIT_BLOB = "9df69fa3a5675c46d529a277ecd5a7a73693b1e2"      # PREREGISTRATION.md section 2
+ISSUER_GIT_BLOB = "79e65245975d22496d637edc4b57e6722907d759"    # PREREGISTRATION.md section 1
+TAPE_STATUS = "TAPE_CLOSED_FOR_ORACLE_TUNING"                    # RESULTS.md: no further ORACLE band/centre tuning
 
 H = 3600
 DAY = 86400
@@ -57,6 +65,38 @@ ERA_LABEL = "RETROSPECTIVE_ERA_LABEL_NOT_A_FORECAST_INPUT"
 
 class LookaheadError(RuntimeError):
     """A forecast tried to read a price after its information cutoff."""
+
+
+class BindingError(RuntimeError):
+    """The official reproduction refused to run: its tape or issuer is not the pre-registered one."""
+
+
+def git_blob(raw):
+    """The object id the repository stores for these bytes (sha1 over "blob <size>\\0" + bytes)."""
+    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+
+
+def verify_binding(data=DATA):
+    """Refuse unless `data` is the pinned tape and the imported issuer is the pinned blob. Returns the binding record
+    stored in RESULTS.json meta. Called before any computation, so a refused run writes and prints no result."""
+    path = Path(data).resolve()
+    if path != DATA.resolve():
+        raise BindingError(f"official reproduction reads only the pre-registered tape {DATA.relative_to(ROOT)}, not {data}")
+    raw = path.read_bytes()
+    sha, blob = hashlib.sha256(raw).hexdigest(), git_blob(raw)
+    if (sha, blob) != (DATA_SHA256, DATA_GIT_BLOB):
+        raise BindingError(f"tape hash mismatch: sha256 {sha} blob {blob}; pre-registered sha256 {DATA_SHA256} blob {DATA_GIT_BLOB}")
+    imported = Path(sys.modules[build_strategic_target_clock.__module__].__file__).resolve()
+    if imported != ISSUER.resolve():
+        raise BindingError(f"issuer imported from {imported}, not the pre-registered {ISSUER.relative_to(ROOT)}")
+    issuer_raw = ISSUER.read_bytes()
+    issuer_blob = git_blob(issuer_raw)
+    if issuer_blob != ISSUER_GIT_BLOB:
+        raise BindingError(f"issuer blob {issuer_blob} is not the pre-registered {ISSUER_GIT_BLOB}")
+    return {"status": "BOUND_TO_PREREGISTRATION", "tape_path": str(DATA.relative_to(ROOT)), "tape_sha256": sha,
+            "tape_git_blob": blob, "issuer_path": str(ISSUER.relative_to(ROOT)), "issuer_git_blob": issuer_blob,
+            "issuer_sha256": hashlib.sha256(issuer_raw).hexdigest(), "issuer_use": "IMPORTED_READ_ONLY_NOT_REPLICATED",
+            "tape_status": TAPE_STATUS}
 
 
 class Known:
@@ -425,6 +465,8 @@ def evaluate(windows):
 
 
 def run(data=DATA):
+    """The official reproduction. Refuses (BindingError) unless the tape and issuer are the pre-registered ones."""
+    binding = verify_binding(data)
     raw = Path(data).read_bytes()
     result = evaluate(load_windows(data))
     result["meta"] = {
@@ -436,6 +478,7 @@ def run(data=DATA):
         "adapter": "CLOSE_ONLY_RANGE_PROXY_NARROWER_THAN_PRODUCTION_HIGH_LOW",
         "authority": {"research_only": True, "producer_change": False, "activation": False, "settlement": False,
                       "promotion": False, "maximum_classification": "FORWARD_TEST"},
+        "reproduction_binding": binding,
     }
     return result
 
@@ -450,7 +493,11 @@ def main(argv=None):
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--check", action="store_true", help="fail unless --out already holds this exact output")
     args = ap.parse_args(argv)
-    text = dumps(run(args.data))
+    try:
+        text = dumps(run(args.data))
+    except BindingError as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
     if args.check:
         same = Path(args.out).is_file() and Path(args.out).read_text(encoding="utf-8") == text
         print("REPRODUCED" if same else "MISMATCH")

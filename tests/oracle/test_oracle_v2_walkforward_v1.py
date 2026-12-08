@@ -1,15 +1,22 @@
 """ORACLE Mission C slice 1: offline, deterministic tests of the v2 walk-forward harness.
 
 Covers fidelity to the issuer, look-ahead, the effective-N arithmetic, a random walk (no skill), a mean-reverting
-positive control (the harness can see skill when it exists), the interval helpers and byte-identical reproduction of
-the committed RESULTS.json. No network: every test that runs the harness does so under a socket tripwire.
+positive control (the harness can see skill when it exists), the interval helpers, byte-identical reproduction of
+the committed RESULTS.json, the reproduction binding to the pre-registered tape and issuer, and the tape closure for
+further ORACLE tuning. No network: every test that runs the harness does so under a socket tripwire.
+
+Synthetic price paths live in tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py and are referenced as SYNTHETIC.*.
 """
 import copy
+import gzip
 import hashlib
 import importlib.util
+import json
 import math
-import random
+import re
+import shutil
 import socket
+import tempfile
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -21,12 +28,19 @@ SCRIPT = ROOT / "06_RESEARCH_LAB/oracle_v2_walkforward_v1/walkforward_v1.py"
 _spec = importlib.util.spec_from_file_location("oracle_v2_walkforward_v1", SCRIPT)
 wf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wf)
+FIXTURE_DIR = ROOT / "tests/oracle/fixtures"
+_fx = importlib.util.spec_from_file_location("SYNTHETIC_oracle_price_paths", FIXTURE_DIR / "SYNTHETIC_oracle_price_paths.py")
+SYNTHETIC = importlib.util.module_from_spec(_fx)
+_fx.loader.exec_module(SYNTHETIC)
 
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical  # noqa: E402
+from scripts.cycle_navigator import weekly_offline_issuer as issuer  # noqa: E402
 from scripts.cycle_navigator.weekly_offline_issuer import CLOCK, FIELD, METHOD, finalize_strategic  # noqa: E402
 
-H, DAY = 3600, 86400
-START = int(datetime(2031, 1, 6, tzinfo=timezone.utc).timestamp())   # a Monday 00:00 UTC
+H, DAY = SYNTHETIC.H, SYNTHETIC.DAY
+START = SYNTHETIC.START                                              # a Monday 00:00 UTC in 2031: synthetic only
+random_walk, mean_reverting = SYNTHETIC.random_walk, SYNTHETIC.mean_reverting
+PREREG = SCRIPT.parent / "PREREGISTRATION.md"
 
 
 @contextmanager
@@ -36,35 +50,6 @@ def no_network():
     with mock.patch.object(socket.socket, "connect", refuse), mock.patch.object(socket, "create_connection", refuse), \
             mock.patch.object(socket, "getaddrinfo", refuse):
         yield
-
-
-def random_walk(seed, weeks=90, sigma=0.007, start=START):
-    rng = random.Random(seed)
-    out = {}
-    t0 = start - 35 * DAY
-    xb, xe = math.log(30000.0), math.log(2000.0)
-    for k in range((weeks * 7 + 35) * 24):
-        zb = rng.gauss(0, 1)
-        ze = 0.8 * zb + 0.6 * rng.gauss(0, 1)
-        xb += sigma * zb
-        xe += 1.2 * sigma * ze
-        out[t0 + k * H] = (math.exp(xb), math.exp(xe))
-    return out
-
-
-def mean_reverting(seed, weeks=90, start=START):
-    """Log price is an Ornstein-Uhlenbeck process with a 3-day half-life around a constant level."""
-    rng = random.Random(seed)
-    out = {}
-    t0 = start - 35 * DAY
-    kappa, sigma = math.log(2) / 72, 0.01
-    mb, me = math.log(30000.0), math.log(2000.0)
-    xb, xe = mb + 0.1, me - 0.1
-    for k in range((weeks * 7 + 35) * 24):
-        xb += kappa * (mb - xb) + sigma * rng.gauss(0, 1)
-        xe += kappa * (me - xe) + sigma * rng.gauss(0, 1)
-        out[t0 + k * H] = (math.exp(xb), math.exp(xe))
-    return out
 
 
 def first_eligible(prices):
@@ -237,6 +222,125 @@ class ReproductionTests(unittest.TestCase):
             text = wf.dumps(wf.run(wf.DATA))
         self.assertEqual(text, out.read_text(encoding="utf-8"))
         self.assertIn('"data_sha256": "' + wf.DATA_SHA256 + '"', text)
+
+
+def write_tape(path, windows):
+    """Write {window: {close_instant: (btc, eth)}} in the tape's column layout (timestamp_ms = kline open)."""
+    with gzip.open(path, "wt", encoding="utf-8", newline="") as fh:
+        fh.write("timestamp_ms,research_window_id,btc_usdt,eth_usdt\n")
+        for wid, prices in windows.items():
+            for t in sorted(prices):
+                fh.write(f"{(t - H) * 1000},{wid},{prices[t][0]!r},{prices[t][1]!r}\n")
+
+
+class ReproductionBindingTests(unittest.TestCase):
+    def test_git_blob_matches_the_repository_object_format(self):
+        self.assertEqual(wf.git_blob(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+        self.assertEqual(wf.git_blob(b"hello\n"), "ce013625030ba8dba906f756967f9e9ca394464a")
+
+    def test_code_pins_are_the_preregistered_values(self):
+        text = PREREG.read_text(encoding="utf-8")
+        self.assertIn(f"`{wf.DATA.relative_to(ROOT)}`", text)
+        self.assertIn(f"sha256 `{wf.DATA_SHA256}`, git blob `{wf.DATA_GIT_BLOB}`", text)
+        issuer_pin = re.search(r"`scripts/cycle_navigator/weekly_offline_issuer\.py` \(blob `([0-9a-f]{40})`\)", text)
+        self.assertIsNotNone(issuer_pin)
+        self.assertEqual(issuer_pin.group(1), wf.ISSUER_GIT_BLOB)
+        self.assertEqual(wf.ISSUER, ROOT / "scripts/cycle_navigator/weekly_offline_issuer.py")
+
+    def test_files_on_disk_match_the_pins(self):
+        binding = wf.verify_binding()
+        self.assertEqual(binding["status"], "BOUND_TO_PREREGISTRATION")
+        self.assertEqual(binding["tape_git_blob"], wf.git_blob(wf.DATA.read_bytes()))
+        self.assertEqual(binding["issuer_git_blob"], wf.git_blob(wf.ISSUER.read_bytes()))
+
+    def test_v2_logic_is_imported_from_the_pinned_issuer_not_replicated(self):
+        for name in ("_asset_path", "_cross", "_direction", "build_strategic_target_clock"):
+            self.assertIs(getattr(wf, name), getattr(issuer, name), name)
+            self.assertNotIn(f"def {name}(", SCRIPT.read_text(encoding="utf-8"))
+        self.assertEqual(wf.HORIZONS, tuple(issuer.STRATEGIC_TARGET_DAYS))
+        self.assertEqual(wf.STRATEGIC_METHOD_V2, issuer.STRATEGIC_METHOD_V2)
+        self.assertEqual(Path(issuer.__file__).resolve(), wf.ISSUER.resolve())
+
+    def test_tampered_pins_refuse_before_any_computation(self):
+        for name, bad in (("DATA_SHA256", "0" * 64), ("DATA_GIT_BLOB", "0" * 40), ("ISSUER_GIT_BLOB", "0" * 40)):
+            with mock.patch.object(wf, name, bad), mock.patch.object(wf, "evaluate", side_effect=AssertionError("computed")):
+                with self.assertRaises(wf.BindingError, msg=name):
+                    wf.run()
+                with tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / "RESULTS.json"
+                    self.assertEqual(wf.main(["--out", str(out)]), 2, name)
+                    self.assertFalse(out.exists(), name)
+
+    def test_official_results_never_come_from_a_fixture_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "SYNTHETIC_tape.csv.gz"
+            write_tape(fixture, {"SYNTHETIC_RW": random_walk(7, weeks=12)})
+            self.assertTrue(wf.load_windows(fixture))                  # a valid tape layout, refused only for binding
+            copy_of_real = Path(tmp) / "hourly_features.csv.gz"
+            shutil.copyfile(wf.DATA, copy_of_real)                     # even the exact bytes elsewhere are refused
+            for data in (fixture, copy_of_real):
+                with mock.patch.object(wf, "evaluate", side_effect=AssertionError("computed")):
+                    with self.assertRaises(wf.BindingError):
+                        wf.run(data)
+                    out = Path(tmp) / "out.json"
+                    for extra in ([], ["--check"]):
+                        self.assertEqual(wf.main(["--data", str(data), "--out", str(out)] + extra), 2)
+                        self.assertFalse(out.exists())
+        meta = json.loads((SCRIPT.parent / "RESULTS.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual(meta["data_path"], str(wf.DATA.relative_to(ROOT)))
+        self.assertEqual(meta["reproduction_binding"], wf.verify_binding())
+        self.assertNotIn("fixtures", meta["data_path"])
+
+    def test_synthetic_fixtures_are_unmistakable(self):
+        files = sorted(p for p in FIXTURE_DIR.iterdir() if p.is_file() and p.suffix == ".py")
+        self.assertTrue(files)
+        for p in files:
+            self.assertTrue(p.name.startswith("SYNTHETIC_"), p)
+            self.assertTrue(p.read_text(encoding="utf-8").startswith('"""SYNTHETIC'), p)
+        self.assertIs(SYNTHETIC.SYNTHETIC, True)
+        self.assertIs(SYNTHETIC.FIXTURE_HEADER["synthetic"], True)
+        self.assertIs(SYNTHETIC.FIXTURE_HEADER["official_results"], False)
+        self.assertGreaterEqual(datetime.fromtimestamp(SYNTHETIC.START, timezone.utc).year, 2031)
+
+
+# ORACLE band/centre tuning uses of the closed tape. A new oracle_* pre-registration that cites the tape must declare
+# NOT_TUNING. COMPASS E1a is a separately declared third use outside ORACLE tuning and outside this glob.
+PRIOR_ORACLE_TUNING_USES = {"oracle_v2_walkforward_v1": "#2477", "oracle_challenger_v21": "#2481"}
+
+
+def closure_violations(lab_root):
+    cites = (wf.DATA_SHA256[:12], wf.DATA_GIT_BLOB[:12])
+    bad = []
+    for path in sorted(Path(lab_root).glob("oracle_*/**/*.md")):
+        rel = path.relative_to(lab_root)
+        if "PREREG" not in path.name.upper() or rel.parts[0] in PRIOR_ORACLE_TUNING_USES:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if any(c in text for c in cites) and "NOT_TUNING" not in text:
+            bad.append(str(rel))
+    return bad
+
+
+class TapeClosureTests(unittest.TestCase):
+    def test_no_new_oracle_preregistration_tunes_on_the_closed_tape(self):
+        self.assertEqual(closure_violations(ROOT / "06_RESEARCH_LAB"), [])
+
+    def test_closure_detector_catches_an_undeclared_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            new = Path(tmp) / "oracle_new_band_v3"
+            new.mkdir()
+            (new / "PREREGISTRATION.md").write_text(f"tape sha256 `{wf.DATA_SHA256}`\n", encoding="utf-8")
+            self.assertEqual(closure_violations(tmp), ["oracle_new_band_v3/PREREGISTRATION.md"])
+            (new / "PREREGISTRATION.md").write_text(f"tape sha256 `{wf.DATA_SHA256}`\nNOT_TUNING: replication only\n",
+                                                    encoding="utf-8")
+            self.assertEqual(closure_violations(tmp), [])
+
+    def test_results_declare_the_closure(self):
+        text = (SCRIPT.parent / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn("TAPE_CLOSED_FOR_ORACLE_TUNING", text)
+        for pr in PRIOR_ORACLE_TUNING_USES.values():
+            self.assertIn(pr, text)
+        self.assertEqual(wf.TAPE_STATUS, "TAPE_CLOSED_FOR_ORACLE_TUNING")
 
 
 if __name__ == "__main__":
