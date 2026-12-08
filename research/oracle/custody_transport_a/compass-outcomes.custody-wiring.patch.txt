@@ -1,18 +1,21 @@
 diff --git a/.github/workflows/compass-outcomes.yml b/.github/workflows/compass-outcomes.yml
-index 3bebec11f55..38174675f42 100644
+index 3bebec11f55..34422a8e472 100644
 --- a/.github/workflows/compass-outcomes.yml
 +++ b/.github/workflows/compass-outcomes.yml
-@@ -228,6 +228,24 @@ jobs:
+@@ -228,6 +228,27 @@ jobs:
                assert pair['integrity']['selection_used_realized_return'] is False
                assert pair['cautions']['aggregate_winner_authorized'] is False
            PY
 +      - name: Produce ORACLE settlement evidence
++        id: oracle_producer
 +        # PROJECT ORACLE #722 settlement producer (owner-gated draft, Archive PR by Claude).
 +        # Writes, once, the ORACLE evidence and raw legs of due targets of receipt-admitted
 +        # CN publications, plus the produced list the custody receipt step reads. Literal
 +        # '0' keeps it off. Flip it only together with the other two literal sites of this
-+        # switch, in one reviewed owner change, after requirements R1-R7 in
-+        # research/oracle/custody_transport_a/README.md are met.
++        # switch, in one reviewed owner change, after requirements R1-R8 in
++        # research/oracle/custody_transport_a/README.md are met. An ORACLE error may not
++        # block original outcome maturation: the receipt step fails the job afterwards.
++        continue-on-error: true
 +        env:
 +          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
 +        shell: bash
@@ -27,21 +30,28 @@ index 3bebec11f55..38174675f42 100644
        - name: Commit mature outcomes with remote readback
          shell: bash
          run: |
-@@ -253,6 +271,13 @@ jobs:
+@@ -253,6 +274,20 @@ jobs:
            if [ -d 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 ]; then
              find 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 -type f -name '*.json' -print0 | xargs -0 -r git add --
            fi
-+          # PROJECT ORACLE #722 (owner-gated draft): stage ONLY complete ORACLE evidence and raw
-+          # legs. With the switch off the producer writes nothing and these stage nothing.
-+          for oracle_dir in research/framework_memory/settlement_evidence/oracle research/framework_memory/settlement_raw/oracle; do
-+            if [ -d "$oracle_dir" ]; then
-+              find "$oracle_dir" -type f -name '*.json' -print0 | xargs -0 -r git add --
-+            fi
-+          done
++          # PROJECT ORACLE #722 (owner-gated draft): stage ONLY complete ORACLE targets, the
++          # evidence file (written last) with its raw legs; a partial write is never staged.
++          # With the switch off the producer writes nothing and this stages nothing.
++          oracle_evidence=research/framework_memory/settlement_evidence/oracle
++          oracle_raw=research/framework_memory/settlement_raw/oracle
++          if [ -d "$oracle_evidence" ]; then
++            find "$oracle_evidence" -maxdepth 1 -type f -name '*.json' -print0 | while IFS= read -r -d '' evidence; do
++              key=$(basename "$evidence" .json)
++              if [ -d "$oracle_raw/$key" ]; then
++                find "$oracle_raw/$key" -maxdepth 1 -type f -name '*.json' -print0 | xargs -0 -r git add --
++              fi
++              git add -- "$evidence"
++            done
++          fi
            if git diff --cached --quiet; then exit 0; fi
            git commit -m "learning: mature Compass outcomes ${GITHUB_RUN_ID}"
            pushed=false
-@@ -264,6 +289,47 @@ jobs:
+@@ -264,6 +299,52 @@ jobs:
            [ "$pushed" = true ]
            git fetch origin main
            git merge-base --is-ancestor HEAD origin/main
@@ -53,6 +63,7 @@ index 3bebec11f55..38174675f42 100644
 +        # in "Mature eligible outcomes only" and "Produce ORACLE settlement evidence".
 +        env:
 +          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
++          ORACLE_PRODUCER_OUTCOME: ${{ steps.oracle_producer.outcome }}
 +          GH_TOKEN: ${{ github.token }}
 +        shell: bash
 +        run: |
@@ -60,12 +71,15 @@ index 3bebec11f55..38174675f42 100644
 +          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
 +            echo "ORACLE_SETTLEMENT_RECEIPT_OFF"; exit 0
 +          fi
++          producer_failed=0
++          if [ "$ORACLE_PRODUCER_OUTCOME" != "success" ]; then producer_failed=1; fi
 +          produced=/tmp/oracle-settlement-produced.json
 +          if [ ! -s "$produced" ]; then
-+            echo "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED"; exit 0
++            echo "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED"
++            if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
++            exit 0
 +          fi
-+          evidence_dirs="research/framework_memory/settlement_evidence/oracle research/framework_memory/settlement_raw/oracle"
-+          if [ -n "$(git status --porcelain -- $evidence_dirs)" ]; then
++          if [ -n "$(git status --porcelain -- research/framework_memory/settlement_evidence/oracle)" ]; then
 +            echo "ORACLE_SETTLEMENT_EVIDENCE_NOT_ON_MAIN"; exit 1
 +          fi
 +          python -m unittest tests.oracle.test_custody_receipt_v1 -v
@@ -86,6 +100,7 @@ index 3bebec11f55..38174675f42 100644
 +            python scripts/oracle/custody_receipt_v1.py readback --request "$request" \
 +              --readback /tmp/oracle-receipt-readback.json --repository "$GITHUB_REPOSITORY" --issue "$issue"
 +          done
++          if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
        - uses: actions/upload-artifact@v4
          if: always()
          with:

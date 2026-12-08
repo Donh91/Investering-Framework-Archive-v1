@@ -10,7 +10,8 @@ them. These tests prove, on a temporary copy only, that:
   nothing, and changes no trigger, permission, job, action or existing step;
 * every site of the switch is the literal '0' or its exact guard line, never a comment;
 * with the literal '0' both new steps run no command and write nothing;
-* the staging block selects only complete ORACLE `*.json` files;
+* the staging block stages only complete ORACLE targets (evidence plus its raw legs);
+* only the producer step is soft, and the receipt step fails the job when it failed;
 * the companion switch-pin test patch names exactly those sites.
 """
 from __future__ import annotations
@@ -179,19 +180,26 @@ class WiringPatchTests(unittest.TestCase):
             self.assertEqual(env[FLAG], "0")
             self.assertIsInstance(env[FLAG], str)
 
-    def test_new_steps_use_no_secret_action_or_soft_failure(self):
-        for name in (PRODUCER, RECEIPT):
-            step = self.step(self.patched, name)
-            self.assertEqual(set(step), {"name", "env", "shell", "run"}, name)
+    def test_new_steps_use_no_secret_or_action_and_only_the_producer_is_soft(self):
+        producer, receipt = self.step(self.patched, PRODUCER), self.step(self.patched, RECEIPT)
+        # The producer may never block original outcome maturation (like the existing optional
+        # research steps); the receipt step, after the push, fails the job when it failed.
+        self.assertEqual(set(producer), {"name", "id", "continue-on-error", "env", "shell", "run"})
+        self.assertIs(producer["continue-on-error"], True)
+        self.assertEqual(producer["id"], "oracle_producer")
+        self.assertEqual(set(receipt), {"name", "env", "shell", "run"})
+        for step in (producer, receipt):
             self.assertEqual(step["shell"], "bash")
             self.assertTrue(step["run"].startswith("set -euo pipefail\n"))
-        self.assertEqual(set(self.step(self.patched, PRODUCER)["env"]), {FLAG})
-        receipt_env = self.step(self.patched, RECEIPT)["env"]
-        others = {k: v for k, v in receipt_env.items() if k != FLAG}
+        self.assertEqual(set(producer["env"]), {FLAG})
+        self.assertEqual(receipt["env"]["ORACLE_PRODUCER_OUTCOME"], "${{ steps.oracle_producer.outcome }}")
+        others = {k: v for k, v in receipt["env"].items() if k not in (FLAG, "ORACLE_PRODUCER_OUTCOME")}
         self.assertEqual(list(others.values()), ["${{ github.token }}"])
+        self.assertEqual([line for line in self.files[WORKFLOW]["+"] if "continue-on-error" in line],
+                         ["        continue-on-error: true"])
         added = "\n".join(self.files[WORKFLOW]["+"]).lower()
         for forbidden in ("permissions", "pull_request_target", "workflow_run", "schedule:", "cron", "secrets.",
-                          "id-token", "attestations", "uses:", "continue-on-error", "if: always"):
+                          "id-token", "attestations", "uses:", "if:"):
             self.assertNotIn(forbidden, added)
 
     def test_producer_and_receipt_commands_name_the_reviewed_modules(self):
@@ -209,13 +217,13 @@ class WiringPatchTests(unittest.TestCase):
         lines = [line[10:] for line in self.files[WORKFLOW]["+"]
                  if line.startswith("          ") and not line.startswith("          - ")]
         start = next(i for i, line in enumerate(lines) if line.startswith("# PROJECT ORACLE #722 (owner-gated draft): stage"))
-        end = next(i for i in range(start, len(lines)) if lines[i] == "done")
+        end = next(i for i in range(start, len(lines)) if lines[i] == "fi")
         return "\n".join(lines[start:end + 1]) + "\n"
 
-    def run_step(self, script: str, flag: str, cwd: Path, bin_dir: Path):
+    def run_step(self, script: str, flag: str, cwd: Path, bin_dir: Path, **extra: str):
         mark = cwd.parent / "calls.txt"
         env = {"PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}", FLAG: flag, "MARK": str(mark),
-               "HOME": str(cwd.parent)}
+               "HOME": str(cwd.parent), **extra}
         proc = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=cwd, env=env,
                               capture_output=True, text=True, timeout=60)
         calls = mark.read_text().splitlines() if mark.exists() else []
@@ -248,12 +256,17 @@ class WiringPatchTests(unittest.TestCase):
                          [["python", "-m", "unittest"], ["python", "scripts/oracle/settlement_producer_v1.py", "produce"]])
         # With '1' and nothing produced, the receipt step stops before any API or repository command.
         # (Skipped only on a host where a previous run left the fixed produced-list path behind.)
+        # A failed (soft) producer still fails the job here, after the outcome push.
         if not Path("/tmp/oracle-settlement-produced.json").exists():
-            proc, calls = self.run_step(self.step(self.patched, RECEIPT)["run"], "1", cwd, bin_dir)
+            receipt = self.step(self.patched, RECEIPT)["run"]
+            proc, calls = self.run_step(receipt, "1", cwd, bin_dir, ORACLE_PRODUCER_OUTCOME="success")
             self.assertEqual((proc.returncode, proc.stdout, calls),
                              (0, "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED\n", []))
+            proc, calls = self.run_step(receipt, "1", cwd, bin_dir, ORACLE_PRODUCER_OUTCOME="failure")
+            self.assertEqual((proc.returncode, proc.stdout, calls),
+                             (1, "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED\nORACLE_SETTLEMENT_PRODUCER_FAILED\n", []))
 
-    def test_staging_block_selects_only_complete_oracle_json(self):
+    def test_staging_block_stages_only_complete_oracle_targets(self):
         root = Path(tempfile.mkdtemp(dir=self.tmp))
         cwd = root / "repo"
         cwd.mkdir()
@@ -261,20 +274,27 @@ class WiringPatchTests(unittest.TestCase):
         block = self.staging_block()
         proc, calls = self.run_step(block, "0", cwd, bin_dir)
         self.assertEqual((proc.returncode, calls), (0, []))
-        key = "CN39-" + "a" * 64 + "-BTC-14d"
+        key = "CN39-" + "a" * 64 + "-ETHBTC-14d"
+        partial = "CN39-" + "b" * 64 + "-BTC-14d"       # raw leg written, evidence (written last) absent
         evidence = cwd / ORACLE_DIRS[0]
         raw = cwd / ORACLE_DIRS[1] / key
         evidence.mkdir(parents=True)
         raw.mkdir(parents=True)
+        (cwd / ORACLE_DIRS[1] / partial).mkdir()
         (evidence / f"{key}.json").write_text("{}")
-        (evidence / f".{key}.json.tmp").write_text("{}")
+        (evidence / ".oracle-producer-0.tmp").write_text("{}")
         (raw / "BTCUSDT.json").write_text("{}")
-        (raw / "BTCUSDT.partial").write_text("{}")
+        (raw / "ETHUSDT.json").write_text("{}")
+        (raw / ".oracle-producer-1.tmp").write_text("{}")
+        (cwd / ORACLE_DIRS[1] / partial / "BTCUSDT.json").write_text("{}")
         (cwd / "research/framework_memory/settlement_evidence/other.json").write_text("{}")
         proc, calls = self.run_step(block, "0", cwd, bin_dir)
         self.assertEqual(proc.returncode, 0)
-        self.assertEqual(sorted(calls), sorted([f"git add -- {ORACLE_DIRS[0]}/{key}.json",
-                                                f"git add -- {ORACLE_DIRS[1]}/{key}/BTCUSDT.json"]))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1], f"git add -- {ORACLE_DIRS[0]}/{key}.json")   # evidence after its legs
+        self.assertEqual(sorted(calls[0].split()[3:]),
+                         [f"{ORACLE_DIRS[1]}/{key}/BTCUSDT.json", f"{ORACLE_DIRS[1]}/{key}/ETHUSDT.json"])
+        self.assertEqual(calls[0].split()[:3], ["git", "add", "--"])
 
 
 class SwitchPinPatchTests(unittest.TestCase):

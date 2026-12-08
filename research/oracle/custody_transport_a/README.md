@@ -70,10 +70,10 @@ Two controls show the harness sees the switches: `CN_EXPERIMENTAL_STRATEGIC_V2='
 ## Proposed wiring: owner-gated patches, not applied
 
 - **`compass-outcomes.custody-wiring.patch.txt`**: workflow only.
-  - Base: main blob `3bebec11f557`, giving `38174675f42a`. It also applies, with offset 2, to the #2472 head blob `f386df4f052e`.
-  - (A) A new step, `Produce ORACLE settlement evidence`, after `Verify forecasts were not rewritten`.
-  - (B) The commit step also stages only `*.json` under the two ORACLE directories.
-  - (C) A new step, `Post ORACLE settlement custody receipts`, after the remote readback.
+  - Base: main blob `3bebec11f557`, giving `34422a8e4722`. It also applies, with offset 2, to the #2472 head blob `f386df4f052e`.
+  - (A) A new step, `Produce ORACLE settlement evidence` (`id: oracle_producer`), after `Verify forecasts were not rewritten`. It is the only soft step (`continue-on-error: true`), like the existing optional research steps, so an ORACLE error never blocks original outcome maturation.
+  - (B) The commit step stages only **complete** ORACLE targets: each evidence file (written last) with its own raw legs. A partial write is never staged.
+  - (C) A new step, `Post ORACLE settlement custody receipts`, after the remote readback. It posts receipts only for targets the producer listed as created, then fails the job (so the existing incident opens) if the producer step failed.
   - Each new step reads its own literal `'0'` and runs no command unless it is `1`.
   - It uses the workflow's existing `contents: write` and `issues: write`. No trigger, permission, action, secret, job or existing step changes.
 - **`switch-pins-test.patch.txt`**: against #2472's blob `846fdea161ea`, giving `2f4255e73c39`.
@@ -83,8 +83,9 @@ Two controls show the harness sees the switches: `CN_EXPERIMENTAL_STRATEGIC_V2='
   - YAML structure: nothing else changes;
   - step order;
   - every switch site is `'0'` or its guard, never a comment;
+  - only the producer is soft, and with `'1'` a failed producer still fails the job;
   - with `'0'`, both steps run no command under bash (fake binaries) and write nothing;
-  - staging picks only complete `*.json`;
+  - staging picks only complete targets, never a partial write or a temp file;
   - the pin patch names exactly the wired sites.
 
 ## Production-coupling requirements (all before any switch flips)
@@ -116,8 +117,8 @@ Precomputed values hold only if nothing else in `.github` or those two files cha
 
 | Base | `.github` after | lane blob after |
 |---|---|---|
-| #2472 head `cf7d89a1` (the intended base, R1) | `ba98e0d42821a532e782d97650378fcfa28e8e43` | `d6757ec804af81197d9240b835b0268e71f70742` |
-| main `9a98234c` (not allowed before R1) | `ea9186b57effd62a97fcbbf6594e3880e795c1cd` | `d6363e4d9ca5019b7008041672201b0b4f18a8e9` |
+| #2472 head `cf7d89a1` (the intended base, R1) | `912e9fa2a9d5fe1198766f8d3f412cdd3b4d8ffa` | `249a45f9b4fd77db9cc355c43928375e06f77614` |
+| main `9a98234c` (not allowed before R1) | `5127c527303b85ccdbf93c54c9ccc9f60d2c36ad` | `4e102197d435825263394dd1cc49c4416e1a8db0` |
 
 Unchanged:
 
@@ -148,7 +149,7 @@ GitHub does not record which run posted an issue comment. Another workflow on ma
 
 - **Now:** delete this PR's paths. Nothing imports them, and the default-off test shows no existing output changes.
 - **After the patches are applied:**
-  - keep the literals `'0'`: every step exits before any command;
+  - keep the literals `'0'`: every new step exits before any command, and staging finds nothing;
   - or revert both patches and the two pin edits together.
 - **After activation:**
   - set the literals back to `'0'`;
