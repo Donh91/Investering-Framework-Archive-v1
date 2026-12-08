@@ -60,8 +60,8 @@ def assemble_weekly_package(value, source_manifest, capture, proof, *,
     if strategic_enabled is not True:
         return value, source_manifest, assemble(value, source_manifest)
 
-    from scripts.learning.strategic_compass import bind_forward_payload
     try:
+        from scripts.learning.strategic_compass import bind_forward_payload
         candidate = finalize_strategic(deepcopy(value), capture, proof,
             generated_unix=generated_unix, target_year=target_year, target_week=target_week)
         freeze = candidate["forecast_freeze"]
@@ -76,12 +76,15 @@ def assemble_weekly_package(value, source_manifest, capture, proof, *,
         bind_forward_payload(p, f, m, expected_package_sha=sha256_bytes(p),
                              expected_freeze_sha=sha256_bytes(f))
         return candidate, manifest, package
-    except Exception:
+    except Exception as exc:
         # Only the optional lane is isolated. Never suppress errors from the
         # original builder or its mandatory validation/write operations.
         manifest = deepcopy(source_manifest)
+        reason = str(exc)
         manifest["strategic_forward_path_v2_status"] = {
-            "status": "UNAVAILABLE", "reason": "STRATEGIC_OPTIONAL_BIND_OR_BUILD_FAILED"}
+            "status": "UNAVAILABLE",
+            "reason": reason if re.fullmatch(r"STRATEGIC_[A-Z_]+", reason)
+            else "STRATEGIC_OPTIONAL_BIND_OR_BUILD_FAILED"}
         return value, manifest, assemble(value, manifest)
 
 
@@ -1147,6 +1150,9 @@ def main() -> None:
         generated_unix=generated_unix, target_year=target_year, target_week=target_week,
         public_issue=public_issue,
         strategic_enabled=os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1")
+    manifest_binding = {"source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest))}
+    if package.get("source_manifest_sha256") != manifest_binding["source_manifest_sha256"]:
+        raise ValueError("CN_PACKAGE_SOURCE_MANIFEST_BINDING_MISMATCH")
     freeze = value["forecast_freeze"]
     scorecard = {"contract": "CYCLE_NAVIGATOR_SCORECARD_v1", "issue_scored": prev_issue or None, "completed_iso_year": completed_year, "completed_iso_week": completed_week, **value["evaluation"]}
     pointer = {"contract": "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1", "issue_number": issue, "public_issue_number": public_issue, "iso_year": target_year, "iso_week": target_week, "completed_source_year": completed_year, "completed_source_week": completed_week, "week_dir": str(target_dir.relative_to(repo)), "status": value["status"], "status_reason_codes": value["status_reason_codes"], "publication_status": package["publication_status"], "master_monday_pointer_sha256": sha256_bytes((repo / args.master_monday_pointer).read_bytes()), "machine_package_sha256": sha256_bytes(canonical_bytes(package)), "forecast_freeze_sha256": sha256_bytes(canonical_bytes(freeze))}

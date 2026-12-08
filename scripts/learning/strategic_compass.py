@@ -12,9 +12,13 @@ import hashlib
 import json
 import math
 import re
+import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 CONTRACT = "STRATEGIC_COMPASS_ANCHOR_v1"
 SCORING_CONTRACT = "STRATEGIC_COMPASS_SCORING_v1_1"
@@ -308,18 +312,13 @@ def bound_cn_source(repo: Path, cptr: Mapping[str, Any]):
     return path, cn, raw_sha
 
 
-# Detached insertion candidate for scripts/learning/strategic_compass_outcomes.py.
-# Proposed schema/method for review, not a released contract.
-import hashlib
-import json
-import math
-import re
-from datetime import datetime, timezone
-
-STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
-STRATEGIC_LEGACY_ISSUER_METHOD = 'CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1'
-STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
-STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
+# Exact target readback shares the original versioned issuer contract.
+from scripts.cycle_navigator.weekly_offline_issuer import (
+    METHOD as STRATEGIC_LEGACY_ISSUER_METHOD, STRATEGIC_METHOD_V2,
+    STRATEGIC_TARGET_DAYS, STRATEGIC_TARGET_QUOTES, STRATEGIC_ADMISSION_WINDOW,
+    FIELD, CLOCK, build_strategic_target_clock,
+)
+from math import isfinite
 
 
 def _bound_strategic_object(raw, expected):
@@ -343,8 +342,8 @@ def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, exp
         or not isinstance(pkg.get('decision_projection'), dict)
         or pkg['decision_projection'].get('issuer_method') != STRATEGIC_LEGACY_ISSUER_METHOD
         or manifest.get('issuer_method') != STRATEGIC_LEGACY_ISSUER_METHOD
-        or not isinstance(freeze.get('strategic_forward_path_v2'), dict)
-        or freeze['strategic_forward_path_v2'].get('method') != STRATEGIC_METHOD_V2
+        or not isinstance(freeze.get(FIELD), dict)
+        or freeze[FIELD].get('method') != STRATEGIC_METHOD_V2
         or not isinstance(pkg.get('forecast_freeze'), dict)
         or (json.dumps(pkg['forecast_freeze'], sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode() != freeze_raw):
         raise ValueError('STRATEGIC_FREEZE_OR_METHOD_MISMATCH')
@@ -353,12 +352,9 @@ def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, exp
         raise ValueError('STRATEGIC_ISSUE_IDENTITY_INVALID')
     if asset not in STRATEGIC_TARGET_QUOTES or type(days) is not int or days not in STRATEGIC_TARGET_DAYS:
         raise ValueError('STRATEGIC_TARGET_UNSUPPORTED')
-    origin = ((generated + 3599) // 3600) * 3600
     # The same freeze cannot acquire a different clock via a replacement package.
-    clock = freeze.get('strategic_target_clock')
-    expected_clock = {'contract':'CN_STRATEGIC_TARGET_CLOCK_v2', 'machine_issue_number':issue,
-                      'generated_unix':generated,'origin_unix':origin,
-                      'target_unix':{str(d):origin+d*86400 for d in STRATEGIC_TARGET_DAYS}}
+    clock = freeze.get(CLOCK)
+    expected_clock = build_strategic_target_clock(generated, issue)
     if not isinstance(clock,dict) or json.dumps(clock,sort_keys=True) != json.dumps(expected_clock,sort_keys=True):
         raise ValueError('STRATEGIC_FROZEN_CLOCK_MISMATCH')
     target = clock['target_unix'][str(days)]
@@ -371,11 +367,6 @@ def bind_strategic_target_identity(package_raw, freeze_raw, manifest_raw, *, exp
             'target_at_utc':datetime.fromtimestamp(target,timezone.utc).isoformat().replace('+00:00','Z'),
             'outcome_path':f'outcomes/exact_targets_v2/{key}.json'}
 
-import json
-import hashlib
-from datetime import datetime, timedelta, timezone
-from math import isfinite
-FIELD='strategic_forward_path_v2'
 
 
 def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_sha,expected_freeze_sha):
@@ -395,7 +386,7 @@ def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_
         raise ValueError('STRATEGIC_MANIFEST_PAYLOAD_MISMATCH')
     assets=block.get('assets')
     if not isinstance(assets,dict) or set(assets)!=set(STRATEGIC_TARGET_QUOTES):raise ValueError('STRATEGIC_ASSET_GRID_INVALID')
-    clock=freeze['strategic_target_clock']; result={}
+    clock=freeze[CLOCK]; result={}
     for a,quote in STRATEGIC_TARGET_QUOTES.items():
         row=assets[a]; targets=row.get('targets'); path=row.get('path'); status=row.get('status')
         if row.get('quote')!=quote or not isinstance(targets,dict) or set(targets)!={str(d) for d in STRATEGIC_TARGET_DAYS} or status not in ('EXPERIMENTAL','UNAVAILABLE') or not isinstance(path,list):raise ValueError('STRATEGIC_ROW_INVALID')
@@ -409,7 +400,7 @@ def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_
             if any(quotes.get(leg)!='USDT' for leg in (('BTC','ETH') if a=='ETHBTC' else (a,))):raise ValueError('STRATEGIC_SOURCE_QUOTE_INVALID')
             y,w=proof['completed_week'].split('-W')
             end=datetime.fromisocalendar(int(y),int(w),1).replace(tzinfo=timezone.utc)+timedelta(days=7)
-            if row.get('source_reference_at_utc')!=end.isoformat().replace('+00:00','Z') or not end.timestamp()<=clock['generated_unix']<=end.timestamp()+172800:
+            if row.get('source_reference_at_utc')!=end.isoformat().replace('+00:00','Z') or not end.timestamp()<=clock['generated_unix']<=(end+STRATEGIC_ADMISSION_WINDOW).timestamp():
                 raise ValueError('STRATEGIC_SOURCE_REFERENCE_CLOCK_INVALID')
             ref=row.get('source_reference')
             if type(ref) not in (int,float) or not isfinite(ref) or ref<=0 or len(path)!=30:raise ValueError('STRATEGIC_REFERENCE_INVALID')
@@ -421,6 +412,8 @@ def bind_forward_payload(package_raw,freeze_raw,manifest_raw,*,expected_package_
                 if any(type(t.get(k))!=type(v) or t[k]!=v for k,v in p.items()) or t.get('status')!='EXPERIMENTAL' or t.get('direction')!=direction or type(t.get('flat_baseline')) not in (int,float) or t['flat_baseline']!=ref:raise ValueError('STRATEGIC_TARGET_ROW_MISMATCH')
         result[a]={str(d):{'identity':bind_strategic_target_identity(package_raw,freeze_raw,manifest_raw,asset=a,days=d,**opts),'forecast':targets[str(d)]} for d in STRATEGIC_TARGET_DAYS}
     status='EXPERIMENTAL' if any(r['status']=='EXPERIMENTAL' for r in assets.values()) else 'UNAVAILABLE'
+    if status == 'UNAVAILABLE' and (not isinstance(block.get('admission_reason'), str) or not re.fullmatch(r'STRATEGIC_[A-Z_]+', block['admission_reason'])):
+        raise ValueError('STRATEGIC_ADMISSION_REASON_INVALID')
     expected={'contract':block['contract'],'status':status,'targets':{a:r['targets'] for a,r in assets.items()},'source':'forecast_freeze.'+FIELD}
     if block.get('status')!=status or json.dumps(package['decision_projection'].get(FIELD),sort_keys=True)!=json.dumps(expected,sort_keys=True):raise ValueError('STRATEGIC_PROJECTION_MISMATCH')
     # A cross target is a synchronized ratio, not the native ETHBTC instrument.

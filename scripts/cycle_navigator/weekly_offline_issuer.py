@@ -284,13 +284,18 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
           {"en":long,"da":"4–8-ugers prissti og markedsfase er ikke tilgængelige."}]
     }
 
-# Detached insertion candidate for scripts/cycle_navigator/weekly_offline_issuer.py.
-# Reuses the native OriginalSpotPriceProof type and its exact digest encoding.
-from datetime import date, datetime, timedelta, timezone
+# Versioned experimental strategic contract; no public promotion authority.
+from datetime import timedelta, timezone
 import hashlib
-import math
 import re
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical, _clock
+
+STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
+STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
+STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
+STRATEGIC_ADMISSION_WINDOW = timedelta(hours=48)
+FIELD = 'strategic_forward_path_v2'
+CLOCK = 'strategic_target_clock'
 
 
 def admit_strategic_source(capture, proof, *, generated_unix, target_year, target_week):
@@ -307,7 +312,7 @@ def admit_strategic_source(capture, proof, *, generated_unix, target_year, targe
     end = datetime.combine(date.fromisocalendar(target_year,target_week,1),datetime.min.time(),timezone.utc)
     prior = (end-timedelta(days=7)).isocalendar()
     issue = datetime.fromtimestamp(generated_unix,timezone.utc)
-    if not end <= issue <= end+timedelta(hours=48) or not end <= _clock(proof.attested_at_utc) <= issue:
+    if not end <= issue <= end+STRATEGIC_ADMISSION_WINDOW or not end <= _clock(proof.attested_at_utc) <= issue:
         raise ValueError('STRATEGIC_SOURCE_CLOCK_INVALID')
     if proof.completed_week != f'{prior.year:04d}-W{prior.week:02d}' or not isinstance(capture,dict) or (capture.get('iso_year'),capture.get('iso_week')) != (prior.year,prior.week):
         raise ValueError('STRATEGIC_SOURCE_WEEK_MISMATCH')
@@ -343,17 +348,9 @@ def build_strategic_target_clock(generated_unix, machine_issue_number):
     origin = ((generated_unix+3599)//3600)*3600
     return {'contract':'CN_STRATEGIC_TARGET_CLOCK_v2','machine_issue_number':machine_issue_number,
             'generated_unix':generated_unix,'origin_unix':origin,
-            'target_unix':{str(d):origin+d*86400 for d in (14,21,28,30)}}
+            'target_unix':{str(d):origin+d*86400 for d in STRATEGIC_TARGET_DAYS}}
 
-STRATEGIC_METHOD_V2 = 'CN_OWNER_AUTHORIZED_API_FREE_STRATEGIC_v2'
-STRATEGIC_TARGET_DAYS = (14, 21, 28, 30)
-STRATEGIC_TARGET_QUOTES = {'BTC': 'USDT', 'ETH': 'USDT', 'ETHBTC': 'ETHUSDT/BTCUSDT'}
-
-from copy import deepcopy
 from math import log, exp, sqrt, isfinite
-
-FIELD = 'strategic_forward_path_v2'
-CLOCK = 'strategic_target_clock'
 
 
 def _direction(base, ref):

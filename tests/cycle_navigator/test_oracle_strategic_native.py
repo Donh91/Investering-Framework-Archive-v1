@@ -144,6 +144,13 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         result = self.bind(self.run_finalizer(None))
         self.assertEqual(result["status"], "UNAVAILABLE")
         self.assertTrue(all(not row["path"] for row in result["forecast"]["assets"].values()))
+        self.assertEqual(result["forecast"]["admission_reason"], "STRATEGIC_TYPED_SOURCE_REQUIRED")
+
+    def test_unavailable_missing_reason_rejected_even_with_recomputed_hash(self):
+        value = self.run_finalizer(None)
+        del value["forecast_freeze"][FIELD]["admission_reason"]
+        with self.assertRaisesRegex(ValueError, "STRATEGIC_ADMISSION_REASON_INVALID"):
+            self.bind(value)
 
     def test_native_projection_tamper_fails_even_with_recomputed_hash(self):
         def tamper(package, freeze, manifest):

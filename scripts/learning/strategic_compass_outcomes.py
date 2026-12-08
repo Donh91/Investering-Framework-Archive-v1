@@ -243,7 +243,7 @@ def mature(repo: Path, anchor_path: Path, lane: str, label: str, days: int, now:
 # ORACLE A5: original settlement-owner adapter, no parallel price collector.
 from scripts.learning.forecast_settlement_price_owner import parse_binance, binance_request
 LEGS = {"BTC": ("BTCUSDT",), "ETH": ("ETHUSDT",), "ETHBTC": ("BTCUSDT", "ETHUSDT")}
-QUOTES = {"BTC": "USDT", "ETH": "USDT", "ETHBTC": "ETHUSDT/BTCUSDT"}
+from scripts.cycle_navigator.weekly_offline_issuer import STRATEGIC_TARGET_DAYS, STRATEGIC_TARGET_QUOTES as QUOTES, FIELD
 
 def _oracle_time(value):
     if not isinstance(value, str) or not value.endswith('Z'):
@@ -261,7 +261,7 @@ def preview_exact_target(bound, observations, *, as_of):
     """
     identity, forecast = bound['identity'], bound['forecast']
     asset, days = identity['asset'], identity['days']
-    if asset not in LEGS or type(days) is not int or days not in (14,21,28,30):
+    if asset not in LEGS or type(days) is not int or days not in STRATEGIC_TARGET_DAYS:
         raise ValueError('ORACLE_TARGET_UNSUPPORTED')
     freeze, package, issue = (identity[k] for k in ('freeze_sha256','package_sha256','machine_issue_number'))
     if any(not isinstance(x,str) or not re.fullmatch('[0-9a-f]{64}',x) for x in (freeze,package)) or type(issue) is not int or issue <= 0:
@@ -320,7 +320,8 @@ def preview_exact_target(bound, observations, *, as_of):
     return result
 
 # ORACLE A6: write-once storage. Admission belongs to the original owner.
-_KEY = re.compile(r'CN[1-9][0-9]*-[0-9a-f]{64}-(?:BTC|ETH|ETHBTC)-(?:14|21|28|30)d\Z')
+_KEY = re.compile(r'CN[1-9][0-9]*-[0-9a-f]{64}-(?:' + '|'.join(map(re.escape, QUOTES))
+                  + r')-(?:' + '|'.join(map(str, STRATEGIC_TARGET_DAYS)) + r')d\Z')
 _MAX = 262144
 
 def _canonical(value):
@@ -446,7 +447,7 @@ def run_exact_targets(repo, now):
         try:
             path = pointer.with_name('CYCLE_NAVIGATOR_MACHINE_PACKAGE.json')
             package, _ = _oracle_read(repo, path)
-            if 'strategic_forward_path_v2' not in (package.get('forecast_freeze') or {}):
+            if FIELD not in (package.get('forecast_freeze') or {}):
                 continue
             bound = _oracle_bound_week(repo, pointer)
             for targets in bound['targets'].values():

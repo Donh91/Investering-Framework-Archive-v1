@@ -358,7 +358,7 @@ def test_oracle_builder_default_off_and_binding_failure_isolated(monkeypatch):
     fallback = mod.assemble_weekly_package(value, manifest, fixture.capture, fixture.proof(),
                                           strategic_enabled=True, **opts)
     assert fallback[0] == value
-    assert fallback[1]["strategic_forward_path_v2_status"]["status"] == "UNAVAILABLE"
+    assert fallback[1]["strategic_forward_path_v2_status"] == {"status": "UNAVAILABLE", "reason": "STRATEGIC_NONFINITE_JSON"}
     assert "strategic_forward_path_v2" not in fallback[2]["forecast_freeze"]
     assert mod.canonical_bytes(value) == before
     assert "strategic_forward_path_v2_status" not in manifest
@@ -374,3 +374,39 @@ def test_oracle_builder_invokes_transaction_before_canonical_writes():
     assert any(k.arg == "strategic_enabled" for k in calls[0].keywords)
     assert calls[0].lineno < next(i for i, line in enumerate(source.splitlines(), 1)
                                 if 'target_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").write_bytes' in line)
+
+def test_oracle_default_off_does_not_invoke_optional_finalizer(monkeypatch):
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    def unexpected(*args, **kwargs):
+        pytest.fail("default-off attempted strategic issuance")
+    monkeypatch.setattr(mod, "finalize_strategic", unexpected)
+    v, m, p = mod.assemble_weekly_package(value, manifest, None, None,
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38)
+    assert v == value and m == manifest
+    assert p["source_manifest_sha256"] == mod.sha256_bytes(mod.canonical_bytes(manifest))
+    assert p["forecast_freeze"] == value["forecast_freeze"]
+
+
+def test_oracle_actual_nonfinite_freeze_fallback_without_public_text_change():
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    fixture.value["forecast_freeze"]["unrelated_legacy_field"] = float("nan")
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": fixture.value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38}
+    before = mod.canonical_bytes(fixture.value)
+    v, m, p = mod.assemble_weekly_package(fixture.value, manifest, fixture.capture, fixture.proof(),
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38,
+        strategic_enabled=True)
+    assert mod.canonical_bytes(v) == before
+    assert "strategic_forward_path_v2" not in p["forecast_freeze"]
+    assert m["strategic_forward_path_v2_status"] == {
+        "status": "UNAVAILABLE", "reason": "STRATEGIC_NONFINITE_JSON"}
+    assert p["source_manifest_sha256"] == mod.sha256_bytes(mod.canonical_bytes(m))
