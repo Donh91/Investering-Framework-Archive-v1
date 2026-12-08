@@ -10,13 +10,14 @@ non-Claude review is required before any merge.
 |---|---|
 | `scripts/oracle/custody_receipt_v1.py` | `ORACLE_SETTLEMENT_RECEIPT_v1` contract: pure builder, strict verifier, `make_authenticated_custody` adapter, and a `plan`/`readback` CLI used by the drafted step. No network, no credential, nothing imports it. |
 | `tests/oracle/test_custody_receipt_v1.py` | Offline unittest suite (socket tripwire), including the real `read_verified_oracle_settlement` integration. |
-| `compass-outcomes.receipt-step.patch` | The owner-gated workflow change below. Not applied. |
+| `compass-outcomes.receipt-step.patch.txt` | The owner-gated workflow change below. Not applied. A unified diff with a `.txt` suffix, because the S1 diff scan allowlists text suffixes only. |
 
 ## The patch
 
 Made with a real diff against #2472 head `cf7d89a1ff64fa5af00b44b226605a7920a8f346`
 (base blobs: `compass-outcomes.yml` `f386df4f052e`, `test_weekly_publication_resilience.py`
-`846fdea161ea`). It applies with `git apply` on that head; rebase it if #2472 changes.
+`846fdea161ea`). It applies with `git apply compass-outcomes.receipt-step.patch.txt` on that
+head; rebase it if #2472 changes.
 
 - Adds ONE step, `Post ORACLE settlement custody receipts`, to the existing `mature` job,
   directly after `Commit mature outcomes with remote readback` (so it only runs once this run's

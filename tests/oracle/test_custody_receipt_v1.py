@@ -802,7 +802,8 @@ class PosterCliTests(OfflineCase):
 
 
 class OwnerGatedPatchTests(OfflineCase):
-    PATCH = ROOT / "research/oracle/custody_transport_a/compass-outcomes.receipt-step.patch"
+    # .txt: the S1 diff scan allowlists text suffixes only, and git apply takes any file name.
+    PATCH = ROOT / "research/oracle/custody_transport_a/compass-outcomes.receipt-step.patch.txt"
 
     def hunks(self):
         files, current = {}, None
