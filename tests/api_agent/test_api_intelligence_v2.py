@@ -97,7 +97,9 @@ class ApiIntelligenceV2Tests(unittest.TestCase):
         self.assertEqual(policy['global_reserve_usd'], 4)
         self.assertTrue(all(value is False for value in policy['authority'].values()))
         self.assertEqual(registry['tasks']['DAILY_DIRECTOR_SHADOW']['model'], 'gpt-6-luna')
-        self.assertEqual(registry['tasks']['DAILY_CONFLICT_REVIEW']['model'], 'gpt-5.6-terra')
+        self.assertEqual(registry['tasks']['DAILY_CONFLICT_REVIEW']['model'],
+                         registry['model_refresh']['latest_verified_ids']['terra'])
+        self.assertEqual(registry['tasks']['DAILY_CONFLICT_REVIEW']['model'], 'gpt-6.1-terra')
         self.assertEqual(registry['tasks']['WEEKLY_ADVERSARIAL_REVIEW']['model'], 'gpt-6-sol')
         self.assertEqual(registry['monthly_hard_stop_usd'], 40.0)
         self.assertEqual(registry['single_run_hard_stop_usd'], 3.0)
@@ -112,9 +114,13 @@ class ApiIntelligenceV2Tests(unittest.TestCase):
         routing = json.loads(Path('research/api_agent/CAPABILITY_ROUTING_POLICY_v1.json').read_text())
         self.assertEqual(
             set(routing['models']),
-            {'gpt-6-luna', 'gpt-5.6-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'},
+            {'gpt-6-luna', 'gpt-5.6-terra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra'},
         )
         self.assertEqual(routing['models']['gpt-6-luna']['price_per_million'], {'input': 0.1, 'output': 0.5})
+        self.assertEqual(routing['models']['gpt-6.1-terra']['price_per_million'], {'input': 1.0, 'output': 5.0})
+        self.assertFalse(routing['models']['gpt-5.6-terra']['api_eligible'])
+        for name, task in registry['tasks'].items():
+            self.assertFalse(str(task.get('model', '')).startswith('gpt-5.'), name)
         self.assertEqual(routing['models']['gpt-6.1-sol']['price_per_million'], {'input': 2.0, 'output': 10.0})
         self.assertEqual(routing['models']['gpt-6-sol']['price_per_million'], {'input': 2.0, 'output': 10.0})
         self.assertEqual(routing['pricing_snapshot']['verified_latest_model_ids']['sol'], 'gpt-6.1-sol')

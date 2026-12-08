@@ -129,7 +129,7 @@ class CapabilityRouterTests(unittest.TestCase):
     def test_routine_uses_cheapest_available_model_for_shadow_recommendation(self):
         plan = build_execution_plan(
             self.policy,
-            runtime("gpt-6-luna", "gpt-5.6-terra", "gpt-6-sol"),
+            runtime("gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol"),
             profile(capabilities=["structured_output"]),
         )
         self.assertEqual(plan["status"], "READY")
@@ -138,10 +138,10 @@ class CapabilityRouterTests(unittest.TestCase):
     def test_synthesis_routes_to_terra_not_sol(self):
         plan = build_execution_plan(
             self.policy,
-            runtime("gpt-6-luna", "gpt-5.6-terra", "gpt-6-sol"),
+            runtime("gpt-6-luna", "gpt-6.1-terra", "gpt-6-sol"),
             profile(complexity="SYNTHESIS", capabilities=["synthesis"], effort="medium"),
         )
-        self.assertEqual(plan["units"][0]["model"], "gpt-5.6-terra")
+        self.assertEqual(plan["units"][0]["model"], "gpt-6.1-terra")
 
     def test_difficult_reasoning_routes_to_sol_when_astra_not_required(self):
         plan = build_execution_plan(
@@ -346,12 +346,12 @@ class CapabilityRouterTests(unittest.TestCase):
             task=task,
             task_cfg=registry["tasks"][task],
             policy=self.policy,
-            runtime=runtime("gpt-6-luna", "gpt-5.6-terra", qualified=["gpt-6-luna"]),
+            runtime=runtime("gpt-6-luna", "gpt-6.1-terra", qualified=["gpt-6-luna"]),
             profile=profile(task=task, capabilities=["structured_output"], effort="low"),
             activate_routing=False,
         )
         self.assertEqual(receipt["recommended"]["model"], "gpt-6-luna")
-        self.assertEqual(effective["model"], "gpt-5.6-terra")
+        self.assertEqual(effective["model"], "gpt-6.1-terra")
         self.assertEqual(receipt["mode"], "SHADOW_RECOMMENDATION")
         self.assertEqual(receipt["selection_pool"], "AVAILABLE_MODELS_SHADOW")
         self.assertIsNone(receipt["delegation_lineage"])
@@ -364,7 +364,7 @@ class CapabilityRouterTests(unittest.TestCase):
                 task=task,
                 task_cfg=registry["tasks"][task],
                 policy=self.policy,
-                runtime=runtime("gpt-6-luna", "gpt-5.6-terra", qualified=["gpt-6-luna"]),
+                runtime=runtime("gpt-6-luna", "gpt-6.1-terra", qualified=["gpt-6-luna"]),
                 profile=profile(task=task, capabilities=["structured_output"], effort="low"),
                 activate_routing=True,
             )
@@ -379,7 +379,7 @@ class CapabilityRouterTests(unittest.TestCase):
                 task=task,
                 task_cfg=registry["tasks"][task],
                 policy=qualified_policy,
-                runtime=runtime("gpt-6-luna", "gpt-5.6-terra", qualified=["gpt-6-luna"]),
+                runtime=runtime("gpt-6-luna", "gpt-6.1-terra", qualified=["gpt-6-luna"]),
                 profile=profile(task=task, capabilities=["structured_output"], effort="low"),
                 activate_routing=True,
             )
@@ -395,7 +395,7 @@ class CapabilityRouterTests(unittest.TestCase):
                 task=task,
                 task_cfg=registry["tasks"][task],
                 policy=qualified_policy,
-                runtime=runtime("gpt-6-luna", "gpt-5.6-terra"),
+                runtime=runtime("gpt-6-luna", "gpt-6.1-terra"),
                 profile=p,
                 activate_routing=True,
             )
@@ -403,7 +403,7 @@ class CapabilityRouterTests(unittest.TestCase):
             task=task,
             task_cfg=registry["tasks"][task],
             policy=qualified_policy,
-            runtime=runtime("gpt-6-luna", "gpt-5.6-terra", qualified=["gpt-6-luna"]),
+            runtime=runtime("gpt-6-luna", "gpt-6.1-terra", qualified=["gpt-6-luna"]),
             profile=p,
             activate_routing=True,
         )
@@ -422,12 +422,12 @@ class CapabilityRouterTests(unittest.TestCase):
             task=task,
             task_cfg=registry["tasks"][task],
             policy=qualified_policy,
-            runtime=runtime("gpt-6-luna", "gpt-5.6-terra", qualified=["gpt-5.6-terra"]),
+            runtime=runtime("gpt-6-luna", "gpt-6.1-terra", qualified=["gpt-6.1-terra"]),
             profile=profile(task=task, complexity="SYNTHESIS", capabilities=["synthesis"], effort="medium", hardened=True),
             activate_routing=True,
         )
-        self.assertEqual(effective["model"], "gpt-5.6-terra")
-        self.assertEqual(receipt["recommended"]["model"], "gpt-5.6-terra")
+        self.assertEqual(effective["model"], "gpt-6.1-terra")
+        self.assertEqual(receipt["recommended"]["model"], "gpt-6.1-terra")
         self.assertEqual(receipt["selection_pool"], "QUALIFIED_MODELS_ONLY")
 
     def test_hardened_context_attenuation_rejects_context_outside_allowlist(self):
@@ -486,7 +486,7 @@ class CapabilityRouterTests(unittest.TestCase):
             task=task,
             task_cfg=registry["tasks"][task],
             policy=self.policy,
-            runtime=runtime("gpt-6-luna", "gpt-5.6-terra"),
+            runtime=runtime("gpt-6-luna", "gpt-6.1-terra"),
             profile=profile(task=task, capabilities=["structured_output"], effort="low", hardened=True),
             activate_routing=False,
         )
