@@ -16,13 +16,21 @@
       "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
       "external_provider_calls_authorized": false,
       "family": "",
-      "matched_record": null,
-      "novelty_reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
-      "novelty_verdict": "NOVEL",
+      "matched_record": {
+        "action": "RESEARCH_NEW_HYPOTHESIS",
+        "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+        "novelty_verdict": "NOVEL",
+        "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
+        "record_type": "NOVELTY_LEDGER",
+        "source": "MONTHLY_COUNCIL",
+        "target": "MLC-HYP-b48f43cde9781341"
+      },
+      "novelty_reason": "same source/action/target and same evidence fingerprint already passed through novelty gate",
+      "novelty_verdict": "DUPLICATE_EXACT",
       "paid_data_authorized": false,
       "portfolio_execution": false,
       "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
-      "similarity": 0.0,
+      "similarity": 1.0,
       "source": "MONTHLY_COUNCIL",
       "target": "MLC-HYP-b48f43cde9781341"
     },
@@ -53,9 +61,9 @@
       "target": "CORE_C01_C07"
     }
   ],
-  "reason": "no prior gated proposal clears the conservative exact/near duplicate conditions",
-  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
-  "selected_source": "MONTHLY_COUNCIL",
-  "selected_target": "MLC-HYP-b48f43cde9781341",
-  "selected_verdict": "NOVEL"
+  "reason": "proposal is semantically near a prior gated proposal at deterministic token Jaccard 1.000",
+  "selected_action": "INVESTIGATE_DIVERGENCE",
+  "selected_source": "SHARED_ROW",
+  "selected_target": "CORE_C01_C07",
+  "selected_verdict": "DUPLICATE_NEAR"
 }

@@ -2,18 +2,18 @@
   "active_heavy_workstreams": [
     {
       "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+      "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
+      "evidence_fingerprint": "4c1b652a80e791aa2a4efc83aff2bdb347889a8d5359685af78117ae2c0dd36c",
       "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "HIGH",
-      "novelty_verdict": "NOVEL",
+      "impact_tier": "MEDIUM",
+      "novelty_verdict": null,
       "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
       "paid_data_authorized": false,
       "portfolio_execution": false,
-      "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-b48f43cde9781341"
+      "reason": "registered source material exists but exact evaluator recovery is still required",
+      "source": "SHADOW_REGISTRY",
+      "specialist_action": "RECOVER_EVALUATOR",
+      "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
     }
   ],
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
@@ -83,8 +83,9 @@
   "contract": "RESEARCH_META_ORCHESTRATOR_STATE_v1",
   "controller_conflicts": [],
   "deep_research_authorized": false,
-  "evidence_fingerprint": "1e7c5869b81d3021174347a08a9db53e40109b6cfcca2f56fa88ec4c3e380b62",
+  "evidence_fingerprint": "51d1fddfeb04ccab538d2931907d3dd9625fa8a97d44bbde083217ca8f25bc64",
   "execution_proof": {
+    "action_id": "13d1b85e8767f77d95a3",
     "canonical_effect": false,
     "contract": "RESEARCH_META_EXECUTION_PROOF_v1",
     "independent_review": null,
@@ -93,6 +94,8 @@
     "native_run_id": null,
     "original_owner_pr": null,
     "portfolio_execution": false,
+    "receipt_status": "ABSENT",
+    "receipt_verification": "NOT_VERIFIED",
     "required_next_proof": "ORIGINAL_OWNER_NATIVE_EXECUTION_AND_MATURATION_RECEIPT",
     "reserved_workstream_count": 1,
     "scientific_outcome": null,
@@ -105,24 +108,9 @@
   "portfolio_execution": false,
   "primary_action": "QUEUE_BOUNDED_RESEARCH",
   "primary_execution_mode": "AUTO_LOCAL_RESEARCH",
-  "primary_source": "MONTHLY_COUNCIL",
-  "primary_target": "MLC-HYP-b48f43cde9781341",
+  "primary_source": "SHADOW_REGISTRY",
+  "primary_target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY",
   "queue": [
-    {
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
-      "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "HIGH",
-      "novelty_verdict": "NOVEL",
-      "orchestrator_action": "QUEUE_BOUNDED_RESEARCH",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-b48f43cde9781341"
-    },
     {
       "canonical_effect": false,
       "decision_surface": "SENSOR_PORTFOLIO_QUALITY",
@@ -137,6 +125,21 @@
       "source": "SHADOW_REGISTRY",
       "specialist_action": "RECOVER_EVALUATOR",
       "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
+    },
+    {
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+      "execution_mode": "AUTO_LOCAL_RESEARCH",
+      "impact_tier": "BLOCKED",
+      "novelty_verdict": "DUPLICATE_EXACT",
+      "orchestrator_action": "SUPPRESS_DUPLICATE_RESEARCH",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
+      "target": "MLC-HYP-b48f43cde9781341"
     },
     {
       "canonical_effect": false,
@@ -171,7 +174,7 @@
     {
       "canonical_effect": false,
       "decision_surface": "CALIBRATION_QUALITY",
-      "evidence_fingerprint": "da99102f757c2cfd31dd308f4dbc84e14c29cb07513fbb1aa611cd391d06f536",
+      "evidence_fingerprint": "9a2b56f294feaaa52be6c09a33df14e7bc73443967c3a01b76cb99c7826e0730",
       "execution_mode": "AUTO_OBSERVE",
       "impact_tier": "LOW",
       "novelty_verdict": null,
@@ -186,7 +189,7 @@
     {
       "canonical_effect": false,
       "decision_surface": "CALIBRATION_QUALITY",
-      "evidence_fingerprint": "073666ff50588beeae9429ffc3f0b57f300c8024200d53850b713f8913c139d6",
+      "evidence_fingerprint": "71014fb48b478b260c231d04b5df9a77b12db38f4f7d0387e484eaca7f88b09c",
       "execution_mode": "AUTO_OBSERVE",
       "impact_tier": "LOW",
       "novelty_verdict": null,
@@ -395,7 +398,7 @@
     }
   ],
   "queue_n": 19,
-  "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
+  "reason": "registered source material exists but exact evaluator recovery is still required",
   "sentinel_verdict": "PASS",
   "specialist_intake_handoff": {
     "authority": "RESEARCH_ONLY_NON_CANONICAL",
