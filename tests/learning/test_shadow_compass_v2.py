@@ -1,6 +1,14 @@
 from __future__ import annotations
 
 import unittest
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from unittest import mock
+
+from scripts.learning import shadow_compass_v2 as subject
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -199,6 +207,132 @@ class ShadowCompassV2Tests(unittest.TestCase):
         self.assertFalse(forecast["authority"]["official_compass_override"])
         self.assertFalse(forecast["authority"]["automatic_promotion"])
         self.assertEqual(forecast["usage"]["total_tokens"], 1500)
+
+
+class ForwardConvictionNativeTests(ShadowCompassV2Tests):
+    """Native existing suite; source-owner HOLD cannot be lifted by fixtures."""
+
+    def _raw(self):
+        return {"id": "resp-test", "usage": {"input_tokens": 10000, "output_tokens": 1000, "total_tokens": 11000}}
+
+    def _forecast(self, input_value=None, enabled=False):
+        return subject.build_forecast(input_value or self.input_value(), self.model_output(),
+                                      self._raw(), model=MODEL_DEFAULT, forward_conviction=enabled)
+
+    def _rebind(self, value):
+        value["input_sha256"] = subject.sha256(subject.canonical({k: v for k, v in value.items() if k != "input_sha256"}))
+        return value
+
+    def _assert_unavailable(self, value):
+        self.assertEqual(value["contract"], subject.FORWARD_CONVICTION_CONTRACT)
+        self.assertEqual(value["status"], "UNAVAILABLE")
+        self.assertIs(value["first_known_authenticated"], False)
+        self.assertIs(value["publication_allowed"], False)
+        self.assertIs(value["production_authority"], False)
+        self.assertIsNone(value["probability"])
+        self.assertEqual(set(value["rows"]), {"72h", "168h"})
+        for row in value["rows"].values():
+            self.assertIsNone(row["bull"])
+            self.assertIsNone(row["bear"])
+            self.assertEqual(row["display"], "ikke tilgængelig")
+
+    def test_native_conviction_default_off_exact_legacy(self):
+        a = subject.build_forecast(self.input_value(), self.model_output(), self._raw(), model=MODEL_DEFAULT)
+        b = self._forecast()
+        self.assertEqual(subject.canonical(a), subject.canonical(b))
+        self.assertNotIn("forward_conviction", a)
+        self.assertEqual(subject.build_model_payload(self.input_value(), model=MODEL_DEFAULT)["text"]["format"]["schema"], subject.model_schema())
+
+    def test_native_conviction_canonical_extension_and_cost_binding(self):
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        data = self.input_value()
+        legacy = self._forecast(data)
+        f = self._forecast(data, True)
+        self._assert_unavailable(f["forward_conviction"])
+        self.assertEqual(f["contract"], FORECAST_CONTRACT)
+        self.assertEqual(f["model_output"], legacy["model_output"])
+        self.assertEqual(f["source_fingerprint"], legacy["source_fingerprint"])
+        self.assertEqual(f["forecast_id"], legacy["forecast_id"])
+        self.assertEqual(f["forecast_sha256"], subject.sha256(subject.canonical({k: v for k, v in f.items() if k != "forecast_sha256"})))
+        self.assertNotEqual(f["forecast_sha256"], legacy["forecast_sha256"])
+        r = subject.build_cost_receipt(data, f, self._raw(), model=MODEL_DEFAULT, task_cfg=cfg)
+        old = subject.build_cost_receipt(data, legacy, self._raw(), model=MODEL_DEFAULT, task_cfg=cfg)
+        self.assertEqual(r["contract"], "API_AGENT_RECEIPT_v3")
+        self.assertEqual(r["forecast_sha256"], f["forecast_sha256"])
+        for key in ("request_hash", "output_hash", "input_tokens", "output_tokens", "estimated_cost_usd"):
+            self.assertEqual(r[key], old[key])
+        self.assertAlmostEqual(r["estimated_cost_usd"], 0.03)
+        self.assertEqual(r["attempt_count"], 1)
+
+    def test_native_conviction_degraded_and_tampered_input(self):
+        data = self.input_value()
+        data["data_health"]["validation_status"] = "DEGRADED"
+        self.assertEqual(subject.build_forward_conviction_status(data)["rows"]["72h"]["reason"], "INPUT_BINDING_INVALID")
+        self._rebind(data)
+        status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "SOURCE_DEGRADED")
+
+    def test_native_conviction_healthy_clock_and_forged_proof_remain_unavailable(self):
+        data = self.input_value()
+        data["synthetic_source_proof"] = {"first_known_authenticated": True, "bull": 99}
+        self._rebind(data)
+        with mock.patch("scripts.data_ping.native_handlekompas.owner_freshness", return_value={"status": "PASS"}):
+            with mock.patch.object(subject, "_conviction_family_readiness", return_value={"PRICE": "FIRST_KNOWN_NOT_AUTHENTICATED"}):
+                status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "ORIGINAL_SOURCE_PROOF_UNAVAILABLE")
+        self.assertEqual(status["rows"]["72h"]["end_utc"], "2026-10-03T20:30:00Z")
+        self.assertEqual(status["rows"]["168h"]["end_utc"], "2026-10-07T20:30:00Z")
+
+    def test_native_conviction_stale_or_missing_cn(self):
+        data = self.input_value()
+        with mock.patch("scripts.data_ping.native_handlekompas.owner_freshness", return_value={"status": "STALE_OR_UNAVAILABLE"}):
+            status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "SOURCE_STALE_OR_UNAVAILABLE")
+        data["source_bindings"]["cycle_navigator"]["status"] = "UNAVAILABLE"
+        self._rebind(data)
+        self.assertEqual(subject.build_forward_conviction_status(data)["rows"]["168h"]["reason"], "CN_SOURCE_UNAVAILABLE")
+
+    def test_native_conviction_no_model_supplied_numeric_extension(self):
+        out = self.model_output()
+        out["forward_conviction"] = {"72h": {"bull": 99}}
+        with self.assertRaisesRegex(ValueError, "UNADMITTED_MODEL_EXTENSION"):
+            subject.build_forecast(self.input_value(), out, self._raw(), model=MODEL_DEFAULT, forward_conviction=True)
+
+    def test_native_conviction_existing_transport_once_and_noop(self):
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        data = self.input_value()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            args = ["shadow", "--repo-root", tmp, "--call-api", "--forward-conviction"]
+            with mock.patch.object(subject, "governed_task_config", return_value=cfg), \
+                 mock.patch.object(subject, "load_auto_state_bundle", return_value=({}, {}, Path("x"))), \
+                 mock.patch.object(subject, "load_cn_context", return_value=(None, {})), \
+                 mock.patch.object(subject, "build_input", return_value=data), \
+                 mock.patch.object(subject, "call_model", return_value=(self.model_output(), self._raw())) as call, \
+                 mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
+                subject.main()
+                subject.main()
+                call.assert_called_once_with(data, model=MODEL_DEFAULT, max_output_tokens=4500)
+            ptr = json.loads((repo / subject.OUTPUT_ROOT / "LATEST.json").read_text())
+            forecast = json.loads((repo / ptr["forecast_path"]).read_text())
+            self._assert_unavailable(forecast["forward_conviction"])
+            receipts = list((repo / subject.RECEIPT_ROOT).rglob("*_API_AGENT_RECEIPT.json"))
+            self.assertEqual(len(receipts), 1)
+            receipt = json.loads(receipts[0].read_text())
+            self.assertEqual(receipt["contract"], "API_AGENT_RECEIPT_v3")
+            self.assertEqual(receipt["forecast_sha256"], forecast["forecast_sha256"])
+
+    def test_native_conviction_no_force_or_new_mode_without_existing_invocation(self):
+        for flags in (["--forward-conviction"], ["--forward-conviction", "--call-api", "--force"],
+                      ["--forward-conviction", "--call-api", "--input-only"]):
+            with mock.patch.object(sys, "argv", ["shadow"] + flags), \
+                 mock.patch.object(subject, "call_model") as call, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    subject.main()
+                call.assert_not_called()
 
 
 if __name__ == "__main__":
