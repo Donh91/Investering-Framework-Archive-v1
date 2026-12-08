@@ -44,6 +44,9 @@ Fail-closed rules:
     (logs WOULD_DISPATCH, dispatches nothing but its own next tick).
   - the next tick is dispatched only if the environment's wait timer is >= MIN_WAIT_MINUTES
     and no other metronome run is queued/waiting/in progress (exactly one loop).
+  - a run GitHub never started (queued/requested/pending, run_started_at absent or equal to created_at) and created
+    more than STUCK_UNSTARTED_AFTER (6 h) ago is not active for any guard; each such run is logged as a
+    STUCK_UNSTARTED_IGNORED line in stuck_unstarted_ignored. in_progress and waiting runs always count.
   - only allowlisted workflow files can be dispatched; only allowlisted API routes are called.
 It never writes files, commits, reads secrets other than GITHUB_TOKEN, or touches the Vault.
 """
@@ -74,6 +77,16 @@ MAX_FINAL_ATTEMPTS_PER_MONDAY = 3
 FINAL_RETRY_COOLDOWN_MINUTES = 20
 CPH = ZoneInfo("Europe/Copenhagen")
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
+# A run GitHub never started (one of these statuses, run_started_at absent or equal to created_at) that was created
+# more than STUCK_UNSTARTED_AFTER ago does not count as active. 2026-12-07 19:12-19:21Z GitHub left three dispatched
+# runs (47899572581, 47900189397 and this loop's own 47900190765) in its pre-queue "requested" state for good (API
+# status queued, 0 jobs) and refused to cancel (409) or delete (403) them, so this loop read its own stuck run as
+# ANOTHER_METRONOME_RUN_ACTIVE and died (Bridge #212/7527633790). Every target job's timeout is <= 30 min and a
+# GitHub-hosted job ends by 6 h, so no run of these owners legitimately waits unstarted that long. in_progress and
+# waiting (environment wait timers and approvals, legitimately long) always count. Each ignored run is reported as a
+# STUCK_UNSTARTED_IGNORED line in the tick's stuck_unstarted_ignored list, never skipped silently.
+STUCK_UNSTARTED_AFTER = dt.timedelta(hours=6)
+UNSTARTED_STATUSES = frozenset({"queued", "requested", "pending"})
 PRODUCTION_BRANCH = "main"
 
 HOURLY = {"key": "HOURLY", "workflow": "hourly-sequence-capture.yml",
@@ -169,7 +182,7 @@ def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_a
             reason = "PAID_EXECUTION_HOLD"
         elif not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
             reason = "RUN_CENSUS_UNKNOWN"
-        elif any_active(production_runs(raw)):
+        elif any_active(production_runs(raw), now=now):
             reason = "TARGET_ACTIVE"
         elif (slot is None or (key == "COMPASS_MORNING" and local.hour >= 20)
               or (workflow in W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS and slot.astimezone(CPH).date() != local.date())):
@@ -199,8 +212,12 @@ def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_a
         row["status"] = reason
         if reason == "WOULD_DISPATCH":
             would.append({"workflow": workflow, "inputs": dict(inputs), "slot_utc": row["slot_utc"]})
+    census = dict.fromkeys(workflow for _, workflow, _, _, _ in W49_SHADOW_TARGETS)   # each workflow once, in order
+    stuck = stuck_unstarted_markers(now, (
+        (workflow, production_runs(run_census.get(workflow))) for workflow in census
+        if census_ok and isinstance(run_census.get(workflow), list)))
     return {"contract": "W49_METRONOME_ADVISORY_SHADOW_v1", "targets": targets,
-            "would_dispatch": would, "dispatch": []}
+            "would_dispatch": would, "dispatch": [], "stuck_unstarted_ignored": stuck}
 
 
 def utc(value: str) -> dt.datetime:
@@ -233,8 +250,32 @@ def production_runs(runs: Iterable[dict]) -> list[dict]:
             and r.get("event") != "pull_request"]
 
 
-def any_active(runs: Iterable[dict], exclude_id: int | None = None) -> bool:
+def stuck_unstarted(run: Any, now: dt.datetime | None) -> bool:
+    """True only for a run GitHub never started, created more than STUCK_UNSTARTED_AFTER before `now`. An unreadable
+    clock (created_at, run_started_at or now) is never "stuck": the run keeps counting (suppress, never double)."""
+    if now is None or not isinstance(run, dict) or run.get("status") not in UNSTARTED_STATUSES:
+        return False
+    try:
+        made = utc(run["created_at"])
+        started = run.get("run_started_at")
+        if started not in (None, "") and utc(started) != made:
+            return False
+        return now - made > STUCK_UNSTARTED_AFTER
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def stuck_unstarted_markers(now: dt.datetime, census: Iterable[tuple[str, Any]]) -> list[str]:
+    """One STUCK_UNSTARTED_IGNORED line per run that any_active ignores, per (name, runs) census."""
+    return ["STUCK_UNSTARTED_IGNORED run_id=%s census=%s status=%s created_at=%s"
+            % (r.get("id"), name, r.get("status"), r.get("created_at"))
+            for name, runs in census for r in runs or [] if stuck_unstarted(r, now)]
+
+
+def any_active(runs: Iterable[dict], exclude_id: int | None = None, *, now: dt.datetime | None) -> bool:
+    """A run in ACTIVE_STATUSES occupies its target, unless it is stuck_unstarted at `now` (now=None: no age bound)."""
     return any(isinstance(r, dict) and r.get("status") in ACTIVE_STATUSES and r.get("id") != exclude_id
+               and not stuck_unstarted(r, now)
                for r in runs or [])
 
 
@@ -242,7 +283,7 @@ def hourly_due(now: dt.datetime, runs: list[dict], target: dict = HOURLY) -> tup
     hour = now.replace(minute=0, second=0, microsecond=0)
     if now.minute < target["from_minute"]:
         return False, "BEFORE_MINUTE_%02d" % target["from_minute"]
-    if any_active(runs):
+    if any_active(runs, now=now):
         return False, "TARGET_ACTIVE"
     # Any run (cron, chain or metronome) created in this hour after (from_minute - 2) already serves it.
     if any(t >= hour + dt.timedelta(minutes=target["from_minute"] - 2) for t in created(runs)):
@@ -261,7 +302,7 @@ def s1brief_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
     hour = now.replace(minute=0, second=0, microsecond=0)
     if now.minute < S1BRIEF["from_minute"]:
         return False, "BEFORE_MINUTE_%02d" % S1BRIEF["from_minute"]
-    if any_active(runs):
+    if any_active(runs, now=now):
         return False, "TARGET_ACTIVE"
     since = hour + dt.timedelta(minutes=S1BRIEF["serves_from_minute"])
     for r in runs or []:
@@ -368,7 +409,7 @@ def s1exec_due(now: dt.datetime, brief_runs: list[dict], exec_runs: list[dict], 
     UNKNOWN fails closed and expires with the window: an old brief is never re-run, the next publication is the
     recovery. A dispatched executor still applies its own once-only rule. Re-dispatches per publication are bounded by
     the window: at most ceil(20 / tick period) + 1. Any read failure is UNKNOWN for this target only."""
-    if any_active(exec_runs):
+    if any_active(exec_runs, now=now):
         return False, "TARGET_ACTIVE"
     if reader is None:
         return False, "EVALUATION_UNREAD"
@@ -440,7 +481,7 @@ def preclose_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
         return False, "BEFORE_PRECLOSE_SLOT"
     if local >= local.replace(hour=23, minute=59, second=0, microsecond=0):
         return False, "TOO_CLOSE_TO_MIDNIGHT"  # never risk a rollover-unbound preclose
-    if any_active(runs):
+    if any_active(runs, now=now):
         return False, "TARGET_ACTIVE"
     if any(t >= (start - dt.timedelta(minutes=5)).astimezone(dt.timezone.utc) for t in created(runs)):
         return False, "ALREADY_RAN_THIS_SLOT"
@@ -462,7 +503,7 @@ def final_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
         return False, "BEFORE_FINAL_SLOT"
     if final_done(now, runs):
         return False, "FINAL_SUCCEEDED_THIS_MONDAY"
-    if any_active(runs):
+    if any_active(runs, now=now):
         return False, "TARGET_ACTIVE"  # e.g. a late preclose cron still running; it will fail and not count
     # Do not burn unlimited Actions minutes on a broken market-close producer.
     # The source writer remains authoritative; only native failed run census
@@ -491,7 +532,7 @@ def monday_due(now: dt.datetime, runs: list[dict], close_runs: list[dict] | None
     start = local.replace(hour=h, minute=m, second=0, microsecond=0)
     if local < start:
         return False, "BEFORE_MONDAY_SLOT"
-    if any_active(runs):
+    if any_active(runs, now=now):
         return False, "TARGET_ACTIVE"
     day_start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
     if any(t >= day_start for t in created(runs)):
@@ -557,11 +598,14 @@ def decide(now: dt.datetime, *, mode: str, hourly_runs: list[dict], monday_runs:
     plan["wait_timer_minutes"] = wait
     if wait is None or not MIN_WAIT_MINUTES <= wait <= MAX_WAIT_MINUTES:
         plan["next_tick_reason"] = "WAIT_TIMER_MISSING_OR_OUT_OF_RANGE"  # never spin a fast loop
-    elif any_active(self_runs, exclude_id=self_run_id):
+    elif any_active(self_runs, exclude_id=self_run_id, now=now):
         plan["next_tick_reason"] = "ANOTHER_METRONOME_RUN_ACTIVE"  # exactly one loop
     else:
         plan["next_tick"] = True
         plan["next_tick_reason"] = "LOOP_CONTINUES"
+    plan["stuck_unstarted_ignored"] = stuck_unstarted_markers(now, (
+        ("HOURLY", hourly_runs), ("RECOVERY", recovery_runs), ("CLOSE", close_runs), ("MONDAY", monday_runs),
+        ("S1BRIEF", s1brief_runs), ("S1EXEC", s1exec_runs), ("SELF", self_runs)))
     for item in plan["dispatch"]:
         if item["workflow"] not in DISPATCH_ALLOWLIST:
             raise ValueError("DISPATCH_NOT_ALLOWLISTED")

@@ -653,5 +653,165 @@ class MetronomeTest(unittest.TestCase):
         self.assertIn("timeout-minutes: 5", wf)
 
 
+def unstarted(created, status="queued", rid=47900190765, started="same"):
+    """A run row as GitHub returns it for a run that never started: run_started_at equals created_at."""
+    row = run(created, status, rid=rid)
+    if started == "same":
+        row["run_started_at"] = row["created_at"]
+    elif started is not None:
+        row["run_started_at"] = started
+    return row
+
+
+class StuckUnstartedRunTest(unittest.TestCase):
+    """2026-12-07 19:12-19:21Z: GitHub left three dispatched runs in its pre-queue "requested" state for good (API
+    status queued, 0 jobs, run_started_at == created_at) and refused to cancel (409) or delete (403) them. The
+    metronome counted its own stuck run 47900190765 as ANOTHER_METRONOME_RUN_ACTIVE and its loop died
+    (Bridge #212/7527633790). A never-started run older than 6 h no longer counts as active, and is never skipped
+    silently."""
+
+    NOW = dt.datetime(2026, 12, 8, 10, 7, tzinfo=UTC)
+    # The real stuck row of the metronome itself, as GET actions/runs/47900190765 returned it on 2026-12-08.
+    REAL = {"id": 47900190765, "status": "queued", "conclusion": None, "event": "workflow_dispatch",
+            "head_branch": "main", "created_at": "2026-12-07T19:21:35Z", "run_started_at": "2026-12-07T19:21:35Z",
+            "updated_at": "2026-12-07T19:21:35Z", "run_attempt": 1}
+
+    def test_stuck_unstarted_run_older_than_6h_no_longer_blocks(self):
+        mine = run(self.NOW, "in_progress", rid=99)
+        p = plan(self.NOW, self_runs=[mine, dict(self.REAL)])
+        self.assertTrue(p["next_tick"])
+        self.assertEqual(p["next_tick_reason"], "LOOP_CONTINUES")
+        self.assertEqual(M.STUCK_UNSTARTED_AFTER, dt.timedelta(hours=6))
+        old = self.NOW - dt.timedelta(hours=6, seconds=1)
+        for status in ("queued", "requested", "pending"):
+            for started in ("same", None, ""):
+                with self.subTest(status=status, started=started):
+                    row = unstarted(old, status, rid=100, started=started)
+                    if started is None:
+                        self.assertNotIn("run_started_at", row)
+                    self.assertFalse(M.any_active([row], now=self.NOW))
+                    self.assertTrue(plan(self.NOW, self_runs=[mine, row])["next_tick"])
+                    self.assertEqual(plan(self.NOW, hourly=[row])["targets"]["HOURLY"], "DUE")
+                    self.assertEqual(plan(self.NOW.replace(minute=36), recovery=[row])["targets"]["RECOVERY"], "DUE")
+                    self.assertEqual(plan(self.NOW.replace(minute=32), s1brief=[row])["targets"]["S1BRIEF"], "DUE")
+        # exactly 6 h is not yet "more than 6 h": it still blocks
+        edge = unstarted(self.NOW - dt.timedelta(hours=6), rid=100)
+        self.assertTrue(M.any_active([edge], now=self.NOW))
+        self.assertEqual(plan(self.NOW, self_runs=[mine, edge])["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")
+
+    def test_stuck_run_frees_every_guard_that_reads_any_active(self):
+        stuck = unstarted(dt.datetime(2026, 11, 15, 9, 0, tzinfo=UTC), rid=5)
+        sun = dt.datetime(2026, 11, 15, 22, 36, tzinfo=UTC)          # 23:36 CET Sunday
+        self.assertEqual(plan(sun, close=[stuck])["targets"]["PRECLOSE"], "DUE")
+        mon = dt.datetime(2026, 11, 16, 1, 41, tzinfo=UTC)           # 02:41 CET Monday
+        self.assertEqual(plan(mon, monday=[stuck])["targets"]["MONDAY"], "DUE")
+        self.assertEqual(plan(mon.replace(minute=6), close=[stuck])["targets"]["FINAL"], "DUE")
+        exec_now = dt.datetime(2026, 11, 16, 1, 45, tzinfo=UTC)
+        self.assertNotEqual(M.s1exec_due(exec_now, [], [stuck])[1], "TARGET_ACTIVE")
+        self.assertEqual(M.s1exec_due(exec_now, [], [unstarted(exec_now - dt.timedelta(hours=1))])[1], "TARGET_ACTIVE")
+
+    def test_queued_run_5h_old_still_blocks(self):
+        five = unstarted(self.NOW - dt.timedelta(hours=5), rid=100)
+        self.assertTrue(M.any_active([five], now=self.NOW))
+        self.assertEqual(plan(self.NOW, hourly=[five])["targets"]["HOURLY"], "TARGET_ACTIVE")
+        p = plan(self.NOW, self_runs=[run(self.NOW, "in_progress", rid=99), five])
+        self.assertFalse(p["next_tick"])
+        self.assertEqual(p["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")
+        self.assertEqual(p["stuck_unstarted_ignored"], [])
+
+    def test_in_progress_run_of_any_age_blocks(self):
+        for started in ("same", None):
+            with self.subTest(started=started):
+                ancient = unstarted(self.NOW - dt.timedelta(days=30), "in_progress", rid=100, started=started)
+                self.assertTrue(M.any_active([ancient], now=self.NOW))
+                self.assertEqual(plan(self.NOW, hourly=[ancient])["targets"]["HOURLY"], "TARGET_ACTIVE")
+                self.assertEqual(plan(self.NOW, self_runs=[ancient])["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")
+
+    def test_waiting_run_of_any_age_blocks(self):
+        # environment wait timers and approvals can legitimately hold a run in "waiting" for a long time
+        waiting = unstarted(self.NOW - dt.timedelta(days=2), "waiting", rid=100)
+        self.assertTrue(M.any_active([waiting], now=self.NOW))
+        self.assertEqual(plan(self.NOW, hourly=[waiting])["targets"]["HOURLY"], "TARGET_ACTIVE")
+        self.assertEqual(plan(self.NOW, self_runs=[waiting])["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")
+
+    def test_started_run_blocks_even_if_old_and_queued(self):
+        created = self.NOW - dt.timedelta(hours=10)
+        started = (created + dt.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        requeued = unstarted(created, "queued", rid=100, started=started)
+        self.assertTrue(M.any_active([requeued], now=self.NOW))
+        self.assertEqual(plan(self.NOW, hourly=[requeued])["targets"]["HOURLY"], "TARGET_ACTIVE")
+        self.assertEqual(plan(self.NOW, self_runs=[requeued])["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")
+
+    def test_unreadable_clock_or_no_now_keeps_counting(self):
+        # an unreadable created_at or run_started_at is never read as "stuck": it suppresses, never doubles
+        old = self.NOW - dt.timedelta(hours=10)
+        for row in (dict(unstarted(old), created_at="not-a-time"), dict(unstarted(old), run_started_at="?"),
+                    dict(unstarted(old), created_at=None), {k: v for k, v in unstarted(old).items() if k != "created_at"}):
+            with self.subTest(row=row):
+                self.assertTrue(M.any_active([row], now=self.NOW))
+        # without a clock there is no age bound (the old rule)
+        self.assertTrue(M.any_active([dict(self.REAL)], now=None))
+
+    def test_stuck_unstarted_ignored_marker_is_emitted(self):
+        mine = run(self.NOW, "in_progress", rid=99)
+        hourly = dict(self.REAL, id=47899572581, created_at="2026-12-07T19:12:43Z", run_started_at="2026-12-07T19:12:43Z")
+        p = plan(self.NOW, self_runs=[mine, dict(self.REAL)], hourly=[hourly])
+        self.assertEqual(p["stuck_unstarted_ignored"], [
+            "STUCK_UNSTARTED_IGNORED run_id=47899572581 census=HOURLY status=queued created_at=2026-12-07T19:12:43Z",
+            "STUCK_UNSTARTED_IGNORED run_id=47900190765 census=SELF status=queued created_at=2026-12-07T19:21:35Z",
+        ])
+        # fresh, in_progress, waiting and started runs are not stuck and get no marker
+        fresh = [unstarted(self.NOW - dt.timedelta(hours=5), rid=1), unstarted(self.NOW - dt.timedelta(days=3), "in_progress", rid=2),
+                 unstarted(self.NOW - dt.timedelta(days=3), "waiting", rid=3),
+                 unstarted(self.NOW - dt.timedelta(hours=9), rid=4, started="2026-12-08T01:10:00Z")]
+        self.assertEqual(plan(self.NOW, hourly=fresh)["stuck_unstarted_ignored"], [])
+
+        # end to end: the tick line printed by main() carries the marker, and the loop goes on
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        real = dict(self.REAL)
+
+        class Fake:
+            calls = []
+
+            def mode(self):
+                return {"mode": "SHADOW"}
+
+            def runs(self, wf):
+                return [real] if wf == M.SELF_WORKFLOW else []
+
+            def environment(self):
+                return ENV_OK
+
+            def dispatch(self, wf, inputs):
+                self.calls.append(wf)
+
+        fake, output, fixed = Fake(), io.StringIO(), self.NOW
+
+        class FrozenDatetime(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed.astimezone(tz) if tz is not None else fixed
+        with mock.patch.object(M.dt, "datetime", FrozenDatetime), mock.patch.object(M, "Github", return_value=fake), \
+                mock.patch.dict(M.os.environ, {"GITHUB_TOKEN": "synthetic-token"}), redirect_stdout(output):
+            code = M.main(["--self-run-id", "99"])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(fake.calls, [M.SELF_WORKFLOW])
+        self.assertIn("STUCK_UNSTARTED_IGNORED run_id=47900190765 census=SELF", output.getvalue())
+
+    def test_w49_shadow_plan_reports_a_stuck_run_and_still_fails_closed(self):
+        now = dt.datetime(2026, 12, 8, 7, 30, tzinfo=UTC)
+        runs = {k: [] for k in M.W49_SHADOW_DISPATCH_ALLOWLIST}
+        runs["daily-compass.yml"] = [dict(self.REAL, id=7)]
+        p = M.w49_shadow_owner_plan(now, runs, now - dt.timedelta(hours=5))
+        self.assertNotEqual(p["targets"]["COMPASS_MORNING"]["status"], "TARGET_ACTIVE")
+        self.assertNotIn("daily-compass.yml", [x["workflow"] for x in p["would_dispatch"]])  # not completed: no proof
+        self.assertEqual(p["stuck_unstarted_ignored"],
+                         ["STUCK_UNSTARTED_IGNORED run_id=7 census=daily-compass.yml status=queued created_at=2026-12-07T19:21:35Z"])
+        runs["daily-compass.yml"] = [unstarted(now - dt.timedelta(hours=1), rid=8)]
+        self.assertEqual(M.w49_shadow_owner_plan(now, runs, now)["targets"]["COMPASS_MORNING"]["status"], "TARGET_ACTIVE")
+
+
 if __name__ == "__main__":
     unittest.main()

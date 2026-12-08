@@ -136,7 +136,7 @@ jobs:
             echo "BREADTH_RECOVERY_NOOP no recoverable breadth blocker cleared by this checkpoint"
             exit 0
           fi
-          active=$(gh run list --workflow entry-signal-ledger.yml --limit 20 --json status --jq '[.[] | select(.status=="queued" or .status=="in_progress" or .status=="pending")] | length')
+          active=$(gh run list --workflow entry-signal-ledger.yml --limit 20 --json status,createdAt --jq '[.[] | select(.status=="in_progress" or ((.status=="queued" or .status=="pending") and ((now - (.createdAt|fromdateiso8601)) < 21600)))] | length')
           if [ "$active" -gt 0 ]; then
             echo "BREADTH_RECOVERY_ALREADY_ACTIVE count=$active"
             exit 0
