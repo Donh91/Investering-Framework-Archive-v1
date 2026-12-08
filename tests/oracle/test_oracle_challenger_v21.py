@@ -1,17 +1,21 @@
 """ORACLE challenger v2.1: offline, deterministic tests of the empirical-quantile challenger.
 
 Covers no look-ahead, abstention below the minimum history, the type 6 quantile arithmetic, near-nominal coverage on an
-i.i.d. fixture, the ETH/BTC ratio construction, reuse of the #2477 harness, and byte-identical reproduction of the
-committed RESULTS.json. Every test that runs the evaluation does so under a socket tripwire.
+i.i.d. fixture, the ETH/BTC ratio construction, reuse of the #2477 harness, byte-identical reproduction of the
+committed RESULTS.json and its binding to the pre-registered tape, issuer and harness. Every test that runs the
+evaluation does so under a socket tripwire.
+
+Synthetic price paths live in tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py and are referenced as SYNTHETIC.*.
 """
 import copy
 import importlib.util
+import json
 import math
-import random
+import shutil
 import socket
+import tempfile
 import unittest
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -21,9 +25,14 @@ _spec = importlib.util.spec_from_file_location("oracle_challenger_v21", SCRIPT)
 ch = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(ch)
 wf = ch.wf
+_fx = importlib.util.spec_from_file_location("SYNTHETIC_oracle_price_paths",
+                                             ROOT / "tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py")
+SYNTHETIC = importlib.util.module_from_spec(_fx)
+_fx.loader.exec_module(SYNTHETIC)
 
-H, DAY = 3600, 86400
-START = int(datetime(2031, 1, 6, tzinfo=timezone.utc).timestamp())   # a Monday 00:00 UTC
+H, DAY = SYNTHETIC.H, SYNTHETIC.DAY
+START = SYNTHETIC.START                                              # a Monday 00:00 UTC in 2031: synthetic only
+iid_walk, grid_fixture = SYNTHETIC.iid_walk, SYNTHETIC.grid_fixture
 
 
 @contextmanager
@@ -33,36 +42,6 @@ def no_network():
     with mock.patch.object(socket.socket, "connect", refuse), mock.patch.object(socket, "create_connection", refuse), \
             mock.patch.object(socket, "getaddrinfo", refuse):
         yield
-
-
-def iid_walk(seed, weeks, start, sigma=0.006, history_days=35):
-    """Hourly log prices with i.i.d. Gaussian increments (BTC) and a correlated ETH leg: k-day returns are i.i.d."""
-    rng = random.Random(seed)
-    out = {}
-    t0 = start - history_days * DAY
-    xb, xe = math.log(30000.0), math.log(2000.0)
-    for k in range((weeks * 7 + history_days) * 24):
-        zb = rng.gauss(0, 1)
-        ze = 0.8 * zb + 0.6 * rng.gauss(0, 1)
-        xb += sigma * zb
-        xe += 1.3 * sigma * ze
-        out[t0 + k * H] = (math.exp(xb), math.exp(xe))
-    return out
-
-
-def grid_fixture(n_windows, k, extra_hours=0):
-    """Hourly prices from grid point j0*k*DAY through n_windows complete k-day windows (+ extra hours)."""
-    step = k * DAY
-    j0 = -(-START // step)
-    rng = random.Random(n_windows * 1000 + k)
-    out, x = {}, math.log(100.0)
-    t = j0 * step
-    end = (j0 + n_windows) * step + extra_hours * H
-    while t <= end:
-        out[t] = (math.exp(x), math.exp(x + 0.5 * math.sin(t / 1e6)))
-        x += 0.01 * rng.gauss(0, 1)
-        t += H
-    return out, (j0 + n_windows) * step
 
 
 class QuantileTests(unittest.TestCase):
@@ -227,6 +206,55 @@ class ReproductionTests(unittest.TestCase):
         self.assertEqual(text, out.read_text(encoding="utf-8"))
         self.assertIn('"data_sha256": "' + wf.DATA_SHA256 + '"', text)
         self.assertIn('"prereg_commit": "' + ch.PREREG_COMMIT + '"', text)
+
+
+class ReproductionBindingTests(unittest.TestCase):
+    def test_preregistration_cites_the_pinned_tape(self):
+        text = (SCRIPT.parent / "PREREGISTRATION.md").read_text(encoding="utf-8")
+        self.assertIn(f"`{wf.DATA.relative_to(ROOT)}`, sha256 `{wf.DATA_SHA256}`", text)
+        self.assertIn(ch.BASE_COMMIT, text)
+
+    def test_binding_covers_tape_issuer_and_harness(self):
+        b = ch.verify_binding()
+        self.assertEqual(b["status"], "BOUND_TO_PREREGISTRATION")
+        self.assertEqual((b["tape_sha256"], b["tape_git_blob"]), (wf.DATA_SHA256, wf.DATA_GIT_BLOB))
+        self.assertEqual(b["issuer_git_blob"], wf.ISSUER_GIT_BLOB)
+        self.assertEqual(b["harness_git_blob"], wf.git_blob(ch.HARNESS.read_bytes()))
+        self.assertEqual(b["harness_git_blob"], ch.HARNESS_GIT_BLOB)
+        meta = json.loads((SCRIPT.parent / "RESULTS.json").read_text(encoding="utf-8"))["meta"]
+        self.assertEqual(meta["reproduction_binding"], b)
+        self.assertEqual(meta["harness_sha256"], b["harness_sha256"])
+        self.assertEqual(meta["data_path"], str(wf.DATA.relative_to(ROOT)))
+
+    def test_tampered_pins_refuse_before_any_computation(self):
+        for mod, name, bad in ((wf, "DATA_SHA256", "0" * 64), (wf, "DATA_GIT_BLOB", "0" * 40),
+                               (wf, "ISSUER_GIT_BLOB", "0" * 40), (ch, "HARNESS_GIT_BLOB", "0" * 40)):
+            with mock.patch.object(mod, name, bad), mock.patch.object(ch, "evaluate", side_effect=AssertionError("computed")):
+                with self.assertRaises(wf.BindingError, msg=name):
+                    ch.run()
+                with tempfile.TemporaryDirectory() as tmp:
+                    out = Path(tmp) / "RESULTS.json"
+                    for extra in ([], ["--check"]):
+                        self.assertEqual(ch.main(["--out", str(out)] + extra), 2, name)
+                        self.assertFalse(out.exists(), name)
+
+    def test_official_results_never_come_from_a_fixture_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "SYNTHETIC_tape.csv.gz"
+            shutil.copyfile(wf.DATA, fixture)                            # right bytes, wrong (fixture) path
+            out = Path(tmp) / "out.json"
+            with mock.patch.object(ch, "evaluate", side_effect=AssertionError("computed")):
+                with self.assertRaises(wf.BindingError):
+                    ch.run(fixture)
+                for extra in ([], ["--check"]):
+                    self.assertEqual(ch.main(["--data", str(fixture), "--out", str(out)] + extra), 2)
+                    self.assertFalse(out.exists())
+
+    def test_results_declare_the_tape_closure(self):
+        text = (SCRIPT.parent / "RESULTS.md").read_text(encoding="utf-8")
+        self.assertIn("TAPE_CLOSED_FOR_ORACLE_TUNING", text)
+        self.assertIn("#2477", text)
+        self.assertIn("#2481", text)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@
 - pre-registration: `PREREGISTRATION.md`, committed and pushed first as `f363dd3b9ac7ccc10474680c871053bfec1253c2`, before any challenger forecast, band or metric existed. Every rule is applied as registered. Nothing was changed after the results were seen.
 - base: stacked on PR #2477 (`claude/oracle-v2-walkforward-20261208` at `e60fe55b5407b5d6544c90684dd8c5643bfe884c`).
   - The #2477 harness is imported, not copied: data loading, the issue schedule, the `Known` look-ahead view, `score_row`, Wilson and t intervals, and `greedy_nonoverlap`.
-  - The harness file is unchanged (sha256 `d778aa1a…a8019` is recorded in `RESULTS.json`).
+  - The harness file was unchanged at the original run (sha256 `d778aa1a…a8019`, kept in `RESULTS.json` as `meta.reproduction_binding.harness_sha256_original_run`). It later gained only the reproduction-binding gate from #2477, which changes no metric (see "Reproduction binding" below).
 - exact numbers: `RESULTS.json`, written by `challenger_v21.py`. Running `--check` and the tests requires a byte-identical re-run.
 - authority: research only. There is no producer change, activation, settlement, outcome row, public forecast, product claim or promotion. No external repository other than this research branch was written to.
 - **data reuse:** this is the second use of the admitted tape, after #2477. The challenger was chosen after #2477's results were seen. Any positive result would therefore be at most `FORWARD_TEST` and would need prospective confirmation.
@@ -166,3 +166,24 @@ The overlapping-sample conclusions therefore do not depend on the design-effect 
 - **Delta.** This PR adds only new files: the pre-registration, a script, the results (`.md` and `.json`) and one test module. It changes no producer, workflow, data file, harness or pin.
 - **Cost.** Stdlib only. The script runs in about 1.7 s, and the challenger tests in about 7 s.
 - **Kill.** KC1, KC2 and KC4 fired. The pre-registered consequence is that the challenger is not proposed as a nominal interval and goes no further than this note.
+
+## Reproduction binding (added 2026-12-08; metrics unchanged)
+
+- The official reproduction, `run()` (used by `--check` and by the default write of `RESULTS.json`), refuses to start, with exit code 2 and a `REFUSED:` message, unless all three inputs are pinned:
+  - **Tape:** the #2477 binding: path, sha256 `f3adc5716343c3a6e7dca812f4ca2d607abb5dd37495a7fa268ab41e5e889bd8` and blob `9df69fa3a5675c46d529a277ecd5a7a73693b1e2`.
+  - **Issuer:** the issuer blob `79e65245975d22496d637edc4b57e6722907d759`, whose v2 band is the `V2` comparator.
+  - **Harness:** the imported #2477 harness at blob `63309a5c83e94f763891c467a37680e23f97b8ad`.
+- **Harness provenance.** The original run used harness blob `6f6dcb5075d30845e7904d129cbd1b77d62dacd9` (sha256 `d778aa1a…a8019`). Since then the harness has gained only the binding gate.
+- **What changed in `RESULTS.json`.** It gains `meta.reproduction_binding`, and `meta.harness_sha256` now holds the bound harness's hash. Every other key, including every metric, verdict and headline, is byte-identical to the original run.
+- **Fixtures.** Synthetic price paths are in `tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py`. Tests prove that a fixture path cannot produce official results.
+
+## TAPE_CLOSED_FOR_ORACLE_TUNING
+
+- **Date:** 2026-12-08.
+- **Scope:** ORACLE band and centre tuning on the tape above.
+- **Prior uses:**
+  - #2477 (the pre-registered v2 walk-forward);
+  - #2481 (this challenger, chosen after #2477's results were seen).
+- **Reason:** two looks have been taken. A further variant chosen on the same tape would be fitted to noise that has already been seen (see Recommendation 2).
+- **Enforcement:** `tests/oracle/test_oracle_v2_walkforward_v1.py::TapeClosureTests` fails if any new `06_RESEARCH_LAB/oracle_*` pre-registration cites this tape's sha256 or blob without a `NOT_TUNING` declaration.
+- **Not covered:** COMPASS E1a asks a different question. It is a separately declared third use of the tape and is not ORACLE tuning.

@@ -7,6 +7,10 @@ copied. The only new code is the challenger band and its summaries. One closed R
 outcome row, no producer change. Every constant is fixed in PREREGISTRATION.md in this directory.
 
 Usage: python 06_RESEARCH_LAB/oracle_challenger_v21/challenger_v21.py [--check]
+
+Reproduction binding: the official run (`run()`, so both `--check` and the default write of RESULTS.json) refuses to
+start, exit code 2, unless the tape and the issuer pass the #2477 harness's `verify_binding` (pre-registered path,
+sha256 and blob) and the imported harness is the pinned blob. Synthetic fixtures reach `evaluate()` only.
 """
 from __future__ import annotations
 
@@ -30,6 +34,11 @@ OUT = HERE / "RESULTS.json"
 CONTRACT = "ORACLE_CHALLENGER_V21_RESULTS_v1"
 PREREG_COMMIT = "f363dd3b9ac7ccc10474680c871053bfec1253c2"
 BASE_COMMIT = "e60fe55b5407b5d6544c90684dd8c5643bfe884c"   # PR #2477 head (stacked base)
+# The harness this study was run with (sha256 d778aa1a..., blob 6f6dcb50... at BASE_COMMIT) gained only the
+# reproduction-binding gate afterwards; the bound harness below gives byte-identical metrics.
+HARNESS_SHA256_ORIGINAL_RUN = "d778aa1ae53e32824d9238572fdad77e3ce41d6c3ff3c5470b2d82c5831a8019"
+HARNESS_GIT_BLOB_ORIGINAL_RUN = "6f6dcb5075d30845e7904d129cbd1b77d62dacd9"
+HARNESS_GIT_BLOB = "63309a5c83e94f763891c467a37680e23f97b8ad"
 
 DAY = wf.DAY
 N_MIN = 10
@@ -263,7 +272,24 @@ def evaluate(windows):
     return out
 
 
+def verify_binding(data=DATA):
+    """The #2477 tape and issuer binding, plus the pinned harness blob. Raises wf.BindingError before any computation."""
+    binding = wf.verify_binding(data)
+    harness_raw = HARNESS.read_bytes()
+    blob = wf.git_blob(harness_raw)
+    if blob != HARNESS_GIT_BLOB:
+        raise wf.BindingError(f"harness blob {blob} is not the pinned {HARNESS_GIT_BLOB}")
+    binding.update(harness_path=str(HARNESS.relative_to(ROOT)), harness_git_blob=blob,
+                   harness_sha256=hashlib.sha256(harness_raw).hexdigest(),
+                   harness_git_blob_original_run=HARNESS_GIT_BLOB_ORIGINAL_RUN,
+                   harness_sha256_original_run=HARNESS_SHA256_ORIGINAL_RUN,
+                   harness_change_since_original_run="REPRODUCTION_BINDING_GATE_ONLY_METRICS_BYTE_IDENTICAL")
+    return binding
+
+
 def run(data=DATA):
+    """The official reproduction. Refuses (wf.BindingError) unless tape, issuer and harness are the pinned ones."""
+    binding = verify_binding(data)
     raw = Path(data).read_bytes()
     result = evaluate(wf.load_windows(data))
     result["meta"] = {
@@ -278,6 +304,7 @@ def run(data=DATA):
         "min_n_eff": MIN_NEFF, "data_reuse": "SECOND_USE_AFTER_PR_2477_CHALLENGER_CHOSEN_AFTER_ITS_RESULTS",
         "authority": {"research_only": True, "producer_change": False, "activation": False, "settlement": False,
                       "promotion": False, "maximum_classification": "FORWARD_TEST"},
+        "reproduction_binding": binding,
     }
     return result
 
@@ -288,7 +315,11 @@ def main(argv=None):
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--check", action="store_true", help="fail unless --out already holds this exact output")
     args = ap.parse_args(argv)
-    text = wf.dumps(run(args.data))
+    try:
+        text = wf.dumps(run(args.data))
+    except wf.BindingError as exc:
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        return 2
     if args.check:
         same = Path(args.out).is_file() and Path(args.out).read_text(encoding="utf-8") == text
         print("REPRODUCED" if same else "MISMATCH")
