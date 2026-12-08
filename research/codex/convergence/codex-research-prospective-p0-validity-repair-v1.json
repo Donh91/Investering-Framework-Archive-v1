@@ -1,0 +1,267 @@
+{
+  "assessed_at_utc": "2026-12-08T13:33:29Z",
+  "authority": "CLOSURE_GATE_ONLY_NO_MARKET_OR_PORTFOLIO_AUTHORITY",
+  "candidate_id": "codex-research-prospective-p0-validity-repair-v1",
+  "candidate_sha256": "04ae43e384995a3a69617846ae8579455b89f40e8299ec96cd52134652365d65",
+  "contract": "MISSION_CONVERGENCE_RECEIPT_v1",
+  "coverage": [
+    {
+      "evidence": [
+        "PR #519 merged from agent/task-20260823-prospective-p0-implementation at f7de1f0b92278d3d887077d40d61fc453fc9e084 on 2026-08-23T08:18:29Z (GitHub API readback 2026-12-08); its existing merge receipt research/codex/merges/codex-research-prospective-p0-validity-repair-v1.json binds transition d6862a6b7c71db38fe7ed973b6433944ea8eb0bbc4fc24c1ac0aa1353b5061f2.",
+        "Local run on main dce3af531553581bfa18c6e619f350e9a0cbf8bd on 2026-12-08: tests/research/test_shared_row_p0_integrity.py 13 passed with 11 subtests; together with test_shared_row_activation_phase_gate.py, test_shared_row_consumer_integrity.py and test_shared_row_outcome_receipt_gate.py, 75 passed.",
+        "ACTIVATION_ADJUDICATION_2026-10-22.md records the P0 suite at 25/25 after PR #1738 (c894dfd0e1ee0f25117ae33fa9862c062b44da2e) and 35/35 plus 5/5 exact-head required checks after PR #1739 (ee6c9a6f9a5f7a355617268354118eb567e78d00).",
+        "PR #1740 (merge 54eb78880352c73aaeae35f01a735d7b7dc0b449, merged 2026-10-22T11:12:25Z) set the strictly future floor 2026-10-24T12:00:00Z; RUNTIME_STATUS.json and CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json on main read core_prospective_eligibility_status ACTIVE_POST_REPAIR_FLOOR with that floor.",
+        "On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE.",
+        "Owner decision in the Claude chat on 2026-12-08 (recorded in the private Bridge as OWNER-DECISION-EXECUTE-FOLLOWUPS-20261208, item 4): close #519 as RESOLVED and write the completion receipt."
+      ],
+      "source_ref": "objective",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "Local replay on main dce3af531553581bfa18c6e619f350e9a0cbf8bd: the newest real dated owner bundle 03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-07/ passes core_shared_row_materializer.validate_breadth_bundle with contract C5E_TOP100_BREADTH_OWNER_v1_2, reproducing its receipt, artifact manifest and nested aggregate.membership_hash.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_valid_production_shape_binds_all_sources_and_ingests_once PASS.",
+        "On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE."
+      ],
+      "source_ref": "acceptance:positive:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_valid_production_shape_binds_all_sources_and_ingests_once PASS, asserting ETHBTC_PERSISTENCE sample_count 168.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_exact_168_hour_contract_rejects_sparse_gap_and_duplicate PASS.",
+        "On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE."
+      ],
+      "source_ref": "acceptance:positive:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_valid_production_shape_binds_all_sources_and_ingests_once PASS with three chronological settled CoinMarketCap BTC.D prints.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_future_owner_timestamps_are_rejected PASS (BTCD_THREE_SETTLED_PRINTS_AVAILABLE_BY_CUTOFF_MISSING when a print is verified after cutoff).",
+        "On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE."
+      ],
+      "source_ref": "acceptance:positive:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_valid_production_shape_binds_all_sources_and_ingests_once PASS: the source_binding_manifest covers every core family and validates through prospective_evidence_controller.validate_payload.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_hash_provider_commit_and_candidate_label_tampering_are_rejected PASS (hash, provider and unreachable-commit mutations rejected)."
+      ],
+      "source_ref": "acceptance:positive:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_outcome_matures_only_after_exact_baseline_and_complete_path_reconcile PASS (baseline_reconciled True, detail receipts join exactly).",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_outcome_baseline_mutation_remains_unavailable PASS.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_outcome_rejects_edited_frozen_row_identity PASS."
+      ],
+      "source_ref": "acceptance:positive:5",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "ACTIVATION_ADJUDICATION_2026-10-22.md records the P0 suite at 25/25 after PR #1738 (c894dfd0e1ee0f25117ae33fa9862c062b44da2e) and 35/35 plus 5/5 exact-head required checks after PR #1739 (ee6c9a6f9a5f7a355617268354118eb567e78d00).",
+        "Local run on main dce3af531553581bfa18c6e619f350e9a0cbf8bd on 2026-12-08: tests/research/test_shared_row_p0_integrity.py 13 passed with 11 subtests; together with test_shared_row_activation_phase_gate.py, test_shared_row_consumer_integrity.py and test_shared_row_outcome_receipt_gate.py, 75 passed.",
+        "PR #1740 (merge 54eb78880352c73aaeae35f01a735d7b7dc0b449, merged 2026-10-22T11:12:25Z) set the strictly future floor 2026-10-24T12:00:00Z; RUNTIME_STATUS.json and CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json on main read core_prospective_eligibility_status ACTIVE_POST_REPAIR_FLOOR with that floor."
+      ],
+      "source_ref": "acceptance:positive:6",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_future_owner_timestamps_are_rejected PASS: breadth after cutoff -> BREADTH_IMMUTABLE_DATED_OWNER_MISSING; BTC.D verified after cutoff -> BTCD_THREE_SETTLED_PRINTS_AVAILABLE_BY_CUTOFF_MISSING."
+      ],
+      "source_ref": "acceptance:negative:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "Local adversarial replay on main dce3af531553581bfa18c6e619f350e9a0cbf8bd against core_shared_row_materializer.validate_breadth_bundle: wrong owner contract -> BREADTH_OWNER_CONTRACT_MISMATCH; missing receipt.json -> BREADTH_OWNER_BUNDLE_INCOMPLETE; wrong membership hash in receipt or owner -> BREADTH_ARTIFACT_MANIFEST_HASH_MISMATCH; the valid fixture bundle is accepted.",
+        "core_shared_row_materializer.load_breadth discovers only dated breadth_rich/YYYY/MM/YYYY-MM-DD bundles via _dated_breadth_snapshots, never a mutable latest pointer; the local replay confirmed no discovered path is under latest/.",
+        "validate_breadth_bundle also enforces BREADTH_MEMBERSHIP_REPLAY_MISMATCH and BREADTH_OWNER_RECEIPT_MISMATCH on the nested aggregate.membership_hash."
+      ],
+      "source_ref": "acceptance:negative:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_exact_168_hour_contract_rejects_sparse_gap_and_duplicate PASS: 1 of 168 -> ETHBTC_EXACT_168_HOURS_MISSING; one-hour gap -> ETHBTC_168_HOUR_CONTINUITY_GAP; duplicate -> ETHBTC_DUPLICATE_TIMESTAMP.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_prospective_source_freshness_exact_boundary_and_all_three_stale_guards PASS."
+      ],
+      "source_ref": "acceptance:negative:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_btcd_reorder_duplicate_and_provider_removal_are_rejected PASS: reordered -> BTCD_FILE_ORDER_NOT_STRICTLY_CHRONOLOGICAL; duplicate date -> BTCD_DUPLICATE_SETTLED_DATE; provider removed -> BTCD_SETTLED_ROW_INVALID.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_recent_reverification_cannot_make_old_settled_cmc_print_fresh PASS (BTCD_CMC_SETTLED_PRINT_STALE).",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_future_owner_timestamps_are_rejected PASS (post-cutoff BTC.D rejected)."
+      ],
+      "source_ref": "acceptance:negative:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_hash_provider_commit_and_candidate_label_tampering_are_rejected PASS: changed content hash -> source binding hash mismatch; zeroed source commit -> not a reachable ancestor; provider removed -> provider mismatch; candidate label permutation -> violates frozen boolean contract."
+      ],
+      "source_ref": "acceptance:negative:5",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_outcome_baseline_mutation_remains_unavailable PASS: a changed later baseline leaves the outcome unavailable and writes no detail row.",
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_outcome_matures_only_after_exact_baseline_and_complete_path_reconcile PASS."
+      ],
+      "source_ref": "acceptance:negative:6",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_quarantine_and_context_blocks_fail_closed_and_are_outcome_independent PASS: pre-floor dates -> BEFORE_PROSPECTIVE_ELIGIBILITY_START and the containment sentinel -> P0_REPAIR_QUARANTINE_ACTIVE.",
+        "tests/research/test_shared_row_consumer_integrity.py PASS, including test_shared_filter_counts_only_bound_post_floor_rows and test_dependence_census_pre_floor_or_inactive_fails_closed.",
+        "tests/research/test_shared_row_activation_phase_gate.py PASS, including test_sentinel_cannot_become_an_active_floor and test_old_2026_09_30_containment_floor_cannot_be_reused.",
+        "On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE."
+      ],
+      "source_ref": "acceptance:negative:7",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/research/test_shared_row_p0_integrity.py::SharedRowP0IntegrityTests::test_quarantine_and_context_blocks_fail_closed_and_are_outcome_independent PASS: prospective_context_block is derived only from observation time and the floor (P28D_0000, P28D_0001), so a renamed regime_tag cannot change block assignment.",
+        "tests/research/test_shared_row_consumer_integrity.py::test_calendar_blocks_report_dependence_not_false_independent_n PASS: shared_row_tournament_weekly.dependence_census counts fixed non-overlapping 28-day calendar blocks from timestamps, never from regime labels, and reports no independent-shock N."
+      ],
+      "source_ref": "acceptance:negative:8",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "GitHub API file list of PR #519: every changed file is in allowed_change_scope, plus the lifecycle transition receipt research/codex/transitions/5b3f080e7ac85eb04b65.json.",
+        "PR #519 merged from agent/task-20260823-prospective-p0-implementation at f7de1f0b92278d3d887077d40d61fc453fc9e084 on 2026-08-23T08:18:29Z (GitHub API readback 2026-12-08); its existing merge receipt research/codex/merges/codex-research-prospective-p0-validity-repair-v1.json binds transition d6862a6b7c71db38fe7ed973b6433944ea8eb0bbc4fc24c1ac0aa1353b5061f2."
+      ],
+      "source_ref": "authority:allowed_change_scope",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "PR #519 changed only shared-row research scripts, research-lab contracts and ledgers, the P0 test and its transition receipt; no market gate, model weight, canonical authority, portfolio logic, API budget, paid data, Master Monday or Cycle Navigator file.",
+        "The research lab reports HISTORICAL_SHADOW_EDGE_NOT_ESTABLISHED and INVESTOR_ECONOMIC_EDGE_NOT_ESTABLISHED (ACTIVATION_ADJUDICATION_2026-10-22.md); no component was promoted or retired."
+      ],
+      "source_ref": "authority:forbidden_changes",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "FULL_P0_NEGATIVE_CONTROL_PASS: ACTIVATION_ADJUDICATION_2026-10-22.md records the P0 suite at 25/25 after PR #1738 (c894dfd0e1ee0f25117ae33fa9862c062b44da2e) and 35/35 plus 5/5 exact-head required checks after PR #1739 (ee6c9a6f9a5f7a355617268354118eb567e78d00).",
+        "Local run on main dce3af531553581bfa18c6e619f350e9a0cbf8bd on 2026-12-08: tests/research/test_shared_row_p0_integrity.py 13 passed with 11 subtests; together with test_shared_row_activation_phase_gate.py, test_shared_row_consumer_integrity.py and test_shared_row_outcome_receipt_gate.py, 75 passed.",
+        "THEN_NEW_FUTURE_FLOOR: PR #1740 (merge 54eb78880352c73aaeae35f01a735d7b7dc0b449, merged 2026-10-22T11:12:25Z) set the strictly future floor 2026-10-24T12:00:00Z; RUNTIME_STATUS.json and CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json on main read core_prospective_eligibility_status ACTIVE_POST_REPAIR_FLOOR with that floor.",
+        "AFTER_COMPLETE_POST_REPAIR_OWNERS: On main dce3af531553581bfa18c6e619f350e9a0cbf8bd, data/PROSPECTIVE_SHARED_ROW_LEDGER.csv holds 108 rows from 2026-10-25T08:53:02Z to 2026-12-08T05:48:55Z, with 0 rows before the floor; RELEVANCE_STATE.json (generated 2026-12-08T05:49:18Z) reads eligible_row_n 108 and overall_state EVALUABLE.",
+        "Known staleness, not a gap in the repair: RUNTIME_STATUS.json was last written 2026-10-22 and still says eligible_prospective_rows 0; the live row count comes from the ledger and RELEVANCE_STATE.json.",
+        "Owner decision in the Claude chat on 2026-12-08 (recorded in the private Bridge as OWNER-DECISION-EXECUTE-FOLLOWUPS-20261208, item 4): close #519 as RESOLVED and write the completion receipt."
+      ],
+      "source_ref": "post_fix_gate",
+      "status": "SATISFIED"
+    }
+  ],
+  "gaps": [],
+  "merge_commit_sha": "f7de1f0b92278d3d887077d40d61fc453fc9e084",
+  "pr_number": 519,
+  "receipt_sha256": "375405b826f9be14a9cebdb0c0669f7ec95c45760892801bdfde3a7ff81e947f",
+  "requirements": [
+    {
+      "kind": "OBJECTIVE",
+      "source_ref": "objective",
+      "text": "Repair the existing prospective shared-row machine so no row can become eligible without same-cutoff immutable owner evidence, exact frozen core coverage, reproducible source bindings, row-time outcome reconciliation and reachable preregistered robustness gates."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:1",
+      "text": "The actual C5E_TOP100_BREADTH_OWNER_v1_2 owner schema is discovered from immutable dated evidence and reproduces its receipt and membership hash."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:2",
+      "text": "Exactly 168 unique continuous direct settled ETHBTC hourly rows, all available by cutoff, produce the frozen core decision."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:3",
+      "text": "Three distinct chronological settled CoinMarketCap BTC.D prints, all verified by cutoff, produce the frozen path state."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:4",
+      "text": "Every raw family binding records a reachable source commit, exact path, content hash, owner contract and observation timestamp."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:5",
+      "text": "Outcome maturation reconciles the exact row-time baseline and source binding, stays unavailable on incomplete path coverage and is idempotent."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:6",
+      "text": "All P0 negative controls pass before a new activation floor can be set."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:1",
+      "text": "A breadth snapshot or BTC.D verification timestamp later than information_cutoff_utc is rejected."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:2",
+      "text": "A production breadth pointer with the wrong contract, missing receipt, wrong membership hash or mutable shared-path semantics is rejected."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:3",
+      "text": "One valid ETHBTC sample out of 168, duplicate timestamps, a one-hour gap or a non-settled source window is rejected."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:4",
+      "text": "Reordered, duplicate-date, stale, post-cutoff or wrong-provider BTC.D rows are rejected."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:5",
+      "text": "A source binding with a missing commit, unreachable commit, changed content hash or mismatched contract is rejected."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:6",
+      "text": "A frozen row baseline of 1.0 cannot mature against a later current-file baseline of 2.0."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:7",
+      "text": "A pre-repair or containment-sentinel row cannot enter tournament, FNP, weekly, relevance or next-action metrics."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:8",
+      "text": "A renamed structural regime cannot bypass the preregistered non-overlapping prospective-block robustness gate."
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:allowed_change_scope",
+      "text": "scripts/research/core_shared_row_materializer.py | scripts/research/prospective_evidence_controller.py | scripts/research/shared_row_outcome_owner.py | scripts/research/shared_row_next_action_controller.py | scripts/research/shared_row_tournament_monitor.py | scripts/research/validate_core_prospective_freeze.py | scripts/research/validate_next_action_controller.py | 06_RESEARCH_LAB/shared_row_model_tournament_v1/04_SHARED_ROW_SCHEMA.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/CORE_FAMILY_PROSPECTIVE_CONTRACT_v1.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/OWNER_BINDING_MATRIX.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/OUTCOME_CONTRACT_v1.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/RESEARCH_NEXT_ACTION_POLICY_v1.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/RUNTIME_STATUS.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/TRANSFORM_FREEZE_REGISTRY.json | 06_RESEARCH_LAB/shared_row_model_tournament_v1/data/OUTCOME_DETAIL_LEDGER.csv | 06_RESEARCH_LAB/shared_row_model_tournament_v1/data/PROSPECTIVE_SHARED_ROW_LEDGER.csv | 06_RESEARCH_LAB/shared_row_model_tournament_v1/monitor/LATEST.json | tests/research/test_shared_row_p0_integrity.py"
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:forbidden_changes",
+      "text": "market gates | model weights | canonical authority | portfolio logic | API budget | new policy semantics | Master Monday semantics | Cycle Navigator market semantics | paid data | automatic component promotion or retirement"
+    },
+    {
+      "kind": "POST_FIX_GATE",
+      "source_ref": "post_fix_gate",
+      "text": "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS"
+    }
+  ],
+  "signature": "5b3f080e7ac85eb04b65",
+  "status": "CONVERGED",
+  "task_contract_sha256": "bdd7a091e3825191abd6db768a809b24a22c7e161bc67f0d97431facaa3e5cba"
+}
