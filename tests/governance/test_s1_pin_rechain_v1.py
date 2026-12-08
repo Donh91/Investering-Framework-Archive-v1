@@ -1,8 +1,8 @@
 """S1 pin re-chain helper (scripts/governance/s1_pin_rechain_v1.py): offline, values only, fail closed.
 
-The fixture repositories are throwaway `git init` directories under a TemporaryDirectory. `git add -A` and `git write-tree`
-run only there, to obtain git's own tree hashes for cross-validation. Nothing touches this repository's .git, and there is
-no commit, push or network access.
+The fixture repositories are throwaway `git init` directories under a TemporaryDirectory. `git add -A`, `git write-tree`
+and (for the --base and rollback proofs) `git commit` run only there, to obtain git's own hashes and refs. Nothing touches
+this repository's .git, and there is no push or network access.
 """
 import io
 import json
@@ -274,6 +274,136 @@ class DeltaTest(unittest.TestCase):
         self.assertEqual(self.delta(dict(self.SWITCH, clears_halt=123)), [f"{P.SWITCH_PATH}:clears_halt"])
         self.assertEqual(self.delta(contract=dict(self.CONTRACT, tick_blob="0" * 40)), [f"{P.CONTRACT_PATH}:tick_blob"])
         self.assertEqual(self.delta(contract=dict(self.CONTRACT, lane_switch_blob="xyz")), [f"{P.CONTRACT_PATH}:lane_switch_blob"])
+
+
+class ScopeAndRollbackTest(Fixture):
+    """Owner sprint 2026-12-08 qualification: the re-chain touches derived hash values only, refuses every other change,
+    and a rollback (revert + re-chain) restores the base bytes exactly."""
+
+    def commit(self, message):
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message)
+
+    def set_switch(self, **changes):
+        doc = json.loads(self.docs()[0])
+        doc.update(changes)
+        (self.root / P.SWITCH_PATH).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+
+    def test_forged_pin_on_an_untouched_path_is_detected_and_restored(self):
+        true = json.loads(self.docs()[0])["pins"][".github"]
+        doc = json.loads(self.docs()[0])
+        doc["pins"][".github"] = "f" * 40                      # a well-formed SHA that matches nothing
+        self.set_switch(pins=doc["pins"])
+        self.commit("forged")
+        code, out = run(self.root, "--ref", "HEAD")
+        self.assertEqual(code, P.RECHAIN_NEEDED, out)
+        self.assertIn(f"pin .github {'f' * 40} -> {true}", out)
+        self.assertEqual(run(self.root, "--write")[0], P.OK)
+        self.assertEqual(json.loads(self.docs()[0])["pins"][".github"], true, "a forged pin never survives a re-chain")
+
+    def test_base_names_and_refuses_a_non_pin_switch_field(self):
+        self.commit("base")
+        (self.root / "scripts/governance/x.py").write_bytes(b"lane change\n")
+        self.set_switch(state="OFF")
+        before = self.docs()
+        code, out = run(self.root, "--write", "--base", "HEAD")
+        self.assertEqual(code, P.NOT_RECHAIN_ONLY, out)
+        self.assertIn(f"OTHER({P.SWITCH_PATH}:state)", out)
+        self.assertEqual(self.docs(), before, "nothing is written when the delta is not re-chain only")
+
+    def test_base_names_an_added_pin_key_and_a_contract_field(self):
+        self.commit("base")
+        doc = json.loads(self.docs()[0])
+        doc["pins"]["unpinned/data.csv"] = P.blob_sha(FILES["unpinned/data.csv"])
+        self.set_switch(pins=doc["pins"])
+        contract = json.loads(self.docs()[1])
+        contract["schedule"] = "every minute"
+        contract["lane_switch_blob"] = P.blob_sha(self.docs()[0])
+        (self.root / P.CONTRACT_PATH).write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+        code, out = run(self.root, "--base", "HEAD")
+        self.assertEqual(code, P.NOT_RECHAIN_ONLY, out)
+        self.assertIn(f"OTHER({P.SWITCH_PATH}:pins.keys,{P.CONTRACT_PATH}:schedule)", out)
+
+    def test_runtime_change_wins_over_base_and_write(self):
+        self.commit("base")
+        (self.root / "00_FMOS/S1/BOOTSTRAP.txt").write_bytes(b"edited bootstrap\n")
+        before = self.docs()
+        code, out = run(self.root, "--write", "--base", "HEAD")
+        self.assertEqual(code, P.RUNTIME_RELEASE_REQUIRED, out)
+        self.assertEqual(self.docs(), before)
+
+    def test_a_wrong_base_fails_closed(self):
+        self.commit("base")
+        for ref in ("no-such-ref", "HEAD~5"):
+            with self.subTest(ref=ref):
+                before = self.docs()
+                code, out = run(self.root, "--write", "--base", ref)
+                self.assertEqual(code, P.ERROR, out)
+                self.assertEqual(self.docs(), before)
+
+    def test_ref_mode_proves_a_committed_rechain_and_flags_a_committed_policy_change(self):
+        self.commit("base")
+        (self.root / "scripts/governance/x.py").write_bytes(b"lane change\n")
+        self.assertEqual(run(self.root, "--write", "--base", "HEAD")[0], P.OK)
+        self.commit("rechained")
+        code, out = run(self.root, "--ref", "HEAD", "--base", "HEAD~1")
+        self.assertEqual(code, P.OK, out)
+        self.assertIn("RECHAIN_ONLY", out)
+        self.set_switch(max_merges_per_tick=1)
+        self.assertEqual(run(self.root, "--write")[0], P.OK)  # values re-chained, but a policy field also moved
+        self.commit("policy")
+        code, out = run(self.root, "--ref", "HEAD", "--base", "HEAD~1")
+        self.assertEqual(code, P.NOT_RECHAIN_ONLY, out)
+        self.assertIn(f"{P.SWITCH_PATH}:max_merges_per_tick", out)
+
+    def test_a_non_unique_value_fails_closed_before_any_rewrite(self):
+        # A nested object that repeats a pin's exact "key": "value" pair: the helper refuses (value_not_unique) rather
+        # than rewrite both occurrences; the values-only parse check behind it is the second, independent guard.
+        old = json.loads(self.docs()[0])["pins"]["scripts/governance"]
+        self.set_switch(canary={"scripts/governance": old})
+        (self.root / "scripts/governance/x.py").write_bytes(b"lane change\n")
+        before = self.docs()
+        code, out = run(self.root, "--write")
+        self.assertEqual(code, P.ERROR, out)
+        self.assertIn("reason=value_not_unique:", out)
+        self.assertEqual(self.docs(), before)
+
+    def test_rollback_revert_plus_rechain_restores_the_base_bytes_exactly(self):
+        self.commit("base")
+        base = self.docs()
+        original = (self.root / "scripts/governance/x.py").read_bytes()
+        (self.root / "scripts/governance/x.py").write_bytes(b"the change\n")
+        (self.root / "scripts/governance/new.py").write_bytes(b"new\n")
+        self.assertEqual(run(self.root, "--write")[0], P.OK)
+        self.assertNotEqual(self.docs(), base)
+        self.commit("change")
+        (self.root / "scripts/governance/x.py").write_bytes(original)     # the revert of the change
+        (self.root / "scripts/governance/new.py").unlink()
+        self.assertEqual(run(self.root, "--write")[0], P.OK)
+        self.assertEqual(self.docs(), base, "revert + re-chain is byte-identical to the base pin files")
+
+
+class RealFormatTest(unittest.TestCase):
+    """On the real pin files: a re-chain of every pin changes exactly those lines and lane_switch_blob, nothing else."""
+
+    def test_every_pin_rewritten_changes_only_hash_lines(self):
+        class Fake(P.Worktree):
+            def sha(self, path):
+                return P.blob_sha(b"fake:" + path.encode())
+        result = P.plan(Fake(ROOT))
+        self.assertEqual(result["runtime"], [])
+        old_switch = (ROOT / P.SWITCH_PATH).read_bytes().splitlines()
+        new_switch = result["files"][P.SWITCH_PATH].splitlines()
+        pins = json.loads((ROOT / P.SWITCH_PATH).read_bytes())["pins"]
+        self.assertEqual(len(old_switch), len(new_switch))
+        changed = [b.split(b'":')[0].strip().strip(b'"').decode() for a, b in zip(old_switch, new_switch) if a != b]
+        self.assertEqual(sorted(changed), sorted(pins))
+        old_contract = (ROOT / P.CONTRACT_PATH).read_bytes().splitlines()
+        new_contract = result["files"][P.CONTRACT_PATH].splitlines()
+        self.assertEqual([b.split(b'":')[0].strip().strip(b'"') for a, b in zip(old_contract, new_contract) if a != b],
+                         [b"lane_switch_blob"])
+        self.assertEqual(P.rechain_only_delta((ROOT / P.SWITCH_PATH).read_bytes(), (ROOT / P.CONTRACT_PATH).read_bytes(),
+                                              result["files"][P.SWITCH_PATH], result["files"][P.CONTRACT_PATH]), [])
 
 
 class RealTreeTest(unittest.TestCase):
