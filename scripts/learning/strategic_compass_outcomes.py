@@ -431,7 +431,19 @@ def _oracle_bound_week(repo, pointer_path):
         raise ValueError('ORACLE_SITE_FREEZE_BINDING_INVALID')
     return bound
 
-def run_exact_targets(repo, now):
+def _pinned_followup(repo, selector):
+    """Explicit exact-freeze selector, not evidence of approval or custody."""
+    match = re.fullmatch(r'([0-9]{4})-W([0-9]{2}):([0-9a-f]{64})', selector)
+    if not match:
+        raise ValueError('ORACLE_FOLLOWUP_SELECTOR_INVALID')
+    year, week, digest = match.groups()
+    datetime.fromisocalendar(int(year), int(week), 1)
+    pointer = repo / '05_CYCLE_NAVIGATOR' / 'weekly' / year / ('W' + week) / 'CYCLE_NAVIGATOR_DELIVERY_POINTER.json'
+    return pointer, digest
+
+
+def run_exact_targets(repo, now, *, discover=False, followup_freezes=()):
+
     """Due-only exact target census on historical CN bindings.
 
     Pages first-knowledge receipts live in original owner issue #1593, not
@@ -442,17 +454,35 @@ def run_exact_targets(repo, now):
     """
     seen = set()
     rows = []
-    weekly = repo / '05_CYCLE_NAVIGATOR' / 'weekly'
-    for pointer in sorted(weekly.glob('[0-9][0-9][0-9][0-9]/W[0-9][0-9]/CYCLE_NAVIGATOR_DELIVERY_POINTER.json')):
+    selected = {}
+    if discover is True:
+        weekly = repo / '05_CYCLE_NAVIGATOR' / 'weekly'
+        selected.update((p, None) for p in weekly.glob(
+            '[0-9][0-9][0-9][0-9]/W[0-9][0-9]/CYCLE_NAVIGATOR_DELIVERY_POINTER.json'))
+    for selector in followup_freezes:
+        pointer, digest = _pinned_followup(repo, selector)
+        if selected.get(pointer) not in (None, digest):
+            raise ValueError('ORACLE_FOLLOWUP_SELECTOR_CONFLICT')
+        selected[pointer] = digest
+    for pointer, expected_digest in sorted(selected.items()):
+
         try:
+            if expected_digest is not None:
+                pointer_doc, _ = _oracle_read(repo, pointer)
+                if pointer_doc.get('forecast_freeze_sha256') != expected_digest:
+                    raise ValueError('ORACLE_FOLLOWUP_FREEZE_PIN_MISMATCH')
             path = pointer.with_name('CYCLE_NAVIGATOR_MACHINE_PACKAGE.json')
             package, _ = _oracle_read(repo, path)
             if FIELD not in (package.get('forecast_freeze') or {}):
+                if expected_digest is not None:
+                    raise ValueError('ORACLE_FOLLOWUP_PAYLOAD_MISSING')
                 continue
             bound = _oracle_bound_week(repo, pointer)
             for targets in bound['targets'].values():
                 for target in targets.values():
                     identity = target['identity']
+                    if expected_digest is not None and identity.get('freeze_sha256') != expected_digest:
+                        raise ValueError('ORACLE_FOLLOWUP_FREEZE_PIN_MISMATCH')
                     key = identity['target_key']
                     if key in seen:
                         continue
@@ -465,14 +495,18 @@ def run_exact_targets(repo, now):
                     if preview['status'] == 'PENDING_EXACT_EVIDENCE':
                         preview['status'] = 'PENDING_ORIGINAL_SOURCE_ADMISSION'
                     rows.append(preview)
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError, RecursionError):
-            rows.append({'status': 'PENDING_ORIGINAL_SOURCE_BINDING', 'week': str(pointer.parent.relative_to(repo))})
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError, OverflowError, RecursionError) as exc:
+            code = str(exc)
+            rows.append({'status': 'PENDING_ORIGINAL_SOURCE_BINDING', 'week': str(pointer.parent.relative_to(repo)),
+                         'reason': code if re.fullmatch(r'ORACLE_[A-Z_]+', code) else 'ORACLE_SOURCE_BINDING_UNAVAILABLE'})
     return rows
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path.cwd())
     ap.add_argument("--now-utc")
+    ap.add_argument("--followup-freeze", action="append", default=[], metavar="YYYY-Www:SHA256",
+                    help="Read back a specific previously frozen target even when issuance is off; no admission authority")
     args = ap.parse_args()
     repo = args.repo_root.resolve()
     now = parse_time(args.now_utc) if args.now_utc else datetime.now(timezone.utc).replace(microsecond=0)
@@ -487,7 +521,16 @@ def main() -> None:
                     result = mature(repo, anchor, lane, label, days, now)
                     if result:
                         results.append(result)
-    print(json.dumps({"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1", "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results, "exact_targets_v2": run_exact_targets(repo, now)}, sort_keys=True))
+    report = {"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1",
+              "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results}
+    # The issuer switch permits experimental discovery only, not outcome
+    # authority. Exact-pinned followup is independent so shutdown cannot cancel
+    # a previously frozen obligation. The default existing job supplies neither.
+    discover = os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"
+    if discover or args.followup_freeze:
+        report["exact_targets_v2"] = run_exact_targets(
+            repo, now, discover=discover, followup_freezes=args.followup_freeze)
+    print(json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":

@@ -445,3 +445,25 @@ def test_oracle_builder_wiring_mutants_are_killed(monkeypatch):
             mp.setattr(mod, "assemble_weekly_package", namespace[original.__name__])
             with pytest.raises(expected):
                 test_oracle_builder_default_off_and_binding_failure_isolated(mp)
+
+
+def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
+    from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests
+    fixture = StrategicNativeIssuerTests()
+    fixture.setUp()
+    value = fixture.value
+    manifest = {"contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                "issuer_method": value["issuer_method"], "issue_number": 38,
+                "public_issue_number": 38, "weekly_self_calibration": {"status": "UNCHANGED"}}
+    # Exact pre-ORACLE package envelope, independently constructed.
+    expected = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
+                "generated_unix": fixture.generated, "public_issue_number": 38,
+                "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY",
+                "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED",
+                "source_manifest_sha256": mod.sha256_bytes(mod.canonical_bytes(manifest)), **value}
+    before = tuple(mod.canonical_bytes(x) for x in (value, manifest, expected))
+    result = mod.assemble_weekly_package(value, manifest, None, None,
+        generated_unix=fixture.generated, target_year=2026, target_week=51, public_issue=38)
+    assert tuple(mod.canonical_bytes(x) for x in result) == before
+    assert result[0]["readable_markdown"] == value["readable_markdown"]
+    assert result[0]["x_ready_markdown"] == value["x_ready_markdown"]
