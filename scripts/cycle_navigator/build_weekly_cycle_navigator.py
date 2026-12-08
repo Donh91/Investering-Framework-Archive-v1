@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -20,7 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -37,6 +38,54 @@ def canonical_bytes(value: Any) -> bytes:
 
 def sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
+
+
+def assemble_weekly_package(value, source_manifest, capture, proof, *,
+                            generated_unix, target_year, target_week, public_issue,
+                            strategic_enabled=False):
+    """Optional experimental lane: never change the normal publication on failure.
+
+    The default is intentionally off. No workflow enables it without an owner
+    decision. This seam runs before any canonical package or freeze is written.
+    """
+    def assemble(v, manifest):
+        package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
+                   "generated_unix": generated_unix,
+                   "public_issue_number": public_issue,
+                   "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY",
+                   "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED",
+                   "source_manifest_sha256": sha256_bytes(canonical_bytes(manifest)), **v}
+        return package
+
+    if strategic_enabled is not True:
+        return value, source_manifest, assemble(value, source_manifest)
+
+    try:
+        from scripts.learning.strategic_compass import bind_forward_payload
+        candidate = finalize_strategic(deepcopy(value), capture, proof,
+            generated_unix=generated_unix, target_year=target_year, target_week=target_week)
+        freeze = candidate["forecast_freeze"]
+        block = freeze["strategic_forward_path_v2"]
+        manifest = deepcopy(source_manifest)
+        manifest["strategic_forward_path_v2"] = {
+            "payload_sha256": sha256_bytes(canonical_bytes(block)),
+            "source_proof": block["source_proof"],
+        }
+        package = assemble(candidate, manifest)
+        p, f, m = map(canonical_bytes, (package, freeze, manifest))
+        bind_forward_payload(p, f, m, expected_package_sha=sha256_bytes(p),
+                             expected_freeze_sha=sha256_bytes(f))
+        return candidate, manifest, package
+    except Exception as exc:
+        # Only the optional lane is isolated. Never suppress errors from the
+        # original builder or its mandatory validation/write operations.
+        manifest = deepcopy(source_manifest)
+        reason = str(exc)
+        manifest["strategic_forward_path_v2_status"] = {
+            "status": "UNAVAILABLE",
+            "reason": reason if re.fullmatch(r"STRATEGIC_[A-Z_]+", reason)
+            else "STRATEGIC_OPTIONAL_BIND_OR_BUILD_FAILED"}
+        return value, manifest, assemble(value, manifest)
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -1079,13 +1128,15 @@ def main() -> None:
     value = quarantine_late_daily_issuance(
         value, year=target_year, week=target_week,
         publication_clock=datetime.fromtimestamp(generated_unix, tz=timezone.utc))
+    raw["issuer_method"] = value["issuer_method"]
+    validate_status_reason_codes(value)
     freeze = value["forecast_freeze"]
     validate_daily_path(freeze.get("daily_price_path"), freeze, target_year, target_week)
     daily_path_issue = daily_path_issue_summary(freeze.get("daily_price_path"), freeze, target_year, target_week)
     daily_product = daily_product_acceptance(
         freeze, target_year, target_week,
         datetime.fromtimestamp(generated_unix, timezone.utc))
-    source_manifest = {"daily_path_issuance": daily_path_issue, "daily_product_acceptance": daily_product, "daily_path_recovery": daily_recovery_receipt, "original_price_product_diagnostic": build_weekly_price_product_diagnostic(context, freeze, daily_product, daily_recovery_receipt), "issuer_method": OFFLINE_ISSUER_METHOD, "api_request_performed": False, "contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1", "issue_number": issue, "public_issue_number": public_issue, "completed_iso_year": completed_year, "completed_iso_week": completed_week, "target_iso_year": target_year, "target_iso_week": target_week, "deterministic_range_baseline_persistence": {"forecast": range_forecast_persistence, "prior_score": prior_range_score_persistence}, "master_monday_dir": str(mm_dir.relative_to(repo)), "master_monday_files": {name: sha256_bytes((mm_dir / name).read_bytes()) for name in required}, "previous_issue_number": prev_issue or None, "previous_machine_available": prev_machine is not None, "previous_exact_text_available": prev_text is not None}
+    source_manifest = {"daily_path_issuance": daily_path_issue, "daily_product_acceptance": daily_product, "daily_path_recovery": daily_recovery_receipt, "original_price_product_diagnostic": build_weekly_price_product_diagnostic(context, freeze, daily_product, daily_recovery_receipt), "issuer_method": value["issuer_method"], "api_request_performed": False, "contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1", "issue_number": issue, "public_issue_number": public_issue, "completed_iso_year": completed_year, "completed_iso_week": completed_week, "target_iso_year": target_year, "target_iso_week": target_week, "deterministic_range_baseline_persistence": {"forecast": range_forecast_persistence, "prior_score": prior_range_score_persistence}, "master_monday_dir": str(mm_dir.relative_to(repo)), "master_monday_files": {name: sha256_bytes((mm_dir / name).read_bytes()) for name in required}, "previous_issue_number": prev_issue or None, "previous_machine_available": prev_machine is not None, "previous_exact_text_available": prev_text is not None}
     benchmark_snapshot = freeze_baselines(repo, year=target_year, week=target_week,
                                          generated_unix=generated_unix, completed_capture=weekly_capture,
                                          range_forecast=range_forecast)
@@ -1094,7 +1145,15 @@ def main() -> None:
         source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
     scoring_valid_from_utc = datetime.fromtimestamp(scoring_valid_from_unix, tz=timezone.utc).isoformat().replace("+00:00", "Z")
-    package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1", "generated_unix": generated_unix, "public_issue_number": public_issue, "authority": "USER_FACING_DERIVED_FROM_FINAL_MASTER_MONDAY", "publication_status": "X_READY_NOT_CONFIRMED_PUBLISHED", "source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest)), **value}
+    value, source_manifest, package = assemble_weekly_package(
+        value, source_manifest, weekly_capture, trusted_price_source,
+        generated_unix=generated_unix, target_year=target_year, target_week=target_week,
+        public_issue=public_issue,
+        strategic_enabled=os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1")
+    manifest_binding = {"source_manifest_sha256": sha256_bytes(canonical_bytes(source_manifest))}
+    if package.get("source_manifest_sha256") != manifest_binding["source_manifest_sha256"]:
+        raise ValueError("CN_PACKAGE_SOURCE_MANIFEST_BINDING_MISMATCH")
+    freeze = value["forecast_freeze"]
     scorecard = {"contract": "CYCLE_NAVIGATOR_SCORECARD_v1", "issue_scored": prev_issue or None, "completed_iso_year": completed_year, "completed_iso_week": completed_week, **value["evaluation"]}
     pointer = {"contract": "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1", "issue_number": issue, "public_issue_number": public_issue, "iso_year": target_year, "iso_week": target_week, "completed_source_year": completed_year, "completed_source_week": completed_week, "week_dir": str(target_dir.relative_to(repo)), "status": value["status"], "status_reason_codes": value["status_reason_codes"], "publication_status": package["publication_status"], "master_monday_pointer_sha256": sha256_bytes((repo / args.master_monday_pointer).read_bytes()), "machine_package_sha256": sha256_bytes(canonical_bytes(package)), "forecast_freeze_sha256": sha256_bytes(canonical_bytes(freeze))}
 
@@ -1196,7 +1255,7 @@ def main() -> None:
         f.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
 
     usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
-    receipt = {"contract": "CYCLE_NAVIGATOR_API_RECEIPT_v1", "response_id": None, "model": OFFLINE_ISSUER_METHOD, "api_request_performed": False, "input_tokens": int(usage.get("input_tokens", 0) or 0), "output_tokens": int(usage.get("output_tokens", 0) or 0), "output_sha256": sha256_bytes(canonical_bytes(value)), "issue_number": issue, "authority": "PUBLICATION_ONLY_NO_CANONICAL_OR_PORTFOLIO_AUTHORITY"}
+    receipt = {"contract": "CYCLE_NAVIGATOR_API_RECEIPT_v1", "response_id": None, "model": value["issuer_method"], "api_request_performed": False, "input_tokens": int(usage.get("input_tokens", 0) or 0), "output_tokens": int(usage.get("output_tokens", 0) or 0), "output_sha256": sha256_bytes(canonical_bytes(value)), "issue_number": issue, "authority": "PUBLICATION_ONLY_NO_CANONICAL_OR_PORTFOLIO_AUTHORITY"}
     (target_dir / "CYCLE_NAVIGATOR_API_RECEIPT.json").write_bytes(canonical_bytes(receipt))
     print(json.dumps(pointer, sort_keys=True))
 

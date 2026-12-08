@@ -1,34 +1,34 @@
 # Daily Machine Throughput
 
-Date: **2026-12-06** (Europe/Copenhagen)
+Date: **2026-12-07** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **911** (88 scheduled)
-- Scheduled workflow failures: **0**
-- Live-anchor captures: **11**
-- Unique hourly observation rows: **23**
-- Core observation units: **34**
-- Owner collection attempts: **66**
-- Instrumented physical source calls: **243**
-- Instrumented source response bytes: **1580045**
-- Durable evidence bytes at window close: **10070908**
-- Structural normalized values: **178524**
+- Workflow runs started: **1000** (42 scheduled)
+- Scheduled workflow failures: **1**
+- Live-anchor captures: **10**
+- Unique hourly observation rows: **20**
+- Core observation units: **30**
+- Owner collection attempts: **60**
+- Instrumented physical source calls: **207**
+- Instrumented source response bytes: **1347490**
+- Durable evidence bytes at window close: **10045987**
+- Structural normalized values: **169831**
 
 ## AI and learning
 
-- API-agent receipts: **10**
-- Actual model calls: **10**
-- Daily Director model calls: **4**
-- Input/output tokens: **417270 / 23947**
-- Recorded API cost: **$0.603723**
-- New experiment candidates: **8**
-- New experiment observations: **3444**
-- New forecast-memory artifacts: **20**
+- API-agent receipts: **12**
+- Actual model calls: **12**
+- Daily Director model calls: **2**
+- Input/output tokens: **601204 / 19309**
+- Recorded API cost: **$1.167282**
+- New experiment candidates: **4**
+- New experiment observations: **1734**
+- New forecast-memory artifacts: **10**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 243 exact recorded calls; 66 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 207 exact recorded calls; 60 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `a0ebbfe9dd24dc58c2b689d7adaddf40288a3fb3cd882445c46f91759b4a8928`
+Receipt SHA-256: `1b18ed56a65c74cdbf7129c278b3098ec934b4ff184b84759568baecb96d75d1`

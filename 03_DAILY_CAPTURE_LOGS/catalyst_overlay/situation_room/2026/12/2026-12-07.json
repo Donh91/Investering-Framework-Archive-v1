@@ -1,0 +1,199 @@
+{
+  "authority": "RESEARCH_ONLY_NON_CANONICAL",
+  "canonical_effect": false,
+  "collection_route": "SITUATION_ROOM_STATIC_DATED_OWNER_v1",
+  "contract": "SITUATION_ROOM_DAILY_OWNER_v1",
+  "current_unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-07T20:48:39Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-07T06:00:23.429000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 137351,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:40Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "103d4ee34e450501964789f0bfe1105cc628ea24ef68079d3c0fa1de8e352eb9",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-07"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "CoinDesk reports 2% bounce after heaviest weekly slide since Three Arrows \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-07",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ],
+  "daily_result": "MATERIAL_CATALYSTS_FOUND",
+  "detection_time_utc": "2026-12-07T20:48:39Z",
+  "events": [
+    {
+      "affected_framework_lanes": [
+        "MACRO_RISK",
+        "BTC",
+        "ETH",
+        "LEVERAGE"
+      ],
+      "catalyst_subtype": "MACRO_OR_GEOPOLITICAL_SHOCK",
+      "causal_authority": "NONE",
+      "classification": "SYSTEMIC",
+      "confidence": "HIGH_PRIMARY_SOURCE",
+      "detection_time_utc": "2026-12-07T20:48:39Z",
+      "event_family_id": "EVF_53e2948d230e8187",
+      "event_id": "EVT_2e6de715b7ab7dffbd9a",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-07T15:30:00Z",
+      "expected_duration": "DAYS_TO_WEEKS",
+      "source_receipts": [
+        {
+          "bytes": 66789,
+          "error_class": null,
+          "fetched_at_utc": "2026-12-07T20:48:41Z",
+          "http_status": 200,
+          "retrieval_end_utc": "2026-12-07T20:48:41Z",
+          "role": "PRIMARY",
+          "sha256": "1e7a95e8d69647772669546e3080b7e3e60e30bb25dfe170205b6284429715b3",
+          "source_id": "TREASURY",
+          "status": "PASS",
+          "url": "https://home.treasury.gov/news/press-releases/sb0705/"
+        }
+      ],
+      "title": "Treasury Announces Fourth Round of Sanctions Modernization Actions",
+      "verification_status": "PRIMARY_SOURCE_VERIFIED"
+    }
+  ],
+  "market_reaction_observations": [],
+  "market_reaction_separate_from_event": true,
+  "market_state_effect": false,
+  "observation_date_utc": "2026-12-07",
+  "portfolio_effect": false,
+  "retrieval": {
+    "dynamic_archive_shell_not_required": true,
+    "situation_room_archive_url": "https://situationroom.space/briefings",
+    "situation_room_daily_url": "https://situationroom.space/briefing/2026-12-07",
+    "strategy": "DETERMINISTIC_STATIC_DAILY_BRIEFING"
+  },
+  "retroactive_candidate_eligibility": false,
+  "run_id": "SRDO_86678b584a7b6c57",
+  "run_status": "DEGRADED",
+  "shared_row_tournament_eligible": false,
+  "situation_room_role": "DISCOVERY_ONLY",
+  "source_coverage": {
+    "primary_pass": 5,
+    "primary_total": 6,
+    "receipts": [
+      {
+        "bytes": 137351,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:39Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:40Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "103d4ee34e450501964789f0bfe1105cc628ea24ef68079d3c0fa1de8e352eb9",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-07"
+      },
+      {
+        "bytes": 0,
+        "error_class": "HTTPError",
+        "fetched_at_utc": "2026-12-07T20:48:41Z",
+        "http_status": null,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "PRIMARY",
+        "sha256": null,
+        "source_id": "SEC",
+        "status": "FAIL",
+        "url": "https://www.sec.gov/newsroom/press-releases"
+      },
+      {
+        "bytes": 67053,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:41Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "PRIMARY",
+        "sha256": "4a72da7144e2891acbeee950aacbd624f063dc379eb347efe181429ca7f387fa",
+        "source_id": "TREASURY",
+        "status": "PASS",
+        "url": "https://home.treasury.gov/news/press-releases"
+      },
+      {
+        "bytes": 61108,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:41Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "PRIMARY",
+        "sha256": "6c0ddf229442dc14152df0892f3fee3e6c6ad665b8c75e4ca7896b8faada6471",
+        "source_id": "OCC",
+        "status": "PASS",
+        "url": "https://www.occ.gov/news-events/index-news-events.html"
+      },
+      {
+        "bytes": 262679,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:41Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "PRIMARY",
+        "sha256": "2f6429a2bffca374edb1e7681d7e9645661f162414b99ac629b14fa69a008aa3",
+        "source_id": "WHITE_HOUSE",
+        "status": "PASS",
+        "url": "https://www.whitehouse.gov/news/"
+      },
+      {
+        "bytes": 64746,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:41Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "PRIMARY",
+        "sha256": "c817985034f1ffd7332f960bc94a9820d464dcac49574514c1f03419c113631c",
+        "source_id": "CFTC",
+        "status": "PASS",
+        "url": "https://www.cftc.gov/PressRoom/PressReleases"
+      },
+      {
+        "bytes": 87548,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:42Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:42Z",
+        "role": "PRIMARY",
+        "sha256": "6a9cbdd584e15cee59ee8af4c406f417e377765b8fb822a0a524bf3df9660f40",
+        "source_id": "FEDERAL_RESERVE",
+        "status": "PASS",
+        "url": "https://www.federalreserve.gov/newsevents/pressreleases.htm"
+      }
+    ]
+  },
+  "unresolved_candidates": [],
+  "unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-07T20:48:39Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-07T06:00:23.429000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 137351,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-07T20:48:40Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-07T20:48:41Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "103d4ee34e450501964789f0bfe1105cc628ea24ef68079d3c0fa1de8e352eb9",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-07"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "CoinDesk reports 2% bounce after heaviest weekly slide since Three Arrows \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-07",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ]
+}

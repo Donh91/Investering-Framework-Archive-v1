@@ -257,9 +257,20 @@ class OverlayScenarioTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
-        for rel in ("05_CYCLE_NAVIGATOR/weekly/2026", "05_CYCLE_NAVIGATOR/range_baselines",
-                    "05_CYCLE_NAVIGATOR/autonomous_calibration_v1", "04_MARKET_LEARNING/handlekompas/strategic/anchors"):
+        # Do not let newly published weeks leak into a hypothetical overlay.
+        weeks = [v.week_dir(2026, week) for week in range(46, 50)]
+        bindings = {f"{week}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json" for week in weeks}
+        for rel in (*weeks, "05_CYCLE_NAVIGATOR/range_baselines", "05_CYCLE_NAVIGATOR/autonomous_calibration_v1"):
             shutil.copytree(ROOT / rel, self.root / rel)
+        for anchor in (ROOT / v.STRATEGIC_ANCHORS).rglob("SC-*.json"):
+            payload = v._read_json(anchor)
+            if not isinstance(payload, dict):
+                continue
+            binding = ((payload.get("source_bindings") or {}).get("cycle_navigator") or {}).get("path")
+            if binding in bindings:
+                dest = self.root / anchor.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(anchor, dest)
         for rel in ("05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", v.REGISTER_PATH):
             shutil.copy(ROOT / rel, self.root / rel)
         put(self.root, "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", {"iso_year": 2026, "iso_week": 49})
