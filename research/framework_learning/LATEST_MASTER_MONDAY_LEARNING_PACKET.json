@@ -1,45 +1,45 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-07T22:06:51.269580Z",
+    "as_of_utc": "2026-12-08T05:22:40.167297Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "ec517303977a16228e524a8b8ddea65ae3613d595784a3c6c10dbc08ea1fa408",
+    "context_sha256": "a2f49b862d97f517425b179e9001592c0123338669e51e58e7c70cfe04cf3d61",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
-      "as_of_utc": "2026-12-07T16:54:16Z",
+      "as_of_utc": "2026-12-08T04:42:01Z",
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "gh-47871917053-1",
-      "context_sha256": "3e015196d1679036c6d6108807ffd475baab06b7d527bb29509df44cdf951aca",
+      "capture_run_id": "gh-47988368504-1",
+      "context_sha256": "e13acce10d73d9105ba0a71e39382e906dd9a968f471eecfe22152552a51356a",
       "pit_method": "NATIVE_CAPTURE",
       "ratio_change_3_sessions": 0.035,
       "scoring_allowed": false,
       "session_date": "2026-12-04",
       "source_class": "FRED_CBOE_TERM_STRUCTURE",
-      "source_sha256": "26de495c1d103d8a3909dab61c67fb6efbbe877f3b7c6319cc6a11e8abc3e7f4",
+      "source_sha256": "12bc3bc28497aeb4176d95a20a7387995b2eb0779b9bfa524d138ca84015a410",
       "status": "AVAILABLE",
       "term_structure_class": "CONTANGO",
       "vix_3m_ratio": 0.961
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-07T16:54:24.131164Z",
+      "as_of_utc": "2026-12-08T04:42:09.390861Z",
       "assets": {
         "BTC": {
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 4081000,
+            "long_notional_usd": 1548000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 3200000,
+            "short_notional_usd": 1734000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 23296000,
+            "long_notional_usd": 19089000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 16751000,
+            "short_notional_usd": 17234000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         },
@@ -47,31 +47,31 @@
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 3365000,
+            "long_notional_usd": 3465000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 2091000,
+            "short_notional_usd": 1074000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 15785000,
+            "long_notional_usd": 16718000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 16005000,
+            "short_notional_usd": 15234000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-47871917053-1",
-      "context_sha256": "30f2e630395164e6a443b40af490f92424fa8104116b8de0057d1373885d0072",
+      "capture_run_id": "pfr-47988368504-1",
+      "context_sha256": "f18d5f4b161eacc8764eccfc845e0db28b27048facd8d8923d9c83bd87b0d031",
       "pit_method": "NATIVE_CAPTURE",
       "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "85f36024f7faf809b29592508a4ffe19cdf2182fbe146f917eb39179072022a8",
+      "source_sha256": "0139b2ef3f52e9b9972b673745929e5ddab92c83e94ab7f02b97d53099051907",
       "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
@@ -89,64 +89,13 @@
     "week": "2026-W50"
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-07T22:06:51.269580Z",
+  "generated_at_utc": "2026-12-08T05:22:40.167297Z",
   "iso_week": 50,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
   "negative_findings": [],
-  "new_learning": [
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "0c836834ed873ccfaa00318633f1ed14a1da623f198d186bfde1eaa71fe70067",
-      "titles": [
-        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "0d7f1f0fcfaa4e22ec0e544566f3a463e9da667c0d0a075f5b9cbe7a5cb1e718",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 1,
-      "semantic_identity": "1914018d1c3fa04691c1959b4fc23f287e76dadb04b6da9ec91bcba5205664d0",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price DOWN"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 1,
-      "semantic_identity": "1c9527494fa386534421117663e7ac46a74c0b956bb99359efd5ee4f479112b2",
-      "titles": [
-        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price DOWN"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "1cfcd3e35b35bfdfb4ec8dc8aa4b4fdd04174b5c1cc3f5e851a860d508e02b01",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    }
-  ],
+  "new_learning": [],
   "range_context": [],
   "scientific_status": "FORECAST_SKILL_UNPROVEN",
   "skill_calibration_advisory": {
