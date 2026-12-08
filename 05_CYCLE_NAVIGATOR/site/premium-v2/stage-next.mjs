@@ -79,7 +79,9 @@ export async function stageNext({run=execute,lockfile=resolve(here,'package-lock
  const before=await snapshotProtected();
  const fullBefore=await snapshotCanonicalTree();
  run('npm',['ci']);
- run('npm',['test']);
+ // --ignore-scripts: the deploy runs the NEXT test list only. The "pretest" proof-page tests (../proof) gate PRs
+ // through `npm test`, but an optional page must never block the canonical Pages deploy.
+ run('npm',['test','--ignore-scripts']);
  run('npm',['run','build:next']);
  const manifest=await verifyViteOutput();
  const after=await snapshotProtected();

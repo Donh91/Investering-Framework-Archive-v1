@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime, timezone
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from unittest import mock
+
+from scripts.learning import shadow_compass_v2 as subject
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scripts.learning.shadow_compass_v2 import (
@@ -199,6 +207,248 @@ class ShadowCompassV2Tests(unittest.TestCase):
         self.assertFalse(forecast["authority"]["official_compass_override"])
         self.assertFalse(forecast["authority"]["automatic_promotion"])
         self.assertEqual(forecast["usage"]["total_tokens"], 1500)
+
+
+class ForwardConvictionNativeTests(ShadowCompassV2Tests):
+    """Native existing suite; source-owner HOLD cannot be lifted by fixtures."""
+
+    def _raw(self):
+        return {"id": "resp-test", "usage": {"input_tokens": 10000, "output_tokens": 1000, "total_tokens": 11000}}
+
+    def _forecast(self, input_value=None, enabled=False):
+        return subject.build_forecast(input_value or self.input_value(), self.model_output(),
+                                      self._raw(), model=MODEL_DEFAULT, forward_conviction=enabled)
+
+    def _rebind(self, value):
+        value["input_sha256"] = subject.sha256(subject.canonical({k: v for k, v in value.items() if k != "input_sha256"}))
+        return value
+
+    def _assert_unavailable(self, value):
+        self.assertEqual(value["contract"], subject.FORWARD_CONVICTION_CONTRACT)
+        self.assertEqual(value["status"], "UNAVAILABLE")
+        self.assertIs(value["first_known_authenticated"], False)
+        self.assertIs(value["scientific_admission"], False)
+        self.assertIs(value["publication_allowed"], False)
+        self.assertIs(value["production_authority"], False)
+        self.assertIsNone(value["probability"])
+        self.assertEqual(set(value["rows"]), {"72h", "168h"})
+        for row in value["rows"].values():
+            self.assertIsNone(row["bull"])
+            self.assertIsNone(row["bear"])
+            self.assertEqual(row["display"], "ikke tilgængelig")
+
+    def test_native_conviction_default_off_exact_legacy(self):
+        a = subject.build_forecast(self.input_value(), self.model_output(), self._raw(), model=MODEL_DEFAULT)
+        b = self._forecast()
+        self.assertEqual(subject.canonical(a), subject.canonical(b))
+        self.assertNotIn("forward_conviction", a)
+        self.assertEqual(subject.build_model_payload(self.input_value(), model=MODEL_DEFAULT)["text"]["format"]["schema"], subject.model_schema())
+
+    def test_native_conviction_canonical_extension_and_cost_binding(self):
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        data = self.input_value()
+        legacy = self._forecast(data)
+        f = self._forecast(data, True)
+        self._assert_unavailable(f["forward_conviction"])
+        self.assertEqual(f["contract"], FORECAST_CONTRACT)
+        self.assertEqual(f["model_output"], legacy["model_output"])
+        self.assertEqual(f["source_fingerprint"], legacy["source_fingerprint"])
+        self.assertEqual(f["forecast_id"], legacy["forecast_id"])
+        self.assertEqual(f["forecast_sha256"], subject.sha256(subject.canonical({k: v for k, v in f.items() if k != "forecast_sha256"})))
+        self.assertNotEqual(f["forecast_sha256"], legacy["forecast_sha256"])
+        r = subject.build_cost_receipt(data, f, self._raw(), model=MODEL_DEFAULT, task_cfg=cfg)
+        old = subject.build_cost_receipt(data, legacy, self._raw(), model=MODEL_DEFAULT, task_cfg=cfg)
+        self.assertEqual(r["contract"], "API_AGENT_RECEIPT_v3")
+        self.assertEqual(r["forecast_sha256"], f["forecast_sha256"])
+        for key in ("request_hash", "output_hash", "input_tokens", "output_tokens", "estimated_cost_usd"):
+            self.assertEqual(r[key], old[key])
+        self.assertAlmostEqual(r["estimated_cost_usd"], 0.03)
+        self.assertEqual(r["attempt_count"], 1)
+
+    def test_native_conviction_degraded_and_tampered_input(self):
+        data = self.input_value()
+        data["data_health"]["validation_status"] = "DEGRADED"
+        self.assertEqual(subject.build_forward_conviction_status(data)["rows"]["72h"]["reason"], "INPUT_BINDING_INVALID")
+        self._rebind(data)
+        status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "SOURCE_DEGRADED")
+
+    def test_native_conviction_healthy_clock_and_forged_proof_remain_unavailable(self):
+        data = self.input_value()
+        data["synthetic_source_proof"] = {"first_known_authenticated": True, "bull": 99}
+        self._rebind(data)
+        with mock.patch("scripts.data_ping.native_handlekompas.owner_freshness", return_value={"status": "PASS"}):
+            with mock.patch.object(subject, "_conviction_family_readiness", return_value={"PRICE": "FIRST_KNOWN_NOT_AUTHENTICATED"}):
+                status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "ORIGINAL_SOURCE_PROOF_UNAVAILABLE")
+        self.assertEqual(status["rows"]["72h"]["end_utc"], "2026-10-03T20:30:00Z")
+        self.assertEqual(status["rows"]["168h"]["end_utc"], "2026-10-07T20:30:00Z")
+
+    def test_native_conviction_stale_or_missing_cn(self):
+        data = self.input_value()
+        with mock.patch("scripts.data_ping.native_handlekompas.owner_freshness", return_value={"status": "STALE_OR_UNAVAILABLE"}):
+            status = subject.build_forward_conviction_status(data)
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "SOURCE_STALE_OR_UNAVAILABLE")
+        data["source_bindings"]["cycle_navigator"]["status"] = "UNAVAILABLE"
+        self._rebind(data)
+        self.assertEqual(subject.build_forward_conviction_status(data)["rows"]["168h"]["reason"], "CN_SOURCE_UNAVAILABLE")
+
+    def test_native_conviction_no_model_supplied_numeric_extension(self):
+        out = self.model_output()
+        out["forward_conviction"] = {"72h": {"bull": 99}}
+        with self.assertRaisesRegex(ValueError, "UNADMITTED_MODEL_EXTENSION"):
+            subject.build_forecast(self.input_value(), out, self._raw(), model=MODEL_DEFAULT, forward_conviction=True)
+
+    def test_native_conviction_existing_transport_once_and_noop(self):
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        data = self.input_value()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            args = ["shadow", "--repo-root", tmp, "--call-api", "--forward-conviction"]
+            with mock.patch.object(subject, "governed_task_config", return_value=cfg), \
+                 mock.patch.object(subject, "load_auto_state_bundle", return_value=({}, {}, Path("x"))), \
+                 mock.patch.object(subject, "load_cn_context", return_value=(None, {})), \
+                 mock.patch.object(subject, "build_input", return_value=data), \
+                 mock.patch.object(subject, "call_model", return_value=(self.model_output(), self._raw())) as call, \
+                 mock.patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
+                subject.main()
+                subject.main()
+                call.assert_called_once_with(data, model=MODEL_DEFAULT, max_output_tokens=4500)
+            ptr = json.loads((repo / subject.OUTPUT_ROOT / "LATEST.json").read_text())
+            forecast = json.loads((repo / ptr["forecast_path"]).read_text())
+            self._assert_unavailable(forecast["forward_conviction"])
+            receipts = list((repo / subject.RECEIPT_ROOT).rglob("*_API_AGENT_RECEIPT.json"))
+            self.assertEqual(len(receipts), 1)
+            receipt = json.loads(receipts[0].read_text())
+            self.assertEqual(receipt["contract"], "API_AGENT_RECEIPT_v3")
+            self.assertEqual(receipt["forecast_sha256"], forecast["forecast_sha256"])
+
+    def test_native_conviction_no_force_or_new_mode_without_existing_invocation(self):
+        for flags in (["--forward-conviction"], ["--forward-conviction", "--call-api", "--force"],
+                      ["--forward-conviction", "--call-api", "--input-only"]):
+            with mock.patch.object(sys, "argv", ["shadow"] + flags), \
+                 mock.patch.object(subject, "call_model") as call, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    subject.main()
+                call.assert_not_called()
+
+
+    def _family_fixture(self):
+        issued = datetime(2026, 9, 30, 20, 30, tzinfo=timezone.utc)
+        stamp = "2026-09-30T19:00:00Z"
+        data = self.input_value()
+        m = data["market"]
+        m["spot_hourly"] = {"observation_open_utc": stamp,
+                            "BTCUSDT": {"close": 83000, "return_1h_pct": -1},
+                            "ETHUSDT": {"close": 2660, "return_1h_pct": 1},
+                            "ETHBTC": {"close": 0.032}}
+        m["derivatives_hourly"] = {"observation_open_utc": stamp,
+                                   "btc_open_interest": 100, "eth_open_interest": 200,
+                                   "btc_oi_change_1h_pct": -1, "eth_oi_change_1h_pct": 1}
+        m["current_breadth"] = {"observed_at_utc": stamp, "advance_ratio": 0.4,
+                                "constituent_count": 100}
+        m["macro"] = {"DGS10": {"value": 4.0, "status": "PASS", "source_timestamp": stamp}}
+        h = data["data_health"]["source_health"]
+        h.update({"hourly_market": {"status": "PASS", "row": {"status": "PASS", "timestamp_utc": stamp}},
+                  "derivatives": {"status": "PASS", "hourly_status": "PASS"},
+                  "breadth": {"status": "PASS", "normalization": {"status": "PASS", "retrieved_at_utc": stamp},
+                              "temporal_selection": {"observed_at_utc": stamp}},
+                  "macro_risk": {"status": "PASS", "source_capture_utc": stamp}})
+        return data, issued
+
+    def test_native_unmocked_family_readiness_and_boundaries(self):
+        good = "FIRST_KNOWN_NOT_AUTHENTICATED"
+        bad = "OWNER_CLOCK_OR_OBSERVATION_INVALID"
+        data, issued = self._family_fixture()
+        actual = subject._conviction_family_readiness(data, issued)
+        self.assertEqual(actual, {"PRICE": good, "POSITIONING": good, "PARTICIPATION": good,
+                                  "REGIME": good, "LIQUIDITY": "ORIGINAL_SETTLED_SOURCE_FRESHNESS_NOT_ADMITTED"})
+        def stamp(delta):
+            return (issued + delta).isoformat().replace("+00:00", "Z")
+        for family, limit in (("PRICE", 3), ("POSITIONING", 3), ("PARTICIPATION", 8), ("REGIME", 36)):
+            for age, expected in ((limit, good), (limit + 1, bad), (-1, bad)):
+                with self.subTest(family=family, age=age):
+                    data, _ = self._family_fixture()
+                    h = data["data_health"]["source_health"]
+                    m = data["market"]
+                    t = stamp(timedelta(hours=-age))
+                    if family in ("PRICE", "POSITIONING"):
+                        t = stamp(timedelta(hours=-age-1))
+                        h["hourly_market"]["row"]["timestamp_utc"] = t
+                        for field in ("spot_hourly", "derivatives_hourly"):
+                            m[field]["observation_open_utc"] = t
+                    elif family == "PARTICIPATION":
+                        h["breadth"]["normalization"]["retrieved_at_utc"] = t
+                        h["breadth"]["temporal_selection"]["observed_at_utc"] = t
+                        m["current_breadth"]["observed_at_utc"] = t
+                    else:
+                        h["macro_risk"]["source_capture_utc"] = t
+                        m["macro"]["DGS10"]["source_timestamp"] = t
+                    self.assertEqual(subject._conviction_family_readiness(data, issued)[family], expected)
+        for family, lane in (("PRICE", "hourly_market"), ("POSITIONING", "derivatives"),
+                             ("PARTICIPATION", "breadth"), ("REGIME", "macro_risk")):
+            data, _ = self._family_fixture()
+            data["data_health"]["source_health"][lane]["status"] = "DEGRADED"
+            self.assertEqual(subject._conviction_family_readiness(data, issued)[family], bad)
+
+    def test_native_invalid_switch_type(self):
+        with self.assertRaisesRegex(ValueError, "FORWARD_CONVICTION_SWITCH_INVALID"):
+            subject.build_forecast(self.input_value(), self.model_output(), self._raw(),
+                                   model=MODEL_DEFAULT, forward_conviction=1)
+
+    def test_native_invalid_issuance_never_reaches_paid_transport(self):
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        for invalid in ("9999-12-31T23:59:59Z", "2026-09-30T20:30:00", "not-a-date"):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.object(subject, "governed_task_config", return_value=cfg), \
+                     mock.patch.object(subject, "load_auto_state_bundle", return_value=({}, {}, Path("x"))), \
+                     mock.patch.object(subject, "load_cn_context", return_value=(None, {})), \
+                     mock.patch.object(subject, "call_model", return_value=(self.model_output(), self._raw())) as call, \
+                     mock.patch.object(sys, "argv", ["shadow", "--repo-root", tmp, "--call-api",
+                                                     "--forward-conviction", "--now-utc", invalid]), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises((ValueError, SystemExit)):
+                        subject.main()
+                    call.assert_not_called()
+                self.assertFalse((Path(tmp) / subject.OUTPUT_ROOT).exists())
+        data = self.input_value()
+        data["issued_at_utc"] = "9999-12-31T23:59:59Z"
+        status = subject.build_forward_conviction_status(self._rebind(data))
+        self._assert_unavailable(status)
+        self.assertEqual(status["rows"]["72h"]["reason"], "INPUT_BINDING_INVALID")
+        self.assertIsNone(status["rows"]["168h"]["end_utc"])
+
+    def test_native_legacy_golden_request_forecast_receipt(self):
+        # Offline request hash independently derived from the original legacy schema and
+        # transport serialization. The forecast and receipt are existing immutable archives.
+        x = {"contract": INPUT_CONTRACT, "issued_at_utc": "2026-09-30T20:30:00Z",
+             "market": {"note": "æøå", "missing": None, "ratio": 0.35}}
+        request_bytes = subject.canonical(subject.build_model_payload(x, model=MODEL_DEFAULT))
+        self.assertEqual(len(request_bytes), 4478)
+        self.assertEqual(subject.sha256(request_bytes),
+                         "af21f6f9d10171c7747a48a2527908083d9e1ee34751a399a32fc159df0eaf4c")
+        fid = "SCV2-20261208-062947-a345a6ea7877"
+        fpath = subject.OUTPUT_ROOT / "forecasts/2026/12/08" / (fid + ".json")
+        rpath = subject.RECEIPT_ROOT / "2026/12/08" / (fid + "_API_AGENT_RECEIPT.json")
+        fbytes, rbytes = fpath.read_bytes(), rpath.read_bytes()
+        original, receipt = json.loads(fbytes), json.loads(rbytes)
+        self.assertEqual(original["forecast_sha256"],
+                         "61c1494eacb533686323f3265a0115856ae0fa28852663e3e8d1c05f1853bf97")
+        self.assertEqual(receipt["request_hash"],
+                         "745d57f33ebd7591055162e1fd29bf42b27c514f11e8ff1aa38e048de050d9fe")
+        data = {k: original[k] for k in ("issued_at_utc", "source_bindings", "input_sha256")}
+        raw = {"id": receipt["response_id"], "usage": original["usage"]}
+        cfg = governed_task_config(Path("research/api_agent/API_TASK_REGISTRY_v1.json"))
+        for flag in ({}, {"forward_conviction": False}):
+            rebuilt = subject.build_forecast(data, original["model_output"], raw, model=MODEL_DEFAULT, **flag)
+            self.assertEqual(subject.canonical(rebuilt), fbytes)
+            with mock.patch.object(subject.time, "time", return_value=receipt["created_unix"]):
+                rebuilt_receipt = subject.build_cost_receipt(data, rebuilt, raw, model=MODEL_DEFAULT, task_cfg=cfg)
+            self.assertEqual(subject.canonical(rebuilt_receipt), rbytes)
+
 
 
 if __name__ == "__main__":

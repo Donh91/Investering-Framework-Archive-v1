@@ -229,6 +229,25 @@ if (nav && nodes.every(x => x.link && x.panel)) {
   new MutationObserver(start).observe(rail, {childList:true});
 })();
 
+/* CN public proof page (M4) · one entry link in Resultater. /proof/ is a separate static
+ * route built by ../proof/build-proof.mjs. Presentation only: nothing is fetched or scored
+ * here. Appended last, so the footer's first link (the public archive) is unchanged. */
+(() => {
+  const foot = document.querySelector('#proof-explorer .proof-foot');
+  if (!foot || document.getElementById('cn-proof-page-link')) return;
+  const link = document.createElement('a');
+  link.id = 'cn-proof-page-link';
+  link.href = '/Investering-Framework-Archive-v1/proof/';
+  const paint = () => {
+    const words = (document.documentElement.lang || 'da').startsWith('en')
+      ? 'Track record: completed weeks (in Danish) →' : 'Offentligt regnskab: afsluttede uger →';
+    if (link.textContent !== words) link.textContent = words;
+  };
+  paint();
+  foot.append(link);
+  document.addEventListener('cn:languagechange', paint);
+})();
+
 /* CN SITE v2.4S · logo: one calm settle per session, never blocking, off under reduced motion. */
 (() => {
   const brand = document.querySelector('.dev-brand');

@@ -760,6 +760,693 @@ class CompassEventRefreshTests(unittest.TestCase):
         self.assertIn("MARKET_STATE_CHANGED", out["cause_codes"])
 
 
+# ---------------------------------------------------------------------------
+# WO-CN2-01: preregistration lock (scoreboard #1596) and P1 evidence hygiene.
+# Spec: Bridge CN-CRITICAL-REDESIGN-20261203 sections 3, 3.1, 4.4 and 5.
+# ---------------------------------------------------------------------------
+import hashlib  # noqa: E402
+import json  # noqa: E402
+import math  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+from unittest import mock  # noqa: E402
+
+from scripts.data_ping import compass_event_refresh as cer  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+SCOREBOARD = REPO / "06_RESEARCH_LAB" / "scoreboard_1596"
+REGISTRATIONS = SCOREBOARD / "registrations"
+REGISTRATION_IDS = ("E1_CN_DAILY_CLOSE_BAND_v1", "P1_GATE_4W_v1", "P1_KILL_8W_v1", "RISK_STATE_BRIER_v1")
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _schema_errors(instance, schema, path="$"):
+    """Stdlib validator for the JSON Schema keywords REGISTRATION_SCHEMA_v1 uses.
+
+    The native Compass Event Refresh job runs plain unittest without
+    third-party packages; when jsonschema is installed the full validator
+    runs as well (see test_registrations_validate_against_json_schema).
+    """
+    errors = []
+    types = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
+
+    def is_type(value, name):
+        if name == "number":
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+        if name == "integer":
+            return isinstance(value, int) and not isinstance(value, bool)
+        return isinstance(value, types[name])
+
+    if "type" in schema:
+        names = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(is_type(instance, n) for n in names):
+            return [f"{path}: type {type(instance).__name__} not in {names}"]
+    if "const" in schema and instance != schema["const"]:
+        errors.append(f"{path}: {instance!r} != const {schema['const']!r}")
+    if "enum" in schema and instance not in schema["enum"]:
+        errors.append(f"{path}: {instance!r} not in enum")
+    if isinstance(instance, str):
+        if len(instance) < schema.get("minLength", 0):
+            errors.append(f"{path}: shorter than minLength")
+        if "pattern" in schema:
+            import re
+            if re.search(schema["pattern"], instance) is None:
+                errors.append(f"{path}: {instance!r} does not match {schema['pattern']}")
+    if is_type(instance, "number"):
+        if "minimum" in schema and instance < schema["minimum"]:
+            errors.append(f"{path}: below minimum")
+        if "maximum" in schema and instance > schema["maximum"]:
+            errors.append(f"{path}: above maximum")
+        if "exclusiveMinimum" in schema and instance <= schema["exclusiveMinimum"]:
+            errors.append(f"{path}: not above exclusiveMinimum")
+        if "exclusiveMaximum" in schema and instance >= schema["exclusiveMaximum"]:
+            errors.append(f"{path}: not below exclusiveMaximum")
+    if isinstance(instance, dict):
+        for key in schema.get("required", []):
+            if key not in instance:
+                errors.append(f"{path}: missing required {key}")
+        if len(instance) < schema.get("minProperties", 0):
+            errors.append(f"{path}: fewer than minProperties")
+        for key, sub in schema.get("properties", {}).items():
+            if key in instance:
+                errors += _schema_errors(instance[key], sub, f"{path}.{key}")
+    for sub in schema.get("allOf", []):
+        errors += _schema_errors(instance, sub, path)
+    if "if" in schema and not _schema_errors(instance, schema["if"], path):
+        errors += _schema_errors(instance, schema.get("then", {}), path)
+    if isinstance(instance, list):
+        if len(instance) < schema.get("minItems", 0):
+            errors.append(f"{path}: fewer than minItems")
+        if "items" in schema:
+            for i, item in enumerate(instance):
+                errors += _schema_errors(item, schema["items"], f"{path}[{i}]")
+    return errors
+
+
+def _first_commit_holding_blob(rel, raw):
+    """Committer time of the oldest commit in HEAD's ancestry whose tree holds
+    exactly these bytes at rel; "SHALLOW" when history is incomplete (CI
+    checkouts are shallow), None when no commit holds the blob yet."""
+    git = ["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(REPO)]
+    try:
+        shallow = subprocess.run(git + ["rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True, check=False)
+    except OSError:
+        return "SHALLOW"
+    if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+        return "SHALLOW"
+    blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+    log = subprocess.run(git + ["log", "--reverse", "--format=%H %cI", "HEAD", "--", rel],
+                         capture_output=True, text=True, check=False)
+    for line in log.stdout.splitlines():
+        commit, when = line.split(" ", 1)
+        held = subprocess.run(git + ["rev-parse", "--verify", "--quiet", commit + ":" + rel],
+                              capture_output=True, text=True, check=False)
+        if held.stdout.strip() == blob:
+            return datetime.fromisoformat(when.strip()).astimezone(timezone.utc)
+    return None
+
+
+def _binomial_tail(wins, n):
+    return sum(math.comb(n, k) for k in range(wins, n + 1)) / 2 ** n
+
+
+class ScoreboardRegistrationLockTests(unittest.TestCase):
+    """WO-CN2-01: four locked registrations plus their sha256 index."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = json.loads((SCOREBOARD / "REGISTRATION_SCHEMA_v1.json").read_text(encoding="utf-8"))
+        cls.raw = {i: (REGISTRATIONS / f"{i}.json").read_bytes() for i in REGISTRATION_IDS}
+        cls.regs = {i: json.loads(b) for i, b in cls.raw.items()}
+        cls.index = json.loads((REGISTRATIONS / "REGISTRY_INDEX.json").read_text(encoding="utf-8"))
+
+    def test_registration_files_are_exactly_the_four_plus_index(self):
+        names = sorted(p.name for p in REGISTRATIONS.iterdir())
+        self.assertEqual(names, sorted([f"{i}.json" for i in REGISTRATION_IDS] + ["REGISTRY_INDEX.json"]))
+
+    def test_registrations_validate_against_schema_stdlib(self):
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                self.assertEqual(_schema_errors(doc, self.schema), [])
+                self.assertEqual(doc["id"], rid)
+
+    def test_schema_validator_rejects_broken_registrations(self):
+        doc = self.regs["P1_GATE_4W_v1"]
+        for label, broken in (
+                ("missing_kill_rule", {k: v for k, v in doc.items() if k != "kill_rule"}),
+                ("bad_family", {**doc, "family": "F-XYZ"}),
+                ("bad_week", {**doc, "first_week": "2026-W54"}),
+                ("authority_trading", {**doc, "authority": {**doc["authority"], "trading": True}}),
+                ("bad_sha", {**doc, "prereg_sha256": "x" * 64}),
+                ("alpha_one", {**doc, "alpha": 1.0})):
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+
+    def test_registrations_validate_against_json_schema(self):
+        try:
+            import jsonschema
+        except ImportError:  # the native stdlib-only job runs the validator above instead
+            self.skipTest("jsonschema not installed; stdlib validator covers this job")
+        validator = jsonschema.Draft202012Validator(self.schema)
+        jsonschema.Draft202012Validator.check_schema(self.schema)
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                self.assertEqual([e.message for e in validator.iter_errors(doc)], [])
+
+    def test_prereg_sha256_is_the_canonical_body_hash(self):
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                body = {k: v for k, v in doc.items() if k != "prereg_sha256"}
+                self.assertEqual(doc["prereg_sha256"], hashlib.sha256(_canonical(body)).hexdigest())
+
+    def test_index_sha256_matches_every_registered_file(self):
+        self.assertEqual(self.index["contract"], "SCOREBOARD_1596_REGISTRY_INDEX_v1")
+        entries = {e["path"]: e for e in self.index["entries"]}
+        expected = {f"06_RESEARCH_LAB/scoreboard_1596/registrations/{i}.json" for i in REGISTRATION_IDS}
+        expected.add("06_RESEARCH_LAB/scoreboard_1596/REGISTRATION_SCHEMA_v1.json")
+        self.assertEqual(set(entries), expected)
+        for rel, entry in entries.items():
+            with self.subTest(path=rel):
+                raw = (REPO / rel).read_bytes()
+                self.assertEqual(entry["sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(entry["bytes"], len(raw))
+                doc = json.loads(raw)
+                self.assertEqual(entry["prereg_sha256"], doc.get("prereg_sha256"))
+
+    def test_locked_before_first_scored_week(self):
+        """The lock time is the first commit holding the exact blob, never a
+        declared string: locked_at_utc is null and the rule says so. Where the
+        history is complete the real first commit is checked against the deadline."""
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                self.assertIsNone(doc["locked_at_utc"])
+                self.assertEqual(doc["lock_effective"], "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB")
+                self.assertIn("first commit on main whose tree holds this exact blob", doc["lock_time_rule"])
+                self.assertIn("lock_deadline_utc", doc["lock_time_rule"])
+                deadline = datetime.fromisoformat(doc["lock_deadline_utc"].replace("Z", "+00:00"))
+                self.assertEqual(deadline, datetime(2026, 12, 7, tzinfo=timezone.utc))
+                rel = f"06_RESEARCH_LAB/scoreboard_1596/registrations/{rid}.json"
+                first = _first_commit_holding_blob(rel, self.raw[rid])
+                if isinstance(first, datetime):
+                    self.assertLess(first, deadline, f"{rid} first committed at {first}, after the lock deadline")
+        for label, broken in (("declared_string", {**self.regs["E1_CN_DAILY_CLOSE_BAND_v1"],
+                                                   "locked_at_utc": "2026-12-03T22:30:00Z"}),
+                              ("no_rule", {k: v for k, v in self.regs["E1_CN_DAILY_CLOSE_BAND_v1"].items()
+                                           if k != "lock_time_rule"})):
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+        for rid in ("E1_CN_DAILY_CLOSE_BAND_v1", "P1_GATE_4W_v1", "RISK_STATE_BRIER_v1"):
+            year, week = self.regs[rid]["first_week"].split("-W")
+            monday = datetime.fromisocalendar(int(year), int(week), 1).replace(tzinfo=timezone.utc)
+            self.assertEqual(monday, datetime(2026, 12, 7, tzinfo=timezone.utc))
+
+    def test_e1_numbers_match_the_spec(self):
+        e1 = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]
+        self.assertEqual(e1["family"], "F-INT")
+        self.assertEqual(e1["alpha"], 0.2)
+        self.assertEqual(e1["tie_epsilon"], 1e-9)
+        self.assertEqual(e1["week_validity"]["min_rows"], 8)
+        self.assertEqual([(lk["valid_weeks"], lk["min_wins"], lk["earliest_utc"]) for lk in e1["looks"]],
+                         [(8, 7, "2027-02-01T00:00:00Z"), (16, 12, "2027-03-29T00:00:00Z")])
+        self.assertEqual(e1["decision_rule"]["coverage_band"], [0.70, 0.90])
+        self.assertEqual(e1["decision_rule"]["coverage_bounds"], "inclusive")
+        self.assertEqual({c["id"] for c in e1["comparators"]}, {"B_EQW", "B_RW"})
+        self.assertEqual(e1["first_week"], "2026-W50")
+        sign = e1["decision_rule"]["sign_test"]
+        self.assertEqual(sign["p_7_of_8"], _binomial_tail(7, 8))
+        self.assertEqual(sign["p_7_of_8"], 0.03515625)
+        self.assertEqual(sign["p_12_of_16"], _binomial_tail(12, 16))
+
+    def test_p1_gate_numbers_match_section_4_4(self):
+        gate = self.regs["P1_GATE_4W_v1"]
+        self.assertEqual(gate["family"], "F-EVT")
+        wv = gate["week_validity"]
+        self.assertEqual((wv["bars_per_week"], wv["min_bars_evaluated"], wv["max_consecutive_unevaluated_bars"]),
+                         (168, 152, 6))
+        win = gate["window"]
+        self.assertEqual(win["nominal_weeks"], ["2026-W50", "2026-W51", "2026-W52", "2026-W53"])
+        self.assertEqual((win["required_valid_weeks"], win["max_calendar_weeks"]), (4, 8))
+        self.assertEqual(win["nominal_verdict_utc"], "2027-01-04T00:00:00Z")
+        rule = gate["decision_rule"]
+        self.assertEqual(rule["G2_max_unconfirmed_per_week"], 2)
+        self.assertEqual((rule["G3_min_joint_firings"], rule["G3_max_short_lead_share"]), (3, 0.80))
+        self.assertEqual(gate["metric"]["confirmation"]["factor"], 0.985)
+        self.assertEqual(gate["metric"]["confirmation"]["window_hours"], 12)
+        self.assertEqual(gate["metric"]["joint"]["short_lead_minutes"], 30)
+        self.assertEqual(gate["subject"]["cause"], cer.P1_CAUSE)
+        self.assertEqual(gate["subject"]["firing"]["threshold_pct"], cer.P1_DRAWDOWN_PCT)
+        self.assertEqual(set(rule["G4_authority_flags"]), set(cer.SHADOW_AUTHORITY) - {"purpose"})
+        # 2026 has 53 ISO weeks: W53 is Dec 28 - Jan 3.
+        self.assertEqual(datetime.fromisocalendar(2026, 53, 1).date().isoformat(), "2026-12-28")
+
+    def test_p1_kill_and_risk_brier_numbers(self):
+        kill = self.regs["P1_KILL_8W_v1"]
+        self.assertEqual(kill["window"]["start_utc"], "2026-12-03T15:00:00Z")
+        self.assertEqual(kill["window"]["end_utc"], "2027-02-01T00:00:00Z")
+        self.assertEqual(len(kill["window"]["full_weeks"]), 8)
+        self.assertEqual(kill["decision_rule"]["clause_a_max_unconfirmed_per_week"], 2)
+        self.assertEqual(kill["decision_rule"]["clause_b_max_short_lead_share"], 0.80)
+        brier = self.regs["RISK_STATE_BRIER_v1"]
+        self.assertEqual(brier["state_probability_map"],
+                         {"NORMAL": 0.10, "BUILDING": 0.20, "ELEVATED": 0.35, "HIGH": 0.55, "CONFIRMED": 0.70})
+        self.assertEqual({c["id"]: c["probability"] for c in brier["comparators"]},
+                         {"CONSTANT_ELEVATED": 0.35, "CLIMATOLOGY": 0.14})
+        self.assertEqual(brier["outcome"]["level_pct"], -10.0)
+        self.assertEqual(brier["outcome"]["horizon_hours"], 168)
+        self.assertEqual([(lk["valid_weeks"], lk["min_wins"]) for lk in brier["looks"]], [(8, 7), (16, 12)])
+
+    def test_registrations_grant_no_authority(self):
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                auth = doc["authority"]
+                self.assertTrue(auth["research_only"])
+                for flag in ("official_forecast", "trading", "paid_call", "dispatch", "automatic_promotion"):
+                    self.assertIs(auth[flag], False)
+
+    def test_owner_d2_amendment_promotion_rule_in_every_registration(self):
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                rule = doc["promotion_rule"]
+                self.assertEqual(rule["source"], "owner 2026-12-03 D2 amendment")
+                self.assertIs(rule["promotion_allowed"], False)
+                self.assertIs(rule["this_registration"]["automatic_promotion"], False)
+                self.assertEqual(rule["adjudication"]["kind"], "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS")
+                self.assertEqual(rule["adjudication"]["adjudicated_by"], ["DOT (ChatGPT chief of staff)", "supervisor"])
+                self.assertEqual(rule["adjudication"]["owner"], "informed")
+                calibration = rule["non_e1_upgrade_calibration"]
+                self.assertEqual((calibration["minor_min_valid_scored_weeks"],
+                                  calibration["official_output_change_min_valid_scored_weeks"],
+                                  calibration["never_on_weeks"]), (2, 4, 1))
+        e1 = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]["promotion_rule"]["this_registration"]
+        self.assertIs(e1["no_switching_between_looks"], True)
+        self.assertEqual(e1["min_valid_scored_weeks"], 8)
+        doc = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]
+        for label, broken in (
+                ("promotion_allowed", {**doc, "promotion_rule": {**doc["promotion_rule"], "promotion_allowed": True}}),
+                ("one_week_minor", {**doc, "promotion_rule": {**doc["promotion_rule"], "non_e1_upgrade_calibration": {
+                    **doc["promotion_rule"]["non_e1_upgrade_calibration"], "minor_min_valid_scored_weeks": 1}}}),
+                ("missing", {k: v for k, v in doc.items() if k != "promotion_rule"})):
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+
+    def test_arrival_rule_in_every_registration(self):
+        """Review fix: a window stays PENDING until its close plus a stated grace;
+        data committed after that cutoff is ignored, so verdicts never change
+        after the fact and commit lag never counts as unconfirmed."""
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                rule = doc["arrival_rule"]
+                self.assertEqual(rule["grace_hours"], 6)
+                self.assertIn("PENDING until its close plus grace_hours", rule["principle"])
+                self.assertIn("ignored", rule["principle"])
+                self.assertIn("10-25 minutes", rule["justification"])
+                self.assertIn("week end + grace_hours", rule["family_application"])
+        for rid in ("P1_GATE_4W_v1", "P1_KILL_8W_v1"):
+            app = self.regs[rid]["arrival_rule"]["family_application"]
+            self.assertIn("bar_open + 13 h", app)
+            self.assertIn("A P1 receipt is never ignored", app)
+            self.assertIn("arrival_rule.grace_hours", self.regs[rid]["metric"]["confirmation"]["pending_rule"])
+        self.assertIn("final under arrival_rule", self.regs["P1_GATE_4W_v1"]["decision_rule"]["FAIL"])
+        self.assertIn("final under arrival_rule", self.regs["P1_KILL_8W_v1"]["decision_rule"]["KILLED"])
+        self.assertNotIn("as soon as it is certain", json.dumps(self.regs))
+        self.assertIn("missing evidence is failed evidence", self.regs["P1_GATE_4W_v1"]["decision_rule"]["G4_missing_evidence"])
+        self.assertIn("UNCONFIRMED firing", self.regs["P1_KILL_8W_v1"]["decision_rule"]["missing_evidence"])
+        brier = self.regs["RISK_STATE_BRIER_v1"]["unit"]
+        self.assertEqual(brier["knowledge_max_commit_lag_minutes"], 60)
+        self.assertIn("LATE_FORECAST_COMMIT", brier["knowledge_rule"])
+        doc = self.regs["P1_GATE_4W_v1"]
+        for label, broken in (("missing", {k: v for k, v in doc.items() if k != "arrival_rule"}),
+                              ("zero_grace", {**doc, "arrival_rule": {**doc["arrival_rule"], "grace_hours": 0}}),
+                              ("float_grace", {**doc, "arrival_rule": {**doc["arrival_rule"], "grace_hours": 6.5}})):
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+
+    def test_p1_gate_pass_is_eligibility_for_adjudication_never_a_switch(self):
+        on_pass = self.regs["P1_GATE_4W_v1"]["decision_rule"]["on_PASS"]
+        self.assertIn("ELIGIBLE for adjudication", on_pass)
+        self.assertIn("never an automatic switch", on_pass)
+        self.assertIn("DOT (ChatGPT chief of staff) and the supervisor", on_pass)
+        self.assertIn("owner informed", on_pass)
+        self.assertIn("merged with the owner present", on_pass)
+        self.assertNotIn("canonical-eligible from the first claim", on_pass)
+
+    def test_schema_pins_d2_adjudicators_e1_minimum_and_evidence_rule(self):
+        e1 = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]
+        gate = self.regs["P1_GATE_4W_v1"]
+
+        def with_rule(doc, **changes):
+            rule = dict(doc["promotion_rule"])
+            for key, value in changes.items():
+                rule[key] = value
+            return {**doc, "promotion_rule": rule}
+
+        for rid, doc in self.regs.items():
+            with self.subTest(rid=rid):
+                self.assertIn("shared scorer", doc["promotion_rule"]["evidence_rule"])
+        broken_cases = (
+            ("adjudicated_by_the_owner_alone", with_rule(gate, adjudication={**gate["promotion_rule"]["adjudication"],
+                                                                         "adjudicated_by": ["owner"]})),
+            ("owner_decides", with_rule(gate, adjudication={**gate["promotion_rule"]["adjudication"],
+                                                             "owner": "decides"})),
+            ("e1_min_7", with_rule(e1, this_registration={**e1["promotion_rule"]["this_registration"],
+                                                          "min_valid_scored_weeks": 7})),
+            ("e1_min_missing", with_rule(e1, this_registration={
+                k: v for k, v in e1["promotion_rule"]["this_registration"].items() if k != "min_valid_scored_weeks"})),
+            ("e1_switching", with_rule(e1, this_registration={**e1["promotion_rule"]["this_registration"],
+                                                              "no_switching_between_looks": False})),
+            ("evidence_rule_missing", {**gate, "promotion_rule": {k: v for k, v in gate["promotion_rule"].items()
+                                                                   if k != "evidence_rule"}}),
+            ("evidence_rule_loosened", with_rule(gate, evidence_rule="any shadow output counts")),
+            ("automatic_promotion", with_rule(gate, this_registration={**gate["promotion_rule"]["this_registration"],
+                                                                       "automatic_promotion": True})),
+        )
+        for label, broken in broken_cases:
+            with self.subTest(label=label):
+                self.assertNotEqual(_schema_errors(broken, self.schema), [])
+        # The E1 minimum is conditional on F-INT: other families carry no such field and stay valid.
+        self.assertNotIn("min_valid_scored_weeks", gate["promotion_rule"]["this_registration"])
+        self.assertEqual(_schema_errors(gate, self.schema), [])
+
+    def test_source_names_owner_decisions_without_double_numbering(self):
+        source = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]["source"]
+        self.assertNotIn("D2:", source["owner_decision"])
+        self.assertNotIn("D3:", source["owner_decision"])
+        self.assertIn("D1 YES", source["owner_decisions_d1_d4"])
+        comparators = {c["id"]: c["construction"] for c in self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]["comparators"]}
+        self.assertEqual(comparators, {"B_EQW": "EQUAL_WIDTH_AROUND_ROW_P0_WITH_SUBJECT_WIDTH",
+                                       "B_RW": "FROZEN_FORECAST_BAND"})
+
+    def test_owner_d1_d3_d4_are_encoded(self):
+        gate = self.regs["P1_GATE_4W_v1"]
+        self.assertEqual(gate["on_fail"]["source"], "owner 2026-12-03 D3")
+        self.assertEqual(gate["on_fail"]["paid_renewal_triggers"], ["HOT_DOWNSIDE", "SUNDAY_FALLBACK"])
+        self.assertIn("retired as a trigger", gate["on_fail"]["p1"])
+        brier = self.regs["RISK_STATE_BRIER_v1"]
+        hierarchy = brier["renewal_hierarchy"]
+        self.assertEqual(hierarchy["source"], "owner 2026-12-03 D1")
+        self.assertEqual([step["state_basis"] for step in hierarchy["order"]],
+                         ["RENEWED_BY_WEEKLY_RISK_ASSESSMENT", "RENEWED_BY_DETERMINISTIC_RULE", "NOT_RENEWED"])
+        self.assertIn("VDR", hierarchy["order"][1]["source"])
+        for doc in (gate, brier):
+            budget = doc["paid_budget_rule"]
+            self.assertEqual(budget["source"], "owner 2026-12-03 D4")
+            self.assertIn("CN paid risk renewal (CN-05) only", budget["rule"])
+            self.assertEqual(budget["outside_the_cn_paid_budget"], ["Master Monday"])
+
+
+def _ledger_rows(root, out):
+    base = Path(root) / out / cer.SHADOW_P1_DIR / "decisions"
+    return [json.loads(line) for p in sorted(base.rglob("*.jsonl")) for line in p.read_text().splitlines()]
+
+
+class DecisionLedgerCauseDedupeTests(unittest.TestCase):
+    """KOM-01 P2-2: the decision ledger dedupes on (bar_open, cause), not on the bar alone."""
+
+    BAR = "2026-12-03T05:00:00Z"
+    OUT = Path("out")
+
+    def persist(self, root, *, heat="NORMAL", dispatch=False, causes=(), suppressed=(), reason="NO_MATERIAL_CHANGE",
+                shadow_status="EVALUATED", shadow_bar=BAR, at="2026-12-03T06:21:22Z"):
+        decision = {"evaluated_at_utc": at, "dispatch": dispatch, "reason": reason,
+                    "cause_codes": list(causes), "suppressed_cause_codes": list(suppressed), "heat_state": heat}
+        market = {"new_price_observation": True, "market_observation_open_utc": self.BAR,
+                  "directional_state": "BEARISH"}
+        shadow = {"status": shadow_status, "bar_open_utc": shadow_bar, "receipt_ids": [],
+                  "p1": {"status": "USABLE"}, "heat": {"state": "UNKNOWN"}}
+        now = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        return cer.persist_decision_ledger(Path(root), self.OUT, decision, market, shadow, now)
+
+    def test_one_bar_two_causes_gives_two_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.persist(tmp))
+            # Later evaluation of the SAME bar: the live gate turned HOT and dispatched.
+            self.assertTrue(self.persist(tmp, heat="HOT_DOWNSIDE_REASSESSMENT", dispatch=True,
+                                         causes=["MARKET_HEAT_ENTERED"], reason="MATERIAL_REASSESSMENT_REQUIRED",
+                                         shadow_status="BAR_ALREADY_EVALUATED", at="2026-12-03T06:41:00Z"))
+            rows = _ledger_rows(tmp, self.OUT)
+            self.assertEqual([r["market_observation_open_utc"] for r in rows], [self.BAR, self.BAR])
+            self.assertEqual([r["heat_state"] for r in rows], ["NORMAL", "HOT_DOWNSIDE_REASSESSMENT"])
+            self.assertEqual(len({r["ledger_cause"] for r in rows}), 2)
+
+    def test_same_bar_and_cause_twice_gives_one_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.persist(tmp))
+            # Same cause, different reason text and a benign re-read: not a new cause.
+            self.assertFalse(self.persist(tmp, reason="COOLDOWN_ACTIVE", shadow_status="BAR_ALREADY_EVALUATED",
+                                          at="2026-12-03T06:55:00Z"))
+            self.assertFalse(self.persist(tmp, at="2026-12-03T07:01:00Z"))
+            self.assertEqual(len(_ledger_rows(tmp, self.OUT)), 1)
+
+    def test_suppressed_cause_and_first_evaluated_shadow_read_are_new_causes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # First evaluation: the hourly pointer was stale, so the shadow evaluated nothing.
+            self.assertTrue(self.persist(tmp, shadow_status="HOURLY_SOURCE_STALE", shadow_bar=None))
+            # Second evaluation of the same live bar: the shadow's first EVALUATED read must reach the ledger.
+            self.assertTrue(self.persist(tmp, at="2026-12-03T06:40:00Z"))
+            # Third: a suppressed cause appears.
+            self.assertTrue(self.persist(tmp, suppressed=["MARKET_STATE_CHANGED"], reason="COOLDOWN_ACTIVE",
+                                         shadow_status="BAR_ALREADY_EVALUATED", at="2026-12-03T06:50:00Z"))
+            # Fourth: the same suppressed cause again is a duplicate.
+            self.assertFalse(self.persist(tmp, suppressed=["MARKET_STATE_CHANGED"], reason="COOLDOWN_ACTIVE",
+                                          shadow_status="BAR_ALREADY_EVALUATED", at="2026-12-03T06:58:00Z"))
+            rows = _ledger_rows(tmp, self.OUT)
+            self.assertEqual([r["shadow_p1"]["status"] for r in rows],
+                             ["HOURLY_SOURCE_STALE", "EVALUATED", "BAR_ALREADY_EVALUATED"])
+
+    def test_repeated_evaluated_shadow_read_of_one_bar_is_recorded_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.persist(tmp))
+            # Shadow state lost: the same bar is EVALUATED again with the same live cause.
+            self.assertFalse(self.persist(tmp, at="2026-12-03T06:50:00Z"))
+            self.assertEqual(len(_ledger_rows(tmp, self.OUT)), 1)
+
+    def test_rows_written_before_the_fix_dedupe_by_their_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.persist(tmp))
+            path = next((Path(tmp) / self.OUT / cer.SHADOW_P1_DIR / "decisions").rglob("*.jsonl"))
+            legacy = json.loads(path.read_text())
+            legacy.pop("ledger_cause")
+            path.write_text(json.dumps(legacy, sort_keys=True) + "\n")
+            self.assertFalse(self.persist(tmp, at="2026-12-03T06:55:00Z"))
+            self.assertEqual(len(_ledger_rows(tmp, self.OUT)), 1)
+
+    def test_ledger_cause_is_order_insensitive_and_reason_free(self):
+        a = {"heat_state": "NORMAL", "dispatch": True, "cause_codes": ["B", "A"], "suppressed_cause_codes": [],
+             "reason": "X", "shadow_p1": {"status": "BAR_ALREADY_EVALUATED", "bar_open_utc": self.BAR}}
+        b = {**a, "cause_codes": ["A"], "suppressed_cause_codes": ["B"], "reason": "Y",
+             "shadow_p1": {"status": "HOURLY_SOURCE_STALE"}}
+        self.assertEqual(cer.ledger_cause(a), cer.ledger_cause(b))
+        self.assertEqual(cer.ledger_cause(a), "heat=NORMAL|dispatch=1|causes=A+B")
+        self.assertNotEqual(cer.ledger_cause(a), cer.ledger_cause({**a, "dispatch": False}))
+
+
+class ShadowReceiptCauseDedupeTests(unittest.TestCase):
+    """Receipts are write-once per (bar_open, cause)."""
+
+    def test_one_bar_two_causes_gives_two_receipts_and_reruns_add_none(self):
+        from tests.data_ping import test_compass_event_shadow_p1 as sp1
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = sp1.ReplayRepo(tmp)
+            now = sp1.utc("2026-12-03T06:21:22Z")
+            repo.set_pointer(sp1.pointer("2026-12-03T06:00:00Z", "2026-12-03T06:07:58Z"))
+            # A fresh median at -4.9 % crosses its leg on the same 05:00 bar on which P1 fires.
+            repo.set_breadth(sp1.breadth_doc(sp1.z(now - timedelta(minutes=5)), -4.9))
+            first = repo.shadow(now)
+            keys = sorted((r["bar_open_utc"], r["cause_code"]) for r in repo.receipts())
+            self.assertEqual(keys, sorted([("2026-12-03T05:00:00Z", cer.HEAT_ENTERED_CAUSE),
+                                           ("2026-12-03T05:00:00Z", cer.P1_CAUSE)]))
+            self.assertEqual(len(first["receipt_ids"]), 2)
+            # Same bar again, and again with the shadow state lost: still exactly one receipt per (bar, cause).
+            self.assertEqual(repo.shadow(now + timedelta(minutes=30))["receipt_ids"], [])
+            (repo.root / repo.output_root / cer.SHADOW_P1_DIR / "STATE.json").unlink()
+            self.assertEqual(repo.shadow(now + timedelta(minutes=31))["receipt_ids"], [])
+            self.assertEqual(sorted((r["bar_open_utc"], r["cause_code"]) for r in repo.receipts()), keys)
+
+
+class P1KillRuleSurvivingMutantTests(unittest.TestCase):
+    """Kill the KOM-01 surviving mutants M2, M14 and M19 of the #2447 review."""
+
+    @staticmethod
+    def flat_tape(current):
+        latest = datetime(2026, 12, 3, 5, tzinfo=timezone.utc)
+        rows = {latest - timedelta(hours=k): {"btc": 60000.0, "eth": 1700.0} for k in range(1, 25)}
+        rows[latest] = {"btc": current, "eth": 1700.0}
+        return rows, latest
+
+    def test_m2_drawdown_exactly_at_the_line_is_below_the_line(self):
+        # M6 Lane C: a close >=5 % below the running peak; the registered rule is drawdown <= threshold.
+        self.assertEqual(cer.P1_DRAWDOWN_PCT, -5.0)
+        rows, latest = self.flat_tape(57000.0)
+        at_line = (57000.0 / 60000.0 - 1.0) * 100.0
+        # No float price ratio gives exactly -5.0, so pin the operator at an attainable line.
+        with mock.patch.object(cer, "P1_DRAWDOWN_PCT", at_line):
+            self.assertTrue(cer._p1_observation(rows, latest)["below_line"])
+        with mock.patch.object(cer, "P1_DRAWDOWN_PCT", math.nextafter(at_line, -math.inf)):
+            self.assertFalse(cer._p1_observation(rows, latest)["below_line"])
+        rows, latest = self.flat_tape(57000.6)  # -4.999 %
+        self.assertFalse(cer._p1_observation(rows, latest)["below_line"])
+
+    def _run(self, tmp, decision, **patches):
+        from tests.data_ping import test_compass_event_shadow_p1 as sp1
+        harness = sp1.ShadowDecisionLedgerTests("test_no_new_price_observation_is_not_persisted")
+        with mock.patch.multiple(cer, **patches) if patches else _null():
+            return harness.run_once(tmp, decision, sp1.utc("2026-12-03T06:21:22Z"))
+
+    def _dispatch_decision(self):
+        from tests.data_ping import test_compass_event_shadow_p1 as sp1
+        harness = sp1.ShadowDecisionLedgerTests("test_no_new_price_observation_is_not_persisted")
+        return harness.decision(dispatch=True, reason="MATERIAL_REASSESSMENT_REQUIRED")
+
+    def test_m14_ledger_failure_never_changes_the_live_decision_or_writes(self):
+        decision = self._dispatch_decision()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._run(tmp, decision, persist_decision_ledger=mock.Mock(side_effect=OSError("disk")))
+            self.assertEqual(out, decision)
+            live = Path(tmp) / "out"
+            for name in ("STATE.json", "LATEST.json", "PUBLIC_STATUS.json"):
+                self.assertTrue((live / name).exists(), name)
+            self.assertEqual(len(list((live / "runs").rglob("*.json"))), 1)
+
+    def test_m19_shadow_and_ledger_run_after_every_live_write(self):
+        decision = self._dispatch_decision()
+        seen = {}
+        real_shadow, real_ledger = cer.run_shadow_p1, cer.persist_decision_ledger
+
+        def snapshot(label, root):
+            live = Path(root) / "out"
+            seen[label] = {name: (live / name).exists() for name in ("STATE.json", "LATEST.json", "PUBLIC_STATUS.json")}
+            seen[label]["runs"] = bool(list((live / "runs").rglob("*.json"))) if (live / "runs").exists() else False
+
+        def shadow_spy(repo_root, *args, **kwargs):
+            snapshot("shadow", repo_root)
+            return real_shadow(repo_root, *args, **kwargs)
+
+        def ledger_spy(repo_root, *args, **kwargs):
+            snapshot("ledger", repo_root)
+            return real_ledger(repo_root, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._run(tmp, decision, run_shadow_p1=shadow_spy, persist_decision_ledger=ledger_spy)
+            self.assertEqual(out, decision)
+        everything = {"STATE.json": True, "LATEST.json": True, "PUBLIC_STATUS.json": True, "runs": True}
+        self.assertEqual(seen, {"shadow": everything, "ledger": everything})
+
+
+class ShadowOnlyLedgerRowTests(unittest.TestCase):
+    """Review of #2452 (MAJOR): a fresh shadow EVALUATED bar is recorded even without a new market observation."""
+
+    OUT = Path("out")
+    DECISION = {"evaluated_at_utc": "2026-12-03T21:21:10Z", "dispatch": True,
+                "reason": "MATERIAL_REASSESSMENT_REQUIRED", "cause_codes": ["DATA_HEALTH_CHANGED"],
+                "heat_state": "HOT_DOWNSIDE_REASSESSMENT"}
+    UNAVAILABLE = {"new_price_observation": None, "market_observation_open_utc": None}
+    UNCHANGED = {"new_price_observation": False, "market_observation_open_utc": "2026-12-03T19:00:00Z"}
+
+    @staticmethod
+    def shadow(bar, drawdown=-2.0, status="EVALUATED", fired=False):
+        return {"status": status, "bar_open_utc": bar, "receipt_ids": [],
+                "p1": {"status": "USABLE", "drawdown_from_prior24h_peak_pct": drawdown, "fired": fired},
+                "heat": {"state": "NORMAL"}}
+
+    def persist(self, root, market, shadow, at="2026-12-03T21:21:10Z"):
+        now = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        decision = {**self.DECISION, "evaluated_at_utc": at}
+        return cer.persist_decision_ledger(Path(root), self.OUT, decision, market, shadow, now)
+
+    def test_unavailable_and_unchanged_market_still_record_the_shadow_bar(self):
+        for label, market in (("UNAVAILABLE", self.UNAVAILABLE), ("UNCHANGED_NO_NEW_OBSERVATION", self.UNCHANGED)):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                self.assertTrue(self.persist(tmp, market, self.shadow("2026-12-03T20:00:00Z")))
+                [row] = _ledger_rows(tmp, self.OUT)
+                self.assertIsNone(row["market_observation_open_utc"])
+                self.assertEqual(row["new_price_observation"], market["new_price_observation"])
+                self.assertEqual(row["shadow_p1"]["status"], "EVALUATED")
+                self.assertEqual(row["shadow_p1"]["bar_open_utc"], "2026-12-03T20:00:00Z")
+                self.assertEqual(row["shadow_p1"]["p1_drawdown_from_prior24h_peak_pct"], -2.0)
+                self.assertEqual(row["authority"], {"shadow_record_only": True, **cer.SHADOW_AUTHORITY})
+                path = Path(tmp) / self.OUT / cer.SHADOW_P1_DIR / "decisions" / "2026" / "12" / "2026-12-03.jsonl"
+                self.assertTrue(path.exists())
+                # The same shadow bar read again, or an already evaluated bar, adds nothing.
+                self.assertFalse(self.persist(tmp, market, self.shadow("2026-12-03T20:00:00Z"),
+                                              at="2026-12-03T21:41:00Z"))
+                self.assertFalse(self.persist(tmp, market, self.shadow("2026-12-03T20:00:00Z",
+                                                                       status="BAR_ALREADY_EVALUATED"),
+                                              at="2026-12-03T21:51:00Z"))
+                self.assertEqual(len(_ledger_rows(tmp, self.OUT)), 1)
+
+    def test_no_new_observation_and_no_fresh_shadow_bar_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for status in ("HOURLY_SOURCE_STALE", "BAR_ALREADY_EVALUATED", None):
+                self.assertFalse(self.persist(tmp, self.UNAVAILABLE, self.shadow("2026-12-03T20:00:00Z", status=status)))
+            self.assertFalse(self.persist(tmp, self.UNCHANGED, None))
+            self.assertFalse(self.persist(tmp, None, {"status": "EVALUATED", "bar_open_utc": "not-a-time"}))
+            self.assertEqual(_ledger_rows(tmp, self.OUT), [])
+
+    def test_shadow_only_row_is_filed_under_the_shadow_bar_date(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.persist(tmp, self.UNAVAILABLE, self.shadow("2026-12-03T23:00:00Z"),
+                                         at="2026-12-04T00:21:00Z"))
+            files = sorted(p.name for p in (Path(tmp) / self.OUT / cer.SHADOW_P1_DIR / "decisions").rglob("*.jsonl"))
+            self.assertEqual(files, ["2026-12-03.jsonl"])
+            # The bar's EVALUATED read already recorded under its own date is not recorded again
+            # when a later run files a live row under the next day.
+            # The live row of the new bar carries no EVALUATED read, so only the 2026-12-03 file
+            # proves the shadow bar was already recorded.
+            market = {"new_price_observation": True, "market_observation_open_utc": "2026-12-04T00:00:00Z"}
+            self.assertTrue(self.persist(tmp, market, self.shadow("2026-12-03T23:00:00Z", status="BAR_ALREADY_EVALUATED"),
+                                         at="2026-12-04T00:41:00Z"))
+            self.assertFalse(self.persist(tmp, market, self.shadow("2026-12-03T23:00:00Z"), at="2026-12-04T00:51:00Z"))
+            rows = _ledger_rows(tmp, self.OUT)
+            self.assertEqual([r["market_observation_open_utc"] for r in rows], [None, "2026-12-04T00:00:00Z"])
+
+    def test_the_above_line_read_between_two_firings_is_kept_for_the_rearm_check(self):
+        # Bar A fires, bar B is read above the line while the live market is UNAVAILABLE, bar C fires.
+        # Before the fix B was dropped, so the only re-arm evidence between A and C was missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            live = {"new_price_observation": True}
+            self.assertTrue(self.persist(tmp, {**live, "market_observation_open_utc": "2026-12-08T05:00:00Z"},
+                                         self.shadow("2026-12-08T05:00:00Z", -6.0, fired=True), "2026-12-08T06:20:00Z"))
+            self.assertTrue(self.persist(tmp, self.UNAVAILABLE, self.shadow("2026-12-08T06:00:00Z", -3.0),
+                                         "2026-12-08T07:20:00Z"))
+            self.assertTrue(self.persist(tmp, {**live, "market_observation_open_utc": "2026-12-08T07:00:00Z"},
+                                         self.shadow("2026-12-08T07:00:00Z", -5.5, fired=True), "2026-12-08T08:20:00Z"))
+            rows = _ledger_rows(tmp, self.OUT)
+            rearm = [r for r in rows if r["shadow_p1"]["status"] == "EVALUATED"
+                     and r["shadow_p1"]["p1_status"] == "USABLE"
+                     and r["shadow_p1"]["p1_drawdown_from_prior24h_peak_pct"] > cer.P1_DRAWDOWN_PCT
+                     and "2026-12-08T05:00:00Z" < r["shadow_p1"]["bar_open_utc"] < "2026-12-08T07:00:00Z"]
+            self.assertEqual([r["shadow_p1"]["bar_open_utc"] for r in rearm], ["2026-12-08T06:00:00Z"])
+
+    def test_live_decision_and_live_files_are_unchanged(self):
+        from tests.data_ping import test_compass_event_shadow_p1 as sp1
+        harness = sp1.ShadowDecisionLedgerTests("test_no_new_price_observation_is_not_persisted")
+        decision = harness.decision(new=False)
+        shadow = self.shadow("2026-12-03T05:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cer, "run_shadow_p1", return_value=shadow):
+            out = harness.run_once(tmp, decision, sp1.utc("2026-12-03T06:21:22Z"))
+            self.assertEqual(json.dumps(out, sort_keys=True), json.dumps(harness.decision(new=False), sort_keys=True))
+            rows = harness.ledger(tmp)
+            self.assertEqual([(r["market_observation_open_utc"], r["new_price_observation"]) for r in rows],
+                             [(None, False)])
+            live = Path(tmp) / "out"
+            for name in ("LATEST.json", "PUBLIC_STATUS.json", "runs"):
+                self.assertFalse((live / name).exists(), name)
+
+
+class _null:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 def load_tests(loader, standard_tests, pattern):
     """Execute source-continuity standing guards in the existing native CI job.
 
@@ -769,9 +1456,13 @@ def load_tests(loader, standard_tests, pattern):
     tests on the current PR HEAD, not merely collect-only.
     """
     from tests.data_ping import test_compass_source_continuity_standing as standing
+    # P1 shadow acceptance tests (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1)
+    # run in the same native job, without a new workflow.
+    from tests.data_ping import test_compass_event_shadow_p1 as shadow_p1
     combined = unittest.TestSuite()
     combined.addTests(standard_tests)
     combined.addTests(loader.loadTestsFromModule(standing))
+    combined.addTests(loader.loadTestsFromModule(shadow_p1))
     return combined
 
 

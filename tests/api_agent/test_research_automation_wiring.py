@@ -95,7 +95,7 @@ def test_workflow_uses_single_writer_lock_budget_guard_and_one_lane_selector():
     assert "cancel-in-progress: false" in text
     assert "research_execution_coordinator.py" in text
     assert "check_monthly_cost_guard.py" in text
-    assert "--hard-stop-usd 40" in text
+    assert "--hard-stop-usd \"$(if [ \"$(date -u +%Y-%m)\" = 2026-11 ]; then printf 42; else printf 40; fi)\"" in text
     assert "--cap-usd 10.0" in text
     assert "--reserve-usd 0.25" in text
     assert "--reserve-usd 4.0" in text
@@ -127,3 +127,56 @@ def test_workflow_specific_provider_secrets_are_runtime_only():
         assert f"secrets.{secret_name}" in text
     assert "git add .env" not in text
     assert "echo $DUNE_API_KEY" not in text
+
+
+def test_november_2026_caller_hard_stop_expires_at_utc_reset():
+    import subprocess
+
+    selector = "\"$(if [ \"$(date -u +%Y-%m)\" = 2026-11 ]; then printf 42; else printf 40; fi)\""
+    for month, expected in (("2026-10", "40"), ("2026-11", "42"), ("2026-12", "40"), ("2027-11", "40")):
+        result = subprocess.check_output(["bash", "-c", 'date() { printf "%s" "$MOCK_MONTH"; }; printf "%s" ' + selector], env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"}, text=True)
+        assert result == expected
+    assert subprocess.check_output(["bash", "-c", 'date() { return 1; }; printf "%s" ' + selector], text=True) == "40"
+
+
+def test_mm_november_priority_is_limited_to_the_owner_authorized_callers():
+    import subprocess
+    import textwrap
+
+    workflows = ROOT / ".github/workflows"
+    selector42 = '"$(if [ "$(date -u +%Y-%m)" = 2026-11 ]; then printf 42; else printf 40; fi)"'
+    selector46 = selector42.replace("printf 42", "printf 46")
+    assert {p.name for p in workflows.glob("*.yml") if selector46 in p.read_text()} == {
+        "shadow-admission-ai-decider.yml"
+    }
+    assert selector42 in (workflows / "shadow-compass-v2.yml").read_text()
+
+    weekly = (workflows / "weekly-api-calibration-shadow.yml").read_text()
+    assert selector42 not in weekly and selector46 not in weekly
+    assert {p.name for p in workflows.glob("*.yml") if "monthly_hard_stop_usd=46" in p.read_text()} == {
+        "weekly-api-calibration-shadow.yml"
+    }
+    guard = weekly.split("name: Enforce weekly calibration lane and global budgets", 1)[1]
+    script = textwrap.dedent(guard.split("run: |\n", 1)[1].split("      - name:", 1)[0])
+    stub = """
+date() { if [ "$MOCK_MONTH" = fail ]; then return 1; fi; printf '%s' "$MOCK_MONTH"; }
+python() { printf '%s\n' "$*"; }
+"""
+    for month, lane, monthly in (
+        ("2026-10", "2.50", "40"), ("2026-11", "5.50", "46"),
+        ("2026-12", "2.50", "40"), ("2027-11", "2.50", "40"), ("fail", "2.50", "40"),
+    ):
+        output = subprocess.check_output(
+            ["bash", "-e", "-c", stub + script],
+            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},
+            text=True,
+        ).splitlines()
+        assert len(output) == 2
+        assert f"--task WEEKLY_CALIBRATION_SHADOW --cap-usd {lane} --reserve-usd 0.20" in output[0]
+        assert f"--hard-stop-usd {monthly} --reserve-usd 4.0" in output[1]
+        shadow = subprocess.check_output(
+            ["bash", "-e", "-c", stub + 'printf "%s" ' + selector46],
+            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},
+            text=True,
+        )
+        assert shadow == ("46" if month == "2026-11" else "40")

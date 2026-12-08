@@ -1,0 +1,168 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2026-12-04T22:00:00Z",
+  "bar_open_utc": "2026-12-04T21:00:00Z",
+  "cause_code": "SHADOW_HEAT_DOWNSIDE_ENTERED",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2026-12-04T22:24:32Z",
+  "heat": {
+    "crossed_legs": [
+      "btc_24h_tape"
+    ],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-04T21:00:00Z",
+        "close": 48077.12,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T21:00:00Z",
+        "reference_close": 53746.4,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -10.548204
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-04T21:00:00Z",
+        "close": 1503.4,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-03T21:00:00Z",
+        "reference_close": 1637.47,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -8.187631
+      },
+      "median_24h": {
+        "age_seconds": 4286.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-04T21:13:06Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "6ccd7b153784cd3c7a3d5dae57e467da3d71ad484dae3e955f9ffc25843781dc",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -3.677395
+      }
+    },
+    "reason": "USABLE_LEG_CROSSED",
+    "state": "HOT_DOWNSIDE_REASSESSMENT"
+  },
+  "heat_already_hot_because": [],
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "WOULD_TRIGGER",
+  "live_comparator": {
+    "cause_codes": [
+      "MARKET_STATE_CHANGED"
+    ],
+    "dispatch": true,
+    "heat_inputs": {
+      "btc_return_24h_pct": -7.17719,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": -4.99257,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -3.677395
+    },
+    "heat_state": "NORMAL",
+    "prior_heat_state": "NORMAL",
+    "reason": "MATERIAL_REASSESSMENT_REQUIRED"
+  },
+  "p1": {
+    "armed_before": false,
+    "asset": "BTC",
+    "bar_close_utc": "2026-12-04T22:00:00Z",
+    "bar_open_utc": "2026-12-04T21:00:00Z",
+    "below_line": true,
+    "close": 48077.12,
+    "drawdown_from_prior24h_peak_pct": -10.548204,
+    "fired": false,
+    "prior24h_peak_bar_open_utc": "2026-12-03T21:00:00Z",
+    "prior24h_peak_close": 53746.4,
+    "status": "USABLE",
+    "threshold_pct": -5.0
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-229c0fc04520427a",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-04T21:00:00Z",
+        "close": 48077.12,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T21:00:00Z",
+        "reference_close": 53746.4,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -10.548204
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-04T21:00:00Z",
+        "close": 1503.4,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-03T21:00:00Z",
+        "reference_close": 1637.47,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -8.187631
+      },
+      "median_24h": {
+        "age_seconds": 4286.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-04T21:13:06Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "6ccd7b153784cd3c7a3d5dae57e467da3d71ad484dae3e955f9ffc25843781dc",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -3.677395
+      }
+    },
+    "legs_fired": [
+      "btc_24h_tape"
+    ],
+    "source": {
+      "breadth_binding": {
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "sha256": "6ccd7b153784cd3c7a3d5dae57e467da3d71ad484dae3e955f9ffc25843781dc"
+      },
+      "hourly_retrieved_at_utc": "2026-12-04T22:14:51Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20261204T221451Z_df16e028707d",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/04/221451_HOURLY_SEQUENCE_20261204T221451Z_df16e028707d.json",
+      "hourly_window_end_utc": "2026-12-04T22:00:00Z",
+      "source_commit": "8f8786d4861d67fccedd7ebc177a570f95c26d00",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-03.csv",
+          "sha256": "94880f9d988a967e4895578dad8ab4805568a57aeccb687e417cd602003afd0f"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv",
+          "sha256": "95dcf326822bbf198c5c5ebbc7c2298dd015ab382fef5d49857e10384e3961b8"
+        }
+      ]
+    }
+  }
+}
