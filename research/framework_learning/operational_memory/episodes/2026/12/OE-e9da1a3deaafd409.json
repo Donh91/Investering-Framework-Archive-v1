@@ -1,0 +1,48 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/cycle-navigator-pages.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/preflight.test.mjs",
+    "scripts/governance/s1_site_public_readback_v1.py",
+    "tests/governance/test_s1_site_public_readback_v1.py",
+    "tests/governance/test_s1_workflow_isolation_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-e9da1a3deaafd409",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "CN Pages: migrate Actions to Node 24 and refresh S1 pins (#2461)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/cycle-navigator-pages.yml": "59b089a3a311ce8d220999b4160de46a54947f79",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "baf80769c210727ffd045b1354ff0f910666ce1e",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "925d40783a0d916fd81bf8cb76c29697264b5d96",
+    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json": "cb016fb18201badce07777e80a98f8aa18520c36",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/preflight.test.mjs": "e409c18e744a2c15dbe08851d22c165815662a8d",
+    "scripts/governance/s1_site_public_readback_v1.py": "9b9135d27a536226588c6198e1606bff1a3c4625",
+    "tests/governance/test_s1_site_public_readback_v1.py": "9e52dfbb8af45cf26fdcc6fd7432c85700da513c",
+    "tests/governance/test_s1_workflow_isolation_v1.py": "852b80c6419e1bf8e9a12b0e2fecc2be471c741e"
+  },
+  "source_commit_sha": "e9da1a3deaafd4090eda833e3f5b7a0fa9900f69",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-07T17:56:48Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "CN Pages: migrate Actions to Node 24 and refresh S1 pins (#2461)"
+}
