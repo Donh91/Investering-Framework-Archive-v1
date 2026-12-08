@@ -1,0 +1,38 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/audits/D2_hardcoded_model_id_ratchet_20261208.md",
+    "tests/api_agent/fixtures/hardcoded_model_ids_allowlist_v1.json",
+    "tests/api_agent/test_hardcoded_model_id_ratchet.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-31f4621ff56a2e64",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Add an offline stdlib test plus a frozen-debt allowlist. Together they stop new hardcoded OpenAI model-id literals, and new gpt-5 references, from landing in scripts/**/*.py, which includes the transports that POST to OpenAI without going through the gateway. PR #2468 already covers the registry; this covers the literals that bypass it. Rules: - (a) a script contains an id that is missing from its allowlist entry; - (b) a stale allowlist id or file, so the list only shrinks; - (c) a gpt-5 token in a script that has no entry. Self-tests prove that each rule fires. Inventory on e6412587: 51 file",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/audits/D2_hardcoded_model_id_ratchet_20261208.md": "00a5bd0e23172d2c60db18eb50449e9ead952ea3",
+    "tests/api_agent/fixtures/hardcoded_model_ids_allowlist_v1.json": "9d459a58bb210346d151abba3d3bc84476768166",
+    "tests/api_agent/test_hardcoded_model_id_ratchet.py": "0bf0994c9ca3c17b8e76279833098d928edbf2df"
+  },
+  "source_commit_sha": "31f4621ff56a2e64f1ab69cb44fe57a1cf4e418c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-08T14:53:47Z",
+  "task_class": "API_AGENT",
+  "task_summary": "test(api_agent): D2 ratchet against new hardcoded model ids in scripts (#2475)"
+}

@@ -1,0 +1,62 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/experiments/unified_experimental_adjudication.py",
+    "scripts/framework_intelligence/framework_learning_supervisor.py",
+    "scripts/health/build_operations_dashboard.py",
+    "scripts/research/monthly_ai_learning_council.py",
+    "tests/experiments/test_unified_adjudication_shadow_currency.py",
+    "tests/framework_intelligence/test_shadow_registry_freshness.py",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/attempt1.json",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/runs_main.json",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/runs_schedule.json",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/workflow.json",
+    "tests/health/test_shadow_registry_three_states.py",
+    "tests/research/test_monthly_ai_learning_council_shadow_clock.py",
+    "tests/research/test_research_action_receipt_shadow_rerun.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-7e2e78705d70e1e1",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "BUILD",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* health/research: make Shadow Registry pointer freshness explicit (additive) A successful weekly rerun or a weekly PR closed unmerged never makes a new reviewed main version, but consumers could not tell \"one cycle pending\" from \"several cycles stale\". Additive changes inside existing owners only: - build_operations_dashboard.py: one advisory SOURCE_COVERAGE_LANES row for 04_MARKET_LEARNING/shadow_registry/LATEST.json (8-day window). Overall dashboard status is unchanged. - framework_learning_supervisor.py: admit_cross_domain_shadow_weekly keeps its status, reason and lanes, and adds pointer_",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "123bebd5fe0d6d38f8759ccfc3841e5f43838752",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "c1b7a88dd1d52e734aac9c85e580c6ab6c93543e",
+    "scripts/experiments/unified_experimental_adjudication.py": "783f07f4b31981eaaed92a6ac3b79008e4a62354",
+    "scripts/framework_intelligence/framework_learning_supervisor.py": "b6ae74cdf73f42a1d76cafd87d9dd16389d03f14",
+    "scripts/health/build_operations_dashboard.py": "4a72a4303c1292cc3b0a67d134a17306dfe89d37",
+    "scripts/research/monthly_ai_learning_council.py": "eec465287ad16c3307fc7f6fb3a7bb79e38cdc24",
+    "tests/experiments/test_unified_adjudication_shadow_currency.py": "e55775049b84edb2106ccb826be39b1132616570",
+    "tests/framework_intelligence/test_shadow_registry_freshness.py": "87073d8ee02f083802422105ae3ff4c853d850f7",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/attempt1.json": "064fcdba121138e7c936c66c041ec58fd5f100d7",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/runs_main.json": "2955cc640222159043d7c3d4930b0dfc52f29ab2",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/runs_schedule.json": "9301dceca04b4dda443e6689f3d842a7448ec25d",
+    "tests/health/fixtures/shadow_registry_weekly_rerun_20261208/workflow.json": "9239e6ff70526cdcb87cb45a41b9c10b13495907",
+    "tests/health/test_shadow_registry_three_states.py": "e9853eda6e56ba84b1a2e5aabd761a4e94e55452",
+    "tests/research/test_monthly_ai_learning_council_shadow_clock.py": "e3850764f7614ad74e3fda0e8b9d26a2454f3ff5",
+    "tests/research/test_research_action_receipt_shadow_rerun.py": "b117867ef72dbfcda1d8fb501ccc9a055771558d"
+  },
+  "source_commit_sha": "7e2e78705d70e1e154a5f45aa9f8732cee3e681b",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-08T15:16:48Z",
+  "task_class": "FRAMEWORK_LEARNING",
+  "task_summary": "health/research: make Shadow Registry pointer freshness explicit (additive, S1 pin refresh) (#2474)"
+}
