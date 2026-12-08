@@ -229,6 +229,8 @@ SOURCE_COVERAGE_LANES = (
      'SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1', (), 48),
     ('entry_signals', 'entry-signal-ledger.yml', 'EVENT_AND_HOURLY_FALLBACK', '04_MARKET_LEARNING/entry_signals/LATEST.json',
      'ENTRY_SIGNAL_LATEST_v1', ('generated_at_utc',), 4),
+    ('shadow_registry_weekly', 'shadow-registry-weekly.yml', 'WEEKLY_REVIEWED_PR', '04_MARKET_LEARNING/shadow_registry/LATEST.json',
+     'SHADOW_WEEKLY_RELEVANCE_SNAPSHOT_v1', ('generated_at_utc',), 24 * 8),
     ('edge_research', None, 'PROSPECTIVE_EVENT_DRIVEN', 'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json',
      'EXPERIMENT_LIFECYCLE_REGISTRY_v1', ('generated_at_utc',), 72),
 )

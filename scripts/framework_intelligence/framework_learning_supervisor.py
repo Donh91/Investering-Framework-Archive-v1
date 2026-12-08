@@ -193,7 +193,48 @@ def week_id(now: datetime):
     return int(y), int(w), f"{int(y)}-W{int(w):02d}"
 
 
-def admit_cross_domain_shadow_weekly(snapshot, expected_week):
+def _shadow_weeks_behind(pointer_week, expected_week):
+    try:
+        py, pw = (int(x) for x in str(pointer_week).split("-W"))
+        ey, ew = (int(x) for x in str(expected_week).split("-W"))
+        a = datetime.fromisocalendar(py, pw, 1)
+        b = datetime.fromisocalendar(ey, ew, 1)
+    except (TypeError, ValueError):
+        return None
+    return (b - a).days // 7
+
+
+def shadow_weekly_freshness(snapshot, expected_week, hold=None):
+    """Separate (b) owner-held promotion from (c) stale pointer. Additive only."""
+    pointer_week = snapshot.get("week") if isinstance(snapshot, dict) else None
+    behind = _shadow_weeks_behind(pointer_week, expected_week)
+    if behind is None:
+        state = "POINTER_MISSING_OR_INVALID"
+    elif behind < 0:
+        state = "POINTER_IN_FUTURE_INVALID"
+    elif behind == 0:
+        state = "CURRENT"
+    elif isinstance(hold, dict) and hold.get("state") == "HELD" and hold.get("reason"):
+        state = "HELD_BY_OWNER"
+    elif behind == 1:
+        state = "ONE_CYCLE_REVIEW_PENDING"
+    else:
+        state = "STALE_MULTI_CYCLE"
+    return {
+        "pointer_week": pointer_week,
+        "pointer_generated_at_utc": snapshot.get("generated_at_utc") if isinstance(snapshot, dict) else None,
+        "weeks_behind": behind,
+        "freshness_state": state,
+        "hold_reason": hold.get("reason") if state == "HELD_BY_OWNER" else None,
+    }
+
+
+def admit_cross_domain_shadow_weekly(snapshot, expected_week, hold=None):
+    result = _admit_cross_domain_shadow_weekly(snapshot, expected_week)
+    return {**result, **shadow_weekly_freshness(snapshot, expected_week, hold)}
+
+
+def _admit_cross_domain_shadow_weekly(snapshot, expected_week):
     """Consume *reviewed main* Shadow Registry only, as optional advisory.
 
     A weekly PR candidate is NOT an accepted/merged source. Missing or stale
@@ -506,8 +547,9 @@ def main():
     }
     # No new cron/API job: existing Framework Learning Supervisor already runs
     # daily and Monday. A weekly snapshot becomes visible ONLY after PR merge.
+    shadow_hold = (load_json(root / "04_MARKET_LEARNING/shadow_registry/REGISTRY.json", {}) or {}).get("weekly_promotion_hold")
     shadow_weekly_advisory = admit_cross_domain_shadow_weekly(
-        src.get("shadow_registry_weekly"), week_label
+        src.get("shadow_registry_weekly"), week_label, shadow_hold
     )
     packet = {
         "contract": "MASTER_MONDAY_LEARNING_PACKET_v1", "authority": "ADVISORY_ONLY", "generated_at_utc": generated, "iso_year": year, "iso_week": week,
