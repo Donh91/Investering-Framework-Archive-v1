@@ -490,7 +490,14 @@ EXPECTED_POST_SITES = frozenset({
     "scripts/learning/shadow_compass_v2.py",
 })
 # Shrink-only: remove a site here in the same PR that wires the guard into it. A new unguarded site fails.
-KNOWN_UNGUARDED_POST_SITES = frozenset(EXPECTED_POST_SITES)
+GUARDED_IN_D4_PR_B = frozenset({
+    "scripts/api_agent/api_gateway.py",
+    "scripts/api_agent/meme_alpha_runtime.py",
+    "scripts/api_agent/openai_sol_token_benchmark.py",
+    "scripts/api_agent/pdlt_gateway.py",
+    "scripts/api_agent/recoverable_responses_v1.py",
+})
+KNOWN_UNGUARDED_POST_SITES = EXPECTED_POST_SITES - GUARDED_IN_D4_PR_B  # 14 remain
 GUARD_CALL_MARKERS = ("model_route_guard_v1", "guard_post")
 
 
@@ -533,6 +540,7 @@ class PostSiteInventoryTest(unittest.TestCase):
                          "stale entry: the site is guarded or gone, remove it from KNOWN_UNGUARDED_POST_SITES")
         self.assertLessEqual(len(KNOWN_UNGUARDED_POST_SITES), POST_SITE_BASELINE)
         self.assertTrue(KNOWN_UNGUARDED_POST_SITES <= EXPECTED_POST_SITES)
+        self.assertEqual(len(KNOWN_UNGUARDED_POST_SITES), 14)
 
     def test_detector_flags_a_new_unguarded_site_and_skips_get_only(self):
         with tempfile.TemporaryDirectory() as tmp:

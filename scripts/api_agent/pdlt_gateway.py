@@ -77,6 +77,19 @@ def build_payload(model: str, effort: str, context: dict[str, Any], arm: str) ->
     }
 
 
+def _model_route_guard(site: str, payload: dict, **kwargs: Any) -> None:
+    """D4 pre-POST model route guard. OFF by default: with MODEL_ROUTE_GUARD_MODE unset this returns before any
+    import or file read. WARN only logs to stderr; ENFORCE (owner decision) raises before the POST."""
+    if not os.environ.get("MODEL_ROUTE_GUARD_MODE"):
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "model_route_guard_v1", Path(__file__).resolve().parents[1] / "model_guard/model_route_guard_v1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.guard_post(site, payload, **kwargs)
+
+
 def call(payload: dict[str, Any]) -> dict[str, Any]:
     key = os.environ.get("OPENAI_API_KEY")
     if not key:
@@ -138,6 +151,7 @@ def main() -> None:
         }
         response = {"id": "dry-run", "usage": {"input_tokens": 0, "output_tokens": 0}}
     else:
+        _model_route_guard("scripts/api_agent/pdlt_gateway.py", payload)
         response = call(payload)
         forecast = json.loads(output_text(response))
     usage = response.get("usage", {})
