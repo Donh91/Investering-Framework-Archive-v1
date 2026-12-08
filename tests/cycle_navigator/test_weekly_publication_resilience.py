@@ -371,7 +371,10 @@ def test_oracle_builder_invokes_transaction_before_canonical_writes():
     calls = [n for n in ast.walk(main) if isinstance(n, ast.Call) and
              isinstance(n.func, ast.Name) and n.func.id == "assemble_weekly_package"]
     assert len(calls) == 1
-    assert any(k.arg == "strategic_enabled" for k in calls[0].keywords)
+    switches = [k.value for k in calls[0].keywords if k.arg == "strategic_enabled"]
+    assert len(switches) == 1
+    expected = ast.parse('os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"', mode="eval").body
+    assert ast.dump(switches[0]) == ast.dump(expected), "publisher call must remain explicitly default-off"
     assert calls[0].lineno < next(i for i, line in enumerate(source.splitlines(), 1)
                                 if 'target_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").write_bytes' in line)
 
@@ -470,3 +473,95 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
     assert tuple(mod.canonical_bytes(x) for x in result) == before
     assert result[0]["readable_markdown"] == value["readable_markdown"]
     assert result[0]["x_ready_markdown"] == value["x_ready_markdown"]
+
+
+def test_oracle_native_workflows_do_not_enable_issuer_or_receipt_followup():
+    # The reviewed opt-ins are not set by a repository workflow. A later
+    # authorized activation must change this contract and review its evidence.
+    workflows = ROOT / ".github" / "workflows"
+    files = sorted(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
+    assert files
+    for path in files:
+        text = path.read_text()
+        assert "CN_EXPERIMENTAL_STRATEGIC_V2" not in text, path.name
+        assert "CN_ORACLE_RECEIPT_FOLLOWUP" not in text, path.name
+
+
+@pytest.mark.parametrize("flag,expected", [(None,False),("0",False),("true",False),("1",True)])
+def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path,flag,expected):
+    # Execute the real production entry point up to its assembly boundary,
+    # using the frozen W50 legacy payload as an inert input fixture. Stub
+    # upstream dependencies unrelated to the switch; no price/API calls,
+    # no actual publication, no writing to the original repository.
+    from copy import deepcopy
+    from scripts.cycle_navigator import publication_slot, weekly_self_calibration
+    fixture = json.loads((ROOT / "05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").read_text())
+    fixture["evaluation"]["parameter_scores"] = []
+    mm = tmp_path / "research/api_agent/outputs/weekly/2026/W49"
+    mm.mkdir(parents=True)
+    pointer = mm / "MASTER_MONDAY_DELIVERY_POINTER.json"
+    pointer.write_text('{"iso_year":2026,"iso_week":49}')
+    for name in ("MASTER_MONDAY_MACHINE_PACKAGE.json","MASTER_MONDAY_REPORT.md",
+                 "MASTER_MONDAY_CALIBRATION_SCORECARD.json","MASTER_MONDAY_OPERATIONAL_TRANSLATION.json"):
+        (mm/name).write_text("{}")
+    monkeypatch.setattr(sys,"argv",["build_weekly_cycle_navigator.py","--repo-root",str(tmp_path),
+        "--master-monday-pointer",str(pointer.relative_to(tmp_path))])
+    monkeypatch.setenv("CN_PUBLICATION_SLOT_CREATED_AT","2026-12-07T10:30:00Z")
+    if flag is None:
+        monkeypatch.delenv("CN_EXPERIMENTAL_STRATEGIC_V2",raising=False)
+    else:
+        monkeypatch.setenv("CN_EXPERIMENTAL_STRATEGIC_V2",flag)
+    monkeypatch.setattr(publication_slot,"verify",lambda *a,**k:None)
+    monkeypatch.setattr(weekly_self_calibration,"publish_for_issue",lambda *a,**k:(None,None))
+    monkeypatch.setattr(mod,"latest_previous_cn",lambda *a,**k:(37,None,None))
+    monkeypatch.setattr(mod,"latest_published_public_issue",lambda *a,**k:36)
+    monkeypatch.setattr(mod,"latest_site_public_issue",lambda *a,**k:36)
+    monkeypatch.setattr(mod,"build_baseline",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"load_bridge",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"expected_score_parameter_ids",lambda *a,**k:[])
+    monkeypatch.setattr(mod,"attest_completed_week",lambda *a,**k: (_ for _ in ()).throw(mod.PriceEvidenceError("TEST_NO_SOURCE")))
+    monkeypatch.setattr(mod,"build_offline_value",lambda *a,**k:deepcopy(fixture))
+    monkeypatch.setattr(mod,"validate_status_reason_codes",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validate_daily_path",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validate_daily_range_plan",lambda *a,**k:None)
+    monkeypatch.setattr(mod,"validated_public_copy",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"reject_unverified_initial_daily_quotes",lambda v,*a,**k:v)
+    monkeypatch.setattr(mod,"recover_daily_path",lambda v,*a,**k:(v,{}))
+    monkeypatch.setattr(mod,"quarantine_late_daily_issuance",lambda v,*a,**k:v)
+    monkeypatch.setattr(mod,"estimate_cost",lambda *a,**k:0)
+    monkeypatch.setattr(mod,"daily_path_issue_summary",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"daily_product_acceptance",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"build_weekly_price_product_diagnostic",lambda *a,**k:{})
+    monkeypatch.setattr(mod,"freeze_baselines",lambda *a,**k:{})
+    def forbid(*a,**k):
+        pytest.fail("actual provider call in entry point test")
+    monkeypatch.setattr(mod,"call_openai",forbid)
+    monkeypatch.setattr(mod.urllib.request,"urlopen",forbid)
+    class ReachedAssembly(Exception):
+        pass
+    observed=[]
+    def capture(*a,**kwargs):
+        observed.append(kwargs["strategic_enabled"])
+        raise ReachedAssembly()
+    monkeypatch.setattr(mod,"assemble_weekly_package",capture)
+    with pytest.raises(ReachedAssembly):
+        mod.main()
+    assert observed == [expected]
+    assert not (tmp_path/"05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_FORECAST_FREEZE.json").exists()
+
+
+def test_oracle_publisher_guard_removal_negative_control():
+    source=(ROOT/"scripts/cycle_navigator/build_weekly_cycle_navigator.py").read_text()
+    main=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="main")
+    call=next(n for n in ast.walk(main) if isinstance(n,ast.Call)
+              and isinstance(n.func,ast.Name) and n.func.id=="assemble_weekly_package")
+    guard=next(k.value for k in call.keywords if k.arg=="strategic_enabled")
+    expected=ast.parse('os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2") == "1"',mode="eval").body
+    def check(node):
+        assert ast.dump(node)==ast.dump(expected)
+    check(guard)
+    # Mutate only AST nodes, never compile or execute generated source.
+    for mutant in (ast.Constant(value=True),ast.Constant(value=False),
+                   ast.parse('bool(os.environ.get("CN_EXPERIMENTAL_STRATEGIC_V2"))',mode="eval").body):
+        with pytest.raises(AssertionError):
+            check(mutant)

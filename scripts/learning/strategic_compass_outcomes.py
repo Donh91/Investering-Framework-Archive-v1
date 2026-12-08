@@ -833,8 +833,12 @@ def receipt_followup(repo, now, comments):
 
 
 def _native_receipt_followup(repo, now):
-    # Existing scheduled/manual main job only. No PR-side or local API reads.
-    if not (os.environ.get('GITHUB_ACTIONS') == 'true'
+    # Separate, explicitly governed continuation switch. New issuance can
+    # remain off while admitted frozen targets are followed. Do not enable
+    # this switch before original-owner admission/release; do not retire it
+    # while admitted targets are outstanding. Default-off performs no API reads.
+    if not (os.environ.get('CN_ORACLE_RECEIPT_FOLLOWUP') == '1'
+            and os.environ.get('GITHUB_ACTIONS') == 'true'
             and os.environ.get('GITHUB_REPOSITORY') == CN_RECEIPT_REPO
             and os.environ.get('GITHUB_WORKFLOW') == 'Official Compass Outcomes'
             and os.environ.get('GITHUB_REF') == 'refs/heads/main'
@@ -869,9 +873,9 @@ def main() -> None:
                         results.append(result)
     report = {"contract": "STRATEGIC_COMPASS_MATURITY_RUN_v1",
               "generated_at_utc": now.isoformat().replace("+00:00", "Z"), "results": results}
-    # Receipt-driven followup is independent of new-issuance opt-in.
-    # No historical weekly glob in the native job. Retain the explicit
-    # diagnostic pin interface, but do not grant it publication authority.
+    # Receipt-driven followup has its own default-off owner switch, independent
+    # of new-issuance opt-in. No historical weekly glob in the native job.
+    # Retain explicit diagnostic pins without granting publication authority.
     followup = _native_receipt_followup(repo, now)
     if args.followup_freeze:
         explicit = run_exact_targets(repo, now, followup_freezes=args.followup_freeze)

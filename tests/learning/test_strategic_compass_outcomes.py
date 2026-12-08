@@ -373,7 +373,8 @@ class ReceiptDrivenFollowupTests(unittest.TestCase):
         import contextlib, io, os, sys
         env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':self.module.CN_RECEIPT_REPO,
              'GITHUB_WORKFLOW':'Official Compass Outcomes','GITHUB_REF':'refs/heads/main',
-             'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'0'}
+             'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'0',
+             'CN_ORACLE_RECEIPT_FOLLOWUP':'1'}
         stdout=io.StringIO()
         with mock.patch.dict(os.environ,env,clear=True), \
              mock.patch.object(sys,'argv',['strategic_compass_outcomes.py','--repo-root',str(self.repo),'--now-utc',ISO(self.now)]), \
@@ -384,6 +385,65 @@ class ReceiptDrivenFollowupTests(unittest.TestCase):
         rows=json.loads(stdout.getvalue())['exact_targets_v2']
         self.assertEqual(len(rows),12)
         self.assertTrue(all(x['status']=='PENDING_ORIGINAL_SOURCE_ADMISSION' for x in rows))
+
+    def test_native_followup_default_off_or_wrong_context_never_reads_receipts(self):
+        import os
+        good = {'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':self.module.CN_RECEIPT_REPO,
+                'GITHUB_WORKFLOW':'Official Compass Outcomes','GITHUB_REF':'refs/heads/main',
+                'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'0',
+                'CN_ORACLE_RECEIPT_FOLLOWUP':'1'}
+        cases = [('CN_ORACLE_RECEIPT_FOLLOWUP',None),('CN_ORACLE_RECEIPT_FOLLOWUP','0'),
+                 ('CN_ORACLE_RECEIPT_FOLLOWUP','true'),('GITHUB_ACTIONS','false'),
+                 ('GITHUB_REPOSITORY','other/repo'),('GITHUB_WORKFLOW','Other'),
+                 ('GITHUB_REF','refs/pull/2464/merge'),('GITHUB_EVENT_NAME','pull_request'),
+                 ('GITHUB_EVENT_NAME','push')]
+        for key, value in cases:
+            with self.subTest(key=key,value=value):
+                env = good.copy()
+                if value is None:
+                    env.pop(key)
+                else:
+                    env[key] = value
+                with mock.patch.dict(os.environ,env,clear=True), \
+                     mock.patch.object(self.module,'_receipt_documents',side_effect=AssertionError('unexpected API read')) as read:
+                    self.assertEqual(self.module._native_receipt_followup(self.repo,self.now),[])
+                    read.assert_not_called()
+        # The independent followup switch, not issuer activation, governs reads.
+        for event in ('schedule','workflow_dispatch'):
+            with self.subTest(event=event), \
+                 mock.patch.dict(os.environ,{**good,'GITHUB_EVENT_NAME':event},clear=True), \
+                 mock.patch.object(self.module,'_receipt_documents',return_value=[]) as read:
+                self.assertEqual(self.module._native_receipt_followup(self.repo,self.now),[])
+                read.assert_called_once_with()
+
+    def test_receipt_rejects_wrong_bot_identity_and_issue_before_source_reads(self):
+        for changed in (
+            {'user':{'login':'Donh91','id':41898282}},
+            {'user':{'login':'github-actions[bot]','id':1}},
+            {'issue_url':'https://api.github.com/repos/Donh91/Investering-Framework-Archive-v1/issues/1516'},
+            {'id':0},
+        ):
+            with self.subTest(changed=changed):
+                comment = {**self.comment(),**changed}
+                with mock.patch.object(self.module,'_historical_bytes',side_effect=AssertionError('untrusted source read')) as read:
+                    with self.assertRaisesRegex(ValueError,'ORACLE_RECEIPT_PROVENANCE_INVALID'):
+                        self.module._receipt_frozen_targets(self.repo,comment,self.now)
+                    read.assert_not_called()
+
+    def test_native_main_default_off_keeps_report_and_skips_api_even_if_issuer_on(self):
+        import contextlib, io, os, sys
+        env={'GITHUB_ACTIONS':'true','GITHUB_REPOSITORY':self.module.CN_RECEIPT_REPO,
+             'GITHUB_WORKFLOW':'Official Compass Outcomes','GITHUB_REF':'refs/heads/main',
+             'GITHUB_EVENT_NAME':'schedule','CN_EXPERIMENTAL_STRATEGIC_V2':'1'}
+        stdout=io.StringIO()
+        with mock.patch.dict(os.environ,env,clear=True), \
+             mock.patch.object(sys,'argv',['strategic_compass_outcomes.py','--repo-root',str(self.repo),'--now-utc',ISO(self.now)]), \
+             mock.patch.object(self.module,'_receipt_documents',side_effect=AssertionError('unexpected API read')) as read, \
+             contextlib.redirect_stdout(stdout):
+            self.module.main()
+        read.assert_not_called()
+        expected={'contract':'STRATEGIC_COMPASS_MATURITY_RUN_v1','generated_at_utc':ISO(self.now),'results':[]}
+        self.assertEqual(stdout.getvalue(),json.dumps(expected,sort_keys=True)+'\n')
 
     def test_receipt_to_exact_owner_proof_to_immutable_outcome(self):
         # Full original caller path with fixture-only authenticated owner seam.
