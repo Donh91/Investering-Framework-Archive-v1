@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/codex/post_fix_verification_specs_v1.json",
+    "tests/remediation/test_post_fix_breadth_capture_census.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "research",
+  "episode_id": "OE-e838dab04a27b55b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "fail-closed-wire-post-gate-713-census-2352",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* research: configure five original post-fix verification gates * fix: leave non-discriminating post-fix gates unconfigured * test: bind original #713 taxonomy census to dated collector receipt",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/codex/post_fix_verification_specs_v1.json": "61a9aa890cbd60c697cfcdc4cfff706cb71115c4",
+    "tests/remediation/test_post_fix_breadth_capture_census.py": "b56b2a2115742da0e687ac98600377fd7bed0f94"
+  },
+  "source_commit_sha": "e838dab04a27b55bbe4e72f7e377c1f45c8fb9bf",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-08T13:55:59Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "research: fail-closed WIRE-0 post-fix gate audit and #713 census (#2352)"
+}

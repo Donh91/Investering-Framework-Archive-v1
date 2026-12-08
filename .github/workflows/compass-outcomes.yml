@@ -155,6 +155,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Mature eligible outcomes only
+        env:
+          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
         run: |
           python -m unittest tests.learning.test_compass_outcomes -v
           python -m unittest tests.learning.test_strategic_compass_outcomes -v

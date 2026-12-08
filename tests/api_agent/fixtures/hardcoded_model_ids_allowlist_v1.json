@@ -1,0 +1,210 @@
+{
+  "schema": "hardcoded_model_ids_allowlist_v1",
+  "note": "frozen debt, not endorsement; adding an id requires updating this file in the same PR",
+  "purpose": "D2 ratchet (Bridge MODEL-CURRENCY-AUDIT-20261208). Per script path, the exact set of OpenAI model-id literals found on origin/main. tests/api_agent/test_hardcoded_model_id_ratchet.py fails on a new id, a stale id, or a gpt-5 token in a file not listed here. Shrink this file when a transport moves to the registry; never grow it without review.",
+  "generated_from": {
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "base_sha": "e641258754c520a29753fb932d3813e07f9798ec",
+    "generated_at_utc": "2026-12-08"
+  },
+  "scan": {
+    "root": "scripts",
+    "glob": "**/*.py",
+    "class_id_regex": "(?<![A-Za-z0-9])gpt-[0-9]+(?:\\\\?\\.[0-9]+)?-(?:luna|terra|sol|astra)(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?(?![A-Za-z0-9])",
+    "quoted_other_id_regex": "(?<=['\"])(?:gpt-[0-9]+(?:\\.[0-9]+)?(?:-(?:mini|nano|pro|turbo|chat-latest|codex(?:-mini)?))?|gpt-4o[a-z0-9-]*|gpt-4\\.1[a-z0-9-]*|gpt-3\\.5-turbo[a-z0-9-]*|o[134]-(?:mini|pro|deep-research)(?:-[0-9]{4}-[0-9]{2}-[0-9]{2})?|chatgpt-4o-latest|text-embedding-3-(?:small|large)|text-embedding-ada-002)(?=['\"])",
+    "legacy_gpt5_regex": "(?<![A-Za-z0-9])gpt-5(?![0-9])[A-Za-z0-9.\\\\-]*"
+  },
+  "counts": {
+    "files": 51,
+    "file_id_pairs": 72,
+    "files_per_id": {
+      "gpt-5.6": 1,
+      "gpt-5.6-luna": 7,
+      "gpt-5.6-sol": 3,
+      "gpt-5.6-terra": 3,
+      "gpt-6-astra": 15,
+      "gpt-6-luna": 9,
+      "gpt-6-sol": 5,
+      "gpt-6.1-sol": 16,
+      "gpt-6.1-terra": 3,
+      "gpt-6.2-astra": 5,
+      "gpt-6.2-sol": 5
+    }
+  },
+  "files": {
+    "scripts/api_agent/adaptive_decision_miss_auditor.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/adaptive_evidence_gap_auditor.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/api_gateway.py": [
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6.2-astra",
+      "gpt-6.2-sol"
+    ],
+    "scripts/api_agent/astra_build_cost_v1.py": [
+      "gpt-6.2-astra"
+    ],
+    "scripts/api_agent/astra_build_receipt_v1.py": [
+      "gpt-6.2-astra"
+    ],
+    "scripts/api_agent/capability_router.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/api_agent/check_director_freshness.py": [
+      "gpt-5.6-luna"
+    ],
+    "scripts/api_agent/check_monthly_cost_guard.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/api_agent/deep_research_executor.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/evidence_gap_validation_auditor.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/fmos_mission_loop_audit_dispatch.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/manual_astra_task2_high_v1.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/api_agent/manual_astra_task2_realdata_v2.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/api_agent/mcp_provider_automation.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/mcp_research_gateway.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/meme_alpha_moonshot_sentinel.py": [
+      "gpt-6-luna"
+    ],
+    "scripts/api_agent/meme_alpha_runtime.py": [
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-6-sol"
+    ],
+    "scripts/api_agent/openai_sol_token_benchmark.py": [
+      "gpt-5.6"
+    ],
+    "scripts/api_agent/pdlt_gateway.py": [
+      "gpt-5.6-sol",
+      "gpt-5.6-terra"
+    ],
+    "scripts/api_agent/recoverable_responses_v1.py": [
+      "gpt-6.1-sol",
+      "gpt-6.2-sol"
+    ],
+    "scripts/api_agent/research_lab_sol_dispatch.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/research_lab_sol_recover_v1.py": [
+      "gpt-6.1-sol",
+      "gpt-6.2-sol"
+    ],
+    "scripts/api_agent/s1_sol_background_collect.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/s1_sol_max_patch_execution.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/s1_v43_terra_max_review.py": [
+      "gpt-6.1-terra"
+    ],
+    "scripts/api_agent/senior_repair_audit_dispatch.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/sol_max_elite_transport.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/api_agent/sol_max_shared_policy_v1.py": [
+      "gpt-6-astra",
+      "gpt-6.1-sol",
+      "gpt-6.2-sol"
+    ],
+    "scripts/api_agent/temporary_bridge_pr_review.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/cycle_navigator/build_internal_precision.py": [
+      "gpt-6.1-terra"
+    ],
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py": [
+      "gpt-6-sol"
+    ],
+    "scripts/cycle_navigator/daily_path_recovery.py": [
+      "gpt-6-sol",
+      "gpt-6.1-sol"
+    ],
+    "scripts/cycle_navigator/issue_late_daily_amendment.py": [
+      "gpt-6-sol"
+    ],
+    "scripts/experiments/ai_candidate_selection_e2.py": [
+      "gpt-5.6-luna"
+    ],
+    "scripts/experiments/ai_candidate_selection_e2_v4.py": [
+      "gpt-5.6-luna"
+    ],
+    "scripts/experiments/ai_compiler_reliability_e2.py": [
+      "gpt-5.6-luna"
+    ],
+    "scripts/experiments/ai_compiler_vs_policy_e2.py": [
+      "gpt-5.6-luna"
+    ],
+    "scripts/framework_intelligence/framework_learning_supervisor.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/framework_intelligence/framework_strategist_semantic_v1.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/framework_intelligence/strategist_budget_claim_v1.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/learning/shadow_compass_v2.py": [
+      "gpt-6.1-sol"
+    ],
+    "scripts/research/astra_worklike_pilot_v1.py": [
+      "gpt-6.2-astra"
+    ],
+    "scripts/research/manual_astra_alpha_lab_20261116.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/manual_astra_compass_edge_20261116.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/manual_astra_compass_total_20261116.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/manual_astra_compass_warning_20261116.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/manual_astra_maeve_task2_20261117.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/manual_astra_s1_vnext_20261116.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/owner_astra_mission_v1.py": [
+      "gpt-6.2-astra",
+      "gpt-6.2-sol"
+    ],
+    "scripts/research/task2_all_cn_astra_high_v1.py": [
+      "gpt-6-astra"
+    ],
+    "scripts/research/task2_astra_public_w46w47_v1.py": [
+      "gpt-6-astra"
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/shadow-registry-weekly.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "tests/research/test_shadow_registry_workflow_governance.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-73fac3cd2bcfe3fe",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "shadow-registry-verify-terminal-gate-results-before-publishing",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(shadow registry): wait for terminal branch-gate proof * fix(S1): bind Shadow Registry workflow to existing content pins Update only pins[\".github\"] and lane_switch_blob to the exact Git tree/blob. Preserve lane state, authorization, workflow behavior, and CI policy.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/shadow-registry-weekly.yml": "27733c2699eac04a9b367985a48f5abc714de689",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "96377b80cd87bc4f7aebf5a55f013cdcaa7bd7ab",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "722dcc4972e18e6a41b6058cc9e73131ef6b8b0b",
+    "tests/research/test_shadow_registry_workflow_governance.py": "088438a9fab3c24cf2eb7c2e2416695d6bd745dd"
+  },
+  "source_commit_sha": "73fac3cd2bcfe3fefdd6ae946bfb0cd32857d19d",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-08T13:45:35Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(Shadow Registry): verify terminal gate results before publishing proof (#2469)"
+}
