@@ -87,6 +87,15 @@ class ShadowRegistryFreshnessTest(unittest.TestCase):
         for hold in ({"state": "HELD"}, {"state": "RELEASED", "reason": "X"}, "HELD", []):
             got = mod.admit_cross_domain_shadow_weekly(snapshot(), "2026-W50", hold)
             self.assertEqual(got["freshness_state"], "STALE_MULTI_CYCLE", hold)
+            self.assertIsNone(got["hold_reason"], hold)
+            self.assertEqual(got["lanes"], [], hold)
+
+    def test_future_pointer_is_invalid_not_current(self):
+        for hold in (None, HOLD):
+            got = mod.admit_cross_domain_shadow_weekly(snapshot(), "2026-W46", hold)
+            self.assertEqual(got["freshness_state"], "POINTER_IN_FUTURE_INVALID", hold)
+            self.assertEqual(got["weeks_behind"], -2)
+            self.assertIsNone(got["hold_reason"])
 
     def test_one_cycle_behind_is_review_pending(self):
         got = mod.admit_cross_domain_shadow_weekly(snapshot(), "2026-W49")

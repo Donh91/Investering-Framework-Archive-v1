@@ -106,7 +106,10 @@ class ShadowRegistryExecutionHealthTests(unittest.TestCase):
         now = datetime(2026, 12, 8, 16, 30, tzinfo=timezone.utc)
         _, _, row = self.health_row(
             _fixture("runs_main.json"), _fixture("runs_schedule.json"), _fixture("attempt1.json"), now)
-        blob = json.dumps(row)
+        # Scan values and keys only, never the checkout path (a worktree named
+        # "...merged..." must not fail this test).
+        scrubbed = json.loads(json.dumps(row).replace(str(ROOT), "<repo>"))
+        blob = json.dumps(scrubbed)
         for token in ("merged", "pull_request_state", "CLOSED_UNMERGED", "LATEST.json", "2026-W48"):
             self.assertNotIn(token, blob)
 

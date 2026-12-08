@@ -45,6 +45,14 @@ class UnifiedAdjudicationShadowCurrencyTest(unittest.TestCase):
         self.assertIsNone(snap["expected_week"])
         self.assertIs(snap["current"], False)
 
+    def test_missing_week_with_unparseable_clock_is_never_current(self):
+        # None == None must not read as current (review F2).
+        weekless = {"contract": "SHADOW_WEEKLY_RELEVANCE_SNAPSHOT_v1", "summary": {"n": 1}}
+        snap = adjudication.build(LIFECYCLE, ADMISSIONS, weekless, {}, "not-a-time")["shadow_registry_snapshot"]
+        self.assertIsNone(snap["week"])
+        self.assertIsNone(snap["expected_week"])
+        self.assertIs(snap["current"], False)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -210,7 +210,9 @@ def shadow_weekly_freshness(snapshot, expected_week, hold=None):
     behind = _shadow_weeks_behind(pointer_week, expected_week)
     if behind is None:
         state = "POINTER_MISSING_OR_INVALID"
-    elif behind <= 0:
+    elif behind < 0:
+        state = "POINTER_IN_FUTURE_INVALID"
+    elif behind == 0:
         state = "CURRENT"
     elif isinstance(hold, dict) and hold.get("state") == "HELD" and hold.get("reason"):
         state = "HELD_BY_OWNER"
