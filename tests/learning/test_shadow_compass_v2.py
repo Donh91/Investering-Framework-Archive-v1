@@ -394,6 +394,30 @@ class ForwardConvictionNativeTests(ShadowCompassV2Tests):
             data["data_health"]["source_health"][lane]["status"] = "DEGRADED"
             self.assertEqual(subject._conviction_family_readiness(data, issued)[family], bad)
 
+    def test_native_breadth_independent_clocks(self):
+        for field in ("retrieval", "observation"):
+            for seconds in (28800, 28801, 32400, -1):
+                with self.subTest(field=field, seconds=seconds):
+                    data, issued = self._family_fixture()
+                    h = data["data_health"]["source_health"]["breadth"]
+                    m = data["market"]["current_breadth"]
+                    stamp = (issued - timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+                    if field == "retrieval":
+                        h["normalization"]["retrieved_at_utc"] = stamp
+                    else:
+                        h["temporal_selection"]["observed_at_utc"] = stamp
+                        m["observed_at_utc"] = stamp
+                    expected = ("FIRST_KNOWN_NOT_AUTHENTICATED" if 0 <= seconds <= 28800
+                                else "OWNER_CLOCK_OR_OBSERVATION_INVALID")
+                    self.assertEqual(subject._conviction_family_readiness(data, issued)["PARTICIPATION"], expected)
+
+    def test_native_issuance_requires_zero_offset(self):
+        for stamp in ("2026-09-30T20:30:00Z", "2026-09-30T20:30:00+00:00"):
+            self.assertEqual(subject._validated_issuance_utc(stamp).utcoffset(), timedelta(0))
+        for stamp in ("2026-09-30T22:30:00+02:00", "2026-09-30T15:30:00-05:00"):
+            with self.assertRaisesRegex(ValueError, "ISSUANCE_CLOCK_INVALID"):
+                subject._validated_issuance_utc(stamp)
+
     def test_native_invalid_switch_type(self):
         with self.assertRaisesRegex(ValueError, "FORWARD_CONVICTION_SWITCH_INVALID"):
             subject.build_forecast(self.input_value(), self.model_output(), self._raw(),

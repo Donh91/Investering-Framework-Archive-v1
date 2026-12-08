@@ -122,18 +122,30 @@ jobs:
               exit 1
             fi
 
-            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status
-            meta="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion,event,headSha,status,url)"
+            # Job completion may be visible before the run conclusion is indexed.
+            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status || true
+            for _ in $(seq 1 30); do
+              meta="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json conclusion,event,headSha,status,url)"
+              run_status="$(printf '%s' "$meta" | jq -r '.status // empty')"
+              conclusion="$(printf '%s' "$meta" | jq -r '.conclusion // empty')"
+              if [ "$run_status" = "completed" ] && [ -n "$conclusion" ]; then
+                break
+              fi
+              sleep 2
+            done
             actual_sha="$(printf '%s' "$meta" | jq -r '.headSha')"
-            conclusion="$(printf '%s' "$meta" | jq -r '.conclusion')"
             event="$(printf '%s' "$meta" | jq -r '.event')"
             url="$(printf '%s' "$meta" | jq -r '.url')"
-            if [ "$actual_sha" != "$expected_sha" ] || [ "$event" != "workflow_dispatch" ] || [ "$conclusion" != "success" ]; then
-              echo "SHADOW_REGISTRY_GATE_PROOF_INVALID workflow=$wf run=$run_id expected_sha=$expected_sha actual_sha=$actual_sha event=$event conclusion=$conclusion" >&2
+            if [ "$actual_sha" != "$expected_sha" ] || [ "$event" != "workflow_dispatch" ] || [ "$run_status" != "completed" ] || [ "$conclusion" != "success" ]; then
+              echo "SHADOW_REGISTRY_GATE_PROOF_INVALID workflow=$wf run=$run_id expected_sha=$expected_sha actual_sha=$actual_sha event=$event status=$run_status conclusion=$conclusion" >&2
               exit 1
             fi
-            gate_summary="${gate_summary}\n- ${wf}: PASS (${url})"
+            printf -v gate_line '\n- %s: PASS (%s)' "$wf" "$url"
+            gate_summary+="$gate_line"
           done
 
-          gh pr comment "$pr_number" --repo "$GITHUB_REPOSITORY" --body "Native Shadow Registry branch-gate proof for ${WEEK}. Exact head: \`${expected_sha}\`.${gate_summary}\n\nAll three workflow_dispatch gates completed SUCCESS against the exact automation-branch SHA. The pull_request-triggered copies may remain action_required when the PR itself was created by GITHUB_TOKEN; those copies are not treated as evidence."
+          printf -v proof 'Native Shadow Registry branch-gate proof for %s. Exact head: `%s`.%s\n\n%s' \
+            "$WEEK" "$expected_sha" "$gate_summary" \
+            'All three workflow_dispatch gates completed SUCCESS against the exact automation-branch SHA. The pull_request-triggered copies may remain action_required when the PR itself was created by GITHUB_TOKEN; those copies are not treated as evidence.'
+          gh pr comment "$pr_number" --repo "$GITHUB_REPOSITORY" --body "$proof"
           echo "SHADOW_REGISTRY_NATIVE_BRANCH_GATES_PASS pr=$pr_number head=$expected_sha"
