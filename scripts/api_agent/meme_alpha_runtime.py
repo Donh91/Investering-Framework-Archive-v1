@@ -288,6 +288,19 @@ def build_request(
     return payload
 
 
+def _model_route_guard(site: str, payload: dict, **kwargs: Any) -> None:
+    """D4 pre-POST model route guard. OFF by default: with MODEL_ROUTE_GUARD_MODE unset this returns before any
+    import or file read. WARN only logs to stderr; ENFORCE (owner decision) raises before the POST."""
+    if not os.environ.get("MODEL_ROUTE_GUARD_MODE"):
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "model_route_guard_v1", Path(__file__).resolve().parents[1] / "model_guard/model_route_guard_v1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.guard_post(site, payload, **kwargs)
+
+
 def call_api(api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
     request = urllib.request.Request(
         "https://api.openai.com/v1/responses",
@@ -410,6 +423,8 @@ def analyze(
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key:
             raise SystemExit("OPENAI_API_KEY_missing")
+        _model_route_guard("scripts/api_agent/meme_alpha_runtime.py", request_payload,
+                           declared_model=policy["model_policy"]["default_model"])
         response = call_api(api_key, request_payload)
         if response.get("status") == "incomplete":
             details = response.get("incomplete_details") if isinstance(response.get("incomplete_details"), dict) else {}
