@@ -140,6 +140,18 @@ def persists_checkout_credential(job):
     return False
 
 
+# A full-line "#" comment in a run script (bash, sh, pwsh and python never execute it). "#" must be followed by blank or
+# end of line, so "#!", "#include" and "#define" stay. Inline trailing comments stay too: conservative, they can only
+# add a path, never hide one.
+RUN_COMMENT_LINE = re.compile(r"^[ \t]*#(?:[ \t].*)?$", re.M)
+
+
+def uncommented_steps(steps):
+    """Steps with full-line comments removed from their run scripts, for path seeding only."""
+    return [dict(s, run=RUN_COMMENT_LINE.sub("", s["run"])) if isinstance(s, dict) and isinstance(s.get("run"), str) else s
+            for s in steps]
+
+
 def run_lines(job):
     return [str(s.get("run", "")) for s in (job.get("steps") or []) if "run" in s]
 
@@ -470,7 +482,7 @@ class Tree:
         return self._imports[rel]
 
     def job_executed_paths(self, job):
-        text = json.dumps(job.get("steps") or [], default=str).replace("\\n", "\n")
+        text = json.dumps(uncommented_steps(job.get("steps") or []), default=str).replace("\\n", "\n")
         closure = self.job_seed(text)
         frontier = set(closure)
         while frontier:

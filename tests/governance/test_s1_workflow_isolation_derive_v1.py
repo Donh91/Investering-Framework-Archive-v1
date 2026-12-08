@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import yaml
@@ -336,6 +337,62 @@ class CliTest(TreeCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn("DERIVATION_FAILED", result.stderr)
         self.assertIn("unparsable workflow .github/workflows/broken.yml", self.run_cli("--root", broken).stderr)
+
+
+class RunCommentTest(TreeCase):
+    """A full-line shell comment in a run script is never executed, so a path it names seeds nothing (Archive
+    framework-learning-operations.yml: '# ... breaks imports from scripts/.' had put every scripts/ file in the writer list)."""
+
+    def files(self, run):
+        files = base_files()
+        files[".github/workflows/w.yml"] = workflow({
+            "build": {"runs-on": "ubuntu-latest", "permissions": {"contents": "write"}, "steps": [{"run": run}]}})
+        return files
+
+    def test_full_line_comment_seeds_nothing(self):
+        for run in ("# direct script mode breaks imports from scripts/.\npython scripts/build/build.py",
+                    "python scripts/build/build.py\n    # see scripts/pub and scripts/plain\n"):
+            with self.subTest(run=run):
+                d = derivation.derive(self.tree(self.files(run)))
+                self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py"])
+
+    def test_code_lines_and_non_comment_hashes_still_seed(self):
+        # "#include"-style lines (no blank after "#") and inline trailing comments stay: conservative, never hidden
+        for run, expected in (("#include scripts/pub/helper.py\npython scripts/build/build.py", "scripts/pub/helper.py"),
+                              ("python scripts/build/build.py  # also scripts/plain", "scripts/plain/report.py")):
+            with self.subTest(run=run):
+                d = derivation.derive(self.tree(self.files(run)))
+                self.assertIn(expected, d["writer_job_executed_paths"])
+                self.assertIn("scripts/build/build.py", d["writer_job_executed_paths"])
+
+    def test_shebang_line_still_seeds(self):
+        d = derivation.derive(self.tree(self.files("#!scripts/pub/helper.py\npython scripts/build/build.py")))
+        self.assertIn("scripts/pub/helper.py", d["writer_job_executed_paths"])
+
+    def test_heredoc_comment_line_is_stripped_and_that_is_safe(self):
+        # Pinned behaviour: a "# path" line inside a heredoc is stripped too. Safe here: the generated x.sh runs under
+        # bash, which never executes it either. In general a heredoc line starting with "# " is a comment in every
+        # language of sp._CODE_SUFFIXES (.py, .sh) or a syntax error (.js/.mjs/.cjs, which keep "#!" only). A path the
+        # heredoc really runs ("python scripts/plain/report.py") still seeds.
+        run = ("cat > x.sh <<'EOF'\n# scripts/pub/helper.py\npython scripts/plain/report.py\nEOF\n"
+               "bash x.sh\npython scripts/build/build.py")
+        d = derivation.derive(self.tree(self.files(run)))
+        self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py", "scripts/plain/report.py"])
+
+    def test_real_tree_owner_gated_lists_and_jobs_are_unchanged(self):
+        """A precision fix, not a weaker gate: on the real workflows, every OWNER_GATED list and every job list is
+        identical with and without comment stripping, and the HIGH-floor lists can only shrink."""
+        stripped = iso.real_tree_derivation()
+        with mock.patch.object(derivation, "uncommented_steps", lambda steps: steps):
+            raw = derivation.derive(ROOT)
+        for key in derivation.OWNER_GATED_KEYS:
+            with self.subTest(key=key):
+                self.assertEqual(stripped[key], raw[key])
+        for key in derivation.HIGH_FLOOR_KEYS:
+            with self.subTest(key=key):
+                self.assertLessEqual(set(stripped[key]), set(raw[key]))
+        rest = set(raw) - set(derivation.OWNER_GATED_KEYS) - set(derivation.HIGH_FLOOR_KEYS)
+        self.assertEqual({k: stripped[k] for k in rest}, {k: raw[k] for k in rest})
 
 
 if __name__ == "__main__":
