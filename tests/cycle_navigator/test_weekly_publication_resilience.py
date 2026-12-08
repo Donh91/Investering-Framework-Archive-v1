@@ -487,8 +487,9 @@ def test_oracle_native_workflows_do_not_enable_issuer_or_receipt_followup():
         assert "CN_ORACLE_RECEIPT_FOLLOWUP" not in text, path.name
 
 
+@pytest.mark.parametrize("proof_available", [False, True])
 @pytest.mark.parametrize("flag,expected", [(None,False),("0",False),("true",False),("1",True)])
-def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path,flag,expected):
+def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path,flag,expected,proof_available):
     # Execute the real production entry point up to its assembly boundary,
     # using the frozen W50 legacy payload as an inert input fixture. Stub
     # upstream dependencies unrelated to the switch; no price/API calls,
@@ -519,7 +520,15 @@ def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path
     monkeypatch.setattr(mod,"build_baseline",lambda *a,**k:{})
     monkeypatch.setattr(mod,"load_bridge",lambda *a,**k:None)
     monkeypatch.setattr(mod,"expected_score_parameter_ids",lambda *a,**k:[])
-    monkeypatch.setattr(mod,"attest_completed_week",lambda *a,**k: (_ for _ in ()).throw(mod.PriceEvidenceError("TEST_NO_SOURCE")))
+    class SentinelProof:
+        def public_summary(self):
+            return {"status": "TEST_SENTINEL"}
+    sentinel = SentinelProof()
+    def attest(*a, **k):
+        if not proof_available:
+            raise mod.PriceEvidenceError("TEST_NO_SOURCE")
+        return sentinel
+    monkeypatch.setattr(mod,"attest_completed_week",attest)
     monkeypatch.setattr(mod,"build_offline_value",lambda *a,**k:deepcopy(fixture))
     monkeypatch.setattr(mod,"validate_status_reason_codes",lambda *a,**k:None)
     monkeypatch.setattr(mod,"validate_daily_path",lambda *a,**k:None)
@@ -541,12 +550,14 @@ def test_oracle_actual_weekly_main_passes_only_exact_opt_in(monkeypatch,tmp_path
         pass
     observed=[]
     def capture(*a,**kwargs):
-        observed.append(kwargs["strategic_enabled"])
+        observed.append((kwargs["strategic_enabled"], a[3]))
         raise ReachedAssembly()
     monkeypatch.setattr(mod,"assemble_weekly_package",capture)
     with pytest.raises(ReachedAssembly):
         mod.main()
-    assert observed == [expected]
+    assert len(observed) == 1
+    assert observed[0][0] is expected
+    assert observed[0][1] is (sentinel if proof_available else None)
     assert not (tmp_path/"05_CYCLE_NAVIGATOR/weekly/2026/W50/CYCLE_NAVIGATOR_FORECAST_FREEZE.json").exists()
 
 
