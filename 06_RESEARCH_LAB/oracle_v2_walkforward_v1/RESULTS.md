@@ -171,3 +171,22 @@ On the greedy non-overlapping subsample alone (n = N_eff, unadjusted intervals),
 - **Delta.** This PR adds only new files: the pre-registration, a script, results and one test module. It changes no producer, workflow, data file or pin.
 - **Cost.** The script uses stdlib only and runs in about 3.5 s. The tests take about 7 s.
 - **Kill.** K1 fired. The pre-registered consequence is that v2 stays labelled `EXPERIMENTAL`/reference, with no skill wording.
+
+## Reproduction binding (added 2026-12-08; metrics unchanged)
+
+- The official reproduction, `run()` (used by `--check` and by the default write of `RESULTS.json`), refuses to start, with exit code 2 and a `REFUSED:` message, unless both inputs are the pre-registered ones:
+  - the tape `06_RESEARCH_LAB/historical_altseason_pullback_v1/artifacts/hourly_features.csv.gz` at exactly that path, sha256 `f3adc5716343c3a6e7dca812f4ca2d607abb5dd37495a7fa268ab41e5e889bd8`, blob `9df69fa3a5675c46d529a277ecd5a7a73693b1e2` (`PREREGISTRATION.md` §2);
+  - the issuer `scripts/cycle_navigator/weekly_offline_issuer.py`, blob `79e65245975d22496d637edc4b57e6722907d759` (`PREREGISTRATION.md` §1). The v2 logic is imported from it, not replicated, and a test checks that the imported module is that file.
+- The check runs before any computation, so a refused run produces no output. `RESULTS.json` `meta.reproduction_binding` records both hashes. Every other key of `RESULTS.json`, including all of `meta` that existed before, is byte-identical to the original run.
+- Synthetic price paths are in `tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py` (`SYNTHETIC = True`, header `"synthetic": true`). They reach only `evaluate()`. A test proves that neither a fixture file nor a byte-identical copy of the tape at another path can produce official results.
+
+## TAPE_CLOSED_FOR_ORACLE_TUNING
+
+- **Date:** 2026-12-08.
+- **Scope:** ORACLE band and centre tuning on the tape above.
+- **Prior uses:**
+  - #2477 (this study, pre-registered before any result);
+  - #2481 (challenger v2.1, chosen after this study's results were seen).
+- **Reason:** two looks have been taken. A third band or centre variant chosen on the same tape would be fitted to noise that has already been seen. Any new variant goes to prospective scoring on post-registration data, or to a fresh tape such as the Mission B backfill.
+- **Enforcement:** `tests/oracle/test_oracle_v2_walkforward_v1.py::TapeClosureTests` fails if any new `06_RESEARCH_LAB/oracle_*` pre-registration cites this tape's sha256 or blob without a `NOT_TUNING` declaration.
+- **Not covered:** COMPASS E1a asks a different question. It is a separately declared third use of the tape and is not ORACLE tuning.
