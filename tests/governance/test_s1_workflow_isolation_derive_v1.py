@@ -339,6 +339,17 @@ class CliTest(TreeCase):
         self.assertIn("unparsable workflow .github/workflows/broken.yml", self.run_cli("--root", broken).stderr)
 
 
+_RAW = {}
+
+
+def raw_real_tree_derivation():
+    """derive() of the real tree WITHOUT comment stripping (main's behaviour before this fix), computed once."""
+    if "raw" not in _RAW:
+        with mock.patch.object(derivation, "uncommented_steps", lambda steps: steps):
+            _RAW["raw"] = derivation.derive(ROOT)
+    return _RAW["raw"]
+
+
 class RunCommentTest(TreeCase):
     """A full-line shell comment in a run script is never executed, so a path it names seeds nothing (Archive
     framework-learning-operations.yml: '# ... breaks imports from scripts/.' had put every scripts/ file in the writer list)."""
@@ -379,12 +390,62 @@ class RunCommentTest(TreeCase):
         d = derivation.derive(self.tree(self.files(run)))
         self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py", "scripts/plain/report.py"])
 
+    def test_real_paths_next_to_comments_still_seed(self):
+        """Negative cases: a path that really runs is never lost because a comment sits next to it."""
+        cases = {
+            "comment line, then the real line": "# breaks imports from scripts/.\npython scripts/pub/helper.py",
+            "real line, then a comment": "python scripts/pub/helper.py\n# scripts/plain is not run here",
+            "'#' inside a quoted string": "echo \"#\" && python scripts/pub/helper.py",
+            "comment with no blank after '#'": "#python scripts/pub/helper.py",
+            "continuation into a comment": "python scripts/pub/helper.py \\\n  # trailing note",
+            "tab-indented comment between real lines": "python scripts/pub/helper.py\n\t# note scripts/plain\npython scripts/build/build.py",
+        }
+        for label, run in cases.items():
+            with self.subTest(case=label):
+                d = derivation.derive(self.tree(self.files(run)))
+                self.assertIn("scripts/pub/helper.py", d["writer_job_executed_paths"])
+                self.assertNotIn("scripts/plain/report.py", d["writer_job_executed_paths"])
+
+    def test_a_comment_only_step_does_not_hide_the_next_step(self):
+        files = base_files()
+        files[".github/workflows/w.yml"] = workflow({
+            "build": {"runs-on": "ubuntu-latest", "permissions": {"contents": "write"},
+                      "steps": [{"run": "# scripts/plain/report.py"}, {"run": "python scripts/pub/helper.py"}]}})
+        d = derivation.derive(self.tree(files))
+        self.assertEqual(d["writer_job_executed_paths"], ["scripts/pub/helper.py"])
+
+    def test_real_tree_removed_paths_come_only_from_comment_tokens(self):
+        """Every path the fix removes from the real writer lists is reachable from full-line comment tokens of a
+        privileged job (their seeds and the import and dynamic-load closure of those seeds) and from nothing else."""
+        stripped, raw = iso.real_tree_derivation(), raw_real_tree_derivation()
+        removed = set()
+        for key in derivation.HIGH_FLOOR_KEYS:
+            removed |= set(raw[key]) - set(stripped[key])
+        tree = derivation.Tree(ROOT)
+        from_comments = set()
+        for _name, _text, doc in tree.workflows():
+            for job in (doc.get("jobs") or {}).values():
+                if not (derivation.receives_secret(doc, job) or derivation.write_scoped(doc, job) or derivation.names_token(job)):
+                    continue
+                lines = [line for step in tree.expanded_steps(job) if isinstance(step.get("run"), str)
+                         for line in step["run"].splitlines() if derivation.RUN_COMMENT_LINE.fullmatch(line)]
+                frontier = tree.job_seed("\n".join(lines))
+                closure = set(frontier)
+                while frontier:
+                    nxt = set()
+                    for rel in frontier:
+                        nxt |= tree.file_edges(rel)[0] - closure
+                    nxt = {p for p in nxt if not p.startswith(".github/")}
+                    closure |= nxt
+                    frontier = nxt
+                from_comments |= closure
+        self.assertLessEqual(removed, from_comments)
+        self.assertEqual(removed & set(stripped["secret_job_executed_paths"]), set())
+
     def test_real_tree_owner_gated_lists_and_jobs_are_unchanged(self):
         """A precision fix, not a weaker gate: on the real workflows, every OWNER_GATED list and every job list is
         identical with and without comment stripping, and the HIGH-floor lists can only shrink."""
-        stripped = iso.real_tree_derivation()
-        with mock.patch.object(derivation, "uncommented_steps", lambda steps: steps):
-            raw = derivation.derive(ROOT)
+        stripped, raw = iso.real_tree_derivation(), raw_real_tree_derivation()
         for key in derivation.OWNER_GATED_KEYS:
             with self.subTest(key=key):
                 self.assertEqual(stripped[key], raw[key])
