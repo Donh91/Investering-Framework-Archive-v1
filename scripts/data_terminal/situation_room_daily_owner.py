@@ -759,13 +759,23 @@ def _newsft_automatic_receipt_valid(record: dict, source: dict) -> bool:
         return False
 
 
-def _newsft_native_census(repo_root: Path) -> tuple[str, bytes, set[str]]:
+def _newsft_native_census(repo_root: Path) -> tuple[str, bytes, set[str], bytes]:
     """Untimed native main custody only, not pre-outcome scientific admission."""
     from scripts.experiments.source_git_anchor import AcceptedMainSource, _git
 
     anchor = AcceptedMainSource(repo_root)
     head = anchor._main()
     main_raw = _git(repo_root, "show", f"{head}:{NEWSFT_INTAKE_PATH}")
+    terminal_path = str(Path(NEWSFT_INTAKE_PATH).with_name("NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    terminal_entry = _git(repo_root, "--literal-pathspecs", "ls-tree", "-z", head, "--", terminal_path)
+    if terminal_entry:
+        if not re.fullmatch(rb"100(?:644|755) blob [a-f0-9]{40}\t" +
+                            re.escape(terminal_path.encode("ascii")) + rb"\x00", terminal_entry):
+            raise ValueError("invalid native NEWSFT terminal registry")
+        main_terminal = _git(repo_root, "show", f"{head}:{terminal_path}")
+        _publication_rows(main_terminal)
+    else:
+        main_terminal = b""
     entries = _git(repo_root, "--literal-pathspecs", "ls-tree", "-r", "-z", head,
                    "--", NEWSFT_FORWARD_ROOT).split(b"\x00")
     remote_paths, families = set(), set()
@@ -803,7 +813,7 @@ def _newsft_native_census(repo_root: Path) -> tuple[str, bytes, set[str]]:
                    if path.is_file() or path.is_symlink()}
     if not remote_paths or local_paths != remote_paths:
         raise ValueError("NEWSFT forward census incomplete")
-    return head, main_raw, families
+    return head, main_raw, families, main_terminal
 
 
 def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
@@ -813,10 +823,12 @@ def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
         raise ValueError("NEWSFT canonical owner root required")
     if (root / "OWNER_WRITE_INTENT.json").exists():
         raise ValueError("NEWSFT owner transaction pending")
-    head, main_raw, families = _newsft_native_census(repo_root)
+    head, main_raw, families, main_terminal = _newsft_native_census(repo_root)
     intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
     terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
     local_raw, prior = _publication_read(intake), _publication_read(terminal)
+    if not (prior or b"").startswith(main_terminal):
+        raise ValueError("NEWSFT terminal history missing or changed relative to main")
     terminal_families = validate_newsft_terminal_receipts(root)
     if terminal_families & families:
         raise ValueError("NEWSFT terminal/frozen conflict")
@@ -828,7 +840,7 @@ def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
         # Recheck native main and local forward cards immediately before local
         # publication. This is not a remote compare-and-swap or timed proof;
         # final publication still requires the existing single-writer gate.
-        if _newsft_native_census(repo_root) != (head, main_raw, families):
+        if _newsft_native_census(repo_root) != (head, main_raw, families, main_terminal):
             raise ValueError("NEWSFT census changed during reconciliation")
         if (_publication_read(intake) != local_raw or _publication_read(terminal) != prior
                 or (root / "OWNER_WRITE_INTENT.json").exists()):
