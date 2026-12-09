@@ -368,6 +368,105 @@ class SituationRoomOwnerTests(unittest.TestCase):
                 owner.write_outputs(root, daily)
                 self.assertEqual(before, [p.read_bytes() for p in (latest, ledger, intake)])
 
+    def _pause_transaction(self, root, daily):
+        original = owner._publication_replace
+        def fail_ledger(path, content):
+            if path.name == "EVENT_LEDGER.jsonl":
+                raise OSError("injected ledger interruption")
+            return original(path, content)
+        with patch.object(owner, "_publication_replace", side_effect=fail_ledger):
+            with self.assertRaises(OSError):
+                owner.write_outputs(root, daily)
+
+    def test_conflicting_pending_target_preflights_before_other_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            ledger = root / "EVENT_LEDGER.jsonl"
+            ledger.write_text('{"event_id":"OTHER"}\n')
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            with self.assertRaisesRegex(ValueError, "publication conflict"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_same_run_changed_evidence_rejected_pending_and_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            changed = {**daily, "detection_time_utc": "2026-11-16T10:01:00Z"}
+            before = (root / "OWNER_WRITE_INTENT.json").read_bytes()
+            with self.assertRaisesRegex(ValueError, "different evidence"):
+                owner.write_outputs(root, changed)
+            self.assertEqual(before, (root / "OWNER_WRITE_INTENT.json").read_bytes())
+            owner.write_outputs(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            before = receipt.read_bytes()
+            with self.assertRaisesRegex(ValueError, "completed owner run identity"):
+                owner.write_outputs(root, changed)
+            self.assertEqual(before, receipt.read_bytes())
+
+    def test_later_run_recovers_original_intake_before_new_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            rows = owner._publication_rows((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes())
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["source_run_id"], "R1")
+            self.assertEqual(rows[0]["first_local_evidence_usable_utc"], "2026-11-16T10:00:06Z")
+            self.assertEqual(json.loads((root / "LATEST.json").read_bytes())["run_id"], "R2")
+            self.assertFalse((root / "OWNER_WRITE_INTENT.json").exists())
+
+    def test_atomic_replace_failure_preserves_pending_and_no_partial_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            replace = owner.os.replace
+            def fail_replace(source, dest):
+                if Path(dest).name == "EVENT_LEDGER.jsonl":
+                    raise OSError("injected replace failure")
+                return replace(source, dest)
+            with patch.object(owner.os, "replace", side_effect=fail_replace):
+                with self.assertRaises(OSError):
+                    owner.write_outputs(root, daily)
+            self.assertTrue((root / "OWNER_WRITE_INTENT.json").exists())
+            self.assertFalse((root / "EVENT_LEDGER.jsonl").exists())
+            self.assertFalse((root / "LATEST.json").exists())
+            owner.write_outputs(root, daily)
+            self.assertEqual(len((root / "EVENT_LEDGER.jsonl").read_text().splitlines()), 1)
+
+    def test_conflicting_terminal_receipt_rejected_before_publication_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text('{"status":"CONFLICT"}\n')
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            with self.assertRaisesRegex(ValueError, "conflicting owner publication receipt"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_completed_receipt_integrity_is_checked_without_rewriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            original = json.loads(receipt.read_bytes())
+            original["github_main_publication_verified"] = True
+            receipt.write_text(json.dumps(original))
+            before = receipt.read_bytes()
+            with self.assertRaisesRegex(ValueError, "completed owner run identity"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, receipt.read_bytes())
+
     def test_legacy_retained_record_without_intent_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
