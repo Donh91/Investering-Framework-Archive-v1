@@ -121,6 +121,8 @@ def _write_auto_receipt(receipt: dict) -> bool:
     try:
         tmp.write_bytes(data)
         os.replace(tmp, path)
+        if path.read_bytes() != data:
+            raise RuntimeError("AUTO_MATERIALIZATION_RECEIPT_READBACK_MISMATCH")
     finally:
         tmp.unlink(missing_ok=True)
     return True
@@ -138,7 +140,6 @@ def _materialize_auto_market_state(entry_result: dict | None = None) -> dict:
             reason, _, detail = disagreement.partition(": ")
             raise AutoBindingFailure(reason, detail)
         outcome = {**result, "outcome": "SUCCESS"}
-        print(json.dumps({"auto_market_state": outcome}, sort_keys=True))
     except Exception as exc:
         # The state assembler is optional QA/aggregation. Its failure must not
         # suppress a healthy Entry Signal owner or become market evidence (#719),
@@ -159,9 +160,21 @@ def _materialize_auto_market_state(entry_result: dict | None = None) -> dict:
         print(json.dumps({"auto_market_state_receipt": {"outcome": receipt["outcome"], "written": written,
                                                         "path": (AUTO_ROOT / AUTO_RECEIPT).as_posix()}}, sort_keys=True))
     except Exception as exc:
-        print(json.dumps({"auto_market_state_receipt": {"status": "RECEIPT_WRITE_FAILED", "outcome": receipt["outcome"],
+        print(json.dumps({"auto_market_state_receipt": {"status": "RECEIPT_WRITE_FAILED", "outcome": "FAILED",
+                                                        "intended_outcome": receipt["outcome"],
                                                         "error_class": type(exc).__name__, "error": str(exc)[:500]}},
                          sort_keys=True), file=sys.stderr)
+        if outcome["outcome"] == "SUCCESS":
+            # The packet may exist, but without an exact readable receipt the whole
+            # materialization is unconfirmed. Keep healthy Entry and let a replay
+            # reuse the packet while repairing the missing/mismatched receipt.
+            outcome = {"outcome": "FAILED", "status": "RECEIPT_WRITE_FAILED",
+                       "readback_verified": False, "market_interpretation": "NONE",
+                       "entry_signal_owner_suppressed": False}
+            print(json.dumps({"auto_market_state": outcome}, sort_keys=True), file=sys.stderr)
+        return outcome
+    if outcome["outcome"] == "SUCCESS":
+        print(json.dumps({"auto_market_state": outcome}, sort_keys=True))
     return outcome
 
 

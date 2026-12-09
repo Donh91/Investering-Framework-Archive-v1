@@ -493,3 +493,45 @@ def test_same_evidence_noop_needs_a_packet_whose_content_recomputes_to_the_ident
     assert republished["packet_sha256"] != packet["packet_sha256"]
     assert republished["normalized_state"]["entry_signal_reference"]["evidence_identity_sha256"] == "1" * 64
     assert value["entry_evidence_identity_sha256"] == "1" * 64
+
+
+@pytest.mark.parametrize("failure", ["replace-error", "readback-mismatch"])
+def test_failed_auto_receipt_cannot_report_success_and_retry_does_not_duplicate(repo, monkeypatch, capsys, failure):
+    wrapper = load_wrapper()
+    write_entry_latest("1" * 64)
+    real_replace = os.replace
+
+    def receipt_boundary(source, target):
+        if Path(target) != RECEIPT_PATH:
+            return real_replace(source, target)
+        if failure == "replace-error":
+            raise OSError("receipt replace unavailable")
+        real_replace(source, target)
+        RECEIPT_PATH.write_text("{}\n")  # publication did not survive exact readback
+
+    entry_bytes = ENTRY_LATEST.read_bytes()
+    with monkeypatch.context() as boundary:
+        boundary.setattr(wrapper.os, "replace", receipt_boundary)
+        failed = wrapper._materialize_auto_market_state(entry_run("1" * 64))
+    logs = capsys.readouterr()
+    assert not any(row["auto_market_state"]["outcome"] == "SUCCESS"
+                   for row in json_lines(logs.out) if "auto_market_state" in row)
+    assert failed["outcome"] == "FAILED"
+    assert failed["status"] == "RECEIPT_WRITE_FAILED"
+    receipt_error = next(row["auto_market_state_receipt"] for row in json_lines(logs.err)
+                         if "auto_market_state_receipt" in row)
+    assert receipt_error["outcome"] == "FAILED"
+    assert receipt_error["intended_outcome"] == "SUCCESS"
+    assert failed["readback_verified"] is False
+    assert failed["entry_signal_owner_suppressed"] is False
+    assert ENTRY_LATEST.read_bytes() == entry_bytes
+    assert len(packets()) == 1
+    assert assert_chain_verifies()["packet_sha256"]
+    assert not RECEIPT_PATH.exists() or receipt().get("outcome") != "SUCCESS"
+
+    retried = wrapper._materialize_auto_market_state(entry_run("1" * 64))
+    assert retried["outcome"] == "SUCCESS"
+    assert retried["publication_status"] == "SAME_EVIDENCE_NOOP"
+    assert receipt()["readback_verified"] is True
+    assert receipt()["auto_latest_packet_sha256"] == assert_chain_verifies()["packet_sha256"]
+    assert len(packets()) == 1
