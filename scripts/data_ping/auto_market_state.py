@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import hashlib
 import io
 import json
 import math
+import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -20,6 +22,18 @@ REPOSITORY = REPO
 CONTRACT = "AUTO_MARKET_STATE_PACKET_v1"
 POINTER = "AUTO_MARKET_STATE_LATEST_POINTER_v1"
 SCORE = "MANUAL_DATA_PING_REPLACEMENT_SCORE_v1"
+EVIDENCE_IDENTITY = "AUTO_MARKET_STATE_EVIDENCE_IDENTITY_v1"
+PUBLISHED = "PUBLISHED"
+SAME_EVIDENCE_NOOP = "SAME_EVIDENCE_NOOP"
+# A pure replay changes only these, so they never enter the evidence identity: AUTO's own
+# generation clock, the whole-repo HEAD, predecessor-relative fields and per-run ages.
+EVIDENCE_IDENTITY_EXCLUDED = (
+    "packet_generated_at_utc", "source_snapshot", "predecessor", "deltas_since_prior_auto_packet",
+    "source_health.*.(everything except status/classification; provenance, ages, timestamps)",
+    "normalized_state.entry_signal_reference.generated_at_utc",
+    "normalized_state.altseason_carry.age_hours", "normalized_state.altseason_carry.carry_origin",
+)
+_STATUS_KEYS = ("status", "classification", "hourly_status")
 REGISTRY = "02_DATA_PING/source_integrations/2026-09-02__auto-market-state-source-admission-v1_1.json"
 REPLAY = "02_DATA_PING/development_validation/2026-09-01__auto-market-state-replay-report-v1.json"
 BREADTH_OWNER = "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json"
@@ -769,6 +783,55 @@ def derivatives_source_health(derivatives: Any) -> dict[str, str]:
     }
 
 
+def _status_vector(value: Any) -> dict[str, Any]:
+    """Only the status/classification leaves of a lane's health, so a freshness or
+    availability transition changes the identity while ages and provenance do not."""
+    out: dict[str, Any] = {}
+    if not isinstance(value, Mapping):
+        return out
+    for key, item in value.items():
+        if key == "provenance":
+            continue
+        if key in _STATUS_KEYS and (item is None or isinstance(item, str)):
+            out[key] = item
+        elif isinstance(item, Mapping) and (inner := _status_vector(item)):
+            out[key] = inner
+    return out
+
+
+def evidence_identity(packet: Mapping[str, Any]) -> dict[str, Any]:
+    """Consumer-side effective evidence identity of an assembled packet.
+
+    The normalized source content (hourly row, breadth owner, live anchor, ...) plus
+    each lane's health status and the scoring policy inputs. A freshness degradation
+    or a changed source changes it; a replay at another clock or HEAD does not.
+    """
+    state = dict(packet.get("normalized_state") or {})
+    entry = state.get("entry_signal_reference")
+    if isinstance(entry, Mapping):
+        state["entry_signal_reference"] = {k: v for k, v in entry.items() if k != "generated_at_utc"}
+    carry = state.get("altseason_carry")
+    if isinstance(carry, Mapping):
+        state["altseason_carry"] = {k: v for k, v in carry.items() if k not in ("age_hours", "carry_origin")}
+    basis = {
+        "contract": EVIDENCE_IDENTITY,
+        "packet_contract": packet.get("contract"),
+        "normalized_state": state,
+        "source_status": {lane: _status_vector(row) for lane, row in (packet.get("source_health") or {}).items()},
+        **{key: packet.get(key) for key in (
+            "crosschecks", "replacement_score", "decision_context_status", "blockers", "optional_degraded_lanes",
+            "validation_status", "source_registry_path", "replay_report_path", "missingness_policy", "fallback_policy",
+        )},
+    }
+    return {
+        "contract": EVIDENCE_IDENTITY,
+        "sha256": h(canon(basis)),
+        "market_observation_open_utc": nested(state, "live_market", "observation_open_utc"),
+        "excluded": list(EVIDENCE_IDENTITY_EXCLUDED),
+        "semantics": "SOURCE_CONTENT_AND_STATUS_IDENTITY_NOT_GENERATION_CLOCK_OR_REPO_HEAD",
+    }
+
+
 def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None) -> dict[str, Any]:
     now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     snapshot = ti.GitCliSnapshot.open_repo(repo_root, repository=REPO, ref="HEAD")
@@ -948,20 +1011,74 @@ def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None) -> d
         "fallback_policy": "NO_SILENT_FALLBACK_NO_OWNER_SWITCH_FROM_CROSSCHECK",
         "authority": AUTH,
     }
+    packet["evidence_identity"] = evidence_identity(packet)
     packet["packet_sha256"] = h(canon({key: value for key, value in packet.items() if key != "packet_sha256"}))
     return packet
 
 
+def read_back_publication(root: Path) -> dict[str, Any] | None:
+    """The on-disk LATEST pointer and its packet, only if the chain verifies end to end."""
+    try:
+        pointer = json.loads((Path(root) / "LATEST.json").read_bytes())
+        packet = json.loads(Path(pointer["packet_path"]).read_bytes())
+        digest = h(canon({key: value for key, value in packet.items() if key != "packet_sha256"}))
+    except Exception:
+        return None
+    if (not isinstance(pointer, Mapping) or pointer.get("contract") != POINTER
+            or not isinstance(packet, Mapping) or packet.get("contract") != CONTRACT
+            or digest != packet.get("packet_sha256") or digest != pointer.get("packet_sha256")):
+        return None
+    return {"pointer": pointer, "packet": packet}
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def write_packet(packet: Mapping[str, Any], root: Path) -> dict[str, Any]:
+    root = Path(root)
+    pointer_path = root / "LATEST.json"
+    identity = nested(packet, "evidence_identity", "sha256")
+    if isinstance(identity, str):
+        published = read_back_publication(root)
+        if (published is not None and published["pointer"].get("evidence_identity_sha256") == identity
+                and nested(published["packet"], "evidence_identity", "sha256") == identity):
+            # Same effective evidence is already published and verifies: no new packet, LATEST stays.
+            current = published["pointer"]
+            return {"publication_status": SAME_EVIDENCE_NOOP, "packet_path": current["packet_path"], "pointer_path": pointer_path.as_posix(), "packet_sha256": current["packet_sha256"], "validation_status": current.get("validation_status"), "decision_context_status": current.get("decision_context_status"), "evidence_identity_sha256": identity, "readback_verified": True}
     generated = ptime(packet["packet_generated_at_utc"]) or datetime.now(timezone.utc)
     run_root = root / "runs" / generated.strftime("%Y/%m/%d")
     run_root.mkdir(parents=True, exist_ok=True)
     path = run_root / f"{generated:%H%M%S}_{packet['packet_sha256'][:12]}.json"
-    path.write_bytes(canon(packet))
-    root.mkdir(parents=True, exist_ok=True)
-    pointer = {"contract": POINTER, "packet_path": path.as_posix(), "packet_sha256": packet["packet_sha256"], "packet_generated_at_utc": packet["packet_generated_at_utc"], "source_snapshot_commit_sha": nested(packet, "source_snapshot", "exact_commit_sha"), "validation_status": packet["validation_status"], "decision_context_status": packet.get("decision_context_status"), "manual_input_residual_pct": nested(packet, "replacement_score", "manual_input_residual_pct"), "authority": AUTH}
-    (root / "LATEST.json").write_bytes(canon(pointer))
-    return {"packet_path": path.as_posix(), "pointer_path": (root / "LATEST.json").as_posix(), "packet_sha256": packet["packet_sha256"], "validation_status": packet["validation_status"], "decision_context_status": packet.get("decision_context_status")}
+    pointer = {"contract": POINTER, "packet_path": path.as_posix(), "packet_sha256": packet["packet_sha256"], "packet_generated_at_utc": packet["packet_generated_at_utc"], "source_snapshot_commit_sha": nested(packet, "source_snapshot", "exact_commit_sha"), "validation_status": packet["validation_status"], "decision_context_status": packet.get("decision_context_status"), "manual_input_residual_pct": nested(packet, "replacement_score", "manual_input_residual_pct"), "evidence_identity_sha256": identity, "authority": AUTH}
+    packet_bytes, pointer_bytes = canon(packet), canon(pointer)
+    prior_pointer = pointer_path.read_bytes() if pointer_path.is_file() else None
+    packet_existed = path.exists()
+    pointer_written = False
+    try:
+        _atomic_write(path, packet_bytes)
+        _atomic_write(pointer_path, pointer_bytes)
+        pointer_written = True
+        if path.read_bytes() != packet_bytes or pointer_path.read_bytes() != pointer_bytes:
+            raise RuntimeError("AUTO_MARKET_STATE_PUBLICATION_READBACK_MISMATCH")
+    except BaseException:
+        # A failed publish leaves neither an orphan packet nor a half-moved LATEST,
+        # so the next attempt is a clean retry, never a same-evidence no-op.
+        with contextlib.suppress(OSError):
+            if pointer_written:
+                if prior_pointer is None:
+                    pointer_path.unlink(missing_ok=True)
+                else:
+                    _atomic_write(pointer_path, prior_pointer)
+            if not packet_existed:
+                path.unlink(missing_ok=True)
+        raise
+    return {"publication_status": PUBLISHED, "packet_path": path.as_posix(), "pointer_path": pointer_path.as_posix(), "packet_sha256": packet["packet_sha256"], "validation_status": packet["validation_status"], "decision_context_status": packet.get("decision_context_status"), "evidence_identity_sha256": identity, "readback_verified": True}
 
 
 def assemble_and_write(repo_root: Path = Path.cwd(), output_root: Path = DEFAULT_ROOT, now_utc: datetime | None = None) -> dict[str, Any]:
