@@ -168,9 +168,84 @@ def _price_range(pair: tuple[float, float], quote: str) -> str:
     return f"{low:,.0f}–{high:,.0f} {quote}".replace(",", ".")
 
 
+def _strategic_context(pointer: Any, anchor: Any, now: datetime) -> dict[str, Any]:
+    """Project the existing weekly anchor as source context, never admission.
+
+    Caller must authenticate canonical pointer, artifact and CN source custody.
+    Matching identities and VERIFIED labels are necessary, not proof by themselves.
+    Preserve the original issue clock; never turn scenario weights into odds,
+    clone a month-ahead thesis into a 14-day forecast or grant action authority.
+    """
+    if not isinstance(pointer, Mapping) or not isinstance(anchor, Mapping):
+        return {}
+    if (pointer.get("contract") != "STRATEGIC_COMPASS_LATEST_POINTER_v1"
+            or anchor.get("contract") != "STRATEGIC_COMPASS_ANCHOR_v1"
+            or pointer.get("source_binding_status") != "VERIFIED"
+            or anchor.get("source_binding_status") != "VERIFIED"):
+        return {}
+    for key in ("anchor_id", "anchor_sha256", "source_fingerprint", "issued_at_utc"):
+        if not isinstance(anchor.get(key), str) or not anchor[key] or pointer.get(key) != anchor[key]:
+            return {}
+    if not all(SHA256.fullmatch(anchor[key]) for key in ("anchor_sha256", "source_fingerprint")):
+        return {}
+    if not re.fullmatch(r"SC-20[0-9]{6}-[0-9a-f]{12}", anchor["anchor_id"]):
+        return {}
+    expected_path = ("04_MARKET_LEARNING/handlekompas/strategic/anchors/"
+                     + anchor["anchor_id"][3:7] + "/" + anchor["anchor_id"][7:9] + "/"
+                     + anchor["anchor_id"][9:11] + "/" + anchor["anchor_id"] + ".json")
+    if pointer.get("anchor_path") != expected_path:
+        return {}
+    bindings = anchor.get("source_bindings")
+    cn = bindings.get("cycle_navigator") if isinstance(bindings, Mapping) else None
+    if not isinstance(cn, Mapping):
+        return {}
+    cn_sha = cn.get("expected_package_sha256")
+    if (not isinstance(cn_sha, str) or not SHA256.fullmatch(cn_sha)
+            or cn.get("sha256") != cn_sha or pointer.get("cn_expected_package_sha256") != cn_sha):
+        return {}
+    authority = anchor.get("authority")
+    if (not isinstance(authority, Mapping)
+            or authority.get("classification") != "OFFICIAL_NAVIGATION_OUTPUT"
+            or any(authority.get(k) is not False for k in ("forecast_rewrite", "market_threshold_change",
+                    "model_weight_change", "portfolio_execution", "source_override"))):
+        return {}
+    try:
+        age = (now - _parse_utc(anchor["issued_at_utc"])).total_seconds()
+    except ValueError:
+        return {}
+    if not 0 <= age <= 8 * 86400:
+        return {}
+    month, cycle = anchor.get("strategic_21_30d"), anchor.get("cycle_4_8w")
+    result: dict[str, Any] = {}
+    if isinstance(month, Mapping):
+        direction = month.get("btc_direction")
+        if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
+                and pointer.get("strategic_21_30d_direction") == month.get("direction")
+                and month.get("scenario_semantics") == "UNCALIBRATED_SCENARIO_WEIGHT_NOT_PROBABILITY"
+                and month.get("derived_from_2_3w") is False
+                and month.get("source_owner") == "CYCLE_NAVIGATOR_DECISION_PROJECTION"):
+            cases = month.get("scenarios")
+            if (isinstance(cases, list) and len(cases) == 3
+                    and all(isinstance(c, Mapping) and isinstance(c.get("label"), str)
+                            and isinstance(c.get("thesis"), str) and c["thesis"].strip() for c in cases)
+                    and {c["label"] for c in cases} == {"BASE", "BULL", "BEAR"}):
+                result["H21_30D"] = {"direction": direction,
+                                    "cases": {c["label"].lower(): c["thesis"] for c in cases}}
+    if isinstance(cycle, Mapping):
+        direction = cycle.get("direction")
+        if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
+                and pointer.get("cycle_4_8w_direction") == direction
+                and cycle.get("source_owner") == "CYCLE_NAVIGATOR"
+                and cycle.get("parallel_engine") is False):
+            result["H4_8W"] = {"direction": direction}
+    return result
+
+
 def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
                 official_pointer: Mapping[str, Any] | None = None,
                 as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                strategic_pointer: Mapping[str, Any] | None = None,
+                strategic_anchor: Mapping[str, Any] | None = None,
                 interpretation: str = "Ingen uafhængig prognose konkluderet.") -> str:
     """Make a source-aware, text-only chat view; the caller verifies real custody."""
     now = _parse_utc(as_of_utc)
@@ -180,6 +255,7 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         raise ValueError("OFFICIAL_SOURCE_OBJECT_REQUIRED")
     rows = validate_analysis_overlay(analyst or {}, as_of_utc=as_of_utc)
     official_ok = _official_current(official, official_pointer, now)
+    strategic = _strategic_context(strategic_pointer, strategic_anchor, now)
     raw = official.get("market_reference") or {}
     btc_spot = raw.get("btc_usdt")
     try:
@@ -209,6 +285,9 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
                 signal = f"OBSERVATION {direction}" if hid == "H0_12H" else f"OFFICIAL {direction}"
         elif field:
             signal = "OFFICIAL KILDE UTILGÆNGELIG / FORÆLDET"
+        context = strategic.get(hid)
+        if context:
+            signal = f"STRATEGIC CONTEXT {context['direction']}"
         r = rows.get(hid)
         price = "Ikke udstedt / ingen selvstændig analyse"
         if r:
@@ -243,6 +322,17 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     sell = (official.get("sell_assessment") or {}).get("state", "UNAVAILABLE") if official_ok else "UNAVAILABLE"
     hdr.extend(["", f"**Pullback Radar:** {ordinal} ({risk or 'ukendt'}), evidenskvalitet {quality}.",
                 f"**SELL/Swing/Re-entry:** SELL {sell}, ingen automatisk porteføljehandling eller implicit genkøb."])
+    if strategic:
+        hdr.extend(["", "**Strategic Compass, eksisterende ugentlig kildekontekst (ikke ny prognose):**",
+                    f"Anker {strategic_anchor['anchor_id']} · udstedt {strategic_anchor['issued_at_utc']}. Ingen ny handlingsautoritet eller prisudstedelse."])
+        for hid in ("H21_30D", "H4_8W"):
+            context = strategic.get(hid)
+            if not context:
+                continue
+            line = f"- {hid}: {context['direction']}"
+            if "cases" in context:
+                line += "; " + "; ".join(f"{case}: {_inline(context['cases'][case])}" for case in ("base", "bull", "bear"))
+            hdr.append(line)
     if rows:
         hdr.extend(["", "**PRO ANALYSIS, retninger og betingede scenarier (ikke officielle prognoser):**"])
         for hid in HORIZON_IDS:
