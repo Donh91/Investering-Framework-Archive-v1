@@ -647,6 +647,48 @@ class SituationRoomOwnerTests(unittest.TestCase):
                 self.assertEqual(intake.read_bytes(), raw)
                 self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
 
+    def test_native_reconciliation_retry_after_terminal_readback_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            original = Path.read_bytes
+            failed = False
+            def wrong_readback(path):
+                nonlocal failed
+                data = original(path)
+                if path == terminal and not failed:
+                    failed = True
+                    return b"wrong terminal readback"
+                return data
+            with origin:
+                with patch.object(Path, "read_bytes", wrong_readback):
+                    with self.assertRaisesRegex(OSError, "readback mismatch"):
+                        owner.reconcile_newsft_abstentions(repo, root)
+                self.assertTrue(failed)
+                before = terminal.read_bytes()
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), before)
+                self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+
+    def test_native_reconciliation_rejects_lost_main_terminal_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                owner.reconcile_newsft_abstentions(repo, root)
+                before = terminal.read_bytes()
+                git("add", str(terminal))
+                git("commit", "-m", "synthetic published terminal receipt")
+                terminal.unlink()
+                with self.assertRaisesRegex(ValueError, "terminal history"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                terminal.write_bytes(before)
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), before)
+
     def test_native_census_pending_local_freeze_and_changed_card_block(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()
