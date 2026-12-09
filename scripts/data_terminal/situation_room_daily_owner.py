@@ -7,7 +7,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
@@ -654,9 +654,191 @@ def _publication_append(rows: list[dict]) -> bytes:
                    for row in rows).encode("utf-8")
 
 
-def validate_newsft_terminal_receipts(root: Path) -> set[str]:
+NEWSFT_INTAKE_PATH = "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+NEWSFT_FORWARD_ROOT = "04_MARKET_LEARNING/external_research/news_intelligence/forward_rows"
+NEWSFT_CONTRACT_PATH = "04_MARKET_LEARNING/external_research/news_intelligence/NEWS_INTELLIGENCE_FORWARD_TEST_v1.md"
+NEWSFT_ABSTENTION_KIND = "OWNER_ABSTENTION_NO_ATTESTED_PRE_OUTCOME_FREEZE"
+NEWSFT_BASELINE_KEYS = ("B0_HEADLINE_POLARITY", "B1_VERIFIED_FACT_IMMEDIATE_REACTION", "B2_NEWS_EVIDENCE_CARD")
+NEWSFT_IDENTITY_KEYS = ("event_id", "event_family_id", "source_run_id", "primary_source_sha256",
+                        "first_local_evidence_usable_utc")
+
+
+def _newsft_clock(value: str) -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z", value):
+        raise ValueError("invalid NEWSFT UTC clock")
+    return datetime.fromisoformat(value[:-1] + "+00:00")
+
+
+def _newsft_utc(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ValueError("NEWSFT clock requires timezone")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _newsft_earliest_possible_outcome(row: dict) -> datetime:
+    # Conservative abstention boundary only. It is not a new freeze SLA,
+    # an inferred T0, or proof that any market outcome has been inspected.
+    if row.get("horizons_after_frozen_T0") != ["T+4H", "T+24H", "T+3D", "T+7D"]:
+        raise ValueError("unsupported NEWSFT intake horizons")
+    return _newsft_clock(row["first_local_evidence_usable_utc"]) + timedelta(hours=4)
+
+
+def plan_newsft_abstentions(local_raw: bytes, main_raw: bytes | None,
+                           terminal_families: set[str], frozen_families: set[str] | None,
+                           as_of: datetime, main_sha: str) -> list[dict]:
+    """Plan negative-only dispositions from an exact, complete native census.
+
+    This pure planner does not authenticate its inputs. Only the original
+    owner reconciler may invoke it with current native main readback. A
+    supplied clock, proposal, or local Git commit never admits a forecast.
+    """
+    if (not isinstance(local_raw, bytes) or not isinstance(main_raw, bytes)
+            or not local_raw.startswith(main_raw)
+            or not isinstance(frozen_families, set)
+            or not isinstance(terminal_families, set)
+            or not isinstance(main_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", main_sha)):
+        raise ValueError("NEWSFT native intake/census unverified")
+    _publication_rows(local_raw)
+    recorded = _newsft_utc(as_of)
+    as_of = _newsft_clock(recorded)
+    source_rows = _publication_rows(main_raw)
+    blob = hashlib.sha1(b"blob " + str(len(main_raw)).encode("ascii") + b"\x00" + main_raw).hexdigest()
+    rows, seen = [], set()
+    for index, row in enumerate(source_rows, 1):
+        family = row.get("event_family_id")
+        if (row.get("contract") != "NEWS_INTELLIGENCE_PROSPECTIVE_INTAKE_v1"
+                or row.get("authority") != AUTHORITY
+                or row.get("admitted_to_N50") is not False
+                or row.get("outcome_scoring_authorized") is not False
+                or any(not isinstance(row.get(k), str) or not row[k] for k in NEWSFT_IDENTITY_KEYS)
+                or not re.fullmatch(r"[a-f0-9]{64}", row["primary_source_sha256"])
+                or any(key not in row or row[key] is not None for key in NEWSFT_BASELINE_KEYS)
+                or family in seen):
+            raise ValueError("invalid or duplicate NEWSFT intake")
+        seen.add(family)
+        if family in terminal_families or family in frozen_families:
+            continue
+        due = _newsft_earliest_possible_outcome(row)
+        if as_of < due:
+            continue
+        rows.append({
+            **{key: row[key] for key in NEWSFT_IDENTITY_KEYS},
+            "contract": "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1",
+            "authority": AUTHORITY,
+            "original_intake_path": NEWSFT_INTAKE_PATH,
+            "original_intake_git_blob_sha": blob,
+            "original_intake_line": index,
+            "adjudication_reference": NEWSFT_CONTRACT_PATH,
+            "adjudication_kind": NEWSFT_ABSTENTION_KIND,
+            "census_main_sha": main_sha,
+            "recorded_utc": recorded,
+            "earliest_possible_outcome_utc": _newsft_utc(due),
+            "status": "ABSTAINED",
+            "reason": "No matching frozen card in verified native main census; earliest possible outcome window elapsed. No T0 or timely review inferred.",
+            "outcome_retrieval_performed": False,
+            "outcome_scoring_authorized": False,
+            "admitted_to_N50": False,
+            "official_compass_effect": False,
+            "market_or_portfolio_effect": False,
+        })
+    return rows
+
+
+def _newsft_automatic_receipt_valid(record: dict, source: dict) -> bool:
+    try:
+        return (record.get("adjudication_kind") == NEWSFT_ABSTENTION_KIND
+                and record.get("adjudication_reference") == NEWSFT_CONTRACT_PATH
+                and record.get("status") == "ABSTAINED"
+                and isinstance(record.get("census_main_sha"), str)
+                and re.fullmatch(r"[a-f0-9]{40}", record["census_main_sha"]) is not None
+                and _newsft_clock(record["earliest_possible_outcome_utc"]) ==
+                    _newsft_earliest_possible_outcome(source)
+                and _newsft_clock(record["recorded_utc"]) >=
+                    _newsft_earliest_possible_outcome(source))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _newsft_native_census(repo_root: Path) -> tuple[str, bytes, set[str]]:
+    """Untimed native main custody only, not pre-outcome scientific admission."""
+    from scripts.experiments.source_git_anchor import AcceptedMainSource, _git
+
+    anchor = AcceptedMainSource(repo_root)
+    head = anchor._main()
+    main_raw = _git(repo_root, "show", f"{head}:{NEWSFT_INTAKE_PATH}")
+    entries = _git(repo_root, "--literal-pathspecs", "ls-tree", "-r", "-z", head,
+                   "--", NEWSFT_FORWARD_ROOT).split(b"\x00")
+    remote_paths, families = set(), set()
+    for entry in entries:
+        if not entry:
+            continue
+        match = re.fullmatch(rb"100(?:644|755) blob [a-f0-9]{40}\t([A-Za-z0-9_./-]+\.json)", entry)
+        if match is None:
+            raise ValueError("unrecognized NEWSFT forward registry entry")
+        name = match.group(1).decode("ascii")
+        if not name.startswith(NEWSFT_FORWARD_ROOT + "/") or ".." in Path(name).parts:
+            raise ValueError("invalid NEWSFT forward registry path")
+        if name in remote_paths:
+            raise ValueError("duplicate NEWSFT forward registry path")
+        remote_paths.add(name)
+        raw = _git(repo_root, "show", f"{head}:{name}")
+        local = repo_root / name
+        if local.is_symlink() or local.resolve() != local or not local.is_file() or local.read_bytes() != raw:
+            raise ValueError("NEWSFT forward registry local/main mismatch")
+        row = json.loads(raw)
+        if not isinstance(row, dict) or row.get("contract") != "NEWS_EVIDENCE_CARD_v1":
+            raise ValueError("unrecognized NEWSFT card")
+        if (name == NEWSFT_FORWARD_ROOT + "/2026/10/NEWSFT-20261007-001.json"
+                and row.get("row_id") == "NEWSFT-20261007-001"):
+            continue  # Historical independent scope #2491, not a new intake.
+        event = row.get("event")
+        family = row.get("event_family_id") or (event.get("event_family_id") if isinstance(event, dict) else None)
+        if not isinstance(family, str) or not family or family in families:
+            raise ValueError("unbound or duplicate NEWSFT forward card")
+        families.add(family)
+    registry = repo_root / NEWSFT_FORWARD_ROOT
+    if registry.is_symlink() or registry.resolve() != registry or not registry.is_dir():
+        raise ValueError("NEWSFT forward registry unavailable")
+    local_paths = {path.relative_to(repo_root).as_posix() for path in registry.rglob("*")
+                   if path.is_file() or path.is_symlink()}
+    if not remote_paths or local_paths != remote_paths:
+        raise ValueError("NEWSFT forward census incomplete")
+    return head, main_raw, families
+
+
+def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
+    """Original-owner opt-in reconciliation; no outcome fetch or admission."""
+    repo_root, root = repo_root.resolve(), root.resolve()
+    if root != (repo_root / NEWSFT_INTAKE_PATH).parent:
+        raise ValueError("NEWSFT canonical owner root required")
+    if (root / "OWNER_WRITE_INTENT.json").exists():
+        raise ValueError("NEWSFT owner transaction pending")
+    head, main_raw, families = _newsft_native_census(repo_root)
+    intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+    terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+    local_raw, prior = _publication_read(intake), _publication_read(terminal)
+    terminal_families = validate_newsft_terminal_receipts(root)
+    rows = plan_newsft_abstentions(local_raw, main_raw, terminal_families, families,
+                                  datetime.now(timezone.utc), head)
+    if rows:
+        after = (prior or b"") + _publication_append(rows)
+        validate_newsft_terminal_receipts(root, terminal_bytes=after)
+        if (_publication_read(intake) != local_raw or _publication_read(terminal) != prior
+                or (root / "OWNER_WRITE_INTENT.json").exists()):
+            raise ValueError("NEWSFT reconciliation input changed")
+        _publication_replace(terminal, after)
+        validate_newsft_terminal_receipts(root)
+    return {"contract": "NEWSFT_OWNER_RECONCILIATION_v1", "authority": AUTHORITY,
+            "status": "LOCAL_ABSTENTION_READBACK" if rows else "NO_NEW_ABSTENTION",
+            "census_main_sha": head, "terminal_rows_appended": len(rows),
+            "new_frozen_cards": 0, "new_scored_outcomes": 0, "new_N50_admissions": 0,
+            "freeze_authority": "BLOCKED_PENDING_INDEPENDENT_TIMED_ATTESTATION",
+            "github_main_publication_verified": False}
+
+
+def validate_newsft_terminal_receipts(root: Path, *, terminal_bytes: bytes | None = None) -> set[str]:
     """Read immutable missed/abstained dispositions, never authorize scoring."""
-    records = _publication_rows(_publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    records = _publication_rows(terminal_bytes if terminal_bytes is not None else\n                                _publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
     if not records:
         return set()
     raw = _publication_read(root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl")
@@ -692,12 +874,16 @@ def validate_newsft_terminal_receipts(root: Path) -> set[str]:
                 or record.get("original_intake_path") !=
                 "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl"
                 or type(line) is not int or not 1 <= line <= bound
-                or not isinstance(record.get("adjudication_reference"), str)
-                or not record["adjudication_reference"].startswith(
-                    "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-")
                 or any(record.get(key) is not False for key in forbidden)):
             raise ValueError("invalid NEWSFT terminal receipt")
         source = intake[line - 1]
+        if "adjudication_kind" in record:
+            if not _newsft_automatic_receipt_valid(record, source):
+                raise ValueError("invalid NEWSFT automated abstention receipt")
+        elif (not isinstance(record.get("adjudication_reference"), str)
+              or not re.fullmatch(r"https://github\.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-[0-9]+",
+                                  record["adjudication_reference"])):
+            raise ValueError("invalid NEWSFT owner adjudication reference")
         family = record.get("event_family_id")
         if (not isinstance(family, str) or not family or family in families
                 or any(not record.get(key) or record[key] != source.get(key) for key in identities)
@@ -941,7 +1127,12 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path, default=Path("03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room"))
     parser.add_argument("--date-utc", default=datetime.now(timezone.utc).date().isoformat())
     parser.add_argument("--timeout", type=int, default=15)
+    parser.add_argument("--reconcile-newsft", action="store_true",
+                        help="Opt-in original-owner negative-only reconciliation; no discovery or outcome retrieval")
     args = parser.parse_args()
+    if args.reconcile_newsft:
+        print(json.dumps(reconcile_newsft_abstentions(Path.cwd(), args.output_root), sort_keys=True))
+        return
     result = run(args.output_root, args.date_utc, timeout=args.timeout)
     write_outputs(args.output_root, result)
     print(json.dumps({"run_id": result["run_id"], "daily_result": result["daily_result"], "run_status": result["run_status"]}, sort_keys=True))
