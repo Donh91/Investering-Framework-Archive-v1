@@ -532,6 +532,73 @@ class SituationRoomOwnerTests(unittest.TestCase):
                 owner.write_outputs(root, third)
             self.assertEqual((root / "LATEST.json").read_bytes(), before)
 
+    def test_newsft_abstention_requires_census_and_preserves_original_intake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-16T14:00:06+00:00")
+            # An unknown census is never proof of absence.
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, None, set(), None, now, "a" * 40)
+            # Just before the earliest possible outcome: do not close.
+            before = owner.datetime.fromisoformat("2026-11-16T14:00:05+00:00")
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, set(), set(), before, "a" * 40), [])
+            # A matching frozen card, even unqualified, prevents auto terminalization.
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, set(), {"EVF_NEW"}, now, "a" * 40), [])
+            # Only a complete, untimed native census and expired opportunity permit abstention.
+            rows = owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "a" * 40)
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row["status"], "ABSTAINED")
+            self.assertEqual(row["event_family_id"], "EVF_NEW")
+            self.assertEqual(row["earliest_possible_outcome_utc"], "2026-11-16T14:00:06Z")
+            self.assertEqual(row["recorded_utc"], "2026-11-16T14:00:06Z")
+            self.assertFalse(row["admitted_to_N50"])
+            self.assertFalse(row["outcome_retrieval_performed"])
+            self.assertFalse(row["outcome_scoring_authorized"])
+            path = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            path.write_bytes(owner._publication_append(rows))
+            self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, {"EVF_NEW"}, set(), now, "a" * 40), [])
+            self.assertEqual((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes(), raw)
+
+    def test_newsft_abstention_rejects_modified_prefix_and_uncommitted_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner.write_outputs(root, self._transaction_fixture())
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-17T10:00:00+00:00")
+            self.assertEqual(owner.plan_newsft_abstentions(raw, b"", set(), set(), now, "a" * 40), [])
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, raw.replace(b"EVF_NEW", b"EVF_BAD"), set(), set(), now, "a" * 40)
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "not-a-commit")
+            row = json.loads(raw)
+            row["B0_HEADLINE_POLARITY"] = "BULLISH"
+            changed = owner._publication_append([row])
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(changed, changed, set(), set(), now, "a" * 40)
+
+    def test_newsft_automatic_abstention_receipt_cannot_claim_early_or_scored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner.write_outputs(root, self._transaction_fixture())
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-17T10:00:00+00:00")
+            row = owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "a" * 40)[0]
+            target = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            for change in ({"recorded_utc": "2026-11-16T13:59:59Z"},
+                           {"earliest_possible_outcome_utc": "2026-11-16T10:00:07Z"},
+                           {"outcome_scoring_authorized": True},
+                           {"census_main_sha": "fake"},
+                           {"status": "MISSED_NO_TIMELY_FREEZE"}):
+                with self.subTest(change=change):
+                    target.write_bytes(owner._publication_append([{**row, **change}]))
+                    with self.assertRaises(ValueError):
+                        owner.validate_newsft_terminal_receipts(root)
+
     def test_legacy_retained_record_without_intent_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
