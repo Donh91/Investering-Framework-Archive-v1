@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import subprocess
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
@@ -356,6 +357,45 @@ def _api_metrics(
     }
 
 
+ROUTER_PATH_RE = re.compile(
+    r"^research/api_agent/outputs/daily/(\d{4})/(\d{2})/(\d{2})/(\d{2})(\d{2})(\d{2})/API_CONFLICT_ROUTER\.json$"
+)
+
+
+def _conflict_router_metrics(
+    root: Path, end_sha: str, touched: set[str], target: date, zone: ZoneInfo
+) -> dict[str, int]:
+    """Count Director conflicts that asked for a review and the ones the budget guard skipped.
+
+    The Director writes one API_CONFLICT_ROUTER.json per run under a UTC stamp path. A skipped review leaves
+    no receipt, so without this count a budget-blocked conflict lane is invisible in the daily receipt.
+    """
+    requested = skipped_budget = 0
+    for path in sorted(touched):
+        match = ROUTER_PATH_RE.match(path)
+        if not match or not _git_exists(root, end_sha, path):
+            continue
+        try:
+            stamp = datetime(*(int(part) for part in match.groups()), tzinfo=UTC)
+        except ValueError:
+            continue
+        if _local_day(stamp, zone) != target:
+            continue
+        try:
+            data = json.loads(_git_bytes(root, end_sha, path))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(data, dict) or data.get("conflict_review") is not True:
+            continue
+        requested += 1
+        if data.get("review_status") == "SKIPPED_BUDGET_GUARD":
+            skipped_budget += 1
+    return {
+        "daily_conflict_reviews_requested": requested,
+        "daily_conflict_reviews_skipped_budget_guard": skipped_budget,
+    }
+
+
 def _learning_metrics(
     root: Path, start_sha: str, end_sha: str, touched: set[str]
 ) -> dict[str, int]:
@@ -423,6 +463,7 @@ def build_receipt(
     hourly = _hourly_metrics(repo_root, end_sha, touched, target, zone)
     durable = _durable_metrics(repo_root, start_sha, end_sha, touched)
     api = _api_metrics(repo_root, end_sha, touched, target, zone)
+    api.update(_conflict_router_metrics(repo_root, end_sha, touched, target, zone))
     learning = _learning_metrics(repo_root, start_sha, end_sha, touched)
 
     core_observation_units = capture["live_anchor_captures"] + hourly["unique_hourly_observation_rows"]
