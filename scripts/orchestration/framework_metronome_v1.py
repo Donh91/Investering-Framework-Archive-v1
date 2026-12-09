@@ -44,9 +44,10 @@ Fail-closed rules:
     (logs WOULD_DISPATCH, dispatches nothing but its own next tick).
   - the next tick is dispatched only if the environment's wait timer is >= MIN_WAIT_MINUTES
     and no other metronome run is queued/waiting/in progress (exactly one loop).
-  - a run GitHub never started (queued/requested/pending, run_started_at absent or equal to created_at) and created
-    more than STUCK_UNSTARTED_AFTER (6 h) ago is not active for any guard; each such run is logged as a
-    STUCK_UNSTARTED_IGNORED line in stuck_unstarted_ignored. in_progress and waiting runs always count.
+  - the only run that is ever NOT counted as active is one of the three runs GitHub left permanently unstarted on
+    2026-12-07 (INCIDENT_STUCK_RUNS), and only while every pinned field, a fresh attempt-1 jobs answer with zero jobs
+    and a re-read of the run after that answer all still match (verify_incident_stuck). The metronome checks only
+    its own census (SELF) and the S1 brief census (S1BRIEF) for them; each check is logged in incident_stuck_runs.
   - only allowlisted workflow files can be dispatched; only allowlisted API routes are called.
 It never writes files, commits, reads secrets other than GITHUB_TOKEN, or touches the Vault.
 """
@@ -77,16 +78,23 @@ MAX_FINAL_ATTEMPTS_PER_MONDAY = 3
 FINAL_RETRY_COOLDOWN_MINUTES = 20
 CPH = ZoneInfo("Europe/Copenhagen")
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
-# A run GitHub never started (one of these statuses, run_started_at absent or equal to created_at) that was created
-# more than STUCK_UNSTARTED_AFTER ago does not count as active. 2026-12-07 19:12-19:21Z GitHub left three dispatched
-# runs (47899572581, 47900189397 and this loop's own 47900190765) in its pre-queue "requested" state for good (API
-# status queued, 0 jobs) and refused to cancel (409) or delete (403) them, so this loop read its own stuck run as
-# ANOTHER_METRONOME_RUN_ACTIVE and died (Bridge #212/7527633790). Every target job's timeout is <= 30 min and a
-# GitHub-hosted job ends by 6 h, so no run of these owners legitimately waits unstarted that long. in_progress and
-# waiting (environment wait timers and approvals, legitimately long) always count. Each ignored run is reported as a
-# STUCK_UNSTARTED_IGNORED line in the tick's stuck_unstarted_ignored list, never skipped silently.
-STUCK_UNSTARTED_AFTER = dt.timedelta(hours=6)
-UNSTARTED_STATUSES = frozenset({"queued", "requested", "pending"})
+# Incident 2026-12-07 (Bridge #212/7527633790, OQ-11): GitHub left these three workflow_dispatch runs in its pre-queue
+# state for good (API status queued, attempt 1, zero jobs, created_at == run_started_at == updated_at) and refused to
+# cancel (409) or delete (403) them. They block the Entry Signal handoff guards and this loop's SELF and S1BRIEF
+# censuses forever. Only these exact runs can be exempted, and only by verify_incident_stuck; there is no age rule
+# for any other run. Each pin is the run as GET actions/runs/<id> returned it on 2026-12-08 and 2026-12-09.
+INCIDENT_STUCK_RUNS = {
+    47899572581: {"workflow": "entry-signal-ledger.yml", "workflow_id": 338639062,
+                  "head_sha": "876c345355cc87bdfd91253b7c86c831739d0c31", "created_at": "2026-12-07T19:12:43Z"},
+    47900189397: {"workflow": "s1-tick-brief.yml", "workflow_id": 422174605,
+                  "head_sha": "3e65e699a04fa029457f6aa6237d849ac7dc7e9d", "created_at": "2026-12-07T19:21:34Z"},
+    47900190765: {"workflow": "framework-metronome.yml", "workflow_id": 419036278,
+                  "head_sha": "3e65e699a04fa029457f6aa6237d849ac7dc7e9d", "created_at": "2026-12-07T19:21:35Z"},
+}
+INCIDENT_MIN_AGE = dt.timedelta(hours=6)   # strictly older than this at the decision clock
+# A re-read after the jobs answer must still show the same run in every one of these fields.
+INCIDENT_REREAD_FIELDS = ("id", "status", "conclusion", "run_attempt", "created_at", "run_started_at", "updated_at",
+                          "path", "workflow_id", "head_sha", "head_branch", "event")
 PRODUCTION_BRANCH = "main"
 
 HOURLY = {"key": "HOURLY", "workflow": "hourly-sequence-capture.yml",
@@ -182,7 +190,7 @@ def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_a
             reason = "PAID_EXECUTION_HOLD"
         elif not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
             reason = "RUN_CENSUS_UNKNOWN"
-        elif any_active(production_runs(raw), now=now):
+        elif any_active(production_runs(raw)):
             reason = "TARGET_ACTIVE"
         elif (slot is None or (key == "COMPASS_MORNING" and local.hour >= 20)
               or (workflow in W49_SHADOW_SAME_LOCAL_DAY_WORKFLOWS and slot.astimezone(CPH).date() != local.date())):
@@ -212,12 +220,8 @@ def w49_shadow_owner_plan(now: dt.datetime, run_census: dict, breadth_observed_a
         row["status"] = reason
         if reason == "WOULD_DISPATCH":
             would.append({"workflow": workflow, "inputs": dict(inputs), "slot_utc": row["slot_utc"]})
-    census = dict.fromkeys(workflow for _, workflow, _, _, _ in W49_SHADOW_TARGETS)   # each workflow once, in order
-    stuck = stuck_unstarted_markers(now, (
-        (workflow, production_runs(run_census.get(workflow))) for workflow in census
-        if census_ok and isinstance(run_census.get(workflow), list)))
     return {"contract": "W49_METRONOME_ADVISORY_SHADOW_v1", "targets": targets,
-            "would_dispatch": would, "dispatch": [], "stuck_unstarted_ignored": stuck}
+            "would_dispatch": would, "dispatch": []}
 
 
 def utc(value: str) -> dt.datetime:
@@ -250,40 +254,96 @@ def production_runs(runs: Iterable[dict]) -> list[dict]:
             and r.get("event") != "pull_request"]
 
 
-def stuck_unstarted(run: Any, now: dt.datetime | None) -> bool:
-    """True only for a run GitHub never started, created more than STUCK_UNSTARTED_AFTER before `now`. An unreadable
-    clock (created_at, run_started_at or now) is never "stuck": the run keeps counting (suppress, never double)."""
-    if now is None or not isinstance(run, dict) or run.get("status") not in UNSTARTED_STATUSES:
-        return False
-    try:
-        made = utc(run["created_at"])
-        started = run.get("run_started_at")
-        if started not in (None, "") and utc(started) != made:
-            return False
-        return now - made > STUCK_UNSTARTED_AFTER
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return False
-
-
-def stuck_unstarted_markers(now: dt.datetime, census: Iterable[tuple[str, Any]]) -> list[str]:
-    """One STUCK_UNSTARTED_IGNORED line per run that any_active ignores, per (name, runs) census."""
-    return ["STUCK_UNSTARTED_IGNORED run_id=%s census=%s status=%s created_at=%s"
-            % (r.get("id"), name, r.get("status"), r.get("created_at"))
-            for name, runs in census for r in runs or [] if stuck_unstarted(r, now)]
-
-
-def any_active(runs: Iterable[dict], exclude_id: int | None = None, *, now: dt.datetime | None) -> bool:
-    """A run in ACTIVE_STATUSES occupies its target, unless it is stuck_unstarted at `now` (now=None: no age bound)."""
+def any_active(runs: Iterable[dict], exclude_id: int | None = None, exempt: frozenset = frozenset()) -> bool:
+    """`exempt` holds only run ids verify_incident_stuck proved in this tick; nothing else is ever skipped."""
     return any(isinstance(r, dict) and r.get("status") in ACTIVE_STATUSES and r.get("id") != exclude_id
-               and not stuck_unstarted(r, now)
+               and r.get("id") not in exempt
                for r in runs or [])
+
+
+def _full_name(value: Any) -> Any:
+    return value.get("full_name") if isinstance(value, dict) else None
+
+
+def incident_static_mismatch(run: Any, workflow: str, now: dt.datetime) -> str | None:
+    """None only if `run` is a pinned incident run of exactly `workflow`, still in its stuck shape, at `now`.
+    Otherwise the first reason it is not. Pure: reads nothing."""
+    if not isinstance(run, dict):
+        return "ROW_UNREADABLE"
+    rid = run.get("id")
+    pin = INCIDENT_STUCK_RUNS.get(rid) if type(rid) is int else None
+    if pin is None:
+        return "NOT_PINNED"
+    if pin["workflow"] != workflow or run.get("path") != ".github/workflows/" + workflow \
+            or type(run.get("workflow_id")) is not int or run["workflow_id"] != pin["workflow_id"]:
+        return "WORKFLOW_MISMATCH"
+    if _full_name(run.get("repository")) != REPO or _full_name(run.get("head_repository")) != REPO:
+        return "REPOSITORY_MISMATCH"
+    if run.get("head_branch") != PRODUCTION_BRANCH or run.get("event") != "workflow_dispatch" \
+            or run.get("head_sha") != pin["head_sha"]:
+        return "TRIGGER_MISMATCH"
+    if run.get("status") != "queued":
+        return "STATUS_NOT_QUEUED"
+    if type(run.get("run_attempt")) is not int or run["run_attempt"] != 1:
+        return "ATTEMPT_NOT_1"
+    if "conclusion" not in run or run["conclusion"] is not None:
+        return "CONCLUSION_NOT_NULL"
+    if not (run.get("created_at") == run.get("run_started_at") == run.get("updated_at") == pin["created_at"]):
+        return "TIMESTAMPS_NOT_INCIDENT"
+    if not isinstance(now, dt.datetime) or now.tzinfo is None or not now - utc(pin["created_at"]) > INCIDENT_MIN_AGE:
+        return "NOT_OLDER_THAN_6H"
+    return None
+
+
+def verify_incident_stuck(run: Any, workflow: str, now: dt.datetime, read_jobs, read_run) -> tuple[bool, str]:
+    """(True, "EXEMPT") only if `run` matches its incident pin, a fresh attempt-1 jobs answer is complete with zero
+    jobs (total_count 0 and jobs []), and a re-read of the run AFTER that answer still matches the pin and the first
+    read in every INCIDENT_REREAD_FIELDS field. read_jobs(run_id) returns the raw attempt-1 jobs document and
+    read_run(run_id) the raw run document; any failure or ambiguity is (False, reason): the run keeps blocking."""
+    why = incident_static_mismatch(run, workflow, now)
+    if why:
+        return False, why
+    try:
+        doc = read_jobs(run["id"])
+    except Exception as exc:  # noqa: BLE001  (unread: the run keeps blocking)
+        return False, "JOBS_UNREAD:" + type(exc).__name__
+    if not isinstance(doc, dict) or type(doc.get("total_count")) is not int or doc["total_count"] != 0 \
+            or not isinstance(doc.get("jobs"), list) or doc["jobs"] != []:
+        return False, "JOBS_NOT_PROVEN_ZERO"
+    try:
+        again = read_run(run["id"])
+    except Exception as exc:  # noqa: BLE001
+        return False, "RUN_REREAD_UNREAD:" + type(exc).__name__
+    why = incident_static_mismatch(again, workflow, now)
+    if why:
+        return False, "REREAD_" + why
+    if any(again.get(k) != run.get(k) for k in INCIDENT_REREAD_FIELDS):
+        return False, "RUN_CHANGED_AFTER_JOBS_READ"
+    return True, "EXEMPT"
+
+
+def incident_census(rows: Any, census: str, workflow: str, now: dt.datetime, read_jobs, read_run
+                    ) -> tuple[set[int], list[str]]:
+    """Verify every pinned incident run in one census. Returns (proven ids, one log line per pinned run seen)."""
+    proven: set[int] = set()
+    lines: list[str] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not (isinstance(row, dict) and type(row.get("id")) is int and row["id"] in INCIDENT_STUCK_RUNS):
+            continue
+        ok, why = verify_incident_stuck(row, workflow, now, read_jobs, read_run)
+        if ok:
+            proven.add(row["id"])
+            lines.append("INCIDENT_STUCK_RUN_EXEMPT run_id=%d census=%s workflow=%s" % (row["id"], census, workflow))
+        else:
+            lines.append("INCIDENT_STUCK_RUN_BLOCKING run_id=%d census=%s reason=%s" % (row["id"], census, why))
+    return proven, lines
 
 
 def hourly_due(now: dt.datetime, runs: list[dict], target: dict = HOURLY) -> tuple[bool, str]:
     hour = now.replace(minute=0, second=0, microsecond=0)
     if now.minute < target["from_minute"]:
         return False, "BEFORE_MINUTE_%02d" % target["from_minute"]
-    if any_active(runs, now=now):
+    if any_active(runs):
         return False, "TARGET_ACTIVE"
     # Any run (cron, chain or metronome) created in this hour after (from_minute - 2) already serves it.
     if any(t >= hour + dt.timedelta(minutes=target["from_minute"] - 2) for t in created(runs)):
@@ -295,14 +355,14 @@ def recovery_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
     return hourly_due(now, runs, RECOVERY)
 
 
-def s1brief_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
+def s1brief_due(now: dt.datetime, runs: list[dict], exempt: frozenset = frozenset()) -> tuple[bool, str]:
     """One brief build per UTC hour, before the S1 task's :45 run. Only a cron or manual run serves the hour: a push or
     workflow_run run is a fallback that builds only after a missed cron, and its run row cannot show whether it built.
     Any run of the workflow still in flight (also a fallback's short due check) waits for the next tick."""
     hour = now.replace(minute=0, second=0, microsecond=0)
     if now.minute < S1BRIEF["from_minute"]:
         return False, "BEFORE_MINUTE_%02d" % S1BRIEF["from_minute"]
-    if any_active(runs, now=now):
+    if any_active(runs, exempt=exempt):
         return False, "TARGET_ACTIVE"
     since = hour + dt.timedelta(minutes=S1BRIEF["serves_from_minute"])
     for r in runs or []:
@@ -409,7 +469,7 @@ def s1exec_due(now: dt.datetime, brief_runs: list[dict], exec_runs: list[dict], 
     UNKNOWN fails closed and expires with the window: an old brief is never re-run, the next publication is the
     recovery. A dispatched executor still applies its own once-only rule. Re-dispatches per publication are bounded by
     the window: at most ceil(20 / tick period) + 1. Any read failure is UNKNOWN for this target only."""
-    if any_active(exec_runs, now=now):
+    if any_active(exec_runs):
         return False, "TARGET_ACTIVE"
     if reader is None:
         return False, "EVALUATION_UNREAD"
@@ -481,7 +541,7 @@ def preclose_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
         return False, "BEFORE_PRECLOSE_SLOT"
     if local >= local.replace(hour=23, minute=59, second=0, microsecond=0):
         return False, "TOO_CLOSE_TO_MIDNIGHT"  # never risk a rollover-unbound preclose
-    if any_active(runs, now=now):
+    if any_active(runs):
         return False, "TARGET_ACTIVE"
     if any(t >= (start - dt.timedelta(minutes=5)).astimezone(dt.timezone.utc) for t in created(runs)):
         return False, "ALREADY_RAN_THIS_SLOT"
@@ -503,7 +563,7 @@ def final_due(now: dt.datetime, runs: list[dict]) -> tuple[bool, str]:
         return False, "BEFORE_FINAL_SLOT"
     if final_done(now, runs):
         return False, "FINAL_SUCCEEDED_THIS_MONDAY"
-    if any_active(runs, now=now):
+    if any_active(runs):
         return False, "TARGET_ACTIVE"  # e.g. a late preclose cron still running; it will fail and not count
     # Do not burn unlimited Actions minutes on a broken market-close producer.
     # The source writer remains authoritative; only native failed run census
@@ -532,7 +592,7 @@ def monday_due(now: dt.datetime, runs: list[dict], close_runs: list[dict] | None
     start = local.replace(hour=h, minute=m, second=0, microsecond=0)
     if local < start:
         return False, "BEFORE_MONDAY_SLOT"
-    if any_active(runs, now=now):
+    if any_active(runs):
         return False, "TARGET_ACTIVE"
     day_start = local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(dt.timezone.utc)
     if any(t >= day_start for t in created(runs)):
@@ -573,8 +633,9 @@ def decide(now: dt.datetime, *, mode: str, hourly_runs: list[dict], monday_runs:
            self_runs: list[dict], self_run_id: int | None, environment: Any,
            recovery_runs: list[dict] | None = None, close_runs: list[dict] | None = None,
            s1brief_runs: list[dict] | None = None, s1exec_runs: list[dict] | None = None,
-           s1exec_reader: Any = None) -> dict:
-    """Pure decision. Returns dispatches (may be empty), would_dispatch and loop decision."""
+           s1exec_reader: Any = None, exempt_run_ids: frozenset = frozenset()) -> dict:
+    """Pure decision. Returns dispatches (may be empty), would_dispatch and loop decision. exempt_run_ids: the
+    incident runs run() proved this tick (verify_incident_stuck); they free only S1BRIEF and the SELF loop check."""
     plan: dict[str, Any] = {"contract": CONTRACT, "now_utc": iso(now), "mode": mode,
                             "targets": {}, "dispatch": [], "would_dispatch": [], "next_tick": False,
                             "next_tick_reason": None}
@@ -585,7 +646,7 @@ def decide(now: dt.datetime, *, mode: str, hourly_runs: list[dict], monday_runs:
         (PRECLOSE, lambda: preclose_due(now, close_runs)),
         (FINAL, lambda: final_due(now, close_runs)),
         (MONDAY, lambda: monday_due(now, monday_runs, close_runs)),
-        (S1BRIEF, lambda: s1brief_due(now, s1brief_runs or [])),
+        (S1BRIEF, lambda: s1brief_due(now, s1brief_runs or [], exempt_run_ids)),
         (S1EXEC, lambda: s1exec_due(now, s1brief_runs or [], s1exec_runs or [], s1exec_reader)),
     )
     for target, fn in checks:
@@ -598,18 +659,40 @@ def decide(now: dt.datetime, *, mode: str, hourly_runs: list[dict], monday_runs:
     plan["wait_timer_minutes"] = wait
     if wait is None or not MIN_WAIT_MINUTES <= wait <= MAX_WAIT_MINUTES:
         plan["next_tick_reason"] = "WAIT_TIMER_MISSING_OR_OUT_OF_RANGE"  # never spin a fast loop
-    elif any_active(self_runs, exclude_id=self_run_id, now=now):
+    elif any_active(self_runs, exclude_id=self_run_id, exempt=exempt_run_ids):
         plan["next_tick_reason"] = "ANOTHER_METRONOME_RUN_ACTIVE"  # exactly one loop
     else:
         plan["next_tick"] = True
         plan["next_tick_reason"] = "LOOP_CONTINUES"
-    plan["stuck_unstarted_ignored"] = stuck_unstarted_markers(now, (
-        ("HOURLY", hourly_runs), ("RECOVERY", recovery_runs), ("CLOSE", close_runs), ("MONDAY", monday_runs),
-        ("S1BRIEF", s1brief_runs), ("S1EXEC", s1exec_runs), ("SELF", self_runs)))
     for item in plan["dispatch"]:
         if item["workflow"] not in DISPATCH_ALLOWLIST:
             raise ValueError("DISPATCH_NOT_ALLOWLISTED")
     return plan
+
+
+def check_runs_page(doc: Any, per_page: int) -> list[dict]:
+    """The rows of one first page of a workflow-runs answer, or ValueError. Shared by Github.runs and the Entry
+    Signal handoff guards (workflow_active_count_v1.py)."""
+    # A malformed HTTP 200 is not evidence that no workflow is in flight.
+    if not isinstance(doc, dict) or not isinstance(doc.get("workflow_runs"), list):
+        raise ValueError("WORKFLOW_RUNS_INVALID_SHAPE")
+    rows = doc["workflow_runs"]
+    if any(not isinstance(row, dict) for row in rows):
+        raise ValueError("WORKFLOW_RUNS_INVALID_ITEM")
+    # Every row must carry the fields the decision reads; an unreadable row could hide a run in flight.
+    for row in rows:
+        if type(row.get("id")) is not int or not isinstance(row.get("status"), str) \
+                or not isinstance(row.get("created_at"), str):
+            raise ValueError("WORKFLOW_RUNS_INVALID_ITEM")
+        try:
+            dt.datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("WORKFLOW_RUNS_INVALID_ITEM") from None
+    count = doc.get("total_count")
+    # total_count is required, and a page must hold exactly min(total_count, per_page) rows.
+    if type(count) is not int or count < 0 or len(rows) != min(count, per_page):
+        raise ValueError(f"WORKFLOW_RUNS_COUNT_CONTRADICTION:count={count!r}:len={len(rows)}")
+    return rows
 
 
 class _LogRedirect(urllib.request.HTTPRedirectHandler):
@@ -673,6 +756,8 @@ class Github:
             or (method == "GET" and route == f"/repos/{self.repo}/contents/{MODE_PATH}?ref=main")
             # liveness round (L1): the S1 brief's publish log and the executor's job logs (actions: read, held already)
             or (method == "GET" and re.fullmatch(rf"/repos/{re.escape(self.repo)}/actions/runs/\d{{1,20}}(?:/attempts/\d{{1,3}})?/jobs\?per_page=30", route) is not None)
+            # incident re-read (verify_incident_stuck): one exact run document, nothing below it
+            or (method == "GET" and re.fullmatch(rf"/repos/{re.escape(self.repo)}/actions/runs/\d{{1,20}}", route) is not None)
             or (method == "POST" and route.startswith(f"/repos/{self.repo}/actions/workflows/")
                 and route.endswith("/dispatches")
                 and route.split("/")[-2] in DISPATCH_ALLOWLIST)
@@ -704,31 +789,20 @@ class Github:
 
     def runs(self, workflow: str) -> list[dict]:
         doc = self._req("GET", f"/repos/{self.repo}/actions/workflows/{workflow}/runs?per_page=30&branch={PRODUCTION_BRANCH}")
-        # A malformed HTTP 200 is not evidence that no workflow is in flight.
-        if not isinstance(doc, dict) or not isinstance(doc.get("workflow_runs"), list):
-            raise ValueError("WORKFLOW_RUNS_INVALID_SHAPE")
-        rows = doc["workflow_runs"]
-        if any(not isinstance(row, dict) for row in rows):
-            raise ValueError("WORKFLOW_RUNS_INVALID_ITEM")
-        # Every row must carry the fields the decision reads; an unreadable row could hide a run in flight.
-        for row in rows:
-            if type(row.get("id")) is not int or not isinstance(row.get("status"), str) \
-                    or not isinstance(row.get("created_at"), str):
-                raise ValueError("WORKFLOW_RUNS_INVALID_ITEM")
-            try:
-                dt.datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-            except ValueError:
-                raise ValueError("WORKFLOW_RUNS_INVALID_ITEM") from None
-        count = doc.get("total_count")
-        # total_count is required, and a page must hold exactly min(total_count, per_page=30) rows.
-        if type(count) is not int or count < 0 or len(rows) != min(count, 30):
-            raise ValueError(f"WORKFLOW_RUNS_COUNT_CONTRADICTION:count={count!r}:len={len(rows)}")
-        return rows
+        return check_runs_page(doc, 30)
+
+    def jobs_document(self, run_id: int, attempt: int | None) -> Any:
+        """The raw jobs document of one run (latest attempt) or of one attempt."""
+        tail = f"/attempts/{int(attempt)}" if attempt is not None else ""
+        return self._req("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}{tail}/jobs?per_page=30")
+
+    def run_document(self, run_id: int) -> Any:
+        """The raw document of one run (GET actions/runs/<id>)."""
+        return self._req("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}")
 
     def jobs(self, run_id: int, attempt: int | None) -> Any:
         """The jobs of one run (latest attempt) or of one attempt; a malformed answer raises."""
-        tail = f"/attempts/{int(attempt)}" if attempt is not None else ""
-        doc = self._req("GET", f"/repos/{self.repo}/actions/runs/{int(run_id)}{tail}/jobs?per_page=30")
+        doc = self.jobs_document(run_id, attempt)
         if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), list) or doc.get("total_count") != len(doc["jobs"]):
             raise ValueError("JOBS_INVALID_SHAPE")
         return doc["jobs"]
@@ -815,6 +889,18 @@ def run(gh, now: dt.datetime, self_run_id: int | None, clock=None) -> dict:
         errors.append("READ_ENVIRONMENT:INVALID_SHAPE")
         environment = {}
 
+    # The incident runs (INCIDENT_STUCK_RUNS) in the two censuses they block: two more reads each, read budget applies.
+    exempt: set[int] = set()
+    incident_lines: list[str] = []
+    for name, workflow in (("SELF", SELF_WORKFLOW), ("S1BRIEF", S1BRIEF["workflow"])):
+        if name in failed_reads:
+            continue
+        proven, lines = incident_census(
+            raw_runs[name], name, workflow, now,
+            lambda rid: gh.jobs_document(rid, 1), lambda rid: gh.run_document(rid))
+        exempt |= proven
+        incident_lines += lines
+
     # Decide on the clock as it is after the reads; slow reads must not dispatch on a stale "now".
     if clock is not None:
         later = clock()
@@ -834,7 +920,9 @@ def run(gh, now: dt.datetime, self_run_id: int | None, clock=None) -> dict:
                   close_runs=production_runs(raw_runs["CLOSE"]),
                   s1brief_runs=production_runs(raw_runs["S1BRIEF"]),
                   s1exec_runs=production_runs(raw_runs["S1EXEC"]),
-                  s1exec_reader=S1ExecReader(gh))
+                  s1exec_reader=S1ExecReader(gh),
+                  exempt_run_ids=frozenset(exempt))
+    plan["incident_stuck_runs"] = incident_lines
     plan["read_status"] = "DEGRADED" if failed_reads else "PASS"
     plan["failed_reads"] = sorted(failed_reads)
     if failed_reads:

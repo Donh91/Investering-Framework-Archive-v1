@@ -251,7 +251,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          active=$(gh run list --workflow entry-signal-ledger.yml --limit 20 --json status,createdAt --jq '[.[] | select(.status=="in_progress" or ((.status=="queued" or .status=="pending") and ((now - (.createdAt|fromdateiso8601)) < 21600)))] | length')
+          active=$(python3 scripts/orchestration/workflow_active_count_v1.py --workflow entry-signal-ledger.yml)
           if [ "$active" -gt 0 ]; then
             echo "ENTRY_SIGNAL_HANDOFF_ALREADY_ACTIVE count=$active"
           else
