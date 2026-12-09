@@ -48,6 +48,15 @@ defines the clock and the start price must be on main within the knowledge lag
 (``clock_committed_at_utc``). Its kill is CONSTANT_STATE_SHARE
 (constant_state_kill), and its valid weeks are the VDR_v1 weeks of
 RISK_STATE_BRIER_v1's renewal kill (vdr_weeks_from_verdict).
+
+Pairing (Kompas Pro CP2): a VDR week pairs into the renewal kill only when its
+set of scored row identities (PAIR_KEY_FIELDS: UTC day, forecast clock, start
+price, outcome) equals the renewal kill's own set for that week and both
+verdicts carry the same evaluated_at_utc. Equal row counts are not enough: the
+weekly VDR lands after Monday's Compass, so a VDR week usually scores Tuesday
+to Sunday against seven official days, and then CLIMATOLOGY stays the second
+comparator. RISK_VDR_v1's own week validity (5 rows) is for its own shadow
+evaluation only and never permits comparing unequal samples.
 """
 from __future__ import annotations
 
@@ -63,6 +72,7 @@ RENEWAL_BASIS = "RENEWED_BY_WEEKLY_RISK_ASSESSMENT"
 CARRIED = "WEEKLY_STATE_CARRIED"
 CONSTANT_STATE_SHARE = "CONSTANT_STATE_SHARE"
 VDR_REGISTRATION_ID = "RISK_VDR_v1"
+PAIR_KEY_FIELDS = ("day", "forecast_clock_utc", "start_price", "outcome")
 
 
 def params(registration: Mapping[str, Any]) -> dict[str, Any]:
@@ -209,10 +219,63 @@ def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None, carried: 
     return None
 
 
-def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: datetime) -> tuple[list[dict], dict]:
+def _clock_text(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def pair_key(row: Mapping[str, Any]) -> list | None:
+    """A scored row's identity for VDR pairing, [day, forecast clock, start price, outcome]; None if incomplete."""
+    clock = schema.parse_utc(row.get("forecast_clock_utc"))
+    price = _positive(row.get("start_price"))
+    outcome = row.get("outcome")
+    if clock is None or price is None or isinstance(outcome, bool) or outcome not in (TOUCHED, NOT_TOUCHED):
+        return None
+    return [str(row.get("day")), _clock_text(clock), price, int(outcome)]
+
+
+def _key_set(keys: Any, week: str | None = None) -> frozenset | None:
+    """Validated row identities as a set of tuples (one per day); None when any is malformed or a day repeats.
+
+    With ``week``, every day must lie in that ISO week.
+    """
+    if not isinstance(keys, (list, tuple)) or not keys:
+        return None
+    out, days = set(), set()
+    for key in keys:
+        if not isinstance(key, (list, tuple)) or len(key) != len(PAIR_KEY_FIELDS):
+            return None
+        day, clock, price, outcome = key
+        start, parsed = day_start(day), schema.parse_utc(clock)
+        if (start is None or parsed is None or not isinstance(clock, str) or _clock_text(parsed) != clock
+                or _positive(price) is None or isinstance(outcome, bool) or outcome not in (TOUCHED, NOT_TOUCHED)
+                or day in days or (week is not None and schema.week_key(start) != week)):
+            return None
+        days.add(day)
+        out.add((day, clock, float(price), int(outcome)))
+    return frozenset(out)
+
+
+def week_pair_keys(scored: Iterable[Mapping[str, Any]], keys: Mapping[str, Any]) -> dict[str, list | None]:
+    """{week: sorted row identities of its SCORED rows}; a week with an incomplete identity maps to None."""
+    out: dict[str, list | None] = {}
+    for row in scored:
+        if row.get("status") != schema.SCORED:
+            continue
+        week, key = str(row.get("week")), keys.get(str(row.get("day")))
+        current = out.setdefault(week, [])
+        if current is None or key is None:
+            out[week] = None
+        else:
+            current.append(list(key))
+    return {w: (None if v is None else sorted(v)) for w, v in out.items()}
+
+
+def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: datetime,
+               keys: dict | None = None) -> tuple[list[dict], dict]:
     """Each input row: day, week, state, state_basis, outcome (1, 0, UNTESTABLE or PENDING) and provenance.
 
     Point-in-time guards run first; DUPLICATE_ROW counts only rows that pass them.
+    With ``keys``, each SCORED row's day maps to its pair_key (a SCORED day is unique).
     """
     admitted, excluded = schema.split_admitted(rows, now)
     lag = p.get("knowledge_lag")
@@ -238,6 +301,8 @@ def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: dat
             probs = {"SUBJECT": p["map"][state], **p["comparators"]}
             item.update(status=schema.SCORED, reason=None,
                         brier={k: brier(v, outcome) for k, v in probs.items()})
+            if keys is not None:
+                keys[str(row.get("day"))] = pair_key(row)
         out.append(item)
     out.sort(key=lambda r: (str(r["day"]), schema.canonical_bytes(r)))
     return out, excluded
@@ -313,45 +378,77 @@ def constant_state_kill(weeks: Sequence[Mapping[str, Any]], rule: Mapping[str, A
             "state_share_6": schema.round6(hits / testable) if testable else None}
 
 
-def subject_weeks(weeks: Sequence[Mapping[str, Any]]) -> dict[str, float]:
-    """{week: subject mean Brier} for the settled valid weeks, at full precision."""
-    return {str(w["week"]): w["mean_brier"]["SUBJECT"] for w in settled_weeks(weeks) if w["valid"]}
+def subject_weeks(weeks: Sequence[Mapping[str, Any]],
+                  pair_keys: Mapping[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    """{week: {mean_brier, pair_keys}} for the settled valid weeks: the subject mean Brier at full precision
+    and the week's scored row identities (week_pair_keys)."""
+    keys = pair_keys if isinstance(pair_keys, Mapping) else {}
+    return {str(w["week"]): {"mean_brier": w["mean_brier"]["SUBJECT"], "pair_keys": keys.get(str(w["week"]))}
+            for w in settled_weeks(weeks) if w["valid"]}
 
 
-def vdr_weeks_from_verdict(doc: Any) -> dict[str, float]:
+def vdr_weeks_from_verdict(doc: Any, *, as_of: datetime | None) -> dict[str, dict[str, Any]]:
     """The ``vdr_weeks`` map for RISK_STATE_BRIER_v1's renewal kill from a RISK_VDR_v1 verdict.
 
-    Only a valid RISK_VDR_v1 verdict (no registration errors) counts, and only its
-    settled valid weeks (``subject_weeks``, full precision; the public week table
-    rounds to 6 decimals). Both verdicts are scored at the same evaluation time; a
-    VDR state first committed after a day's clock never makes that day testable, so
-    a late VDR file can never pair a week. Anything malformed gives an empty map.
+    Only a valid RISK_VDR_v1 verdict (no registration errors) evaluated at exactly
+    ``as_of`` (the renewal kill's own evaluation time) counts, and only its settled
+    valid weeks (``subject_weeks``: full-precision mean Brier, since the public week
+    table rounds to 6 decimals, plus the week's scored row identities). A VDR state
+    first committed after a day's clock never makes that day testable, so a late
+    VDR file never adds a day. Anything malformed gives an empty map.
     """
     if (not isinstance(doc, Mapping) or doc.get("registration_id") != VDR_REGISTRATION_ID
-            or doc.get("errors") != [] or doc.get("verdict") == schema.INVALID_REGISTRATION):
+            or doc.get("errors") != [] or doc.get("verdict") == schema.INVALID_REGISTRATION
+            or as_of is None or doc.get("evaluated_at_utc") != schema.iso(as_of)):
         return {}
     weeks = doc.get("subject_weeks")
     if not isinstance(weeks, Mapping):
         return {}
     out = {}
     for week, value in weeks.items():
-        number = schema.finite(value)
-        if not isinstance(week, str) or number is None:
+        if not isinstance(week, str) or not isinstance(value, Mapping):
             return {}  # a malformed verdict pairs no week (fail closed to CLIMATOLOGY)
-        out[week] = number
+        number, keys = schema.finite(value.get("mean_brier")), _key_set(value.get("pair_keys"), week)
+        if number is None or keys is None:
+            return {}
+        out[week] = {"mean_brier": number, "pair_keys": [list(k) for k in sorted(keys)]}
     return out
 
 
+def _vdr_pairing(renewal: Sequence[Mapping[str, Any]], vdr_weeks: Mapping[Any, Any],
+                 pair_keys: Any) -> tuple[float | None, dict[str, Any]]:
+    """The VDR_v1 mean over the renewal weeks and the pairing record; None unless every week pairs exactly."""
+    own_keys = pair_keys if isinstance(pair_keys, Mapping) else {}
+    for w in renewal:
+        week = w["week"]
+        own = _key_set(own_keys.get(week), week)
+        if own is None or len(own) != int(w.get("testable_rows") or 0):
+            return None, {"status": "UNPAIRED", "reason": "OWN_PAIR_KEYS_MISSING", "week": week}
+        entry = vdr_weeks.get(week)
+        theirs = _key_set(entry.get("pair_keys"), week) if isinstance(entry, Mapping) else None
+        if theirs is None or schema.finite(entry.get("mean_brier")) is None:
+            return None, {"status": "UNPAIRED", "reason": "VDR_ENTRY_MALFORMED", "week": week}
+        if theirs != own:
+            return None, {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH", "week": week}
+    mean = schema.mean(schema.finite(vdr_weeks[w["week"]]["mean_brier"]) for w in renewal)
+    return mean, {"status": "PAIRED", "weeks": len(renewal)}
+
+
 def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
-                 vdr_weeks: Mapping[str, float] | None = None) -> dict[str, Any]:
+                 vdr_weeks: Mapping[str, Any] | None = None,
+                 pair_keys: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Echo and no-gain kill over the first 8 valid renewal weeks; NOT_EVALUABLE before 8 exist.
 
-    ``vdr_weeks`` maps a week to the VDR_v1 mean Brier (only weeks where it is
-    paired). Loader contract (WO-CN2-04): a week enters ``vdr_weeks`` only from a
-    VDR_v1 file first committed to main by that week's end plus the grace, when the
-    week is first scored; otherwise a VDR week arriving later could flip the kill.
-    Entries whose key is not a string or whose value is not a finite number are
-    ignored, so a malformed map never crashes the kill.
+    ``vdr_weeks`` maps a week to {mean_brier, pair_keys} from vdr_weeks_from_verdict;
+    ``pair_keys`` maps a week to the kill's own scored row identities (week_pair_keys).
+    VDR_v1 is the second comparator only when all 8 renewal weeks pair exactly (the
+    same set of day, clock, start price and outcome, covering every testable row);
+    otherwise CLIMATOLOGY, and ``vdr_pairing`` names the first week that failed and
+    why. Without VDR weeks the output carries no ``vdr_pairing``. Loader contract
+    (WO-CN2-04): a week enters ``vdr_weeks`` only from a VDR_v1 file first committed
+    to main by that week's end plus the grace, when the week is first scored;
+    otherwise a VDR week arriving later could flip the kill. Entries for weeks
+    outside the 8 renewal weeks are never read, so they cannot void the pairing.
 
     The echo compares each renewal week's Monday state with the Monday state of
     the calendar week before it; an unknown previous Monday is not an echo.
@@ -364,10 +461,12 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     eps = p["tie_epsilon"]
     subject = schema.mean(w["mean_brier"]["SUBJECT"] for w in renewal)
     constant = schema.mean(w["mean_brier"]["CONSTANT_ELEVATED"] for w in renewal)
-    vdr = {str(k): float(v) for k, v in (vdr_weeks.items() if isinstance(vdr_weeks, Mapping) else ())
-           if isinstance(k, str) and schema.finite(v) is not None}
-    if all(w["week"] in vdr for w in renewal):
-        second_id, second = "VDR_v1", schema.mean(vdr[w["week"]] for w in renewal)
+    pairing = None
+    vdr_mean = None
+    if isinstance(vdr_weeks, Mapping) and vdr_weeks:
+        vdr_mean, pairing = _vdr_pairing(renewal, vdr_weeks, pair_keys)
+    if vdr_mean is not None:
+        second_id, second = "VDR_v1", vdr_mean
     else:
         second_id, second = "CLIMATOLOGY", schema.mean(w["mean_brier"]["CLIMATOLOGY"] for w in renewal)
     no_gain = not (subject < constant - eps) or not (subject < second - eps)
@@ -378,7 +477,10 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
         if prev is not None and w["monday_state"] == prev:
             echoes += 1
     echo = echoes >= p["echo_min_weeks"]
-    return {"status": "KILLED" if (no_gain or echo) else "NOT_KILLED", "renewal_weeks": 8,
-            "no_gain": no_gain, "second_comparator": second_id, "echo_weeks": echoes, "echo": echo,
-            "mean_brier_6": {"SUBJECT": schema.round6(subject), "CONSTANT_ELEVATED": schema.round6(constant),
-                             second_id: schema.round6(second)}}
+    out = {"status": "KILLED" if (no_gain or echo) else "NOT_KILLED", "renewal_weeks": 8,
+           "no_gain": no_gain, "second_comparator": second_id, "echo_weeks": echoes, "echo": echo,
+           "mean_brier_6": {"SUBJECT": schema.round6(subject), "CONSTANT_ELEVATED": schema.round6(constant),
+                            second_id: schema.round6(second)}}
+    if pairing is not None:
+        out["vdr_pairing"] = pairing
+    return out

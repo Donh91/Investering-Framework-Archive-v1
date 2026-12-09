@@ -104,11 +104,17 @@
   },
   "pairing": {
     "conditional_comparator": "VDR_v1",
-    "rule": "the settled valid weeks of this registration's verdict (subject_weeks, full precision) are the VDR_v1 weeks of RISK_STATE_BRIER_v1's renewal kill (scripts/research/scoreboard_1596/probability_family.py vdr_weeks_from_verdict); both verdicts are scored at the same evaluation time, and a week is paired only when this registration scores it valid, so a VDR file first committed after a day's clock never pairs that day",
+    "row_identity": [
+      "day",
+      "forecast_clock_utc",
+      "start_price",
+      "outcome"
+    ],
+    "rule": "a settled valid week of this registration's verdict (subject_weeks: full-precision mean Brier plus the week's scored row identities) is a paired VDR_v1 week of RISK_STATE_BRIER_v1's renewal kill only when (a) both verdicts carry the same evaluated_at_utc and (b) its set of scored row identities (row_identity: UTC day, forecast_clock_utc, start_price, outcome) equals exactly RISK_STATE_BRIER_v1's set of scored rows for that week; equal row counts are not enough. Any other week is unpaired, and with fewer than 8 paired renewal weeks RISK_STATE_BRIER_v1 keeps CLIMATOLOGY as its second comparator (scripts/research/scoreboard_1596/probability_family.py vdr_weeks_from_verdict and renewal_kill). A VDR file first committed after a day's clock never makes that day testable, so it never pairs that day. week_validity (min 5 testable rows) admits a week for this registration's own shadow evaluation only; it never permits comparing unequal samples. Under the current weekly issue time (after Monday's Compass) a VDR week scores Tuesday to Sunday, so it does not pair and CLIMATOLOGY remains; changing that issue time is a separately governed change",
     "with": "RISK_STATE_BRIER_v1"
   },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256. For this registration a row's first main commit is the commit holding the week's VDR shadow file, and unit.carried_rule applies.",
-  "prereg_sha256": "7143965f75bc51bd3991ba426218000f98299e840c413d31d184e9b8b0b5cbd7",
+  "prereg_sha256": "4e7ab42f913eb287ed52d581ab881b1c7f14ebf40c8150260b36633fd342432c",
   "promotion_rule": {
     "adjudication": {
       "adjudicated_by": [

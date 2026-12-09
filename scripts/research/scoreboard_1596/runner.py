@@ -177,15 +177,18 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
         outcome = probability_family.barrier_outcome(row.get("start_price"), schema.parse_utc(row.get("forecast_clock_utc")),
                                                      bars, p["horizon_hours"], p["level_pct"], now, p["grace"])
         rows.append({**row, "outcome": outcome})
-    scored, excluded = probability_family.score_rows(rows, p, now)
+    keys: dict = {}
+    scored, excluded = probability_family.score_rows(rows, p, now, keys=keys)
+    pair_keys = probability_family.week_pair_keys(scored, keys)
     comparators = list(p["comparators"])
     weeks = probability_family.week_table(scored, comparators, p["min_rows"], p["tie_epsilon"])
     decision = verdict.decide_looks(weeks, registration, now, method_changed=inputs.get("method_changed") is True)
     if p["kill_kind"] == probability_family.CONSTANT_STATE_SHARE:
         kill = {"constant_state_kill": probability_family.constant_state_kill(weeks, p["kill_rule"]),
-                "subject_weeks": probability_family.subject_weeks(weeks)}
+                "subject_weeks": probability_family.subject_weeks(weeks, pair_keys)}
     else:
-        kill = {"renewal_kill": probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"))}
+        kill = {"renewal_kill": probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"),
+                                                                pair_keys=pair_keys)}
     public_weeks = [{k: v for k, v in w.items() if k != "mean_brier"} for w in weeks]
     return {**decision, **kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}
 
