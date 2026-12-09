@@ -87,7 +87,7 @@
     "week_statistic": "mean Brier over the week's testable rows; reliability counts per state"
   },
   "notes": [
-    "SAME ROWS: the forecast clock, start price, outcome, state map, comparators, looks, decision rule and arrival rule are RISK_STATE_BRIER_v1's, so the two subjects are scored on the same days and events.",
+    "SAME ROWS: the forecast clock, start price, outcome, state map, comparators, looks, decision rule and arrival rule are RISK_STATE_BRIER_v1's, so the two subjects are scored on the same eligible daily grid and event. This does not guarantee identical scored sets: a day can be testable for one and not the other, so pairing requires identical row identities (pairing.row_identity).",
     "CARRIED STATE: the VDR state is issued once per ISO week and carried over its days, so it is on main before a row's clock; the official registration's guard (forecast committed within 60 minutes after its clock) would reject every carried day, so unit.carried_rule replaces it and still bounds the Compass clock commit by the same 60 minutes.",
     "STRICTER CHOICE: a state issued for another week is UNTESTABLE (STATE_WEEK_MISMATCH), even though the previous week's state is what readers see before the new weekly issue lands.",
     "WEEK VALIDITY 5 OF 7: Monday is UNTESTABLE by construction whenever the weekly issue lands after Monday's first Compass, so a full week has 6 testable days; 5 tolerates one more missing day.",
@@ -114,7 +114,7 @@
     "with": "RISK_STATE_BRIER_v1"
   },
   "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256. For this registration a row's first main commit is the commit holding the week's VDR shadow file, and unit.carried_rule applies.",
-  "prereg_sha256": "4e7ab42f913eb287ed52d581ab881b1c7f14ebf40c8150260b36633fd342432c",
+  "prereg_sha256": "26d308d5553ef39af2dc661e95a3d5ce2f2b49cf31ec4e6d00be537334755e61",
   "promotion_rule": {
     "adjudication": {
       "adjudicated_by": [

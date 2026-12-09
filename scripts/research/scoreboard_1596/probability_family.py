@@ -60,6 +60,8 @@ evaluation only and never permits comparing unequal samples.
 """
 from __future__ import annotations
 
+import math
+import re
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from typing import Any, Iterable, Mapping, Sequence
@@ -73,6 +75,7 @@ CARRIED = "WEEKLY_STATE_CARRIED"
 CONSTANT_STATE_SHARE = "CONSTANT_STATE_SHARE"
 VDR_REGISTRATION_ID = "RISK_VDR_v1"
 PAIR_KEY_FIELDS = ("day", "forecast_clock_utc", "start_price", "outcome")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def params(registration: Mapping[str, Any]) -> dict[str, Any]:
@@ -106,6 +109,23 @@ def pct(start: float, value: float) -> float:
 def _positive(value: Any) -> float | None:
     v = schema.finite(value)
     return v if v is not None and v > 0 else None
+
+
+def _number(value: Any) -> float | None:
+    """A finite float, or None for a non-number, a bool, or a value float() cannot represent (never raises)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        out = float(value)
+    except (OverflowError, ValueError):
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _brier_mean(value: Any) -> float | None:
+    """A mean Brier score: a finite number in [0, 1]; anything else is None."""
+    out = _number(value)
+    return out if out is not None and 0.0 <= out <= 1.0 else None
 
 
 def observed(bar: Mapping[str, Any] | None, full: bool) -> list[float] | None:
@@ -246,12 +266,13 @@ def _key_set(keys: Any, week: str | None = None) -> frozenset | None:
             return None
         day, clock, price, outcome = key
         start, parsed = day_start(day), schema.parse_utc(clock)
+        number = _number(price)
         if (start is None or parsed is None or not isinstance(clock, str) or _clock_text(parsed) != clock
-                or _positive(price) is None or isinstance(outcome, bool) or outcome not in (TOUCHED, NOT_TOUCHED)
+                or number is None or number <= 0 or isinstance(outcome, bool) or outcome not in (TOUCHED, NOT_TOUCHED)
                 or day in days or (week is not None and schema.week_key(start) != week)):
             return None
         days.add(day)
-        out.add((day, clock, float(price), int(outcome)))
+        out.add((day, clock, number, int(outcome)))
     return frozenset(out)
 
 
@@ -390,15 +411,24 @@ def subject_weeks(weeks: Sequence[Mapping[str, Any]],
 def vdr_weeks_from_verdict(doc: Any, *, as_of: datetime | None) -> dict[str, dict[str, Any]]:
     """The ``vdr_weeks`` map for RISK_STATE_BRIER_v1's renewal kill from a RISK_VDR_v1 verdict.
 
-    Only a valid RISK_VDR_v1 verdict (no registration errors) evaluated at exactly
-    ``as_of`` (the renewal kill's own evaluation time) counts, and only its settled
-    valid weeks (``subject_weeks``: full-precision mean Brier, since the public week
-    table rounds to 6 decimals, plus the week's scored row identities). A VDR state
-    first committed after a day's clock never makes that day testable, so a late
-    VDR file never adds a day. Anything malformed gives an empty map.
+    Only a complete RISK_VDR_v1 verdict envelope counts: the verdict contract, the
+    F-PRB family, a verdict in the enum other than INVALID_REGISTRATION, no
+    registration errors, 64-hex registration and prereg digests, and evaluated at
+    exactly ``as_of`` (the renewal kill's own evaluation time). Only its settled
+    valid weeks count (``subject_weeks``: the full-precision mean Brier, a number in
+    [0, 1], since the public week table rounds to 6 decimals, plus the week's scored
+    row identities). A VDR state first committed after a day's clock never makes
+    that day testable, so a late VDR file never adds a day. Anything malformed,
+    including a value float() cannot represent, gives an empty map. The envelope
+    is a declaration, not proof of origin: the runner takes the verdict only from
+    code (runner.run vdr_verdict), never from the inputs.
     """
-    if (not isinstance(doc, Mapping) or doc.get("registration_id") != VDR_REGISTRATION_ID
-            or doc.get("errors") != [] or doc.get("verdict") == schema.INVALID_REGISTRATION
+    if (not isinstance(doc, Mapping) or doc.get("contract") != schema.VERDICT_CONTRACT
+            or doc.get("registration_id") != VDR_REGISTRATION_ID or doc.get("family") != "F-PRB"
+            or doc.get("errors") != [] or doc.get("verdict") not in schema.VERDICTS
+            or doc.get("verdict") == schema.INVALID_REGISTRATION
+            or not all(isinstance(doc.get(k), str) and _SHA256.fullmatch(doc[k])
+                       for k in ("registration_sha256", "prereg_sha256"))
             or as_of is None or doc.get("evaluated_at_utc") != schema.iso(as_of)):
         return {}
     weeks = doc.get("subject_weeks")
@@ -408,7 +438,7 @@ def vdr_weeks_from_verdict(doc: Any, *, as_of: datetime | None) -> dict[str, dic
     for week, value in weeks.items():
         if not isinstance(week, str) or not isinstance(value, Mapping):
             return {}  # a malformed verdict pairs no week (fail closed to CLIMATOLOGY)
-        number, keys = schema.finite(value.get("mean_brier")), _key_set(value.get("pair_keys"), week)
+        number, keys = _brier_mean(value.get("mean_brier")), _key_set(value.get("pair_keys"), week)
         if number is None or keys is None:
             return {}
         out[week] = {"mean_brier": number, "pair_keys": [list(k) for k in sorted(keys)]}
@@ -426,11 +456,11 @@ def _vdr_pairing(renewal: Sequence[Mapping[str, Any]], vdr_weeks: Mapping[Any, A
             return None, {"status": "UNPAIRED", "reason": "OWN_PAIR_KEYS_MISSING", "week": week}
         entry = vdr_weeks.get(week)
         theirs = _key_set(entry.get("pair_keys"), week) if isinstance(entry, Mapping) else None
-        if theirs is None or schema.finite(entry.get("mean_brier")) is None:
+        if theirs is None or _brier_mean(entry.get("mean_brier")) is None:
             return None, {"status": "UNPAIRED", "reason": "VDR_ENTRY_MALFORMED", "week": week}
         if theirs != own:
             return None, {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH", "week": week}
-    mean = schema.mean(schema.finite(vdr_weeks[w["week"]]["mean_brier"]) for w in renewal)
+    mean = schema.mean(_brier_mean(vdr_weeks[w["week"]]["mean_brier"]) for w in renewal)
     return mean, {"status": "PAIRED", "weeks": len(renewal)}
 
 
