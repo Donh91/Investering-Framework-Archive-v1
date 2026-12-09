@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -600,11 +601,193 @@ def prospective_intake_for_verified_event(event: dict, result: dict) -> dict | N
     }
 
 
+def _publication_digest(value: bytes | None) -> str | None:
+    return None if value is None else hashlib.sha256(value).hexdigest()
+
+
+def _publication_json(value: dict) -> bytes:
+    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _publication_read(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
+def _publication_replace(path: Path, content: bytes) -> None:
+    """Atomic replacement and readback under the existing single-writer slot."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name("." + path.name + ".owner-tmp")
+    try:
+        with temporary.open("wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temporary, path)
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if path.read_bytes() != content:
+            raise OSError("owner publication readback mismatch: " + path.name)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _publication_rows(content: bytes | None) -> list[dict]:
+    if not content:
+        return []
+    if not content.endswith(b"\n"):
+        raise ValueError("owner JSONL incomplete final row")
+    rows = []
+    for line in content.splitlines():
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("owner JSONL non-object row")
+        rows.append(row)
+    return rows
+
+
+def _publication_append(rows: list[dict]) -> bytes:
+    return "".join(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+                   for row in rows).encode("utf-8")
+
+
+def _publication_plan_entry(root: Path, path: Path, content: bytes, append: bool = False) -> dict:
+    before = _publication_read(path)
+    after = (before or b"") + content if append else content
+    return {
+        "path": path.relative_to(root).as_posix(),
+        "before_sha256": _publication_digest(before),
+        "after_sha256": _publication_digest(after),
+        "operation": "APPEND" if append else "REPLACE",
+        "content_utf8": content.decode("utf-8"),
+    }
+
+
+def _publication_receipt_path(root: Path, run_id: str) -> Path:
+    return root / "write_receipts" / (hashlib.sha256(run_id.encode("utf-8")).hexdigest() + ".json")
+
+
+def _publication_date_path(root: Path, date_utc: str) -> Path:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_utc):
+        raise ValueError("invalid owner observation date")
+    datetime.strptime(date_utc, "%Y-%m-%d")
+    return root / date_utc[:4] / date_utc[5:7] / (date_utc + ".json")
+
+
+def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
+    """Resume only the original, hash-bound publication; never regenerate intake."""
+    digest = intent.get("intent_sha256")
+    body = {key: value for key, value in intent.items() if key != "intent_sha256"}
+    if (intent.get("contract") != "SITUATION_ROOM_OWNER_WRITE_INTENT_v1"
+            or digest != _publication_digest(_publication_json(body))):
+        raise ValueError("invalid owner write intent")
+    run_id = intent["run_id"]
+    dated = _publication_date_path(root, intent["observation_date_utc"])
+    allowed = {
+        dated.relative_to(root).as_posix(),
+        "LATEST.json", "EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl",
+    }
+    entries = intent["entries"]
+    paths = [entry["path"] for entry in entries]
+    if (not paths or len(paths) != len(set(paths))
+            or set(paths) - allowed
+            or not {dated.relative_to(root).as_posix(), "LATEST.json", "EVENT_LEDGER.jsonl"} <= set(paths)
+            or paths[-1] != "LATEST.json"):
+        raise ValueError("invalid owner write intent paths")
+    planned = []
+    # Preflight every target before mutating any of them. A different writer or
+    # corrupt/partial external file is a conflict, not permission to overwrite.
+    for entry in entries:
+        target = root / entry["path"]
+        current = _publication_read(target)
+        current_digest = _publication_digest(current)
+        if current_digest == entry["after_sha256"]:
+            planned.append((target, None, entry["after_sha256"]))
+            continue
+        if current_digest != entry["before_sha256"]:
+            raise ValueError("owner publication conflict: " + entry["path"])
+        content = entry["content_utf8"].encode("utf-8")
+        if entry["operation"] == "APPEND":
+            content = (current or b"") + content
+        elif entry["operation"] != "REPLACE":
+            raise ValueError("invalid owner write intent operation")
+        if _publication_digest(content) != entry["after_sha256"]:
+            raise ValueError("owner write intent content mismatch")
+        planned.append((target, content, entry["after_sha256"]))
+    for target, content, expected in planned:
+        if content is not None:
+            _publication_replace(target, content)
+        if _publication_digest(_publication_read(target)) != expected:
+            raise OSError("owner publication readback mismatch: " + target.name)
+    # LATEST is the last output and cannot advertise a partially published run.
+    receipt = {
+        "contract": "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1",
+        "authority": AUTHORITY,
+        "run_id": run_id,
+        "observation_date_utc": intent["observation_date_utc"],
+        "original_detection_time_utc": intent["original_detection_time_utc"],
+        "result_sha256": intent["result_sha256"],
+        "intent_sha256": digest,
+        "published_sha256": {entry["path"]: entry["after_sha256"] for entry in entries},
+        "status": "COMMITTED_LOCAL_READBACK",
+        "github_main_publication_verified": False,
+    }
+    receipt_path = _publication_receipt_path(root, run_id)
+    receipt_bytes = _publication_json(receipt)
+    existing_receipt = _publication_read(receipt_path)
+    if existing_receipt is not None and existing_receipt != receipt_bytes:
+        raise ValueError("conflicting owner publication receipt")
+    if existing_receipt is None:
+        _publication_replace(receipt_path, receipt_bytes)
+    if _publication_read(receipt_path) != receipt_bytes:
+        raise OSError("owner publication receipt readback mismatch")
+    intent_path.unlink()
+
+
 def write_outputs(root: Path, result: dict) -> dict:
     date_utc = result["observation_date_utc"]
-    year, month, _ = date_utc.split("-")
-    dated = root / year / month / f"{date_utc}.json"
-    dated.parent.mkdir(parents=True, exist_ok=True)
+    dated = _publication_date_path(root, date_utc)
+    run_id = result["run_id"]
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("owner result missing run identity")
+    result_bytes = _publication_json(result)
+    result_digest = _publication_digest(result_bytes)
+    intent_path = root / "OWNER_WRITE_INTENT.json"
+
+    # A pending transaction is the sole authority to repair a partial write.
+    # A later invocation may finish that exact intent but cannot refresh its
+    # evidence clock or create an intake from a legacy retained ledger row.
+    if intent_path.exists():
+        pending = json.loads(intent_path.read_bytes())
+        if pending.get("run_id") == run_id and pending.get("result_sha256") != result_digest:
+            raise ValueError("same owner run identity with different evidence")
+        _publication_complete(root, intent_path, pending)
+        if pending.get("run_id") == run_id:
+            return {
+                "status": "WROTE_INCOMING_RECORD",
+                "authoritative_run_id": run_id,
+                "authoritative_static_owner": is_static_dated_owner(result),
+            }
+
+    completed = _publication_receipt_path(root, run_id)
+    if completed.exists():
+        receipt = json.loads(completed.read_bytes())
+        if (receipt.get("contract") != "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1"
+                or receipt.get("run_id") != run_id or receipt.get("result_sha256") != result_digest):
+            raise ValueError("conflicting completed owner run identity")
+        if not dated.exists():
+            raise ValueError("completed owner run missing dated record")
+        previous = json.loads(dated.read_bytes())
+        return {
+            "status": "RETAINED_PRIOR_RECORD",
+            "authoritative_run_id": previous.get("run_id"),
+            "rejected_run_id": run_id,
+            "authoritative_static_owner": is_static_dated_owner(previous),
+        }
+
     if dated.exists():
         previous = json.loads(dated.read_text())
         if retain_dated_record(previous, result):
@@ -613,82 +796,70 @@ def write_outputs(root: Path, result: dict) -> dict:
             return {
                 "status": "RETAINED_PRIOR_RECORD",
                 "authoritative_run_id": previous.get("run_id"),
-                "rejected_run_id": result.get("run_id"),
+                "rejected_run_id": run_id,
                 "authoritative_static_owner": is_static_dated_owner(previous),
-            }  # Neither pointer nor event ledger may consume the rejected attempt.
+            }
         if previous != result:
             record_displaced(root, previous, result)
-    dated.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
-    root.mkdir(parents=True, exist_ok=True)
+
     latest = {
         "contract": "SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1",
         "authority": AUTHORITY,
         "observation_date_utc": date_utc,
         "daily_result": result["daily_result"],
         "run_status": result["run_status"],
-        "run_id": result["run_id"],
+        "run_id": run_id,
         "path": dated.as_posix(),
         "shared_row_tournament_eligible": False,
     }
-    (root / "LATEST.json").write_text(json.dumps(latest, sort_keys=True, indent=2) + "\n")
-
     ledger = root / "EVENT_LEDGER.jsonl"
-    existing: set[str] = set()
-    if ledger.exists():
-        for line in ledger.read_text().splitlines():
-            try:
-                row = json.loads(line)
-                if row.get("event_id"):
-                    existing.add(str(row["event_id"]))
-            except json.JSONDecodeError:
-                continue
-    # One intake per truly NEW verified event family, never backfilled from
-    # previously persisted events. The owner daily writer already owns the
-    # append-only ledger, so no new scheduler, model, writer or engine is made.
-    family_seen: set[str] = set()
-    if ledger.exists():
-        for line in ledger.read_text(encoding="utf-8").splitlines():
-            try:
-                historical = json.loads(line)
-                if historical.get("event_id") in existing and historical.get("event_family_id"):
-                    family_seen.add(historical["event_family_id"])
-            except json.JSONDecodeError:
-                continue
     intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
-    intake_families: set[str] = set()
-    if intake.exists():
-        for line in intake.read_text(encoding="utf-8").splitlines():
-            try:
-                seen_row = json.loads(line)
-                if seen_row.get("event_family_id"):
-                    intake_families.add(seen_row["event_family_id"])
-            except json.JSONDecodeError:
-                continue
-    intake_rows = []
-    with ledger.open("a", encoding="utf-8") as fh:
-        for event in result["events"]:
-            if event["event_id"] in existing:
-                continue
-            candidate = prospective_intake_for_verified_event(event, result)
-            # A previous occurrence of this family is NOT a fresh opportunity.
-            if candidate and event["event_family_id"] not in family_seen and event["event_family_id"] not in intake_families:
-                intake_rows.append(candidate)
-                intake_families.add(event["event_family_id"])
-            row = dict(event)
-            row["ledger_recorded_at_utc"] = result["detection_time_utc"]
-            row["shared_row_tournament_eligible"] = False
-            fh.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
-            existing.add(event["event_id"])
-            if event.get("event_family_id"):
-                family_seen.add(event["event_family_id"])
-    if intake_rows:
-        with intake.open("a", encoding="utf-8") as fh:
-            for candidate in intake_rows:
-                fh.write(json.dumps(candidate, sort_keys=True, separators=(",", ":")) + "\n")
+    history = _publication_rows(_publication_read(ledger))
+    old_intake = _publication_rows(_publication_read(intake))
+    existing = {str(row["event_id"]) for row in history if row.get("event_id")}
+    family_seen = {row["event_family_id"] for row in history if row.get("event_family_id")}
+    intake_families = {row["event_family_id"] for row in old_intake if row.get("event_family_id")}
+    ledger_rows, intake_rows = [], []
+    for event in result["events"]:
+        if event["event_id"] in existing:
+            continue
+        candidate = prospective_intake_for_verified_event(event, result)
+        if (candidate and event["event_family_id"] not in family_seen
+                and event["event_family_id"] not in intake_families):
+            intake_rows.append(candidate)
+            intake_families.add(event["event_family_id"])
+        row = dict(event)
+        row["ledger_recorded_at_utc"] = result["detection_time_utc"]
+        row["shared_row_tournament_eligible"] = False
+        ledger_rows.append(row)
+        existing.add(event["event_id"])
+        if event.get("event_family_id"):
+            family_seen.add(event["event_family_id"])
 
+    # Freeze the append decisions BEFORE touching any target. The plan stores
+    # only new JSONL rows, not a quadratic copy of historical ledgers.
+    entries = [
+        _publication_plan_entry(root, dated, result_bytes),
+        _publication_plan_entry(root, ledger, _publication_append(ledger_rows), append=True),
+    ]
+    if intake_rows:
+        entries.append(_publication_plan_entry(root, intake, _publication_append(intake_rows), append=True))
+    entries.append(_publication_plan_entry(root, root / "LATEST.json", _publication_json(latest)))
+    intent = {
+        "contract": "SITUATION_ROOM_OWNER_WRITE_INTENT_v1",
+        "authority": AUTHORITY,
+        "run_id": run_id,
+        "observation_date_utc": date_utc,
+        "original_detection_time_utc": result["detection_time_utc"],
+        "result_sha256": result_digest,
+        "entries": entries,
+    }
+    intent["intent_sha256"] = _publication_digest(_publication_json(intent))
+    _publication_replace(intent_path, _publication_json(intent))
+    _publication_complete(root, intent_path, intent)
     return {
         "status": "WROTE_INCOMING_RECORD",
-        "authoritative_run_id": result.get("run_id"),
+        "authoritative_run_id": run_id,
         "authoritative_static_owner": is_static_dated_owner(result),
     }
 
