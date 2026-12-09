@@ -21,7 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_shadow, vdr_shadow_bytes, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_shadow, vdr_shadow_persist, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -1152,12 +1152,13 @@ def main() -> None:
     # VDR_v1 SHADOW (owner D1 destination, D2 calibration first; DOT disposition on #2496): evaluated at the
     # forecast week's Monday 00:00Z from the tape known at the publication slot clock, written once per week and
     # bound here by hash. It never changes the protection state, publication, bands or actions.
+    # Persisted here, BEFORE the manifest is sealed (DOT CP03, Bridge #212/7564700639): a shadow read or write
+    # failure, or an existing file that is not a valid shadow of the week, is a NOT_BOUND row; it never stops the
+    # official issue, and a rejected existing file is never bound or rewritten.
     shadow_path = target_dir / VDR_SHADOW_FILE
-    shadow_bytes, shadow_existed = vdr_shadow_bytes(shadow_path, weekly_risk_shadow(
+    source_manifest["risk_shadow"] = vdr_shadow_persist(shadow_path, weekly_risk_shadow(
         repo, target_year, target_week, knowledge_cutoff=parse_utc(slot),
         issued_at=datetime.fromtimestamp(generated_unix, tz=timezone.utc)))
-    source_manifest["risk_shadow"] = {"file": VDR_SHADOW_FILE, "sha256": sha256_bytes(shadow_bytes),
-                                      "mode": "SHADOW", "official_output": False}
     if self_calibration_entry is not None:
         source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
@@ -1180,8 +1181,6 @@ def main() -> None:
     (target_dir / "CYCLE_NAVIGATOR_READABLE.md").write_text(value["readable_markdown"].rstrip() + "\n")
     (target_dir / "CYCLE_NAVIGATOR_X_READY.md").write_text(value["x_ready_markdown"].rstrip() + "\n")
     (target_dir / "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json").write_bytes(canonical_bytes(source_manifest))
-    if not shadow_existed:
-        shadow_path.write_bytes(shadow_bytes)
     binding = {
         "contract": "CN_PUBLIC_SERIES_BINDING_v1",
         "forecast_week": f"{target_year:04d}-W{target_week:02d}",

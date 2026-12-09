@@ -97,6 +97,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 from datetime import timedelta
@@ -320,7 +321,10 @@ def vdr_shadow(repo_root: Path, as_of: Any, knowledge_cutoff: Any, issued_at: An
         closes, rows = vdr_load_btc_closes(repo_root, commit, first, last)
     except Exception as exc:  # the publisher must never fail on a shadow
         return finish(_vdr_unavailable(as_of, "TAPE_UNREADABLE:" + type(exc).__name__))
-    record = vdr_evaluate(closes, as_of)
+    try:
+        record = vdr_evaluate(closes, as_of)
+    except Exception as exc:  # the publisher must never fail on a shadow
+        return finish(_vdr_unavailable(as_of, "EVALUATION_FAILED:" + type(exc).__name__))
     record["source"] = {
         "asset": "BTC", "tape": VDR_TAPE_DIR, "input_commit": commit,
         "first_bar_open_utc": _vdr_stamp(first), "last_bar_open_utc": _vdr_stamp(last),
@@ -330,12 +334,211 @@ def vdr_shadow(repo_root: Path, as_of: Any, knowledge_cutoff: Any, issued_at: An
     return finish(record)
 
 
-def vdr_shadow_bytes(path: Path, record: Mapping[str, Any]) -> tuple[bytes, bool]:
-    """Write-once: the bytes of an existing shadow file for the week (kept as is), else the new record's."""
-    path = Path(path)
-    if path.exists():
-        return path.read_bytes(), True
-    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode(), False
+VDR_SHADOW_ROW = {"file": VDR_SHADOW_FILE, "mode": VDR_MODE, "official_output": False}
+VDR_SHADOW_STATUSES = ("EVALUATED", "UNAVAILABLE")
+VDR_READBACK_CONTRACT = "CN_RISK_SHADOW_READBACK_v1"
+VDR_READBACK_FILES = {
+    "pointer": "CYCLE_NAVIGATOR_DELIVERY_POINTER.json",
+    "package": "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json",
+    "freeze": "CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+    "manifest": "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json",
+    "shadow": VDR_SHADOW_FILE,
+}
+
+
+def _vdr_canonical(record: Any) -> bytes:
+    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def vdr_shadow_valid(data: Any, forecast_week: Any) -> bool:
+    """True only for the bytes this module writes for ``forecast_week``: the canonical JSON of a VDR shadow record of
+    that week, with an EVALUATED/UNAVAILABLE status and no official authority. Nothing else is ever bound."""
+    if not isinstance(data, bytes) or not isinstance(forecast_week, str):
+        return False
+    try:
+        record = json.loads(data)
+        canonical = _vdr_canonical(record)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    authority = record.get("authority")
+    return (canonical == data and record.get("contract") == VDR_CONTRACT and record.get("mode") == VDR_MODE
+            and record.get("method") == VDR_METHOD and record.get("forecast_week") == forecast_week
+            and record.get("status") in VDR_SHADOW_STATUSES
+            and isinstance(authority, dict) and authority.get("official_output") is False)
+
+
+def vdr_shadow_persist(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
+    """Write-once persistence of the week's optional shadow file. Returns its source-manifest row. Never raises.
+
+    It runs BEFORE the source manifest is sealed, so the row says what really happened:
+    - an existing valid shadow of the week is kept byte for byte and bound (origin EXISTING);
+    - an existing path that is not one (bad bytes, another week, a directory or link, unreadable) is neither bound
+      nor rewritten: NOT_BOUND with the reason;
+    - otherwise the record is written now and bound only when its bytes read back (origin WRITTEN).
+    A shadow read or write failure is NOT_BOUND; it never stops or changes the official issue."""
+    def not_bound(reason: str) -> dict[str, Any]:
+        return {**VDR_SHADOW_ROW, "binding": "NOT_BOUND", "origin": None, "reason": reason, "sha256": None}
+
+    def bound(data: bytes, origin: str) -> dict[str, Any]:
+        return {**VDR_SHADOW_ROW, "binding": "BOUND", "origin": origin, "reason": None,
+                "sha256": hashlib.sha256(data).hexdigest()}
+
+    try:
+        path = Path(path)
+        week = record.get("forecast_week") if isinstance(record, Mapping) else None
+        if os.path.lexists(path):
+            if path.is_symlink() or not path.is_file():
+                return not_bound("EXISTING_SHADOW_NOT_A_FILE")
+            try:
+                data = path.read_bytes()
+            except OSError as exc:
+                return not_bound("EXISTING_SHADOW_UNREADABLE:" + type(exc).__name__)
+            return bound(data, "EXISTING") if vdr_shadow_valid(data, week) else not_bound("EXISTING_SHADOW_INVALID")
+        try:
+            data = _vdr_canonical(dict(record))
+        except (TypeError, ValueError, RecursionError) as exc:
+            return not_bound("SHADOW_RECORD_UNSERIALIZABLE:" + type(exc).__name__)
+        if not vdr_shadow_valid(data, week):
+            return not_bound("SHADOW_RECORD_INVALID")
+        try:
+            path.write_bytes(data)
+            written = path.read_bytes()
+        except OSError as exc:
+            return not_bound("SHADOW_WRITE_FAILED:" + type(exc).__name__)
+        return bound(data, "WRITTEN") if written == data else not_bound("SHADOW_WRITE_UNVERIFIED")
+    except Exception as exc:  # the official issue must never fail on its optional shadow
+        return not_bound("SHADOW_PERSISTENCE_FAILED:" + type(exc).__name__)
+
+
+def _vdr_ref_blob(repo_root: Path, commit: str, path: str) -> bytes | None:
+    try:
+        return _vdr_git(repo_root, "cat-file", "blob", "%s:%s" % (commit, path))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main") -> dict[str, Any]:
+    """Independent durable readback of the week's optional shadow, read at one commit of ``ref``, never from the
+    work tree. The official readback does not cover the shadow and is never read as proof of it.
+
+    SHADOW_DURABLE_PASS needs the whole chain at that commit: the delivery pointer binds the machine package and the
+    forecast freeze, the package binds the source manifest, the manifest's BOUND row binds the sidecar bytes, and
+    the sidecar is a valid shadow record of the manifest's target week. A NOT_BOUND row reads back as
+    SHADOW_NOT_BOUND, never as a pass. Never raises."""
+    receipt: dict[str, Any] = {"contract": VDR_READBACK_CONTRACT, "ref": ref, "commit": None, "week_dir": None,
+                               "status": "SHADOW_READBACK_FAIL", "reasons": [], "artifacts": {},
+                               "official_output": False}
+
+    def fail(reason: str) -> dict[str, Any]:
+        receipt["reasons"].append(reason)
+        return receipt
+
+    parts = str(week_dir).split("/") if isinstance(week_dir, str) else []
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        return fail("WEEK_DIR_INVALID")
+    receipt["week_dir"] = "/".join(parts)
+    if not isinstance(ref, str) or not ref or ref.startswith("-"):
+        return fail("REF_UNRESOLVED")
+    try:
+        commit = _vdr_git(repo_root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = ""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return fail("REF_UNRESOLVED")
+    receipt["commit"] = commit
+    blobs, sha = {}, {}
+    for key, name in VDR_READBACK_FILES.items():
+        relative = receipt["week_dir"] + "/" + name
+        blobs[key] = _vdr_ref_blob(repo_root, commit, relative)
+        sha[key] = hashlib.sha256(blobs[key]).hexdigest() if blobs[key] is not None else None
+        receipt["artifacts"][key] = {"path": relative, "sha256": sha[key]}
+    docs = {}
+    for key in ("pointer", "package", "manifest"):
+        if blobs[key] is None:
+            fail(key.upper() + "_MISSING_AT_REF")
+            continue
+        try:
+            docs[key] = json.loads(blobs[key])
+        except (ValueError, RecursionError):
+            docs[key] = None
+        if not isinstance(docs[key], dict):
+            fail(key.upper() + "_UNPARSABLE")
+    if blobs["freeze"] is None:
+        fail("FREEZE_MISSING_AT_REF")
+    if receipt["reasons"]:
+        return receipt
+    if docs["pointer"].get("machine_package_sha256") != sha["package"]:
+        fail("PACKAGE_NOT_BOUND_BY_POINTER")
+    if docs["pointer"].get("forecast_freeze_sha256") != sha["freeze"]:
+        fail("FREEZE_NOT_BOUND_BY_POINTER")
+    if docs["package"].get("source_manifest_sha256") != sha["manifest"]:
+        fail("MANIFEST_NOT_BOUND_BY_PACKAGE")
+    if receipt["reasons"]:
+        return receipt
+    manifest = docs["manifest"]
+    row = manifest.get("risk_shadow")
+    if not isinstance(row, dict) or row.get("file") != VDR_SHADOW_FILE:
+        return fail("MANIFEST_HAS_NO_SHADOW_ROW")
+    if row.get("binding") != "BOUND":
+        receipt["status"] = "SHADOW_NOT_BOUND"
+        receipt["reasons"].append("NOT_BOUND:%s" % row.get("reason"))
+        return receipt
+    year, week = manifest.get("target_iso_year"), manifest.get("target_iso_week")
+    if isinstance(year, bool) or isinstance(week, bool) or not isinstance(year, int) or not isinstance(week, int):
+        return fail("MANIFEST_TARGET_WEEK_INVALID")
+    if blobs["shadow"] is None:
+        return fail("SHADOW_MISSING_AT_REF")
+    if row.get("sha256") != sha["shadow"]:
+        return fail("SHADOW_BYTES_DIFFER_FROM_MANIFEST")
+    if not vdr_shadow_valid(blobs["shadow"], "%04d-W%02d" % (year, week)):
+        return fail("SHADOW_RECORD_INVALID")
+    receipt["status"] = "SHADOW_DURABLE_PASS"
+    return receipt
+
+
+def vdr_shadow_readback_main(argv: list[str] | None = None) -> int:
+    """CLI for the optional shadow readback step: exit 0 only on SHADOW_DURABLE_PASS, 2 on SHADOW_NOT_BOUND, 1 on
+    a failure. The workflow step runs it after the official readback and never lets it block the official issue."""
+    import argparse
+    ap = argparse.ArgumentParser(description="Optional VDR SHADOW durable readback; never an official gate.")
+    ap.add_argument("--repo-root", type=Path, default=Path("."))
+    ap.add_argument("--pointer", default="05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json",
+                    help="repository path of the pointer whose week_dir is read back, read at --ref")
+    ap.add_argument("--ref", default="origin/main")
+    ap.add_argument("--output", type=Path, required=True)
+    args = ap.parse_args(argv)
+    commit = ""
+    if not args.ref.startswith("-"):
+        try:
+            commit = _vdr_git(args.repo_root, "rev-parse", "--verify", "--quiet",
+                              args.ref + "^{commit}").decode().strip()
+        except (OSError, subprocess.SubprocessError):
+            commit = ""
+    reason, week_dir = None, None
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        reason = "REF_UNRESOLVED"
+    else:
+        pointer = _vdr_ref_blob(args.repo_root, commit, args.pointer)
+        if pointer is None:
+            reason = "POINTER_MISSING_AT_REF"
+        else:
+            try:
+                week_dir = json.loads(pointer)["week_dir"]
+            except (ValueError, TypeError, KeyError, IndexError, RecursionError) as exc:
+                reason = "POINTER_UNREADABLE:" + type(exc).__name__
+    if reason is None:
+        receipt = vdr_shadow_readback(args.repo_root, week_dir, commit)
+    else:
+        receipt = {"contract": VDR_READBACK_CONTRACT, "ref": commit or None, "commit": commit or None,
+                   "week_dir": None, "status": "SHADOW_READBACK_FAIL", "artifacts": {}, "official_output": False,
+                   "reasons": [reason]}
+    receipt["requested_ref"] = args.ref
+    receipt["pointer"] = args.pointer
+    args.output.write_bytes(_vdr_canonical(receipt))
+    print(receipt["status"])
+    return {"SHADOW_DURABLE_PASS": 0, "SHADOW_NOT_BOUND": 2}.get(receipt["status"], 1)
 
 
 def build_offline_value(context, baseline, previous, year, week, issue, public_issue,
@@ -704,3 +907,7 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     # No public 28d direction or alternate public forecast before the original
     # authority owner explicitly admits it. Preserve both public texts exactly.
     return out
+
+
+if __name__ == "__main__":
+    raise SystemExit(vdr_shadow_readback_main())
