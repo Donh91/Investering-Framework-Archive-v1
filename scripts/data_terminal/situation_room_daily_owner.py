@@ -654,6 +654,69 @@ def _publication_append(rows: list[dict]) -> bytes:
                    for row in rows).encode("utf-8")
 
 
+def validate_newsft_terminal_receipts(root: Path) -> set[str]:
+    """Read immutable missed/abstained dispositions, never authorize scoring."""
+    records = _publication_rows(_publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    if not records:
+        return set()
+    raw = _publication_read(root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl")
+    intake = _publication_rows(raw)
+    lines = (raw or b"").splitlines(keepends=True)
+    # Verify an original Git blob as an exact append-only prefix, even after
+    # later candidates have been appended. Cache only the requested digests.
+    needed = {r.get("original_intake_git_blob_sha") for r in records}
+    if any(not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha) for sha in needed):
+        raise ValueError("invalid terminal intake blob identity")
+    prefixes = {}
+    offset = 0
+    for index, line in enumerate(lines, 1):
+        offset += len(line)
+        if needed <= prefixes.keys():
+            break
+        prefix = raw[:offset]
+        digest = hashlib.sha1(b"blob " + str(offset).encode("ascii") + b"\x00" + prefix).hexdigest()
+        if digest in needed:
+            prefixes[digest] = index
+    families = set()
+    identities = ("event_id", "event_family_id", "source_run_id", "primary_source_sha256",
+                  "first_local_evidence_usable_utc")
+    forbidden = ("outcome_retrieval_performed", "outcome_scoring_authorized", "admitted_to_N50",
+                 "official_compass_effect", "market_or_portfolio_effect")
+    baseline_keys = ("B0_HEADLINE_POLARITY", "B1_VERIFIED_FACT_IMMEDIATE_REACTION", "B2_NEWS_EVIDENCE_CARD")
+    for record in records:
+        line = record.get("original_intake_line")
+        bound = prefixes.get(record["original_intake_git_blob_sha"], 0)
+        if (record.get("contract") != "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1"
+                or record.get("authority") != AUTHORITY
+                or record.get("status") not in {"MISSED_NO_TIMELY_FREEZE", "ABSTAINED"}
+                or record.get("original_intake_path") !=
+                "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+                or type(line) is not int or not 1 <= line <= bound
+                or not isinstance(record.get("adjudication_reference"), str)
+                or not record["adjudication_reference"].startswith(
+                    "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-")
+                or any(record.get(key) is not False for key in forbidden)):
+            raise ValueError("invalid NEWSFT terminal receipt")
+        source = intake[line - 1]
+        family = record.get("event_family_id")
+        if (not isinstance(family, str) or not family or family in families
+                or any(not record.get(key) or record[key] != source.get(key) for key in identities)
+                or source.get("contract") != "NEWS_INTELLIGENCE_PROSPECTIVE_INTAKE_v1"
+                or source.get("admitted_to_N50") is not False
+                or source.get("outcome_scoring_authorized") is not False
+                or any(key not in source or source[key] is not None for key in baseline_keys)):
+            raise ValueError("conflicting NEWSFT terminal receipt")
+        try:
+            recorded = datetime.fromisoformat(record["recorded_utc"].replace("Z", "+00:00"))
+            usable = datetime.fromisoformat(record["first_local_evidence_usable_utc"].replace("Z", "+00:00"))
+            if recorded.tzinfo is None or usable.tzinfo is None or recorded < usable:
+                raise ValueError("terminal clock before evidence")
+        except (KeyError, AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("invalid NEWSFT terminal clock") from exc
+        families.add(family)
+    return families
+
+
 def _publication_plan_entry(root: Path, path: Path, content: bytes, append: bool = False) -> dict:
     before = _publication_read(path)
     after = (before or b"") + content if append else content
@@ -749,6 +812,7 @@ def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
 
 
 def write_outputs(root: Path, result: dict) -> dict:
+    terminal_families = validate_newsft_terminal_receipts(root)
     date_utc = result["observation_date_utc"]
     dated = _publication_date_path(root, date_utc)
     run_id = result["run_id"]
@@ -826,7 +890,7 @@ def write_outputs(root: Path, result: dict) -> dict:
     old_intake = _publication_rows(_publication_read(intake))
     existing = {str(row["event_id"]) for row in history if row.get("event_id")}
     family_seen = {row["event_family_id"] for row in history if row.get("event_family_id")}
-    intake_families = {row["event_family_id"] for row in old_intake if row.get("event_family_id")}
+    intake_families = {row["event_family_id"] for row in old_intake if row.get("event_family_id")} | terminal_families
     ledger_rows, intake_rows = [], []
     for event in result["events"]:
         if event["event_id"] in existing:
