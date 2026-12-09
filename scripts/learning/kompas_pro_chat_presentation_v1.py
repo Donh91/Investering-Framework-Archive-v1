@@ -97,13 +97,22 @@ def validate_analysis_overlay(analyst: Mapping[str, Any], *, as_of_utc: str) -> 
         falsifier = row.get("falsifier")
         if not isinstance(falsifier, str) or len(falsifier.strip()) < 10:
             raise ValueError("ANALYST_FALSIFIER_REQUIRED")
+        qualitative = row.get("qualitative_only", False)
+        if type(qualitative) is not bool:
+            raise ValueError("QUALITATIVE_MODE_INVALID")
         cases = row.get("cases")
-        if not isinstance(cases, Mapping) or set(cases) != {"base", "bull", "bear"}:
-            raise ValueError("ALL_THREE_CONDITIONAL_CASES_REQUIRED")
-        valid_cases = {name: _validate_case(case) for name, case in cases.items()}
+        if qualitative:
+            if cases is not None:
+                raise ValueError("QUALITATIVE_PRICE_CONFLICT")
+            valid_cases = None
+        else:
+            if not isinstance(cases, Mapping) or set(cases) != {"base", "bull", "bear"}:
+                raise ValueError("ALL_THREE_CONDITIONAL_CASES_REQUIRED")
+            valid_cases = {name: _validate_case(case) for name, case in cases.items()}
         result[horizon_id] = {
             "classification": "PRO_ANALYSIS_NONBINDING_UNCALIBRATED",
             "direction": direction, "quote": row["quote"], "cases": valid_cases,
+            **({"qualitative_only": True} if qualitative else {}),
             "assessed_at_utc": row["assessed_at_utc"],
             "source_observed_at_utc": row["source_observed_at_utc"],
             "source_refs": list(evidence), "method": method,
@@ -187,10 +196,17 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         if official_ok and field:
             raw_h = (official.get("horizons") or {}).get(field) or {}
             direction = raw_h.get("expected_direction")
-            if direction in ("UP", "DOWN", "MIXED", "SIDEWAYS", "LEAN_BULLISH", "LEAN_BEARISH"):
+            if direction in ("UP", "DOWN", "MIXED", "SIDEWAYS", "LEAN_BULLISH", "LEAN_BEARISH", "NO_EDGE", "UNAVAILABLE"):
                 signal = f"OBSERVATION {direction}" if hid == "H0_12H" else f"OFFICIAL {direction}"
+        elif field:
+            signal = "OFFICIAL KILDE UTILGÆNGELIG / FORÆLDET"
         r = rows.get(hid)
-        price = f"PRO ANALYSIS, base {_price_range(r['cases']['base'], r['quote'])}" if r else "Ikke udstedt / ingen selvstændig analyse"
+        price = "Ikke udstedt / ingen selvstændig analyse"
+        if r:
+            if r.get("qualitative_only") is True:
+                price = f"PRO ANALYSIS, retning {r['direction']} (ingen pris udstedt)"
+            else:
+                price = f"PRO ANALYSIS, base {_price_range(r['cases']['base'], r['quote'])}; retning {r['direction']}"
         if hid == "NOW":
             price = f"Observation: {spot_str}"
         hdr.append(f"| {name} | {signal} | {price} |")
@@ -223,7 +239,11 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
             r = rows.get(hid)
             if not r:
                 continue
-            hdr.append(f"- {hid}: bear {_price_range(r['cases']['bear'], r['quote'])}, base {_price_range(r['cases']['base'], r['quote'])}, bull {_price_range(r['cases']['bull'], r['quote'])}. {r['method']}. Ugyldiggøres hvis: {_inline(r['falsifier'])}. Kilder: {', '.join(_inline(ref) for ref in r['source_refs'])}. Kildeobserveret {r['source_observed_at_utc']}; analyseret {r['assessed_at_utc']}.")
+            if r.get("qualitative_only") is True:
+                scenario = f"retning {r['direction']}; ingen prisestimat"
+            else:
+                scenario = f"bear {_price_range(r['cases']['bear'], r['quote'])}, base {_price_range(r['cases']['base'], r['quote'])}, bull {_price_range(r['cases']['bull'], r['quote'])}; retning {r['direction']}"
+            hdr.append(f"- {hid}: {scenario}. {r['method']}. Antagelser: {'; '.join(_inline(a) for a in r['assumptions'])}. Ugyldiggøres hvis: {_inline(r['falsifier'])}. Kilder: {', '.join(_inline(ref) for ref in r['source_refs'])}. Kildeobserveret {r['source_observed_at_utc']}; analyseret {r['assessed_at_utc']}.")
     if not isinstance(interpretation, str) or not interpretation.strip():
         raise ValueError("ANALYST_INTERPRETATION_REQUIRED")
     hdr.extend(["", "## 🧠 MIN FORTOLKNING · NÆSTE 1–3 DAGE", _inline(interpretation.strip())])
