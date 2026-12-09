@@ -240,5 +240,45 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertNotIn("OFFICIAL MIXED", text)
         self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
 
+
+    def test_qualitative_three_cases_render_without_price_or_action_authority(self):
+        x = row("CONDITIONAL_MACRO_CYCLE")
+        x.update(qualitative_only=True, cases=None, direction="NO_EDGE",
+                 qualitative_cases={"base": "Retest then stabilization",
+                                    "bull": "Broad recovery confirms",
+                                    "bear": "Contraction persists"})
+        result = validate_analysis_overlay({"H21_30D": x}, as_of_utc=AS_OF)
+        self.assertEqual(result["H21_30D"]["qualitative_cases"], x["qualitative_cases"])
+        text = render_chat(ledger(), official(), official_pointer=pointer(),
+                           as_of_utc=AS_OF, analyst={"H21_30D": x})
+        self.assertIn("base: Retest then stabilization", text)
+        self.assertIn("bull: Broad recovery confirms", text)
+        self.assertIn("bear: Contraction persists", text)
+        self.assertIn("ingen prisestimat", text)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertNotIn("73.500", text)
+
+    def test_qualitative_case_contract_rejects_partial_or_structured_authority(self):
+        x = row()
+        x.update(qualitative_only=True, cases=None)
+        cases = {"base": "Stabilization", "bull": "Recovery", "bear": "Contraction"}
+        for invalid in ({"base": "Stabilization"}, {**cases, "bear": " "},
+                        {**cases, "bull": {"probability": 0.9}},
+                        {**cases, "extra": "Unqualified"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "QUALITATIVE_CASES_INVALID"):
+                validate_analysis_overlay({"H8_14D": {**x, "qualitative_cases": invalid}}, as_of_utc=AS_OF)
+        with self.assertRaisesRegex(ValueError, "QUALITATIVE_CASES_REQUIRE_QUALITATIVE_MODE"):
+            validate_analysis_overlay({"H8_14D": {**row(), "qualitative_cases": cases}}, as_of_utc=AS_OF)
+
+    def test_tactical_table_includes_longer_analyst_direction_without_new_action(self):
+        x = row()
+        x.update(qualitative_only=True, cases=None, direction="CAUTIOUS_DOWN")
+        text = render_chat(ledger(), official(), official_pointer=pointer(),
+                           as_of_utc=AS_OF, analyst={"H8_14D": x})
+        tactical = text.split("## Mit taktiske Kompas")[1].split("## Aktivklasser")[0]
+        self.assertIn("| H8_14D | IKKE UDSTEDT; PRO ANALYSIS CAUTIOUS_DOWN | Ingen ny officiel handling |", tactical)
+        self.assertIn("| H15_21D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
+        self.assertIn("| H21_30D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
+
 if __name__ == "__main__":
     unittest.main()
