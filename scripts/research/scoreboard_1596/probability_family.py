@@ -37,10 +37,22 @@ m6_warning_event_outcomes.pct does. In binary floating point a low exactly
 The renewal kill concerns the CN paid risk renewal (CN-05), whose budget is
 at most 1 paid call per ISO week; Master Monday is outside the CN paid
 budget (owner 2026-12-03 D4). This module makes no call of any kind.
+
+RISK_VDR_v1 (WO-CN2-06) scores the VDR_v1 shadow state on the same rows. That
+state is issued once per ISO week and carried over its days, so it is on main
+BEFORE a row's clock; its registration sets unit.forecast_issue to
+WEEKLY_STATE_CARRIED and the carried guard applies instead: the state must be on
+main at or before the clock (STATE_COMMITTED_AFTER_CLOCK otherwise) and issued
+for the row's own week (STATE_WEEK_MISMATCH otherwise), and the Compass that
+defines the clock and the start price must be on main within the knowledge lag
+(``clock_committed_at_utc``). Its kill is CONSTANT_STATE_SHARE
+(constant_state_kill), and its valid weeks are the VDR_v1 weeks of
+RISK_STATE_BRIER_v1's renewal kill (vdr_weeks_from_verdict).
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 from typing import Any, Iterable, Mapping, Sequence
 
 from scripts.research.scoreboard_1596 import schema
@@ -48,11 +60,15 @@ from scripts.research.scoreboard_1596 import schema
 TOUCHED, NOT_TOUCHED, UNTESTABLE, PENDING = 1, 0, "UNTESTABLE", "PENDING"
 DAY = timedelta(days=1)
 RENEWAL_BASIS = "RENEWED_BY_WEEKLY_RISK_ASSESSMENT"
+CARRIED = "WEEKLY_STATE_CARRIED"
+CONSTANT_STATE_SHARE = "CONSTANT_STATE_SHARE"
+VDR_REGISTRATION_ID = "RISK_VDR_v1"
 
 
 def params(registration: Mapping[str, Any]) -> dict[str, Any]:
     outcome = registration["outcome"]
     unit = registration["unit"]
+    kill = registration["kill_rule"] if isinstance(registration["kill_rule"], Mapping) else {}
     return {
         "grace": schema.grace(registration),
         "knowledge_lag": timedelta(minutes=int(unit["knowledge_max_commit_lag_minutes"])),
@@ -62,7 +78,10 @@ def params(registration: Mapping[str, Any]) -> dict[str, Any]:
         "min_rows": int(registration["week_validity"]["min_rows"]),
         "horizon_hours": int(outcome["horizon_hours"]),
         "level_pct": float(outcome["level_pct"]),
-        "echo_min_weeks": int(registration["kill_rule"]["echo_min_weeks"]),
+        "echo_min_weeks": int(kill["echo_min_weeks"]) if "echo_min_weeks" in kill else None,
+        "carried": unit.get("forecast_issue") == CARRIED,
+        "kill_kind": kill.get("kind"),
+        "kill_rule": dict(kill),
     }
 
 
@@ -136,7 +155,8 @@ def barrier_outcome(start_price: Any, knowledge_utc: datetime | None, bars: Mapp
 
 
 ARRIVAL_REASONS = ("WEEK_LABEL_MISMATCH", "FORECAST_CLOCK_UNKNOWN", "FORECAST_CLOCK_OUTSIDE_DAY",
-                   "FORECAST_CLOCK_AFTER_COMMIT", "LATE_FORECAST_COMMIT")
+                   "FORECAST_CLOCK_AFTER_COMMIT", "LATE_FORECAST_COMMIT",
+                   "STATE_COMMITTED_AFTER_CLOCK", "STATE_WEEK_MISMATCH")
 
 
 def day_start(value: Any) -> datetime | None:
@@ -154,8 +174,15 @@ def day_start(value: Any) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.strftime("%Y-%m-%d") == value else None
 
 
-def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None) -> str | None:
-    """The first point-in-time guard the row fails (one of ARRIVAL_REASONS), or None."""
+def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None, carried: bool = False) -> str | None:
+    """The first point-in-time guard the row fails (one of ARRIVAL_REASONS), or None.
+
+    ``carried`` (unit.forecast_issue WEEKLY_STATE_CARRIED): the row's
+    ``committed_at_utc`` is the first main commit holding the weekly state and
+    must be at or before the clock; ``clock_committed_at_utc`` is the first main
+    commit holding the Compass that defines the clock and must be within the lag
+    after it; ``state_week`` (the state's forecast week) must be the row's week.
+    """
     day = day_start(row.get("day"))
     if day is None or row.get("week") != schema.week_key(day):
         return "WEEK_LABEL_MISMATCH"
@@ -167,10 +194,18 @@ def point_in_time_error(row: Mapping[str, Any], lag: timedelta | None) -> str | 
     if not day <= clock < day + DAY:
         return "FORECAST_CLOCK_OUTSIDE_DAY"
     committed = schema.committed_at(row)
+    if carried:
+        if committed is None or committed > clock:
+            return "STATE_COMMITTED_AFTER_CLOCK"
+        committed = schema.parse_utc(row.get("clock_committed_at_utc"))
+        if committed is None:
+            return "FORECAST_CLOCK_AFTER_COMMIT"
     if committed < clock:
         return "FORECAST_CLOCK_AFTER_COMMIT"
     if committed - clock > lag:
         return "LATE_FORECAST_COMMIT"
+    if carried and row.get("state_week") != row.get("week"):
+        return "STATE_WEEK_MISMATCH"
     return None
 
 
@@ -181,7 +216,8 @@ def score_rows(rows: Iterable[Mapping[str, Any]], p: Mapping[str, Any], now: dat
     """
     admitted, excluded = schema.split_admitted(rows, now)
     lag = p.get("knowledge_lag")
-    guard = {id(row): point_in_time_error(row, lag) for row in admitted}
+    carried = p.get("carried") is True
+    guard = {id(row): point_in_time_error(row, lag, carried) for row in admitted}
     duplicated = schema.duplicate_keys([r for r in admitted if guard[id(r)] is None], lambda r: str(r.get("day")))
     out = []
     for row in admitted:
@@ -246,6 +282,66 @@ def week_table(scored: Iterable[Mapping[str, Any]], comparators: Sequence[str], 
     return out
 
 
+def settled_weeks(weeks: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The weeks before the first week still holding PENDING rows, in week order.
+
+    Unsettled prefix (as in verdict.decide_looks): a week still holding PENDING rows,
+    and every later week, waits; so a kill never skips a week that could still
+    become valid.
+    """
+    ordered = sorted(weeks, key=lambda w: w["week"])
+    cut = next((i for i, w in enumerate(ordered) if int(w.get("pending_rows") or 0) > 0), len(ordered))
+    return ordered[:cut]
+
+
+def constant_state_kill(weeks: Sequence[Mapping[str, Any]], rule: Mapping[str, Any]) -> dict[str, Any]:
+    """WO-CN2-06 kill: KILLED when ``rule["state"]`` is at least ``rule["min_share"]`` of the
+    testable rows of the first ``rule["weeks"]`` valid weeks; NOT_EVALUABLE before they exist.
+
+    The share is compared exactly (Fraction of the decimal min_share), so 0.9 of 50 rows is 45.
+    """
+    n = int(rule["weeks"])
+    state = str(rule["state"])
+    valid = [w for w in settled_weeks(weeks) if w["valid"]][:n]
+    if len(valid) < n:
+        return {"status": "NOT_EVALUABLE", "valid_weeks": len(valid)}
+    testable = sum(int(w["testable_rows"]) for w in valid)
+    hits = sum(int((w.get("reliability") or {}).get(state, {}).get("n", 0)) for w in valid)
+    killed = testable > 0 and Fraction(hits) >= Fraction(str(rule["min_share"])) * testable
+    return {"status": "KILLED" if killed else "NOT_KILLED", "valid_weeks": n, "state": state,
+            "testable_rows": testable, "state_rows": hits,
+            "state_share_6": schema.round6(hits / testable) if testable else None}
+
+
+def subject_weeks(weeks: Sequence[Mapping[str, Any]]) -> dict[str, float]:
+    """{week: subject mean Brier} for the settled valid weeks, at full precision."""
+    return {str(w["week"]): w["mean_brier"]["SUBJECT"] for w in settled_weeks(weeks) if w["valid"]}
+
+
+def vdr_weeks_from_verdict(doc: Any) -> dict[str, float]:
+    """The ``vdr_weeks`` map for RISK_STATE_BRIER_v1's renewal kill from a RISK_VDR_v1 verdict.
+
+    Only a valid RISK_VDR_v1 verdict (no registration errors) counts, and only its
+    settled valid weeks (``subject_weeks``, full precision; the public week table
+    rounds to 6 decimals). Both verdicts are scored at the same evaluation time; a
+    VDR state first committed after a day's clock never makes that day testable, so
+    a late VDR file can never pair a week. Anything malformed gives an empty map.
+    """
+    if (not isinstance(doc, Mapping) or doc.get("registration_id") != VDR_REGISTRATION_ID
+            or doc.get("errors") != [] or doc.get("verdict") == schema.INVALID_REGISTRATION):
+        return {}
+    weeks = doc.get("subject_weeks")
+    if not isinstance(weeks, Mapping):
+        return {}
+    out = {}
+    for week, value in weeks.items():
+        number = schema.finite(value)
+        if not isinstance(week, str) or number is None:
+            return {}  # a malformed verdict pairs no week (fail closed to CLIMATOLOGY)
+        out[week] = number
+    return out
+
+
 def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
                  vdr_weeks: Mapping[str, float] | None = None) -> dict[str, Any]:
     """Echo and no-gain kill over the first 8 valid renewal weeks; NOT_EVALUABLE before 8 exist.
@@ -260,11 +356,8 @@ def renewal_kill(weeks: Sequence[Mapping[str, Any]], p: Mapping[str, Any], *,
     The echo compares each renewal week's Monday state with the Monday state of
     the calendar week before it; an unknown previous Monday is not an echo.
     """
-    # Unsettled prefix (as in verdict.decide_looks): a week still holding PENDING rows, and every later
-    # week, waits; so the kill never skips a week that could later become a valid renewal week.
-    ordered = sorted(weeks, key=lambda w: w["week"])
-    cut = next((i for i, w in enumerate(ordered) if int(w.get("pending_rows") or 0) > 0), len(ordered))
-    weeks = ordered[:cut]
+    # Unsettled prefix (settled_weeks): the kill never skips a week that could later become a valid renewal week.
+    weeks = settled_weeks(weeks)
     renewal = [w for w in weeks if w["valid"] and w["renewal_week"]][:8]
     if len(renewal) < 8:
         return {"status": "NOT_EVALUABLE", "renewal_weeks": len(renewal)}

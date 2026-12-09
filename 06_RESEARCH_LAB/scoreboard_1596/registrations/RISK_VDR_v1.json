@@ -1,0 +1,185 @@
+{
+  "alpha": null,
+  "arrival_rule": {
+    "early_resolution": "a confirmation or barrier touch observed in data committed at or before the cutoff counts as soon as it is committed; it is final",
+    "family_application": "a row's barrier window closes at knowledge time + 168 h; the row is PENDING until that close + grace_hours unless a touch is already observed in bars committed at or before the cutoff; bars first committed after the cutoff are ignored for the row, and an hour still missing then makes it UNTESTABLE. A bar counts as observed only with a finite close > 0 and, for full post-knowledge bars, a finite low > 0. The week is scored at week end + grace_hours.",
+    "grace_hours": 6,
+    "justification": "the hourly tape and the decision ledger normally reach main 10-25 minutes after a bar closes; 6 h tolerates six missed or delayed hourly refresh runs while a verdict lags the data by at most 6 h",
+    "principle": "an outcome window (a P1 confirmation window, an asset-day, a Brier horizon or a scored week) is PENDING until its close plus grace_hours (the cutoff). Data first committed to main after the cutoff is ignored for that window, so a late or backfilled bar never changes a verdict after the fact. Only after the cutoff may a still-missing hour make a row UNTESTABLE (and, where a rule says so, count as unconfirmed).",
+    "week_rule": "a week is scored only after its end (the next Monday 00:00Z) plus grace_hours; a week holding a PENDING row is not scored"
+  },
+  "authority": {
+    "automatic_promotion": false,
+    "dispatch": false,
+    "official_forecast": false,
+    "paid_call": false,
+    "research_only": true,
+    "trading": false,
+    "verdict_is_record_not_action": true
+  },
+  "change_rule": "Never edited after lock. A change is a new id; scored weeks are never re-registered or re-scored and thresholds are never retuned on the same weeks.",
+  "comparators": [
+    {
+      "definition": "the state ELEVATED every day, mapped through state_probability_map",
+      "id": "CONSTANT_ELEVATED",
+      "probability": 0.35
+    },
+    {
+      "definition": "a fixed pre-lock base rate: 15 of 107 daily anchors touched the barrier",
+      "derivation": "committed hourly tape at Archive main b91acc0d28647544b7d3b2a26d08f9678b741956; anchors = close of the bar opening 06:00Z on each day 2026-08-09..2026-11-23; touched if any low of the next 168 bars <= 0.90 * anchor close; 107 testable anchors, 15 touched (0.1402), rounded to 0.14; no scored week is used",
+      "id": "CLIMATOLOGY",
+      "probability": 0.14
+    }
+  ],
+  "contract": "SCOREBOARD_1596_REGISTRATION_v1",
+  "decision_rule": {
+    "INCONCLUSIVE": "between L1 and L2",
+    "INSUFFICIENT_EVIDENCE": "L2 not reached within max_calendar_weeks calendar weeks from first_week",
+    "NOT_SUPPORTED": "L2 reached with neither PASS nor REVERSED",
+    "PASS": "at a look, the subject wins at least min_wins against EACH comparator",
+    "REVERSED": "at a look, any comparator wins at least min_wins against the subject",
+    "RUNNING": "before L1",
+    "precedence": "REVERSED is checked before PASS",
+    "sign_test": {
+      "kind": "ONE_SIDED_EXACT_BINOMIAL_SIGN_TEST",
+      "null_p": 0.5,
+      "p_12_of_16": 0.0384063720703125,
+      "p_7_of_8": 0.03515625
+    }
+  },
+  "family": "F-PRB",
+  "first_week": "2026-W51",
+  "id": "RISK_VDR_v1",
+  "kill_rule": {
+    "action": "the verdict is a record; retiring VDR_v1 is a governed change",
+    "kind": "CONSTANT_STATE_SHARE",
+    "min_share": 0.9,
+    "rule": "KILLED when ELEVATED is at least 90% of the testable rows of the first 8 valid weeks (exact comparison); NOT_EVALUABLE until 8 valid weeks exist; a week still holding PENDING rows, and every later week, waits",
+    "scope": "the testable rows of the first 8 valid weeks",
+    "source": "WO-CN2-06 kill: VDR reads ELEVATED on >= 90% of days over 8 weeks -> retire",
+    "state": "ELEVATED",
+    "weeks": 8
+  },
+  "late_lock_rule": "If the first main commit holding this exact blob is at or after lock_deadline_utc, the registration is INVALID_REGISTRATION for first_week; a later lock needs a new id whose first_week is the ISO week after that commit.",
+  "lock_deadline_utc": "2026-12-14T00:00:00Z",
+  "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
+  "lock_time_rule": "locked_at_utc is null by design. The lock time is the committer time of the first commit on main whose tree holds this exact blob (lock_effective); it cannot be known inside the hashed body before that commit exists. The scorer reads it from git and checks it against lock_deadline_utc (late_lock_rule).",
+  "locked_at_utc": null,
+  "looks": [
+    {
+      "look": "L1",
+      "min_wins": 7,
+      "valid_weeks": 8
+    },
+    {
+      "final": true,
+      "look": "L2",
+      "min_wins": 12,
+      "valid_weeks": 16
+    }
+  ],
+  "map_rule": "fixed and shared by every F-PRB subject and comparator; a state outside the map (including UNKNOWN or missing) makes the row UNTESTABLE",
+  "max_calendar_weeks": 32,
+  "max_weeks": 16,
+  "metric": {
+    "formula": "(p - o)^2 with o in {0, 1}",
+    "name": "BRIER",
+    "week_statistic": "mean Brier over the week's testable rows; reliability counts per state"
+  },
+  "notes": [
+    "SAME ROWS: the forecast clock, start price, outcome, state map, comparators, looks, decision rule and arrival rule are RISK_STATE_BRIER_v1's, so the two subjects are scored on the same days and events.",
+    "CARRIED STATE: the VDR state is issued once per ISO week and carried over its days, so it is on main before a row's clock; the official registration's guard (forecast committed within 60 minutes after its clock) would reject every carried day, so unit.carried_rule replaces it and still bounds the Compass clock commit by the same 60 minutes.",
+    "STRICTER CHOICE: a state issued for another week is UNTESTABLE (STATE_WEEK_MISMATCH), even though the previous week's state is what readers see before the new weekly issue lands.",
+    "WEEK VALIDITY 5 OF 7: Monday is UNTESTABLE by construction whenever the weekly issue lands after Monday's first Compass, so a full week has 6 testable days; 5 tolerates one more missing day.",
+    "KILL: WO-CN2-06's constant-ELEVATED kill. VDR_v1 never reads CONFIRMED, so CONFIRMED is never a VDR state.",
+    "FIRST WEEK: the spec says the week after merge; the lock deadline is the start of 2026-W51. A first main commit at or after it makes this id INVALID_REGISTRATION (late_lock_rule) and needs a new id."
+  ],
+  "outcome": {
+    "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS (scripts/learning/m6_warning_event_outcomes.py)",
+    "event": "M6 BTC -10% adverse barrier touched within 168 h of the freeze knowledge time",
+    "horizon_hours": 168,
+    "level_pct": -10.0,
+    "missing": "an hour in the 168 h window still missing at the arrival cutoff, with no observed touch, makes the row UNTESTABLE; a bar without a finite positive close (and, for full post-knowledge bars, a finite positive low) is missing",
+    "start_price": "freeze market_reference.btc_usdt"
+  },
+  "pairing": {
+    "conditional_comparator": "VDR_v1",
+    "rule": "the settled valid weeks of this registration's verdict (subject_weeks, full precision) are the VDR_v1 weeks of RISK_STATE_BRIER_v1's renewal kill (scripts/research/scoreboard_1596/probability_family.py vdr_weeks_from_verdict); both verdicts are scored at the same evaluation time, and a week is paired only when this registration scores it valid, so a VDR file first committed after a day's clock never pairs that day",
+    "with": "RISK_STATE_BRIER_v1"
+  },
+  "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256. For this registration a row's first main commit is the commit holding the week's VDR shadow file, and unit.carried_rule applies.",
+  "prereg_sha256": "7143965f75bc51bd3991ba426218000f98299e840c413d31d184e9b8b0b5cbd7",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "evidence_rule": "shadow evidence counts only when the shared scorer (scripts/research/scoreboard_1596) scores it from committed rows under a locked registration; hand counts, chat claims and unscored shadow output never support a promotion or an adjudication",
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "automatic_promotion": false,
+      "when": "VDR_v1 replacing the inherited official risk state (the owner D1 canonical floor) changes an official output: it is adjudicated retrospectively after at least 4 valid scored weeks of this registration under non_e1_upgrade_calibration, by DOT and the supervisor with the owner informed; never on one week and never automatically"
+    }
+  },
+  "question": "Does the VDR_v1 shadow pullback risk state, issued once per ISO week and carried over its days, carry information about a BTC -10% barrier within 7 days, beyond a constant and climatology?",
+  "source": {
+    "dot_disposition": "Bridge #212 comment 7553925346: VDR stays in shadow; owner D2 needs valid scored weeks under a locked registration before any adjudication",
+    "implementation": "Archive PR #2496 writes the weekly CN_RISK_SHADOW_VDR_v1 record bound to a point-in-time input commit; until it is on main no week has a VDR file and no row exists",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
+    "owner_issue": 1596,
+    "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
+    "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",
+    "spec_sections": [
+      "5 WO-CN2-06"
+    ],
+    "spec_sha256": "1892eb4a1aab9cbd43187131119c96333d5ece06a800b959178ae9d4ace4b3ea"
+  },
+  "state_probability_map": {
+    "BUILDING": 0.2,
+    "CONFIRMED": 0.7,
+    "ELEVATED": 0.35,
+    "HIGH": 0.55,
+    "NORMAL": 0.1
+  },
+  "status": "LOCKED_PREREGISTRATION",
+  "subject": {
+    "id": "VDR_V1_SHADOW_STATE",
+    "method": "VDR_v1 (scripts/cycle_navigator/weekly_offline_issuer.py vdr_evaluate): BTC price-only, states HIGH, ELEVATED, BUILDING or NORMAL; never CONFIRMED",
+    "source": "05_CYCLE_NAVIGATOR/weekly/<YYYY>/W<ww>/CYCLE_NAVIGATOR_RISK_SHADOW_VDR.json pullback_risk_state (contract CN_RISK_SHADOW_VDR_v1, mode SHADOW, status EVALUATED, forecast_week equal to the row's ISO week); a week without such a file, or with status UNAVAILABLE, has no testable row",
+    "state_basis": "SHADOW_VDR_v1 on every row"
+  },
+  "tie_epsilon": 1e-09,
+  "unit": {
+    "asset": "BTC",
+    "carried_rule": "one row per UTC day with the same forecast clock and start price as RISK_STATE_BRIER_v1 (the day's first Official Daily Compass); its state is the VDR state of the row's ISO week. The row is UNTESTABLE when that state was first committed to main after the forecast clock (STATE_COMMITTED_AFTER_CLOCK), when the state's forecast_week is not the row's week (STATE_WEEK_MISMATCH), or when the Compass defining the clock was first committed to main before the clock or more than knowledge_max_commit_lag_minutes after it (FORECAST_CLOCK_AFTER_COMMIT, LATE_FORECAST_COMMIT); so no row is scored with its outcome partly known",
+    "forecast_clock": "issued_at_utc of that day's first Official Daily Compass with data_status OK; a day without one is UNTESTABLE",
+    "forecast_issue": "WEEKLY_STATE_CARRIED",
+    "input_contract": "a row's committed_at_utc, source_commit and source_sha256 name the first main commit holding the week's CYCLE_NAVIGATOR_RISK_SHADOW_VDR.json and its sha256; clock_committed_at_utc is the first main commit holding the Compass that defines forecast_clock_utc; state_week is the shadow file's forecast_week",
+    "knowledge_max_commit_lag_minutes": 60,
+    "row": "UTC day"
+  },
+  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet. Two rows for one key (asset-day, day or receipt key) make every row of that key UNTESTABLE (reason DUPLICATE_ROW) for interval and probability rows; duplicate receipts are G4 violations.",
+  "week_validity": {
+    "min_rows": 5,
+    "rule": "a week is valid when at least 5 of its 7 days have a testable, matured row for the subject and every comparator"
+  },
+  "win_rule": {
+    "decisive_week": "a valid week enters the look sequence only when it is decisive against EVERY comparator",
+    "loss": "comparator week mean Brier < subject week mean Brier - tie_epsilon",
+    "tie_or_invalid": "skipped; the next valid week is used",
+    "win": "subject week mean Brier < comparator week mean Brier - tie_epsilon"
+  }
+}

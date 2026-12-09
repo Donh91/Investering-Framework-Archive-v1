@@ -181,9 +181,13 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
     comparators = list(p["comparators"])
     weeks = probability_family.week_table(scored, comparators, p["min_rows"], p["tie_epsilon"])
     decision = verdict.decide_looks(weeks, registration, now, method_changed=inputs.get("method_changed") is True)
-    kill = probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"))
+    if p["kill_kind"] == probability_family.CONSTANT_STATE_SHARE:
+        kill = {"constant_state_kill": probability_family.constant_state_kill(weeks, p["kill_rule"]),
+                "subject_weeks": probability_family.subject_weeks(weeks)}
+    else:
+        kill = {"renewal_kill": probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"))}
     public_weeks = [{k: v for k, v in w.items() if k != "mean_brier"} for w in weeks]
-    return {**decision, "renewal_kill": kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}
+    return {**decision, **kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}
 
 
 def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registration_sha256: str,
