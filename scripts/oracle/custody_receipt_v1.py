@@ -126,6 +126,7 @@ ERROR_CODES = frozenset({
     "ORACLE_CUSTODY_BINDING_MISMATCH",
     "ORACLE_CUSTODY_POSTED_BEFORE_TARGET",
     "ORACLE_CUSTODY_POSTED_AFTER_AS_OF",
+    "ORACLE_CUSTODY_RESULT_AFTER_AS_OF",
     "ORACLE_CUSTODY_RUN_IDENTITY_MISMATCH",
     "ORACLE_CUSTODY_RUN_WORKFLOW_MISMATCH",
     "ORACLE_CUSTODY_RUN_HEAD_MISMATCH",
@@ -707,6 +708,9 @@ def _verify(comment, api, expected, binding, snapshot, as_of) -> CustodyResult:
     step_start = _time(receipt_step.get("started_at"), "ORACLE_CUSTODY_STEP_WINDOW_INVALID")
     step_end = _time(receipt_step.get("completed_at"), "ORACLE_CUSTODY_STEP_WINDOW_INVALID")
     _require(_within(posted, step_start, step_end, slack), "ORACLE_CUSTODY_STEP_WINDOW_INVALID")
+    # GitHub's currently-successful readback is not evidence known at an earlier cutoff.
+    # Run updated_at is a conservative upper bound on when terminal status was observable.
+    _require(max(run_end, job_end, step_end) <= as_of, "ORACLE_CUSTODY_RESULT_AFTER_AS_OF")
 
     # (f) admission v1: the exact CN publication receipt the binding names, then its issuer's Pages run.
     admission = receipt["admission"]
