@@ -14,7 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scripts.cycle_navigator import risk_vdr
+from scripts.cycle_navigator import weekly_offline_issuer as issuer
 
 REPO = Path(__file__).resolve().parents[2]
 UTC = timezone.utc
@@ -48,7 +48,7 @@ def hot_now(age):
 
 class ClassifyBoundaryTest(unittest.TestCase):
     def test_each_threshold_is_inclusive(self):
-        c = risk_vdr.classify
+        c = issuer.vdr_classify
         self.assertEqual(c(-0.20, 0.0, 0.0), "HIGH")
         self.assertEqual(c(-0.1999, 0.0, 0.0), "ELEVATED")
         self.assertEqual(c(0.0, 0.90, -0.10), "HIGH")
@@ -67,17 +67,17 @@ class ClassifyBoundaryTest(unittest.TestCase):
         for d30 in (-0.9, -0.3, -0.2, 0.0):
             for vpct in (0.0, 0.6, 0.9, 1.0):
                 for r7 in (-0.9, -0.1, 0.0):
-                    self.assertIn(risk_vdr.classify(d30, vpct, r7), {"NORMAL", "BUILDING", "ELEVATED", "HIGH"})
+                    self.assertIn(issuer.vdr_classify(d30, vpct, r7), {"NORMAL", "BUILDING", "ELEVATED", "HIGH"})
 
     def test_weak_percentile_counts_the_current_sample(self):
-        self.assertEqual(risk_vdr.weak_percentile([3.0, 1.0, 2.0, 3.0]), 1.0)
-        self.assertEqual(risk_vdr.weak_percentile([1.0, 2.0, 3.0, 4.0]), 0.25)
-        self.assertEqual(risk_vdr.weak_percentile([2.0, 1.0, 3.0, 4.0]), 0.5)
+        self.assertEqual(issuer.vdr_weak_percentile([3.0, 1.0, 2.0, 3.0]), 1.0)
+        self.assertEqual(issuer.vdr_weak_percentile([1.0, 2.0, 3.0, 4.0]), 0.25)
+        self.assertEqual(issuer.vdr_weak_percentile([2.0, 1.0, 3.0, 4.0]), 0.5)
 
 
 class EvaluateTest(unittest.TestCase):
     def test_quiet_flat_tape_is_normal_with_ninety_daily_samples(self):
-        result = risk_vdr.evaluate(series(calm_now), AS_OF)
+        result = issuer.vdr_evaluate(series(calm_now), AS_OF)
         self.assertEqual(result["status"], "EVALUATED")
         self.assertEqual(result["pullback_risk_state"], "NORMAL")
         self.assertEqual(result["inputs"]["sigma_168h_daily_samples"], 90)
@@ -86,7 +86,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual(result["last_bar_open_utc"], "2026-12-13T23:00:00Z")
 
     def test_hot_volatility_alone_is_elevated(self):
-        result = risk_vdr.evaluate(series(hot_now), AS_OF)
+        result = issuer.vdr_evaluate(series(hot_now), AS_OF)
         self.assertEqual(result["inputs"]["sigma_168h_percentile_90d"], 1.0)
         self.assertEqual(result["pullback_risk_state"], "ELEVATED")
 
@@ -95,20 +95,20 @@ class EvaluateTest(unittest.TestCase):
         # one sample exceeds the current one. Any other spacing moves that sample off the spike.
         closes = series(hot_now)
         closes[AS_OF - 2300 * H] *= 1.5
-        self.assertAlmostEqual(risk_vdr.evaluate(closes, AS_OF)["inputs"]["sigma_168h_percentile_90d"], 89 / 90, places=6)
+        self.assertAlmostEqual(issuer.vdr_evaluate(closes, AS_OF)["inputs"]["sigma_168h_percentile_90d"], 89 / 90, places=6)
 
     def test_thirty_day_window_includes_its_oldest_bar_and_nothing_older(self):
-        inside = risk_vdr.evaluate(series(calm_now, extra={720: 130.0}), AS_OF)
+        inside = issuer.vdr_evaluate(series(calm_now, extra={720: 130.0}), AS_OF)
         self.assertEqual(inside["pullback_risk_state"], "HIGH")
         self.assertLess(inside["inputs"]["drawdown_30d_pct"], -20)
-        outside = risk_vdr.evaluate(series(calm_now, extra={721: 130.0}), AS_OF)
+        outside = issuer.vdr_evaluate(series(calm_now, extra={721: 130.0}), AS_OF)
         self.assertEqual(outside["pullback_risk_state"], "NORMAL")
 
     def test_seven_day_fall_on_hot_volatility_is_high_through_the_return_branch(self):
         closes = series(hot_now)
         for age in range(168, 0, -1):  # an 11% drift down over exactly the last 168 bars, volatility kept
             closes[AS_OF - age * H] *= 0.89 ** ((169 - age) / 168)
-        result = risk_vdr.evaluate(closes, AS_OF)
+        result = issuer.vdr_evaluate(closes, AS_OF)
         self.assertGreater(result["inputs"]["drawdown_30d_pct"], -20)
         self.assertLessEqual(result["inputs"]["return_7d_pct"], -10)
         self.assertGreaterEqual(result["inputs"]["sigma_168h_percentile_90d"], 0.9)
@@ -118,7 +118,7 @@ class EvaluateTest(unittest.TestCase):
         for age in (1, 168, 720, WINDOW_HOURS):
             closes = series(calm_now)
             del closes[AS_OF - age * H]
-            result = risk_vdr.evaluate(closes, AS_OF)
+            result = issuer.vdr_evaluate(closes, AS_OF)
             self.assertEqual(result["status"], "UNAVAILABLE", age)
             self.assertEqual(result["pullback_risk_state"], "UNAVAILABLE", age)
             self.assertEqual(result["reason"], "MISSING_HOUR", age)
@@ -127,17 +127,17 @@ class EvaluateTest(unittest.TestCase):
     def test_the_window_is_exactly_ninety_daily_samples(self):
         closes = series(calm_now)
         self.assertEqual(len(closes), WINDOW_HOURS)
-        self.assertEqual(risk_vdr.evaluate(closes, AS_OF)["status"], "EVALUATED")
+        self.assertEqual(issuer.vdr_evaluate(closes, AS_OF)["status"], "EVALUATED")
         older = series(calm_now, hours=WINDOW_HOURS + 500, extra={WINDOW_HOURS + 1: 1000.0})
-        self.assertEqual(risk_vdr.evaluate(older, AS_OF)["pullback_risk_state"], "NORMAL")
+        self.assertEqual(issuer.vdr_evaluate(older, AS_OF)["pullback_risk_state"], "NORMAL")
 
     def test_bad_values_and_clocks_fail_closed(self):
         for bad in (0.0, -1.0, float("nan"), float("inf"), None, "x"):
             closes = series(calm_now)
             closes[AS_OF - 5 * H] = bad
-            self.assertEqual(risk_vdr.evaluate(closes, AS_OF)["status"], "UNAVAILABLE", bad)
+            self.assertEqual(issuer.vdr_evaluate(closes, AS_OF)["status"], "UNAVAILABLE", bad)
         for as_of in (None, datetime(2026, 12, 14), datetime(2026, 12, 14, 0, 30, tzinfo=UTC)):
-            self.assertEqual(risk_vdr.evaluate(series(calm_now), as_of)["reason"], "AS_OF_INVALID")
+            self.assertEqual(issuer.vdr_evaluate(series(calm_now), as_of)["reason"], "AS_OF_INVALID")
 
 
 def write_tape(root, closes, *, status=lambda t: "PASS", duplicate=None):
@@ -160,7 +160,7 @@ class TapeTest(unittest.TestCase):
     def test_renew_reads_the_committed_layout_and_binds_its_sources(self):
         with tempfile.TemporaryDirectory() as root:
             write_tape(root, series(calm_now))
-            record = risk_vdr.renew(Path(root), AS_OF)
+            record = issuer.vdr_renew(Path(root), AS_OF)
         self.assertEqual(record["contract"], "CN_RISK_RENEWAL_v1")
         self.assertEqual(record["method"], "VDR_v1")
         self.assertEqual(record["status"], "EVALUATED")
@@ -174,14 +174,14 @@ class TapeTest(unittest.TestCase):
         target = AS_OF - 30 * H
         with tempfile.TemporaryDirectory() as root:
             write_tape(root, series(calm_now), status=lambda t: "FAIL" if t == target else "PASS")
-            self.assertEqual(risk_vdr.renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
+            self.assertEqual(issuer.vdr_renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
         with tempfile.TemporaryDirectory() as root:
             write_tape(root, series(calm_now), duplicate=target)
-            self.assertEqual(risk_vdr.renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
+            self.assertEqual(issuer.vdr_renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
 
     def test_an_unreadable_tape_is_unavailable(self):
         with tempfile.TemporaryDirectory() as root:
-            record = risk_vdr.renew(Path(root), AS_OF)
+            record = issuer.vdr_renew(Path(root), AS_OF)
         self.assertEqual(record["status"], "UNAVAILABLE")
         self.assertEqual(record["pullback_risk_state"], "UNAVAILABLE")
 
@@ -190,7 +190,7 @@ class CommittedTapeTest(unittest.TestCase):
     """The committed hourly tape at fixed past clocks gives pinned states (spec test 1)."""
 
     def test_w49_issue_clock_reads_high(self):
-        record = risk_vdr.renew(REPO, datetime(2026, 11, 30, tzinfo=UTC))
+        record = issuer.vdr_renew(REPO, datetime(2026, 11, 30, tzinfo=UTC))
         self.assertEqual(record["status"], "EVALUATED")
         self.assertEqual(record["pullback_risk_state"], "HIGH")
         self.assertEqual(round(record["inputs"]["drawdown_30d_pct"], 2), -25.66)
@@ -198,14 +198,14 @@ class CommittedTapeTest(unittest.TestCase):
         self.assertEqual(record["inputs"]["sigma_168h_percentile_90d"], 0.9)
 
     def test_w50_issue_clock_reads_high(self):
-        record = risk_vdr.renew(REPO, datetime(2026, 12, 7, tzinfo=UTC))
+        record = issuer.vdr_renew(REPO, datetime(2026, 12, 7, tzinfo=UTC))
         self.assertEqual(record["pullback_risk_state"], "HIGH")
         self.assertEqual(round(record["inputs"]["drawdown_30d_pct"], 2), -39.07)
         self.assertEqual(round(record["inputs"]["return_7d_pct"], 2), -22.64)
         self.assertEqual(record["inputs"]["sigma_168h_percentile_90d"], 1.0)
 
     def test_before_ninety_six_days_of_tape_it_is_unavailable(self):
-        record = risk_vdr.renew(REPO, datetime(2026, 11, 2, tzinfo=UTC))
+        record = issuer.vdr_renew(REPO, datetime(2026, 11, 2, tzinfo=UTC))
         self.assertEqual(record["status"], "UNAVAILABLE")
 
 

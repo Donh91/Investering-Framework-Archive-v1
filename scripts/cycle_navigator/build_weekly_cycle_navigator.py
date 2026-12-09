@@ -21,8 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, METHOD as OFFLINE_ISSUER_METHOD
-from scripts.cycle_navigator.risk_vdr import renew as renew_risk_floor
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_renew, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -750,7 +749,7 @@ def build_weekly_price_product_diagnostic(
 def weekly_risk_renewal(repo: Path, target_year: int, target_week: int) -> dict[str, Any]:
     """The VDR_v1 record for the forecast week, evaluated at its Monday 00:00Z (the completed week's end)."""
     week_start = datetime.combine(date.fromisocalendar(target_year, target_week, 1), datetime.min.time(), timezone.utc)
-    return renew_risk_floor(repo, week_start)
+    return vdr_renew(repo, week_start)
 
 
 def main() -> None:

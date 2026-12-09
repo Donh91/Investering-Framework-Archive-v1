@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scripts.cycle_navigator import daily_price_journey as cn_origin
-from scripts.cycle_navigator import risk_vdr
+from scripts.cycle_navigator import weekly_offline_issuer as issuer
 from scripts.cycle_navigator.build_weekly_cycle_navigator import weekly_risk_renewal
 from scripts.cycle_navigator.weekly_offline_issuer import VDR_PUBLIC_COPY, build_offline_value
 from scripts.data_ping import native_handlekompas as nh
@@ -108,7 +108,7 @@ class RenewedTest(unittest.TestCase):
 
 class NotRenewedTest(unittest.TestCase):
     def test_unavailable_rule_carries_the_state_and_says_why(self):
-        unavailable = risk_vdr.renew(REPO, datetime(2026, 11, 2, tzinfo=UTC))
+        unavailable = issuer.vdr_renew(REPO, datetime(2026, 11, 2, tzinfo=UTC))
         protection = issue_w50(unavailable)["decision_projection"]["protection"]
         self.assertEqual(protection["pullback_risk_state"], real_package(49)["decision_projection"]["protection"]["pullback_risk_state"])
         self.assertEqual(protection["state_basis"], "INHERITED_FROM_PRIOR_ISSUE")

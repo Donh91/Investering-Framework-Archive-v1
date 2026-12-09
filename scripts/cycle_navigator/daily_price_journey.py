@@ -277,7 +277,7 @@ RISK_STATE_KEYS = ("pullback_risk_state", "pullback_class", "distribution_risk")
 
 # Renewal of the weekly risk assessment. RENEWED means this issue evaluated the state itself: since owner D1
 # (2026-12-03) the offline issuer renews it with the deterministic VDR_v1 floor (state_basis
-# RENEWED_BY_DETERMINISTIC_RULE, scripts/cycle_navigator/risk_vdr.py); a paid weekly renewal (repair item 5) is
+# RENEWED_BY_DETERMINISTIC_RULE, weekly_offline_issuer.vdr_renew); a paid weekly renewal (repair item 5) is
 # not built. A carried state says NOT_RENEWED and why; DETERMINISTIC_RULE_UNAVAILABLE means VDR_v1 ran but had
 # no complete tape for the week.
 RENEWAL_STATUSES = ("RENEWED", "NOT_RENEWED")

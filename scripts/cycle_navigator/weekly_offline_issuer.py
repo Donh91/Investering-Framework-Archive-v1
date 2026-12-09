@@ -10,7 +10,6 @@ import math
 
 from scripts.cycle_navigator.daily_price_journey import (
     INHERITED_BASIS, OFFLINE_ISSUER_METHOD, issue_time, protection_inherited, risk_age_days, utc_stamp)
-from scripts.cycle_navigator import risk_vdr
 
 METHOD = OFFLINE_ISSUER_METHOD
 DIM_IDS = ("REGIME_RESILIENCE", "LEADERSHIP", "ROTATION_TRANSMISSION",
@@ -68,6 +67,207 @@ def _risk_clock(previous, issue, origin, as_of):
     }
 
 
+# ---------------------------------------------------------------------------------------------------------
+# VDR_v1: deterministic weekly pullback risk renewal (owner D1 2026-12-03). It lives in this module, whose
+# path the S1 required-job manifest already lists, so the canonical issuer gains no new executed path.
+# ---------------------------------------------------------------------------------------------------------
+"""VDR_v1: the deterministic, price-only weekly pullback risk renewal of the CN weekly issuer.
+
+Owner D1 (2026-12-03): when no valid paid weekly risk renewal exists, the deterministic VDR is the canonical floor
+and the state it issues carries ``state_basis = RENEWED_BY_DETERMINISTIC_RULE`` (RISK_STATE_BRIER_v1
+renewal_hierarchy rank 2). The rule is the Bridge CN-CRITICAL-REDESIGN-20261203 section 4.3 rule, copied exactly:
+pre-registered round numbers, not fitted and never tuned on scored weeks. It is uncalibrated; every official state
+it issues is scored by RISK_STATE_BRIER_v1 against the M6 BTC -10% barrier.
+
+BTC only, from the committed hourly tape (``03_DAILY_CAPTURE_LOGS/hourly``). Point in time: the window ends at
+``as_of`` (the forecast week's Monday 00:00Z, so the last bar is the completed week's Sunday 23:00Z bar).
+
+  close = the close of the last bar before as_of
+  d30   = close / max(close over the last 30 x 24 bars) - 1
+  sigma = population standard deviation of the 168 hourly log returns of the 169 closes ending at a clock
+  vpct  = weak percentile of sigma at as_of among the 90 daily samples sigma(as_of - k days), k = 0..89:
+          the share of samples <= the current one (the current sample is counted)
+  r7    = close / the close 168 bars earlier - 1
+
+  HIGH      if d30 <= -20%, or (vpct >= 0.90 and r7 <= -10%)
+  ELEVATED  if d30 <= -10%, or vpct >= 0.80
+  BUILDING  if d30 <= -5%,  or vpct >= 0.60
+  NORMAL    otherwise. VDR never emits CONFIRMED.
+
+A missing, non-PASS, non-finite, non-positive or conflicting duplicate hour anywhere in the window gives
+UNAVAILABLE, never NORMAL. No API, no model, no network, no trading or portfolio authority.
+"""
+import csv
+import hashlib
+import json
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Mapping
+
+
+
+VDR_CONTRACT = "CN_RISK_RENEWAL_v1"
+VDR_METHOD = "VDR_v1"
+VDR_STATE_BASIS = "RENEWED_BY_DETERMINISTIC_RULE"
+VDR_TAPE_DIR = "03_DAILY_CAPTURE_LOGS/hourly"
+VDR_STATES = ("NORMAL", "BUILDING", "ELEVATED", "HIGH")
+
+VDR_DRAWDOWN_BARS = 30 * 24
+VDR_RETURN_BARS = 168
+VDR_SIGMA_RETURNS = 168
+VDR_SIGMA_SAMPLES = 90
+VDR_HOUR = timedelta(hours=1)
+VDR_DAY = timedelta(days=1)
+# Oldest bar the rule reads: the first close of the oldest daily sigma sample.
+VDR_WINDOW_BARS = (VDR_SIGMA_SAMPLES - 1) * 24 + VDR_SIGMA_RETURNS + 1
+
+VDR_HIGH_DRAWDOWN, VDR_HIGH_PERCENTILE, VDR_HIGH_RETURN = -0.20, 0.90, -0.10
+VDR_ELEVATED_DRAWDOWN, VDR_ELEVATED_PERCENTILE = -0.10, 0.80
+VDR_BUILDING_DRAWDOWN, VDR_BUILDING_PERCENTILE = -0.05, 0.60
+
+VDR_RULE = {
+    "HIGH": "d30 <= -20% or (vpct >= 0.90 and r7 <= -10%)",
+    "ELEVATED": "d30 <= -10% or vpct >= 0.80",
+    "BUILDING": "d30 <= -5% or vpct >= 0.60",
+    "NORMAL": "otherwise; never CONFIRMED",
+}
+VDR_AUTHORITY = {"api_request": False, "model_inference": False, "trading": False, "portfolio_execution": False,
+             "fitted_to_outcomes": False}
+
+
+def vdr_classify(d30: float, vpct: float, r7: float) -> str:
+    if d30 <= VDR_HIGH_DRAWDOWN or (vpct >= VDR_HIGH_PERCENTILE and r7 <= VDR_HIGH_RETURN):
+        return "HIGH"
+    if d30 <= VDR_ELEVATED_DRAWDOWN or vpct >= VDR_ELEVATED_PERCENTILE:
+        return "ELEVATED"
+    if d30 <= VDR_BUILDING_DRAWDOWN or vpct >= VDR_BUILDING_PERCENTILE:
+        return "BUILDING"
+    return "NORMAL"
+
+
+def vdr_weak_percentile(samples: list[float]) -> float:
+    """Share of ``samples`` that are <= the first one (the current sample, which counts itself)."""
+    return sum(value <= samples[0] for value in samples) / len(samples)
+
+
+def _vdr_stamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _vdr_valid_as_of(as_of: Any) -> bool:
+    return (isinstance(as_of, datetime) and as_of.utcoffset() == timedelta(0)
+            and as_of.minute == 0 and as_of.second == 0 and as_of.microsecond == 0)
+
+
+def _vdr_price(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _vdr_unavailable(as_of: Any, reason: str, **extra: Any) -> dict[str, Any]:
+    return {"contract": VDR_CONTRACT, "method": VDR_METHOD, "status": "UNAVAILABLE", "reason": reason,
+            "pullback_risk_state": "UNAVAILABLE",
+            "as_of_utc": _vdr_stamp(as_of) if _vdr_valid_as_of(as_of) else None, **extra}
+
+
+def _vdr_sigma(closes: list[float]) -> float:
+    returns = [math.log(closes[i + 1] / closes[i]) for i in range(len(closes) - 1)]
+    mean = sum(returns) / len(returns)
+    return math.sqrt(sum((r - mean) ** 2 for r in returns) / len(returns))
+
+
+def vdr_evaluate(closes: Mapping[datetime, Any], as_of: Any) -> dict[str, Any]:
+    """Pure VDR_v1 on hourly BTC closes keyed by bar-open UTC clock. Bars at or after ``as_of`` are ignored."""
+    if not _vdr_valid_as_of(as_of):
+        return _vdr_unavailable(as_of, "AS_OF_INVALID")
+    window = [as_of - age * VDR_HOUR for age in range(VDR_WINDOW_BARS, 0, -1)]
+    prices = [_vdr_price(closes.get(clock)) for clock in window]
+    missing = [clock for clock, price in zip(window, prices) if price is None]
+    if missing:
+        return _vdr_unavailable(as_of, "MISSING_HOUR", missing_hour_count=len(missing),
+                            first_missing_bar_open_utc=_vdr_stamp(missing[0]))
+    close = prices[-1]
+    peak = max(prices[-VDR_DRAWDOWN_BARS:])
+    d30 = close / peak - 1
+    r7 = close / prices[-1 - VDR_RETURN_BARS] - 1
+    samples = []
+    for k in range(VDR_SIGMA_SAMPLES):
+        end = len(prices) - 24 * k
+        samples.append(_vdr_sigma(prices[end - VDR_SIGMA_RETURNS - 1:end]))
+    vpct = vdr_weak_percentile(samples)
+    return {
+        "contract": VDR_CONTRACT, "method": VDR_METHOD, "status": "EVALUATED", "reason": None,
+        "pullback_risk_state": vdr_classify(d30, vpct, r7),
+        "as_of_utc": _vdr_stamp(as_of), "last_bar_open_utc": _vdr_stamp(window[-1]),
+        "inputs": {
+            "btc_close": round(close, 2),
+            "btc_max_close_30d": round(peak, 2),
+            "drawdown_30d_pct": round(100 * d30, 6),
+            "return_7d_pct": round(100 * r7, 6),
+            "sigma_168h": round(samples[0], 8),
+            "sigma_168h_percentile_90d": round(vpct, 6),
+            "sigma_168h_daily_samples": len(samples),
+        },
+        "rule": VDR_RULE,
+        "calibration": "UNCALIBRATED_PREREGISTERED_ROUND_THRESHOLDS",
+    }
+
+
+def vdr_load_btc_closes(repo_root: Path, first: datetime, last: datetime) -> tuple[dict[datetime, float], list[list[Any]]]:
+    """BTC closes from the committed hourly tape for bars first..last (inclusive). A row counts only with
+    spot_status PASS and a finite positive close; a clock seen twice with different closes is dropped."""
+    closes: dict[datetime, float] = {}
+    conflicts: set[datetime] = set()
+    rows: list[list[Any]] = []
+    day = first.date()
+    while day <= last.date():
+        path = Path(repo_root) / VDR_TAPE_DIR / f"{day.year:04d}" / f"{day.month:02d}" / f"{day.isoformat()}.csv"
+        day += timedelta(days=1)
+        try:
+            with path.open(newline="") as handle:
+                records = list(csv.DictReader(handle))
+        except OSError:
+            continue
+        for record in records:
+            try:
+                clock = datetime.fromisoformat(str(record.get("timestamp_utc")).replace("Z", "+00:00"))
+                value = float(record.get("btc_close"))
+            except (TypeError, ValueError):
+                continue
+            if clock.utcoffset() != timedelta(0) or not first <= clock <= last:
+                continue
+            if record.get("spot_status") != "PASS" or _vdr_price(value) is None:
+                continue
+            if clock in closes and closes[clock] != value:
+                conflicts.add(clock)
+            closes[clock] = value
+            rows.append([_vdr_stamp(clock), value])
+    for clock in conflicts:
+        closes.pop(clock, None)
+    return closes, sorted(rows)
+
+
+def vdr_renew(repo_root: Path, as_of: Any) -> dict[str, Any]:
+    """The weekly VDR record for ``as_of``, bound to the exact tape rows it read. Never raises."""
+    if not _vdr_valid_as_of(as_of):
+        return _vdr_unavailable(as_of, "AS_OF_INVALID", authority=VDR_AUTHORITY)
+    first, last = as_of - VDR_WINDOW_BARS * VDR_HOUR, as_of - VDR_HOUR
+    try:
+        closes, rows = vdr_load_btc_closes(repo_root, first, last)
+    except Exception as exc:  # the issuer must never fail on the risk floor
+        return _vdr_unavailable(as_of, "TAPE_UNREADABLE:" + type(exc).__name__, authority=VDR_AUTHORITY)
+    record = vdr_evaluate(closes, as_of)
+    record["source"] = {
+        "asset": "BTC", "tape": VDR_TAPE_DIR, "first_bar_open_utc": _vdr_stamp(first), "last_bar_open_utc": _vdr_stamp(last),
+        "hours": VDR_WINDOW_BARS, "rows_read": len(rows),
+        "rows_sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
+    }
+    record["authority"] = VDR_AUTHORITY
+    return record
+
+
 # Public protection copy for a VDR_v1 renewal: plain evidence statements with no digits, as
 # daily_price_journey.validated_public_copy requires. The numbers stay in the typed drivers.
 VDR_PUBLIC_COPY = {
@@ -106,11 +306,11 @@ VDR_INPUT_KEYS = ("btc_close", "btc_max_close_30d", "drawdown_30d_pct", "return_
 
 def _valid_vdr_renewal(renewal, year, week):
     """A VDR_v1 record evaluated for THIS forecast week (as_of = its Monday 00:00Z), or None. Fail closed."""
-    if not isinstance(renewal, dict) or renewal.get("contract") != risk_vdr.CONTRACT:
+    if not isinstance(renewal, dict) or renewal.get("contract") != VDR_CONTRACT:
         return None
-    if renewal.get("method") != risk_vdr.METHOD or renewal.get("status") != "EVALUATED":
+    if renewal.get("method") != VDR_METHOD or renewal.get("status") != "EVALUATED":
         return None
-    if renewal.get("pullback_risk_state") not in risk_vdr.STATES:
+    if renewal.get("pullback_risk_state") not in VDR_STATES:
         return None
     monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
     if renewal.get("as_of_utc") != utc_stamp(monday):
@@ -146,12 +346,12 @@ def _vdr_protection(renewal, issue, as_of):
                          "percentile crosses a pre-registered threshold at a later weekly issue."),
         "public_explanation": {"contract": "CN_PUBLIC_PROTECTION_COPY_v1", "summary": summary, "watch_for": watch,
                                "weakens_if": weakens, "onset_start_day": None, "onset_end_day": None},
-        "state_basis": risk_vdr.STATE_BASIS,
+        "state_basis": VDR_STATE_BASIS,
         "inherited_from_issue_number": None,
         "risk_last_evaluated_at_utc": utc_stamp(as_of) if as_of_ok else None,
         "risk_age_days": 0 if as_of_ok else None,
         "risk_age_as_of_utc": utc_stamp(as_of) if as_of_ok else None,
-        "renewal": {"status": "RENEWED", "reason": None, "contract": risk_vdr.CONTRACT, "method": risk_vdr.METHOD,
+        "renewal": {"status": "RENEWED", "reason": None, "contract": VDR_CONTRACT, "method": VDR_METHOD,
                     "data_as_of_utc": renewal["as_of_utc"], "last_bar_open_utc": renewal.get("last_bar_open_utc"),
                     "inputs": {k: inputs[k] for k in VDR_INPUT_KEYS}, "source": renewal.get("source")},
         "risk_origin": {"status": "RESOLVED", "method": "EVALUATED_THIS_ISSUE",
@@ -334,7 +534,7 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
     elif risk_renewal is not None:
         detail = risk_renewal.get("reason") if isinstance(risk_renewal, dict) else None
         decision["protection"]["renewal"] = {
-            "status": "NOT_RENEWED", "reason": "DETERMINISTIC_RULE_UNAVAILABLE", "method": risk_vdr.METHOD,
+            "status": "NOT_RENEWED", "reason": "DETERMINISTIC_RULE_UNAVAILABLE", "method": VDR_METHOD,
             "detail": str(detail)[:120] if isinstance(detail, str) and detail else "INVALID_RENEWAL_RECORD"}
     decision["issuer_method"] = METHOD
     lines=["# Cycle Navigator "+week_id,"","Method: "+METHOD,
