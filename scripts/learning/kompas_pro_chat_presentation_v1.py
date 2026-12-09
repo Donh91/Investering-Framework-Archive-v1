@@ -101,6 +101,14 @@ def validate_analysis_overlay(analyst: Mapping[str, Any], *, as_of_utc: str) -> 
         if type(qualitative) is not bool:
             raise ValueError("QUALITATIVE_MODE_INVALID")
         cases = row.get("cases")
+        qualitative_cases = row.get("qualitative_cases")
+        if "qualitative_cases" in row:
+            if not qualitative:
+                raise ValueError("QUALITATIVE_CASES_REQUIRE_QUALITATIVE_MODE")
+            if (not isinstance(qualitative_cases, Mapping)
+                or set(qualitative_cases) != {"base", "bull", "bear"}
+                or any(not isinstance(v, str) or not v.strip() for v in qualitative_cases.values())):
+                raise ValueError("QUALITATIVE_CASES_INVALID")
         if qualitative:
             if cases is not None:
                 raise ValueError("QUALITATIVE_PRICE_CONFLICT")
@@ -113,6 +121,7 @@ def validate_analysis_overlay(analyst: Mapping[str, Any], *, as_of_utc: str) -> 
             "classification": "PRO_ANALYSIS_NONBINDING_UNCALIBRATED",
             "direction": direction, "quote": row["quote"], "cases": valid_cases,
             **({"qualitative_only": True} if qualitative else {}),
+            **({"qualitative_cases": dict(qualitative_cases)} if qualitative_cases is not None else {}),
             "assessed_at_utc": row["assessed_at_utc"],
             "source_observed_at_utc": row["source_observed_at_utc"],
             "source_refs": list(evidence), "method": method,
@@ -210,9 +219,10 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         if hid == "NOW":
             price = f"Observation: {spot_str}"
         hdr.append(f"| {name} | {signal} | {price} |")
-        if hid in ("H0_12H", "H1_3D", "H5_7D", "H2_3W", "H4_8W"):
+        if hid in ("H0_12H", "H1_3D", "H5_7D", "H8_14D", "H15_21D", "H2_3W", "H21_30D", "H4_8W"):
             posture = ((official.get("horizons") or {}).get(field) or {}).get("action_posture") if official_ok and field else None
-            tactical.append((name, signal, posture if posture in ("HOLD", "WAIT", "PREPARE") else "Ingen ny officiel handling"))
+            tactical_signal = f"{signal}; PRO ANALYSIS {r['direction']}" if r and not field else signal
+            tactical.append((name, tactical_signal, posture if posture in ("HOLD", "WAIT", "PREPARE") else "Ingen ny officiel handling"))
     hdr.extend(["", "## Mit taktiske Kompas", "| Tid | Retning | Handling |", "|---|---|---|"])
     hdr.extend(f"| {name} | {signal} | {posture} |" for name, signal, posture in tactical)
     hdr.extend(["", "## Aktivklasser", "| Aktiv | Status | Handling |", "|---|---|---|"])
@@ -234,13 +244,15 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     hdr.extend(["", f"**Pullback Radar:** {ordinal} ({risk or 'ukendt'}), evidenskvalitet {quality}.",
                 f"**SELL/Swing/Re-entry:** SELL {sell}, ingen automatisk porteføljehandling eller implicit genkøb."])
     if rows:
-        hdr.extend(["", "**PRO ANALYSIS, betingede scenarier (ikke officielle prognoser):**"])
+        hdr.extend(["", "**PRO ANALYSIS, retninger og betingede scenarier (ikke officielle prognoser):**"])
         for hid in HORIZON_IDS:
             r = rows.get(hid)
             if not r:
                 continue
             if r.get("qualitative_only") is True:
                 scenario = f"retning {r['direction']}; ingen prisestimat"
+                if "qualitative_cases" in r:
+                    scenario += "; " + "; ".join(f"{case}: {_inline(r['qualitative_cases'][case])}" for case in ("base", "bull", "bear"))
             else:
                 scenario = f"bear {_price_range(r['cases']['bear'], r['quote'])}, base {_price_range(r['cases']['base'], r['quote'])}, bull {_price_range(r['cases']['bull'], r['quote'])}; retning {r['direction']}"
             hdr.append(f"- {hid}: {scenario}. {r['method']}. Antagelser: {'; '.join(_inline(a) for a in r['assumptions'])}. Ugyldiggøres hvis: {_inline(r['falsifier'])}. Kilder: {', '.join(_inline(ref) for ref in r['source_refs'])}. Kildeobserveret {r['source_observed_at_utc']}; analyseret {r['assessed_at_utc']}.")
