@@ -11,6 +11,7 @@ row's clock (the day's first Official Daily Compass). RISK_STATE_BRIER_v1's guar
 that requires the state on main at or before the clock instead, and still requires the Compass that defines the
 clock and start price to be on main within the knowledge lag. Red-first against main 4a6b82ac.
 """
+import copy
 import json
 import sys
 import unittest
@@ -43,6 +44,26 @@ def vdr_rows(first, nweeks, states="ELEVATED", start_price=100.0):
                      "source_commit": sup.COMMIT, "source_sha256": "e" * 64,
                      "committed_at_utc": sup.z(schema.week_start(week) + VDR_COMMIT_OFFSET)})
     return rows
+
+
+def on_time(rows):
+    """The same VDR rows with the weekly state on main Monday 00:30Z, before Monday's Compass."""
+    return [{**r, "committed_at_utc": sup.z(schema.week_start(r["week"]) + timedelta(minutes=30))} for r in rows]
+
+
+def brier_rows_like(rows):
+    """RISK_STATE_BRIER_v1 rows on the same days, clocks and start prices; Mondays renewed, alternating state."""
+    weeks = sorted({r["week"] for r in rows})
+    out = []
+    for r in rows:
+        monday = r["day"] == schema.week_start(r["week"]).strftime("%Y-%m-%d")
+        state = ("NORMAL", "BUILDING")[weeks.index(r["week"]) % 2] if monday else "NORMAL"
+        out.append({"week": r["week"], "day": r["day"], "state": state,
+                    "state_basis": pf.RENEWAL_BASIS if monday else "NOT_RENEWED", "start_price": r["start_price"],
+                    "forecast_clock_utc": r["forecast_clock_utc"], "source_commit": sup.COMMIT,
+                    "source_sha256": "f" * 64,
+                    "committed_at_utc": sup.z(schema.parse_utc(r["forecast_clock_utc"]) + timedelta(minutes=5))})
+    return out
 
 
 def quiet_bars(first, days):
@@ -190,44 +211,140 @@ class VdrWeeksTests(unittest.TestCase):
         return runner.run(reg, {"rows": rows, "bars": bars}, self.NOW, registration_sha256=digest,
                           lock_commit_utc=sup.LOCK)
 
-    def test_valid_vdr_weeks_at_full_precision(self):
+    def test_valid_vdr_weeks_at_full_precision_with_their_row_identities(self):
         rows = vdr_rows("2026-W51", 2)
         rows[3].update(state="HIGH", start_price=120.0)  # Thursday: the quiet tape is 16.7% below, a touch
         doc = self.verdict(rows, quiet_bars("2026-W51", 22))
-        weeks = pf.vdr_weeks_from_verdict(doc)
+        weeks = pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)
         self.assertEqual(sorted(weeks), ["2026-W51", "2026-W52"])
-        self.assertAlmostEqual(weeks["2026-W51"], (5 * 0.35 ** 2 + 0.45 ** 2) / 6, places=12)
-        self.assertNotEqual(weeks["2026-W51"], round(weeks["2026-W51"], 6))  # not the 6-decimal public mean
+        w51 = weeks["2026-W51"]
+        self.assertAlmostEqual(w51["mean_brier"], (5 * 0.35 ** 2 + 0.45 ** 2) / 6, places=12)
+        self.assertNotEqual(w51["mean_brier"], round(w51["mean_brier"], 6))  # not the 6-decimal public mean
+        # Monday's state landed after Monday's Compass: the week pairs Tuesday to Sunday only.
+        self.assertEqual([k[0] for k in w51["pair_keys"]], [r["day"] for r in rows[1:7]])
+        self.assertEqual(w51["pair_keys"][2], [rows[3]["day"], rows[3]["forecast_clock_utc"], 120.0, 1])
         self.assertEqual(doc["subject_weeks"], weeks)
-
-    def test_they_select_vdr_as_the_second_comparator_of_the_renewal_kill(self):
-        p = pf.params(sup.registration(BRIER)[0])
-        weeks = [{"week": w, "valid": True, "renewal_week": True, "pending_rows": 0, "monday_state": "HIGH",
-                  "mean_brier": {"SUBJECT": 0.01, "CONSTANT_ELEVATED": 0.1225, "CLIMATOLOGY": 0.0196}}
-                 for w in schema.weeks_from("2026-W51", 8)]
-        rows = vdr_rows("2026-W51", 8)
-        doc = self.verdict(rows, quiet_bars("2026-W51", 8 * 7 + 8))
-        out = pf.renewal_kill(weeks, p, vdr_weeks=pf.vdr_weeks_from_verdict(doc))
-        self.assertEqual(out["second_comparator"], "VDR_v1")
 
     def test_invalid_weeks_other_registrations_and_malformed_docs_give_nothing(self):
         rows = vdr_rows("2026-W51", 1)
         for row in rows[1:3]:
             row["state_week"] = "2026-W50"
         doc = self.verdict(rows, quiet_bars("2026-W51", 15))
-        self.assertEqual(pf.vdr_weeks_from_verdict(doc), {})
+        self.assertEqual(pf.vdr_weeks_from_verdict(doc, as_of=self.NOW), {})
         good = self.verdict(vdr_rows("2026-W51", 1), quiet_bars("2026-W51", 15))
-        self.assertEqual(len(pf.vdr_weeks_from_verdict(good)), 1)
+        self.assertEqual(len(pf.vdr_weeks_from_verdict(good, as_of=self.NOW)), 1)
         for bad in (None, [], "x", {"subject_weeks": "x"}, {**good, "registration_id": BRIER},
                     {**good, "errors": ["LOCKED_TOO_LATE"]}, {**good, "verdict": schema.INVALID_REGISTRATION},
                     {**good, "subject_weeks": {"2026-W51": "0.1", "2026-W52": True, 7: 0.1}}):
             with self.subTest(bad=str(bad)[:40]):
-                self.assertEqual(pf.vdr_weeks_from_verdict(bad), {})
+                self.assertEqual(pf.vdr_weeks_from_verdict(bad, as_of=self.NOW), {})
         late = runner.run(sup.registration(VDR)[0], {"rows": vdr_rows("2026-W51", 1), "bars": []}, self.NOW,
                           registration_sha256=sup.registration(VDR)[1],
                           lock_commit_utc=sup.utc("2026-12-14T00:00:00Z"))
         self.assertEqual(late["verdict"], schema.INVALID_REGISTRATION)
-        self.assertEqual(pf.vdr_weeks_from_verdict(late), {})
+        self.assertEqual(pf.vdr_weeks_from_verdict(late, as_of=self.NOW), {})
+
+
+class PairingTests(unittest.TestCase):
+    """Kompas Pro CP2 (Bridge #212/7561851019): RISK_VDR_v1 pairs into RISK_STATE_BRIER_v1's renewal kill only on
+    identical scored rows (day, forecast clock, start price, outcome) per week; otherwise CLIMATOLOGY remains."""
+    NOW = sup.utc("2027-03-01T00:00:00Z")
+    WEEKS = schema.weeks_from("2026-W51", 8)
+
+    def setUp(self):
+        self.bars = quiet_bars("2026-W51", 8 * 7 + 8)
+
+    def vdr_doc(self, rows, now=None):
+        reg, digest = sup.registration(VDR)
+        return runner.run(reg, {"rows": rows, "bars": self.bars}, now or self.NOW, registration_sha256=digest,
+                          lock_commit_utc=sup.LOCK)
+
+    def kill(self, brier_rows, vdr_weeks):
+        reg, digest = sup.registration(BRIER)
+        doc = runner.run(reg, {"rows": brier_rows, "bars": self.bars, "vdr_weeks": vdr_weeks}, self.NOW,
+                         registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual(doc["verdict"], "PASS")
+        return doc["renewal_kill"]
+
+    def test_the_registration_names_the_row_identity_and_the_fallback(self):
+        pairing = sup.registration(VDR)[0]["pairing"]
+        self.assertEqual(pairing["row_identity"], ["day", "forecast_clock_utc", "start_price", "outcome"])
+        self.assertEqual(list(pf.PAIR_KEY_FIELDS), pairing["row_identity"])
+        for phrase in ("equal row counts are not enough", "CLIMATOLOGY", "evaluated_at_utc", "own shadow evaluation"):
+            self.assertIn(phrase, pairing["rule"])
+
+    def test_identical_scored_rows_pair_all_eight_weeks(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        weeks = pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW)
+        self.assertEqual(sorted(weeks), self.WEEKS)
+        kill = self.kill(brier_rows_like(vdr), weeks)
+        self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]), ("VDR_v1", {"status": "PAIRED", "weeks": 8}))
+
+    def test_the_real_cadence_six_vdr_days_never_pair_seven_official_days(self):
+        # The weekly VDR lands Monday 10:40Z, after Monday's Compass: Monday is STATE_COMMITTED_AFTER_CLOCK for VDR
+        # (the 6 Tue-Sun versus 7 official days case of #212/7557533952). The VDR week is still valid on its own.
+        vdr = vdr_rows("2026-W51", 8)
+        doc = self.vdr_doc(vdr)
+        self.assertEqual(doc["rows"][0]["reason"], "STATE_COMMITTED_AFTER_CLOCK")
+        weeks = pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)
+        self.assertEqual(sorted(weeks), self.WEEKS)
+        kill = self.kill(brier_rows_like(vdr), weeks)
+        self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]),
+                         ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH", "week": "2026-W51"}))
+
+    def test_equal_row_counts_on_different_days_never_pair(self):
+        vdr = vdr_rows("2026-W51", 8)  # Tuesday to Sunday testable
+        official = [r for r in brier_rows_like(vdr) if pf.day_start(r["day"]).weekday() != 6]  # Monday to Saturday
+        kill = self.kill(official, pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW))
+        self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]["reason"]), ("CLIMATOLOGY", "VDR_ROWS_MISMATCH"))
+
+    def test_an_altered_clock_or_start_price_never_pairs(self):
+        base = on_time(vdr_rows("2026-W51", 8))
+        clock = schema.parse_utc(base[10]["forecast_clock_utc"])
+        for name, change in {"clock": {"forecast_clock_utc": sup.z(clock + timedelta(seconds=1))},
+                             "start price": {"start_price": 100.5}}.items():
+            with self.subTest(changed=name):
+                vdr = copy.deepcopy(base)
+                vdr[10].update(change)
+                weeks = pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW)
+                self.assertEqual(len(weeks), 8)
+                kill = self.kill(brier_rows_like(base), weeks)
+                self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]),
+                                 ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH",
+                                                  "week": base[10]["week"]}))
+
+    def test_a_verdict_from_another_evaluation_time_pairs_nothing(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        later = self.vdr_doc(vdr, now=self.NOW + H)
+        self.assertEqual(pf.vdr_weeks_from_verdict(later, as_of=self.NOW), {})
+        self.assertEqual(len(pf.vdr_weeks_from_verdict(later, as_of=self.NOW + H)), 8)
+        self.assertEqual(pf.vdr_weeks_from_verdict(later, as_of=None), {})
+
+    def test_malformed_row_identities_in_a_verdict_pair_nothing(self):
+        good = self.vdr_doc(on_time(vdr_rows("2026-W51", 8)))
+        self.assertEqual(len(pf.vdr_weeks_from_verdict(good, as_of=self.NOW)), 8)
+        key = good["subject_weeks"]["2026-W51"]["pair_keys"][0]
+        other_week_day = schema.week_start("2026-W52").strftime("%Y-%m-%d")
+        bad_entries = {
+            "no keys": {"mean_brier": 0.1, "pair_keys": []},
+            "keys missing": {"mean_brier": 0.1},
+            "scalar mean": 0.1,
+            "string mean": {"mean_brier": "0.1", "pair_keys": [key]},
+            "bool outcome": {"mean_brier": 0.1, "pair_keys": [[*key[:3], True]]},
+            "nan price": {"mean_brier": 0.1, "pair_keys": [[*key[:2], float("nan"), key[3]]]},
+            "negative price": {"mean_brier": 0.1, "pair_keys": [[*key[:2], -1.0, key[3]]]},
+            "outcome 2": {"mean_brier": 0.1, "pair_keys": [[*key[:3], 2]]},
+            "unparsable clock": {"mean_brier": 0.1, "pair_keys": [[key[0], "monday", *key[2:]]]},
+            "day of another week": {"mean_brier": 0.1, "pair_keys": [[other_week_day, *key[1:]]]},
+            "a day twice": {"mean_brier": 0.1, "pair_keys": [key, [key[0], key[1], 101.0, key[3]]]},
+            "three fields": {"mean_brier": 0.1, "pair_keys": [key[:3]]},
+            "not a list": {"mean_brier": 0.1, "pair_keys": "x"},
+        }
+        for name, entry in bad_entries.items():
+            with self.subTest(entry=name):
+                bad = copy.deepcopy(good)
+                bad["subject_weeks"]["2026-W51"] = entry
+                self.assertEqual(pf.vdr_weeks_from_verdict(bad, as_of=self.NOW), {})
 
 
 if __name__ == "__main__":

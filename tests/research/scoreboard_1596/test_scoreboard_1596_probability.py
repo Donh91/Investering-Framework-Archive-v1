@@ -25,7 +25,7 @@ def scored_week(week, states, outcomes, basis="NOT_RENEWED"):
     for i, (state, outcome) in enumerate(zip(states, outcomes)):
         day = start + timedelta(days=i)
         rows.append({"week": week, "day": day.strftime("%Y-%m-%d"), "state": state, "state_basis": basis,
-                     "outcome": outcome, "source_commit": sup.COMMIT, "source_sha256": "e" * 64,
+                     "outcome": outcome, "source_commit": sup.COMMIT, "source_sha256": "e" * 64, "start_price": 100.0,
                      "forecast_clock_utc": sup.z(day + 6 * H - timedelta(minutes=2)),
                      "committed_at_utc": sup.z(day + 6 * H)})
     return rows
@@ -314,13 +314,19 @@ class BrierWeekAndKillTests(unittest.TestCase):
     def kill_weeks(self, monday_states, *, subject_state="NORMAL", outcome=0):
         p = params()
         weeks = []
+        self.pairs = {}  # {week: scored row identities}, the renewal kill's own side of the VDR pairing
         for i, monday in enumerate(monday_states):
             week = schema.weeks_from("2026-W50", 9)[i]
             states = [monday] + [subject_state] * 6
+            keys = {}
             rows, _ = pf.score_rows(scored_week(week, states, [outcome] * 7, basis=pf.RENEWAL_BASIS), p,
-                                    sup.utc("2027-03-01T00:00:00Z"))
+                                    sup.utc("2027-03-01T00:00:00Z"), keys=keys)
             weeks += pf.week_table(rows, list(p["comparators"]), p["min_rows"], p["tie_epsilon"])
+            self.pairs.update(pf.week_pair_keys(rows, keys))
         return weeks, p
+
+    def paired(self, weeks, mean=0.0):
+        return {w["week"]: {"mean_brier": mean, "pair_keys": self.pairs[w["week"]]} for w in weeks}
 
     def test_renewal_kill_not_evaluable_before_eight_renewal_weeks(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 3 + ["NORMAL"])
@@ -353,24 +359,63 @@ class BrierWeekAndKillTests(unittest.TestCase):
 
     def test_malformed_vdr_weeks_are_ignored_never_a_crash(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
-        plain = pf.renewal_kill(weeks, p)
-        for vdr in (["not", "a", "map"], "x", 7, {w["week"]: "0.0" for w in weeks},
-                    {w["week"]: None for w in weeks}, {w["week"]: [0.0] for w in weeks}):
+        plain = pf.renewal_kill(weeks, p, pair_keys=self.pairs)
+        self.assertEqual(pf.renewal_kill(weeks, p), plain)
+        for vdr in (["not", "a", "map"], "x", 7, {}):
             with self.subTest(vdr=str(vdr)[:30]):
-                self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=vdr), plain)
-        partial = {w["week"]: 0.0 for w in weeks}
-        partial[weeks[3]["week"]] = float("nan")
-        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=partial)["second_comparator"], "CLIMATOLOGY")
+                self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=vdr, pair_keys=self.pairs), plain)
+        # A scalar weekly mean (the pre-pairing contract) carries no row identities: it never pairs.
+        for vdr in ({w["week"]: "0.0" for w in weeks}, {w["week"]: None for w in weeks},
+                    {w["week"]: [0.0] for w in weeks}, {w["week"]: 0.0 for w in weeks}):
+            with self.subTest(vdr=str(vdr)[:30]):
+                out = pf.renewal_kill(weeks, p, vdr_weeks=vdr, pair_keys=self.pairs)
+                self.assertEqual({k: v for k, v in out.items() if k != "vdr_pairing"}, plain)
+                self.assertEqual(out["vdr_pairing"], {"status": "UNPAIRED", "reason": "VDR_ENTRY_MALFORMED",
+                                                      "week": weeks[0]["week"]})
+        partial = self.paired(weeks)
+        partial[weeks[3]["week"]]["mean_brier"] = float("nan")
+        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=partial, pair_keys=self.pairs)["second_comparator"],
+                         "CLIMATOLOGY")
         # Round-5 review S28: malformed extra entries are dropped one by one, never voiding 8 valid weeks.
-        extras = {w["week"]: 0.0 for w in weeks}
+        extras = self.paired(weeks)
         extras.update({"2027-W30": None, "2027-W31": "0.1", "2027-W32": float("inf"), 7: 0.0})
-        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=extras)["second_comparator"], "VDR_v1")
+        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=extras, pair_keys=self.pairs)["second_comparator"],
+                         "VDR_v1")
 
     def test_renewal_kill_uses_vdr_when_paired_for_all_eight_weeks(self):
         weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
-        vdr = {w["week"]: 0.0 for w in weeks}
-        out = pf.renewal_kill(weeks, p, vdr_weeks=vdr)
+        out = pf.renewal_kill(weeks, p, vdr_weeks=self.paired(weeks), pair_keys=self.pairs)
         self.assertEqual((out["second_comparator"], out["no_gain"], out["status"]), ("VDR_v1", True, "KILLED"))
+        self.assertEqual(out["vdr_pairing"], {"status": "PAIRED", "weeks": 8})
+
+    def test_vdr_pairs_only_on_identical_scored_rows(self):
+        # Kompas Pro CP2 (Bridge #212/7561851019): a valid VDR week alone is not a paired week.
+        weeks, p = self.kill_weeks(["NORMAL", "BUILDING"] * 4)
+        w3 = weeks[3]["week"]
+        cases = {
+            "a day short": lambda k: k[1:],
+            "a different day, same count": lambda k: k[1:] + [[pf.day_start(k[0][0]).strftime("%Y-") + "01-01",
+                                                               *k[0][1:]]],
+            "a clock one second later": lambda k: [[k[0][0], k[0][1][:-3] + "01Z", *k[0][2:]], *k[1:]],
+            "another start price": lambda k: [[*k[0][:2], 100.5, k[0][3]], *k[1:]],
+            "another outcome": lambda k: [[*k[0][:3], 1 - k[0][3]], *k[1:]],
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                vdr = self.paired(weeks)
+                vdr[w3]["pair_keys"] = change(copy.deepcopy(vdr[w3]["pair_keys"]))
+                out = pf.renewal_kill(weeks, p, vdr_weeks=vdr, pair_keys=self.pairs)
+                self.assertEqual(out["second_comparator"], "CLIMATOLOGY")
+                self.assertEqual(out["vdr_pairing"]["week"], w3)
+                self.assertIn(out["vdr_pairing"]["reason"], ("VDR_ROWS_MISMATCH", "VDR_ENTRY_MALFORMED"))
+        # The kill's own side must name every testable row of the week.
+        own = copy.deepcopy(self.pairs)
+        own[w3] = own[w3][1:]
+        out = pf.renewal_kill(weeks, p, vdr_weeks=self.paired(weeks), pair_keys=own)
+        self.assertEqual((out["second_comparator"], out["vdr_pairing"]),
+                         ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "OWN_PAIR_KEYS_MISSING", "week": w3}))
+        out = pf.renewal_kill(weeks, p, vdr_weeks=self.paired(weeks))
+        self.assertEqual(out["vdr_pairing"]["reason"], "OWN_PAIR_KEYS_MISSING")
 
 
 class BrierRunnerTests(unittest.TestCase):
@@ -929,10 +974,20 @@ class Round7ProbabilityTests(unittest.TestCase):
 
     def test_vdr_weeks_reach_the_kill_through_the_runner(self):
         rows, bars = self.alternating(), self.bars_from("2026-W50", 14)
-        self.assertEqual(self.brier({"rows": rows, "bars": bars})[1], ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
-        vdr = {w: 0.0 for w in self.WEEKS}  # a perfect VDR second comparator: no gain over it
-        self.assertEqual(self.brier({"rows": rows, "bars": bars, "vdr_weeks": vdr})[1],
-                         ("PASS", "KILLED", "VDR_v1", 0))
+        doc, out = self.brier({"rows": rows, "bars": bars})
+        self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+        self.assertNotIn("vdr_pairing", doc["renewal_kill"])
+        self.assertFalse(any("pair_keys" in w for w in doc["weeks"]) or any("pair_key" in r for r in doc["rows"]))
+        scalar = {w: 0.0 for w in self.WEEKS}  # a weekly mean without row identities never pairs
+        doc, out = self.brier({"rows": rows, "bars": bars, "vdr_weeks": scalar})
+        self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+        self.assertEqual(doc["renewal_kill"]["vdr_pairing"]["reason"], "VDR_ENTRY_MALFORMED")
+        # A perfect VDR second comparator on the same day, clock, start price and outcome: no gain over it.
+        vdr = {w: {"mean_brier": 0.0, "pair_keys": [[r["day"], r["forecast_clock_utc"], 100.0, 0]
+                                                    for r in rows if r["week"] == w]} for w in self.WEEKS}
+        doc, out = self.brier({"rows": rows, "bars": bars, "vdr_weeks": vdr})
+        self.assertEqual(out, ("PASS", "KILLED", "VDR_v1", 0))
+        self.assertEqual(doc["renewal_kill"]["vdr_pairing"], {"status": "PAIRED", "weeks": 8})
 
     def test_rows_before_the_first_week_never_reach_the_kill(self):
         pre = self.rows(schema.weeks_from("2026-W42", 8), lambda i: "ELEVATED")
