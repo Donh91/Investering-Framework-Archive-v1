@@ -599,6 +599,110 @@ class SituationRoomOwnerTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         owner.validate_newsft_terminal_receipts(root)
 
+    def _native_reconciliation_fixture(self, repo):
+        import subprocess
+        from scripts.experiments import source_git_anchor
+        def git(*args):
+            return subprocess.run(("git", "-C", str(repo), *args), check=True,
+                                  capture_output=True).stdout.strip().decode()
+        git("init", "-b", "main")
+        git("config", "user.name", "NEWSFT test fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("remote", "add", "origin", str(repo))
+        root = (repo / owner.NEWSFT_INTAKE_PATH).parent
+        root.mkdir(parents=True)
+        owner.write_outputs(root, self._transaction_fixture())
+        card = repo / owner.NEWSFT_FORWARD_ROOT / "2026/10/NEWSFT-20261007-001.json"
+        card.parent.mkdir(parents=True)
+        card.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                    "row_id": "NEWSFT-20261007-001"}))
+        git("add", ".")
+        git("commit", "-m", "synthetic native census fixture")
+        return root, card, git, patch.object(source_git_anchor, "ALLOWED_ORIGINS", {str(repo)})
+
+    def test_native_reconciliation_census_and_atomic_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            raw = intake.read_bytes()
+            replace = owner.os.replace
+            def fail_before_replace(source, dest):
+                if Path(dest) == terminal:
+                    raise OSError("injected reconciliation replace failure")
+                return replace(source, dest)
+            with origin:
+                with patch.object(owner.os, "replace", fail_before_replace):
+                    with self.assertRaises(OSError):
+                        owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                result = owner.reconcile_newsft_abstentions(repo, root)
+                self.assertEqual(result["terminal_rows_appended"], 1)
+                self.assertEqual(result["census_main_sha"], git("rev-parse", "HEAD"))
+                self.assertFalse(result["github_main_publication_verified"])
+                saved = terminal.read_bytes()
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), saved)
+                self.assertEqual(intake.read_bytes(), raw)
+                self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+
+    def test_native_census_pending_local_freeze_and_changed_card_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            pending = card.parent / "NEWSFT-pending.json"
+            pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                           "event_family_id": "EVF_NEW"}))
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                with self.assertRaises(ValueError):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                git("add", str(pending))
+                git("commit", "-m", "synthetic matching main card")
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                pending.write_text("{}")
+                with self.assertRaises(ValueError):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+
+    def test_native_census_change_during_reconciliation_blocks_append(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            original = owner.plan_newsft_abstentions
+            def change_after_plan(*args, **kwargs):
+                rows = original(*args, **kwargs)
+                pending = card.parent / "NEWSFT-pending.json"
+                pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                               "event_family_id": "EVF_NEW"}))
+                git("add", str(pending))
+                git("commit", "-m", "synthetic concurrent main card")
+                return rows
+            with origin, patch.object(owner, "plan_newsft_abstentions", change_after_plan):
+                with self.assertRaisesRegex(ValueError, "census changed"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+            self.assertFalse(terminal.exists())
+
+    def test_native_census_rejects_terminal_and_frozen_family_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                owner.reconcile_newsft_abstentions(repo, root)
+                before = terminal.read_bytes()
+                pending = card.parent / "NEWSFT-pending.json"
+                pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                               "event_family_id": "EVF_NEW"}))
+                git("add", str(pending))
+                git("commit", "-m", "synthetic conflicting main card")
+                with self.assertRaisesRegex(ValueError, "terminal/frozen conflict"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertEqual(terminal.read_bytes(), before)
+
     def test_legacy_retained_record_without_intent_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
