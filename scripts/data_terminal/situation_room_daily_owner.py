@@ -717,12 +717,7 @@ def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
         if _publication_digest(content) != entry["after_sha256"]:
             raise ValueError("owner write intent content mismatch")
         planned.append((target, content, entry["after_sha256"]))
-    for target, content, expected in planned:
-        if content is not None:
-            _publication_replace(target, content)
-        if _publication_digest(_publication_read(target)) != expected:
-            raise OSError("owner publication readback mismatch: " + target.name)
-    # LATEST is the last output and cannot advertise a partially published run.
+    # Reject conflicting terminal receipts before changing any target.
     receipt = {
         "contract": "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1",
         "authority": AUTHORITY,
@@ -736,10 +731,16 @@ def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
         "github_main_publication_verified": False,
     }
     receipt_path = _publication_receipt_path(root, run_id)
+    receipt["receipt_sha256"] = _publication_digest(_publication_json(receipt))
     receipt_bytes = _publication_json(receipt)
     existing_receipt = _publication_read(receipt_path)
     if existing_receipt is not None and existing_receipt != receipt_bytes:
         raise ValueError("conflicting owner publication receipt")
+    for target, content, expected in planned:
+        if content is not None:
+            _publication_replace(target, content)
+        if _publication_digest(_publication_read(target)) != expected:
+            raise OSError("owner publication readback mismatch: " + target.name)
     if existing_receipt is None:
         _publication_replace(receipt_path, receipt_bytes)
     if _publication_read(receipt_path) != receipt_bytes:
@@ -775,8 +776,15 @@ def write_outputs(root: Path, result: dict) -> dict:
     completed = _publication_receipt_path(root, run_id)
     if completed.exists():
         receipt = json.loads(completed.read_bytes())
+        receipt_body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
         if (receipt.get("contract") != "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1"
-                or receipt.get("run_id") != run_id or receipt.get("result_sha256") != result_digest):
+                or receipt.get("authority") != AUTHORITY
+                or receipt.get("run_id") != run_id or receipt.get("result_sha256") != result_digest
+                or receipt.get("observation_date_utc") != date_utc
+                or receipt.get("original_detection_time_utc") != result["detection_time_utc"]
+                or receipt.get("status") != "COMMITTED_LOCAL_READBACK"
+                or receipt.get("github_main_publication_verified") is not False
+                or receipt.get("receipt_sha256") != _publication_digest(_publication_json(receipt_body))):
             raise ValueError("conflicting completed owner run identity")
         if not dated.exists():
             raise ValueError("completed owner run missing dated record")
