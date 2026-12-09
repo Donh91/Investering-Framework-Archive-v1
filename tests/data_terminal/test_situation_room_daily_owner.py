@@ -467,6 +467,71 @@ class SituationRoomOwnerTests(unittest.TestCase):
                 owner.write_outputs(root, daily)
             self.assertEqual(before, receipt.read_bytes())
 
+    def test_readback_failure_recovers_committed_target_without_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            read = Path.read_bytes
+            failed = False
+            def wrong_readback(path):
+                nonlocal failed
+                data = read(path)
+                if path.name == "EVENT_LEDGER.jsonl" and not failed:
+                    failed = True
+                    return b"incorrect readback"
+                return data
+            with patch.object(Path, "read_bytes", wrong_readback):
+                with self.assertRaisesRegex(OSError, "readback mismatch"):
+                    owner.write_outputs(root, daily)
+            self.assertTrue(failed)
+            self.assertTrue((root / "OWNER_WRITE_INTENT.json").exists())
+            self.assertFalse((root / "LATEST.json").exists())
+            owner.write_outputs(root, daily)
+            self.assertEqual(len((root / "EVENT_LEDGER.jsonl").read_text().splitlines()), 1)
+            self.assertEqual(len((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_text().splitlines()), 1)
+
+    def test_terminal_registry_exact_intake_binding_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+            raw = intake.read_bytes()
+            row = json.loads(raw)
+            blob = owner.hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\x00" + raw).hexdigest()
+            terminal = {
+                "contract": "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1",
+                "authority": owner.AUTHORITY,
+                "event_id": row["event_id"], "event_family_id": row["event_family_id"],
+                "source_run_id": row["source_run_id"],
+                "original_intake_path": "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl",
+                "original_intake_git_blob_sha": blob, "original_intake_line": 1,
+                "primary_source_sha256": row["primary_source_sha256"],
+                "first_local_evidence_usable_utc": row["first_local_evidence_usable_utc"],
+                "recorded_utc": "2026-11-17T10:00:00Z",
+                "adjudication_reference": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-1",
+                "status": "MISSED_NO_TIMELY_FREEZE",
+                "outcome_retrieval_performed": False, "outcome_scoring_authorized": False,
+                "admitted_to_N50": False, "official_compass_effect": False,
+                "market_or_portfolio_effect": False,
+            }
+            path = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            path.write_bytes(owner._publication_append([terminal]))
+            original = path.read_bytes()
+            self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+            self.assertEqual(path.read_bytes(), original)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(intake.read_bytes(), raw)
+            path.write_bytes(owner._publication_append([{**terminal, "admitted_to_N50": True}]))
+            third = {**later, "run_id": "R3", "observation_date_utc": "2026-11-18"}
+            before = (root / "LATEST.json").read_bytes()
+            with self.assertRaises(ValueError):
+                owner.write_outputs(root, third)
+            self.assertEqual((root / "LATEST.json").read_bytes(), before)
+
     def test_legacy_retained_record_without_intent_is_not_backfilled(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
