@@ -310,6 +310,79 @@ class SituationRoomOwnerTests(unittest.TestCase):
             owner.write_outputs(root, daily)
             self.assertEqual(len(intake.read_text().splitlines()), 1)
 
+    def _transaction_fixture(self):
+        receipt = {
+            "source_id": "TREASURY", "role": "PRIMARY", "status": "PASS",
+            "retrieval_end_utc": "2026-11-16T10:00:06Z",
+            "sha256": "a" * 64,
+            "url": "https://home.treasury.gov/news/press-releases/test",
+        }
+        event = {
+            "event_id": "EVT_FRESH", "event_family_id": "EVF_NEW",
+            "verification_status": "PRIMARY_SOURCE_VERIFIED",
+            "detection_time_utc": "2026-11-16T10:00:00Z",
+            "event_time_utc": "2026-11-16T09:00:00Z",
+            "event_time_precision": "TIMESTAMP",
+            "source_receipts": [receipt],
+        }
+        return {
+            "observation_date_utc": "2026-11-16", "detection_time_utc": "2026-11-16T10:00:00Z",
+            "daily_result": "MATERIAL_CATALYSTS_FOUND", "run_status": "PASS",
+            "run_id": "R1", "events": [event],
+        }
+
+    def test_interrupted_owner_publication_retries_original_evidence_once(self):
+        for filename in ("LATEST.json", "EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl"):
+            with self.subTest(boundary=filename), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                daily = self._transaction_fixture()
+                original_open = Path.open
+                triggered = False
+
+                def interrupt(path, mode="r", *args, **kwargs):
+                    nonlocal triggered
+                    target = path.name == filename or path.name.startswith("." + filename + ".")
+                    if target and any(flag in mode for flag in "wax") and not triggered:
+                        triggered = True
+                        raise OSError("injected publication interruption")
+                    return original_open(path, mode, *args, **kwargs)
+
+                with patch.object(Path, "open", interrupt):
+                    with self.assertRaises(OSError):
+                        owner.write_outputs(root, daily)
+                self.assertTrue(triggered, "publication boundary was not exercised")
+                owner.write_outputs(root, daily)
+                latest = root / "LATEST.json"
+                ledger = root / "EVENT_LEDGER.jsonl"
+                intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+                self.assertEqual(json.loads(latest.read_text())["run_id"], "R1")
+                self.assertEqual(len(ledger.read_text().splitlines()), 1)
+                rows = [json.loads(line) for line in intake.read_text().splitlines()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["event_family_id"], "EVF_NEW")
+                self.assertEqual(rows[0]["source_run_id"], "R1")
+                self.assertEqual(rows[0]["first_local_evidence_usable_utc"], "2026-11-16T10:00:06Z")
+                self.assertFalse(rows[0]["admitted_to_N50"])
+                self.assertFalse(rows[0]["outcome_scoring_authorized"])
+                before = [p.read_bytes() for p in (latest, ledger, intake)]
+                owner.write_outputs(root, daily)
+                self.assertEqual(before, [p.read_bytes() for p in (latest, ledger, intake)])
+
+    def test_legacy_retained_record_without_intent_is_not_backfilled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            dated = root / "2026" / "11" / "2026-11-16.json"
+            dated.parent.mkdir(parents=True)
+            dated.write_text(json.dumps(daily))
+            (root / "EVENT_LEDGER.jsonl").write_text(json.dumps(daily["events"][0]) + "\n")
+            owner.write_outputs(root, daily)
+            self.assertFalse((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").exists())
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            self.assertFalse((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").exists())
+
     def test_forward_intake_drops_unknown_clock_unverified_and_future_claims(self):
         base = {
             "event_id": "EVT_X", "event_family_id": "EVF_X",
