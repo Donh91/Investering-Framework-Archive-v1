@@ -308,6 +308,12 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertNotIn("50%", text)
         self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
         self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        # Direction and BTC direction are distinct source fields. Present the pointer-bound one.
+        divergent = {**anchor, "strategic_21_30d": {**anchor["strategic_21_30d"], "btc_direction": "UP"}}
+        bound = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                            strategic_anchor=divergent, strategic_pointer=p)
+        self.assertIn("H21_30D: NO_EDGE", bound)
+        self.assertNotIn("H21_30D: UP", bound)
         for bad in ({**p, "anchor_sha256": "0"*64},
                     {**p, "source_fingerprint": "0"*64},
                     {**p, "cn_expected_package_sha256": "0"*64},
@@ -316,10 +322,69 @@ class TestKompasProChatView(unittest.TestCase):
                 rejected = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
                                        strategic_anchor=anchor, strategic_pointer=bad)
                 self.assertNotIn("Broad recovery confirms.", rejected)
+                self.assertIn("Strategisk kilde kunne ikke verificeres", rejected)
         for clock in ("2026-12-07T09:30:00Z", "2026-12-16T12:00:00Z"):
             rejected = render_chat(ledger(), official(), as_of_utc=clock,
                                    strategic_anchor=anchor, strategic_pointer=p)
             self.assertNotIn("Broad recovery confirms.", rejected)
+
+    def test_existing_trigger_reads_one_pinned_source_chain(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject, PinnedGitHubSnapshot, canonical_json
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_canonical_chat
+
+        root = Path(__file__).resolve().parents[2]
+        scope = "04_MARKET_LEARNING/handlekompas/"
+        anchor_path = scope + "strategic/anchors/2026/12/07/SC-20261207-e6469007c24d.json"
+        official_path = scope + "official/daily/2026/12/09/CMP-20261209-be3b87525449.json"
+        anchor = json.loads((root / anchor_path).read_bytes())
+        official_raw = (root / official_path).read_bytes()
+        o = json.loads(official_raw)
+        cn = anchor["source_bindings"]["cycle_navigator"]
+        # Reconstruct the two moving pointers from immutable archive items;
+        # CI must not depend on which day or week main is currently serving.
+        pinned_pointers = {
+            scope + "strategic/LATEST_STRATEGIC_COMPASS.json": {
+                "contract": "STRATEGIC_COMPASS_LATEST_POINTER_v1", "anchor_path": anchor_path,
+                **{k: anchor[k] for k in ("anchor_id", "anchor_sha256", "source_fingerprint",
+                                          "issued_at_utc", "source_binding_status")},
+                "strategic_21_30d_direction": anchor["strategic_21_30d"]["direction"],
+                "cycle_4_8w_direction": anchor["cycle_4_8w"]["direction"],
+                "cn_expected_package_sha256": cn["expected_package_sha256"],
+            },
+            scope + "official/LATEST_COMPASS.json": {
+                "contract": "OFFICIAL_DAILY_COMPASS_LATEST_POINTER_v1", "compass_path": official_path,
+                **{k: o[k] for k in ("compass_id", "compass_sha256", "issued_at_utc", "data_status")},
+                "compass_content_sha256": hashlib.sha256(official_raw).hexdigest(),
+                "source_packet_sha256": o["source_bindings"]["auto_market_state"]["packet_sha256"],
+            },
+        }
+        sha, repo = "a" * 40, "Donh91/Investering-Framework-Archive-v1"
+        for edit in (None, cn["path"], anchor_path, official_path):
+            calls = []
+            def read_pinned(path, ref):
+                calls.append(ref)
+                payload = canonical_json(pinned_pointers[path]) if path in pinned_pointers else (root / path).read_bytes()
+                if path == edit:
+                    payload += b" "
+                blob = hashlib.sha1(f"blob {len(payload)}\0".encode() + payload, usedforsecurity=False).hexdigest()
+                return GitHubObject(path, ref, payload, blob)
+            with self.subTest(changed_path=edit):
+                snapshot = PinnedGitHubSnapshot(repo, sha, read_pinned)
+                text, receipt = render_canonical_chat("Kompas!", snapshot, as_of_utc="2026-12-09T06:18:33Z")
+                self.assertEqual(set(calls), {sha})
+                if edit is None:
+                    self.assertEqual(len(calls), 9)
+                    self.assertEqual(receipt["source_package_status"], "DEGRADED")
+                self.assertEqual(receipt["official_status"], "FAILED_BINDING" if edit == official_path else "BOUND_CURRENT")
+                self.assertEqual("H21_30D: NO_EDGE" in text, edit not in (cn["path"], anchor_path))
+
+        rejected = PinnedGitHubSnapshot(repo, sha, read_pinned)
+        with self.assertRaisesRegex(ValueError, "KOMPAS_PRO_ROUTE_REQUIRED"):
+            render_canonical_chat("Handlekompas", rejected, as_of_utc="2026-12-09T06:18:33Z")
+
 
 if __name__ == "__main__":
     unittest.main()

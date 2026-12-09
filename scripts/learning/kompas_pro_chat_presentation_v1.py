@@ -13,7 +13,8 @@ import math
 import re
 from typing import Any, Mapping
 
-from scripts.learning.kompas_pro_horizon_readback_v2 import HORIZON_IDS
+from scripts.data_ping.truth_integrity import IntegrityError, PinnedGitHubSnapshot, normalized_sha256
+from scripts.learning.kompas_pro_horizon_readback_v2 import HORIZON_IDS, validate_route_and_ledger
 
 CONTRACT = "KOMPAS_PRO_CHAT_PRESENTATION_v1"
 LONG_HORIZONS = frozenset(("H1_3M", "H3_6M", "H6_9M", "H9_12M"))
@@ -218,7 +219,8 @@ def _strategic_context(pointer: Any, anchor: Any, now: datetime) -> dict[str, An
     month, cycle = anchor.get("strategic_21_30d"), anchor.get("cycle_4_8w")
     result: dict[str, Any] = {}
     if isinstance(month, Mapping):
-        direction = month.get("btc_direction")
+        # The pointer binds the strategic aggregate direction, not the separate BTC field.
+        direction = month.get("direction")
         if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
                 and pointer.get("strategic_21_30d_direction") == month.get("direction")
                 and month.get("scenario_semantics") == "UNCALIBRATED_SCENARIO_WEIGHT_NOT_PROBABILITY"
@@ -333,6 +335,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
             if "cases" in context:
                 line += "; " + "; ".join(f"{case}: {_inline(context['cases'][case])}" for case in ("base", "bull", "bear"))
             hdr.append(line)
+    elif strategic_pointer is not None or strategic_anchor is not None:
+        hdr.extend(["", "**Strategic Compass:** Strategisk kilde kunne ikke verificeres."])
     if rows:
         hdr.extend(["", "**PRO ANALYSIS, retninger og betingede scenarier (ikke officielle prognoser):**"])
         for hid in HORIZON_IDS:
@@ -350,3 +354,138 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         raise ValueError("ANALYST_INTERPRETATION_REQUIRED")
     hdr.extend(["", "## 🧠 MIN FORTOLKNING · NÆSTE 1–3 DAGE", _inline(interpretation.strip())])
     return "\n".join(hdr) + "\n"
+
+
+def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
+                          as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                          interpretation: str = "Ingen uafhængig prognose konkluderet."
+                          ) -> tuple[str, dict[str, Any]]:
+    """Invoke the existing PRO route from one caller-authenticated Archive main snapshot.
+
+    Read-only consumer. The original chat owner resolves main once on a trusted
+    Git/connector reader before calling; a caller-supplied commit label alone
+    grants no source, freshness, forecast or action authority.
+    """
+    if not isinstance(snapshot, PinnedGitHubSnapshot) or snapshot.repository != "Donh91/Investering-Framework-Archive-v1":
+        raise ValueError("KOMPAS_CANONICAL_SNAPSHOT_REQUIRED")
+    now = _parse_utc(as_of_utc)
+    prompt_dir = "07_PROMPTS_AND_AGENTS/action_compass/"
+    src = "04_MARKET_LEARNING/handlekompas/"
+
+    def read(path: str, *, canonical_bytes: bool = True):
+        # The existing snapshot checks exact ref and path; use its raw digest
+        # rather than reserializing the original CN package.
+        v, meta = snapshot.read_json(path)
+        raw_digest = meta["raw_response_sha256"]
+        blob = meta.get("git_blob_sha")
+        if not isinstance(blob, str) or not re.fullmatch(r"[a-f0-9]{40}", blob):
+            raise ValueError("KOMPAS_SOURCE_BLOB_ID_REQUIRED")
+        if canonical_bytes and raw_digest != normalized_sha256(v):
+            raise ValueError("KOMPAS_SOURCE_ENCODING_MISMATCH")
+        return v, raw_digest
+
+    route, _ = read(prompt_dir + "GLOBAL_ACTION_COMPASS_ROUTE_v1.json", canonical_bytes=False)
+    alias = prompt.strip().casefold().rstrip(".!?").strip()
+    if (route.get("status") != "ACTIVE" or
+            route.get("output", {}).get("prompt_presentation_routing", {}).get(alias) != "KOMPAS_PRO_CURRENT"):
+        raise ValueError("KOMPAS_PRO_ROUTE_REQUIRED")
+    ledger, _ = read(prompt_dir + "KOMPAS_PRO_HORIZON_IMPLEMENTATION_LEDGER_v2.json", canonical_bytes=False)
+    validate_route_and_ledger(route, ledger)
+
+    # Keep the three independent identities: content digest, immutable path,
+    # and original publication/observation clocks. Never use a raw hash as a
+    # substitute for the producer's self-excluding digest or the reverse.
+    def validate_leaf(obj, key, declared):
+        if (not isinstance(declared, str) or not SHA256.fullmatch(declared)
+                or obj.get(key) != declared
+                or normalized_sha256({k: v for k, v in obj.items() if k != key}) != declared):
+            raise ValueError("KOMPAS_SEALED_CONTENT_MISMATCH")
+
+    def expected_path(binding, stem_key, pointer_key, directory, pattern):
+        name = binding.get(stem_key)
+        path = binding.get(pointer_key)
+        if not isinstance(name, str) or not re.fullmatch(pattern, name):
+            raise ValueError("KOMPAS_SOURCE_ID_INVALID")
+        stamp = _parse_utc(binding.get("issued_at_utc"))
+        expected = f"{src}{directory}/{stamp:%Y/%m/%d}/{name}.json"
+        if path != expected:
+            raise ValueError("KOMPAS_SOURCE_PATH_MISMATCH")
+        return expected
+
+    official, op = {}, None
+    official_status = "FAILED_BINDING"
+    try:
+        p, _ = read(src + "official/LATEST_COMPASS.json")
+        path = expected_path(p, "compass_id", "compass_path", "official/daily", r"CMP-20\d{6}-[a-f0-9]{12}")
+        value, raw = read(path)
+        validate_leaf(value, "compass_sha256", p.get("compass_sha256"))
+        if (p.get("contract") != "OFFICIAL_DAILY_COMPASS_LATEST_POINTER_v1"
+                or value.get("contract") != "OFFICIAL_DAILY_COMPASS_v1"
+                or p.get("compass_content_sha256") != raw
+                or any(p.get(k) != value.get(k) for k in ("compass_id", "issued_at_utc", "data_status"))):
+            raise ValueError("KOMPAS_OFFICIAL_BINDING_MISMATCH")
+        official, op = value, p
+        official_status = "BOUND_CURRENT" if _official_current(official, op, now) else "BOUND_NOT_CURRENT"
+    except (IntegrityError, KeyError, TypeError, ValueError):
+        pass
+
+    # A rejected Strategic source must never suppress an independently
+    # validated Official source, or change its action. The converse also holds.
+    strategic, sp = None, {}
+    strategic_status, cn_status = "FAILED_BINDING", None
+    try:
+        p, _ = read(src + "strategic/LATEST_STRATEGIC_COMPASS.json")
+        path = expected_path(p, "anchor_id", "anchor_path", "strategic/anchors", r"SC-20\d{6}-[a-f0-9]{12}")
+        value, _ = read(path)
+        validate_leaf(value, "anchor_sha256", p.get("anchor_sha256"))
+        context = _strategic_context(p, value, now)
+        if not context:
+            raise ValueError("KOMPAS_STRATEGIC_CONTEXT_UNAVAILABLE")
+        sources = value["source_bindings"]
+        cn, prev = sources["cycle_navigator"], sources["official_compass"]
+        year, week = cn.get("iso_year"), cn.get("iso_week")
+        if type(year) is not int or type(week) is not int:
+            raise ValueError("KOMPAS_CN_WEEK_INVALID")
+        monday = datetime.fromisocalendar(year, week, 1)
+        directory = f"05_CYCLE_NAVIGATOR/weekly/{monday.isocalendar().year}/W{week:02d}"
+        path = directory + "/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+        if cn.get("path") != path:
+            raise ValueError("KOMPAS_CN_PATH_MISMATCH")
+        week_ptr, _ = read(directory + "/CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+        package, raw = read(path, canonical_bytes=False)
+        if (week_ptr.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+                or week_ptr.get("week_dir") != directory
+                or package.get("contract") != "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1"
+                or not isinstance(package.get("decision_projection"), dict)
+                or any(type(cn.get(k)) is not int or week_ptr.get(k) != cn[k]
+                       for k in ("iso_year", "iso_week", "issue_number", "public_issue_number"))
+                or any(week_ptr.get(k) != package.get(k) for k in ("issue_number", "public_issue_number", "status"))
+                or raw != week_ptr.get("machine_package_sha256")
+                or raw != p.get("cn_expected_package_sha256") or raw != cn.get("expected_package_sha256")):
+            raise ValueError("KOMPAS_CN_CUSTODY_MISMATCH")
+        issued = _parse_utc(value.get("issued_at_utc"))
+        prev_id, prev_path = prev.get("compass_id"), prev.get("path")
+        match = re.fullmatch(
+            re.escape(src) + r"official/daily/\d{4}/\d{2}/\d{2}/(CMP-20\d{6}-[a-f0-9]{12})\.json",
+            prev_path if isinstance(prev_path, str) else "")
+        if not match or match[1] != prev_id:
+            raise ValueError("KOMPAS_STRATEGIC_OFFICIAL_PATH_INVALID")
+        previous, raw = read(prev_path)
+        if (raw != prev.get("sha256") or previous.get("compass_id") != prev_id
+                or previous.get("contract") != "OFFICIAL_DAILY_COMPASS_v1"
+                or _parse_utc(previous.get("issued_at_utc")) > issued):
+            raise ValueError("KOMPAS_STRATEGIC_OFFICIAL_BINDING_MISMATCH")
+        bound_status = package.get("status")
+        if bound_status not in ("OK", "DEGRADED", "UNAVAILABLE"):
+            raise ValueError("KOMPAS_CN_STATUS_INVALID")
+        strategic, sp = value, p
+        cn_status = bound_status
+        strategic_status = "BOUND_CONTEXT_ONLY"
+    except (IntegrityError, KeyError, TypeError, ValueError):
+        pass
+
+    output = render_chat(ledger, official, official_pointer=op, as_of_utc=as_of_utc,
+                         analyst=analyst, strategic_anchor=strategic, strategic_pointer=sp,
+                         interpretation=interpretation)
+    return output, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
+                    "strategic_status": strategic_status, "source_package_status": cn_status}
