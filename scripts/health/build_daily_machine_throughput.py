@@ -375,17 +375,38 @@ CONFLICT_METRIC_KEYS = (
 )
 
 
+# The receipt contract both writers emit (scripts/api_agent/api_gateway.py and the zero-cost skip receipt in
+# .github/workflows/daily-director-shadow.yml); anything else is not evidence.
+RECEIPT_CONTRACTS = frozenset({"API_AGENT_RECEIPT_v3"})
+# api_gateway.py: an attempted model call ends PASS, API_OUTPUT_INVALID or COST_EXCEEDED.
+ATTEMPTED_STATUSES = frozenset({"PASS", "API_OUTPUT_INVALID", "COST_EXCEEDED"})
+# daily-director-shadow.yml: the Director skips with exactly these when delta_ready or fresh_ready is false.
+DIRECTOR_SKIP_STATUSES = frozenset({"SKIPPED_NO_DELTA", "SKIPPED_OWNER_RUN_ALREADY_ANALYZED"})
+RECEIPT_STATUSES = {
+    "DAILY_DIRECTOR_SHADOW": ATTEMPTED_STATUSES | DIRECTOR_SKIP_STATUSES,
+    "DAILY_CONFLICT_REVIEW": ATTEMPTED_STATUSES,
+}
+
+
 def _same_stamp_receipt(root: Path, sha: str, path: str, task: str) -> dict[str, Any] | None:
-    """Return the API receipt at path if it is a valid receipt for task, else None."""
+    """Return the API receipt at path if it is a valid receipt for task, else None.
+
+    Valid means the exact receipt contract (RECEIPT_CONTRACTS), the task, and a status the writer documents for
+    that task (RECEIPT_STATUSES). A missing, non-string or unknown status is unproven, never eligible.
+    """
     if not _git_exists(root, sha, path):
         return None
     try:
         data = json.loads(_git_bytes(root, sha, path))
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
-    if not isinstance(data, dict) or "API_AGENT_RECEIPT" not in str(data.get("contract") or ""):
+    contract = data.get("contract") if isinstance(data, dict) else None
+    if not isinstance(contract, str) or contract not in RECEIPT_CONTRACTS:
         return None
     if str(data.get("task") or data.get("task_id") or "") != task:
+        return None
+    status = data.get("status")
+    if not isinstance(status, str) or status not in RECEIPT_STATUSES.get(task, frozenset()):
         return None
     return data
 
@@ -399,9 +420,10 @@ def _conflict_router_metrics(
     every run. A detected conflict (conflict_review true) is only a candidate. The workflow attempts a review only when
     delta_ready and fresh_ready, and exactly when either is false it writes a zero-cost DAILY_DIRECTOR_SHADOW receipt whose
     status starts with SKIPPED_. So eligibility is read from the same-stamp Director receipt:
-      - no valid Director receipt at that stamp       -> director_evidence_missing (unproven, never assumed eligible)
-      - status starting with SKIPPED_                 -> not_eligible
-      - any other status                              -> eligible
+      - no valid Director receipt at that stamp       -> director_evidence_missing (unproven, never assumed eligible);
+        valid means the exact contract and a documented status (_same_stamp_receipt)
+      - a documented skip status                      -> not_eligible
+      - a documented attempted-call status            -> eligible
     An eligible conflict is then exactly one of:
       - completed / failed: a same-stamp DAILY_CONFLICT_REVIEW receipt exists (PASS or not)
       - skipped_budget_guard: no receipt and the router says review_status SKIPPED_BUDGET_GUARD
@@ -439,7 +461,7 @@ def _conflict_router_metrics(
         if director is None:
             counts["daily_conflict_reviews_director_evidence_missing"] += 1
             continue
-        if str(director.get("status") or "").startswith("SKIPPED_"):
+        if director["status"] in DIRECTOR_SKIP_STATUSES:
             counts["daily_conflict_reviews_not_eligible"] += 1
             if review is not None or budget_skip:
                 counts["daily_conflict_review_evidence_conflicts"] += 1
