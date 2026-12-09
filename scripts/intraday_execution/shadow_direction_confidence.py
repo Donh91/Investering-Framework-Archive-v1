@@ -32,6 +32,7 @@ REGISTRATION = Path("04_MARKET_LEARNING/intraday_execution/DIRECTION_REGISTRATIO
 TEST_ID = "INTRADAY_DIRECTION_CONFIDENCE_V1"
 REPOSITORY = "Donh91/Investering-Framework-Archive-v1"
 _CANONICAL_MAIN_CACHE: dict[str, tuple[str, set[str]]] = {}
+CANONICAL_MAIN_GIT_PHASES = frozenset({"ls-remote", "rev-parse", "cat-file", "fetch", "rev-list"})
 
 
 def content_hash(value: Any) -> str:
@@ -53,7 +54,14 @@ def require_canonical_main_commit(root: Path, commit: str) -> str:
     if cached and commit in cached[1]:
         return cached[0]
     def git(*args):
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
+        try:
+            return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # Diagnostic only: the allowlisted phase and the exception class, never stderr, URLs or paths.
+            # The outcome is unchanged: the caller still raises CANONICAL_MAIN_AUTHORITY_UNAVAILABLE.
+            phase = args[0] if args and args[0] in CANONICAL_MAIN_GIT_PHASES else "other"
+            print(f"CANONICAL_MAIN_GIT_FAILURE phase={phase} kind={type(exc).__name__}", file=sys.stderr)
+            raise
     try:
         remote = git("ls-remote", "--exit-code", "origin", "refs/heads/main")
         match = re.fullmatch(r"([0-9a-f]{40})\s+refs/heads/main\s*", remote.stdout)
