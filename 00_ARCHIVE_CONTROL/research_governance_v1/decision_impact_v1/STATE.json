@@ -4,26 +4,11 @@
   "canonical_effect": false,
   "contract": "RESEARCH_DECISION_IMPACT_VOI_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "e9d633da539b6a2325f6cef51db6fbecfdb05ad81aff8dc5caafda91c85a27ec",
+  "evidence_fingerprint": "c9790fb1fa34276e829686c44b102ee54ea599b99cb04f0cfcfb770078eeff74",
   "external_provider_calls_authorized": false,
   "paid_data_authorized": false,
   "portfolio_execution": false,
   "queue": [
-    {
-      "action": "RESEARCH_NEW_HYPOTHESIS",
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "deep_research_authorized": false,
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
-      "impact_tier": "HIGH",
-      "novelty_verdict": "NOVEL",
-      "paid_data_authorized": false,
-      "paid_review_only": false,
-      "portfolio_execution": false,
-      "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
-      "source": "MONTHLY_COUNCIL",
-      "target": "MLC-HYP-b48f43cde9781341"
-    },
     {
       "action": "RECOVER_EVALUATOR",
       "canonical_effect": false,
@@ -59,7 +44,7 @@
       "canonical_effect": false,
       "decision_surface": "CALIBRATION_QUALITY",
       "deep_research_authorized": false,
-      "evidence_fingerprint": "da99102f757c2cfd31dd308f4dbc84e14c29cb07513fbb1aa611cd391d06f536",
+      "evidence_fingerprint": "9a2b56f294feaaa52be6c09a33df14e7bc73443967c3a01b76cb99c7826e0730",
       "impact_tier": "LOW",
       "novelty_verdict": null,
       "paid_data_authorized": false,
@@ -74,7 +59,7 @@
       "canonical_effect": false,
       "decision_surface": "CALIBRATION_QUALITY",
       "deep_research_authorized": false,
-      "evidence_fingerprint": "073666ff50588beeae9429ffc3f0b57f300c8024200d53850b713f8913c139d6",
+      "evidence_fingerprint": "71014fb48b478b260c231d04b5df9a77b12db38f4f7d0387e484eaca7f88b09c",
       "impact_tier": "LOW",
       "novelty_verdict": null,
       "paid_data_authorized": false,
@@ -100,6 +85,21 @@
       "target": "00_ARCHIVE_CONTROL/research_runtime/CFGI_MARKET_PROVIDER_TERMINAL_RECEIPT.json"
     },
     {
+      "action": "RESEARCH_NEW_HYPOTHESIS",
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "deep_research_authorized": false,
+      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+      "impact_tier": "BLOCKED",
+      "novelty_verdict": "DUPLICATE_EXACT",
+      "paid_data_authorized": false,
+      "paid_review_only": false,
+      "portfolio_execution": false,
+      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
+      "source": "MONTHLY_COUNCIL",
+      "target": "MLC-HYP-b48f43cde9781341"
+    },
+    {
       "action": "INVESTIGATE_DIVERGENCE",
       "canonical_effect": false,
       "decision_surface": "ALTSEASON_ENTRY_ROTATION",
@@ -116,11 +116,11 @@
     }
   ],
   "queue_n": 7,
-  "reason": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference.",
+  "reason": "registered source material exists but exact evaluator recovery is still required",
   "resolved_specialist_state_n": 7,
-  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
-  "selected_decision_surface": "ALTSEASON_ENTRY_ROTATION",
-  "selected_impact_tier": "HIGH",
-  "selected_source": "MONTHLY_COUNCIL",
-  "selected_target": "MLC-HYP-b48f43cde9781341"
+  "selected_action": "RECOVER_EVALUATOR",
+  "selected_decision_surface": "SENSOR_PORTFOLIO_QUALITY",
+  "selected_impact_tier": "MEDIUM",
+  "selected_source": "SHADOW_REGISTRY",
+  "selected_target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
 }

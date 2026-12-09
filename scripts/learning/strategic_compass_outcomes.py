@@ -713,7 +713,7 @@ def oracle_settlement_binding(cohort, bound):
             'forecast_sha256': settlement_owner.digest(bound['forecast'])}
 
 
-def _read_owner_oracle_settlement(repo, binding, *, as_of):
+def _read_owner_oracle_settlement(repo, binding, *, as_of, authenticated_custody=None):
     # The original owner must independently authenticate admission and source
     # custody, not return a self-hashed JSON file as proof of authorization.
     # Absent reviewed owner extension means no live settlement, by design.
@@ -721,7 +721,8 @@ def _read_owner_oracle_settlement(repo, binding, *, as_of):
         from scripts.learning.forecast_settlement_price_owner import read_verified_oracle_settlement
     except ImportError:
         return None
-    return read_verified_oracle_settlement(repo, binding, as_of=as_of)
+    return read_verified_oracle_settlement(
+        repo, binding, as_of=as_of, authenticated_custody=authenticated_custody)
 
 
 def _admitted_oracle_outcome(bound, binding, owner_proof, *, as_of):
@@ -777,7 +778,7 @@ def _admitted_oracle_outcome(bound, binding, owner_proof, *, as_of):
             'settlement_evidence_sha256': receipt['evidence_sha256'], 'settlement_admission': admission}
 
 
-def settle_receipt_target(repo, cohort, bound, *, as_of):
+def settle_receipt_target(repo, cohort, bound, *, as_of, authenticated_custody=None):
     preview = preview_exact_target(bound, {}, as_of=as_of)
     publication = {k:v for k,v in cohort.items() if k != 'targets'}
     if preview['status'] != 'PENDING_EXACT_EVIDENCE':
@@ -785,7 +786,8 @@ def settle_receipt_target(repo, cohort, bound, *, as_of):
     pending = {**preview, 'status': 'PENDING_ORIGINAL_SOURCE_ADMISSION', 'publication_binding': publication}
     try:
         binding = oracle_settlement_binding(cohort, bound)
-        proof = _read_owner_oracle_settlement(repo, binding, as_of=as_of)
+        kwargs = {} if authenticated_custody is None else {"authenticated_custody": authenticated_custody}
+        proof = _read_owner_oracle_settlement(repo, binding, as_of=as_of, **kwargs)
         if proof is None:
             return pending
         outcome = _admitted_oracle_outcome(bound, binding, proof, as_of=as_of)
@@ -798,7 +800,7 @@ def settle_receipt_target(repo, cohort, bound, *, as_of):
                 else 'ORACLE_OWNER_EVIDENCE_REJECTED'}
 
 
-def receipt_followup(repo, now, comments):
+def receipt_followup(repo, now, comments, *, authenticated_custody=None):
     # No new register: immutable receipt ID + original week and freeze.
     # Conflicting receipts for a week are never resolved by choosing latest.
     candidates = {}
@@ -828,11 +830,12 @@ def receipt_followup(repo, now, comments):
                 if key in seen or now < _oracle_time(identity['target_at_utc']):
                     continue
                 seen.add(key)
-                results.append(settle_receipt_target(repo, cohort, target, as_of=now))
+                results.append(settle_receipt_target(repo, cohort, target, as_of=now,
+                                                    authenticated_custody=authenticated_custody))
     return results
 
 
-def _native_receipt_followup(repo, now):
+def _native_receipt_followup(repo, now, *, authenticated_custody=None):
     # Separate, explicitly governed continuation switch. New issuance can
     # remain off while admitted frozen targets are followed. Do not enable
     # this switch before original-owner admission/release; do not retire it
@@ -845,13 +848,16 @@ def _native_receipt_followup(repo, now):
             and os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')):
         return []
     try:
-        return receipt_followup(repo, now, _receipt_documents())
+        return receipt_followup(repo, now, _receipt_documents(),
+                                authenticated_custody=authenticated_custody)
     except Exception as exc:
         print('ORACLE_RECEIPT_FOLLOWUP_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
         return []
 
 
-def main() -> None:
+def main(*, authenticated_custody=None) -> None:
+    # Only the original-price-owner runner can supply this reviewed dependency.
+    # No CLI, environment, filesystem, or network fallback to an authority.
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path.cwd())
     ap.add_argument("--now-utc")
@@ -876,7 +882,7 @@ def main() -> None:
     # Receipt-driven followup has its own default-off owner switch, independent
     # of new-issuance opt-in. No historical weekly glob in the native job.
     # Retain explicit diagnostic pins without granting publication authority.
-    followup = _native_receipt_followup(repo, now)
+    followup = _native_receipt_followup(repo, now, authenticated_custody=authenticated_custody)
     if args.followup_freeze:
         explicit = run_exact_targets(repo, now, followup_freezes=args.followup_freeze)
         known = {row.get("target_key") for row in followup}
