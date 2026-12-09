@@ -34,7 +34,13 @@ pass (the same residual the S1 executor_post check documents). Option B
 
 Pure code. No network, credential, price request, activation or authority. The
 read-only API client and the snapshot reader are injected by the caller; the
-CLI only reads files and writes the receipt bodies it is asked to plan.
+`plan` CLI only reads files and writes the receipt bodies it is asked to plan.
+
+The `stage` CLI (owner-gated commit step, drafted, not applied) is the only part
+that runs a command: two local index commands in the checked-out tree (status,
+add of exact paths), only with the switch exactly '1', and only after every
+target the run-bound produced list names has verified complete. A refusal adds
+nothing and leaves no ORACLE path in the index.
 """
 from __future__ import annotations
 
@@ -44,6 +50,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -72,6 +79,10 @@ ISSUER_EVENT_UNIVERSE = frozenset({"push", "repository_dispatch", "workflow_disp
 # Same paths and legs as the original owner (a test pins the equality).
 EVIDENCE_ROOT = "research/framework_memory/settlement_evidence/oracle"
 RAW_ROOT = "research/framework_memory/settlement_raw/oracle"
+STAGE_ROOTS = (EVIDENCE_ROOT, RAW_ROOT)
+# The one followup switch, read as the existing consumer reads it (strategic_compass_outcomes):
+# only the exact string '1' is on.
+FOLLOWUP_SWITCH = "CN_ORACLE_RECEIPT_FOLLOWUP"
 LEGS = {"BTC": ("BTCUSDT",), "ETH": ("ETHUSDT",), "ETHBTC": ("BTCUSDT", "ETHUSDT")}
 EVIDENCE_LIMIT = 262144
 RAW_LIMIT = 100000
@@ -156,6 +167,15 @@ ERROR_CODES = frozenset({
     "ORACLE_CUSTODY_EVIDENCE_LEG_MISMATCH",
     "ORACLE_CUSTODY_TREE_READ_FAILED",
     "ORACLE_CUSTODY_PRODUCED_INVALID",
+    "ORACLE_CUSTODY_PRODUCED_RUN_MISMATCH",
+    "ORACLE_CUSTODY_STAGE_MANIFEST_MISSING",
+    "ORACLE_CUSTODY_STAGE_TREE_NOT_CLEAN",
+    "ORACLE_CUSTODY_STAGE_UNLISTED_PATH",
+    "ORACLE_CUSTODY_STAGE_NOT_CREATED_THIS_RUN",
+    "ORACLE_CUSTODY_STAGE_EVIDENCE_MISSING",
+    "ORACLE_CUSTODY_STAGE_LEG_MISSING",
+    "ORACLE_CUSTODY_STAGE_NOT_DUE",
+    "ORACLE_CUSTODY_STAGE_GIT_FAILED",
     "ORACLE_CUSTODY_PLAN_CONFLICT",
     "ORACLE_CUSTODY_VERIFIER_FAILED",
 })
@@ -804,10 +824,10 @@ def _read_regular(root: Path, relative: str, limit: int) -> bytes:
     return raw
 
 
-def build_receipt_from_tree(repo_root: Path, target_key: str, *, repository: str, workflow_path: str, run_id: int,
-                            run_attempt: int, job: str, event: str, head_sha: str,
-                            producer_version: str = PRODUCER_VERSION) -> str:
-    """Receipt for evidence the producer just wrote, read from the checked-out tree."""
+def _verified_tree_target(repo_root: Path, target_key: str) -> tuple[bytes, dict, dict]:
+    """One complete target read from the checked-out tree: the exact leg set, regular
+    files only, strict evidence schema and hash, raw SHA-256 and byte length per leg.
+    Returns (evidence bytes, evidence, raw legs {symbol: {git_blob, sha256}})."""
     symbols = _legs_for(target_key)
     evidence_raw = _read_regular(repo_root, evidence_path(target_key), EVIDENCE_LIMIT)
     bad = "ORACLE_CUSTODY_EVIDENCE_CONTENT_INVALID"
@@ -827,6 +847,15 @@ def build_receipt_from_tree(repo_root: Path, target_key: str, *, repository: str
                  and len(raw) == legs[symbol].get("source_raw_bytes"), "ORACLE_CUSTODY_RAW_SHA_MISMATCH")
         raw_legs[symbol] = {"git_blob": git_blob_sha1(raw), "sha256": _sha256(raw)}
     _require(isinstance(evidence["admission"], dict), bad)
+    return evidence_raw, evidence, raw_legs
+
+
+def build_receipt_from_tree(repo_root: Path, target_key: str, *, repository: str, workflow_path: str, run_id: int,
+                            run_attempt: int, job: str, event: str, head_sha: str,
+                            producer_version: str = PRODUCER_VERSION) -> str:
+    """Receipt for evidence the producer just wrote, read from the checked-out tree."""
+    evidence_raw, evidence, raw_legs = _verified_tree_target(repo_root, target_key)
+    binding = evidence["oracle_binding"]
     return build_settlement_receipt(
         repository=repository, workflow_path=workflow_path, run_id=run_id, run_attempt=run_attempt, job=job,
         event=event, head_sha=head_sha, evidence_git_blob=git_blob_sha1(evidence_raw),
@@ -835,15 +864,107 @@ def build_receipt_from_tree(repo_root: Path, target_key: str, *, repository: str
         admission=evidence["admission"], producer_version=producer_version)
 
 
-def parse_produced(raw: bytes) -> list[str]:
-    """The producer's per-run list of targets whose evidence it CREATED."""
+def parse_produced(raw: bytes, *, run_id: int, run_attempt: int) -> list[str]:
+    """The producer's list of targets whose evidence it CREATED, bound to one run attempt:
+    a list written by another run or attempt is refused (ORACLE_CUSTODY_PRODUCED_RUN_MISMATCH)."""
     bad = "ORACLE_CUSTODY_PRODUCED_INVALID"
     doc = _strict_json(raw, bad, bad)
-    _require(isinstance(doc, dict) and set(doc) == {"contract", "created"} and doc["contract"] == PRODUCED_CONTRACT, bad)
+    _require(isinstance(doc, dict) and set(doc) == {"contract", "created", "run_id", "run_attempt"}
+             and doc["contract"] == PRODUCED_CONTRACT, bad)
+    _require(_positive(doc["run_id"]) and _positive(doc["run_attempt"]), bad)
     keys = doc["created"]
     _require(isinstance(keys, list) and len(keys) <= 64 and len(set(map(str, keys))) == len(keys), bad)
     _require(all(isinstance(k, str) and _TARGET_KEY.fullmatch(k) for k in keys), bad)
+    _require(_positive(run_id) and _positive(run_attempt), "ORACLE_CUSTODY_ARGUMENT_INVALID")
+    _require(doc["run_id"] == run_id and doc["run_attempt"] == run_attempt, "ORACLE_CUSTODY_PRODUCED_RUN_MISMATCH")
     return keys
+
+
+# ------------------------------------------------------------------------------- staging (owner-gated commit step)
+def expected_target_paths(target_key: str) -> list[str]:
+    """The exact paths of one complete target: its raw legs, then its evidence."""
+    return [raw_path(target_key, symbol) for symbol in _legs_for(target_key)] + [evidence_path(target_key)]
+
+
+def _index_command(repo_root: Path, *args: str) -> bytes:
+    try:
+        proc = subprocess.run(["git", "--literal-pathspecs", *args], cwd=repo_root, capture_output=True,
+                              timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise CustodyError("ORACLE_CUSTODY_STAGE_GIT_FAILED") from None
+    _require(proc.returncode == 0, "ORACLE_CUSTODY_STAGE_GIT_FAILED")
+    return proc.stdout
+
+
+def _oracle_changes(repo_root: Path) -> dict[str, str]:
+    """Every changed, staged, untracked or ignored path under the two ORACLE roots, with its
+    two-letter porcelain status. Paths are relative to the top of the tree."""
+    _require(_index_command(repo_root, "rev-parse", "--show-prefix").strip() == b"", "ORACLE_CUSTODY_STAGE_GIT_FAILED")
+    out = _index_command(repo_root, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all",
+                         "--ignored=matching", "--", *STAGE_ROOTS)
+    changes = {}
+    for entry in out.split(b"\0"):
+        if entry:
+            _require(len(entry) > 3 and entry[2:3] == b" ", "ORACLE_CUSTODY_STAGE_GIT_FAILED")
+            try:
+                changes[entry[3:].decode("utf-8")] = entry[:2].decode("ascii")
+            except UnicodeDecodeError:
+                raise CustodyError("ORACLE_CUSTODY_STAGE_UNLISTED_PATH") from None
+    return changes
+
+
+def _check_due(evidence: Mapping[str, Any]) -> None:
+    """Due: every leg was observed at or after the binding's target time."""
+    try:
+        target = owner.parse_dt(evidence["oracle_binding"]["target_at_utc"])
+        observed = [owner.parse_dt(leg["source_retrieved_at_utc"]) for leg in evidence["legs"].values()]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise CustodyError("ORACLE_CUSTODY_EVIDENCE_CONTENT_INVALID") from None
+    _require(observed and all(moment >= target for moment in observed), "ORACLE_CUSTODY_STAGE_NOT_DUE")
+
+
+def verify_created_targets(repo_root: Path, keys: list[str], changes: Mapping[str, str]) -> list[str]:
+    """All or nothing. The ORACLE part of the tree must be exactly the untracked, complete
+    files of the listed targets: no staged, modified, deleted or ignored ORACLE path, no
+    unlisted one (planted evidence, a target this run did not produce, an extra or temp
+    file), no listed path missing or already tracked. Returns the exact paths to add."""
+    _require(all(status == "??" for status in changes.values()), "ORACLE_CUSTODY_STAGE_TREE_NOT_CLEAN")
+    expected = [path for key in keys for path in expected_target_paths(key)]
+    _require(set(changes) <= set(expected), "ORACLE_CUSTODY_STAGE_UNLISTED_PATH")
+    for key in keys:
+        for path in expected_target_paths(key):
+            if path not in changes:
+                _require(not os.path.lexists(Path(repo_root) / path), "ORACLE_CUSTODY_STAGE_NOT_CREATED_THIS_RUN")
+                raise CustodyError("ORACLE_CUSTODY_STAGE_EVIDENCE_MISSING" if path == evidence_path(key)
+                                   else "ORACLE_CUSTODY_STAGE_LEG_MISSING")
+        _check_due(_verified_tree_target(Path(repo_root), key)[1])
+    return expected
+
+
+def stage_created_targets(repo_root: Path, *, flag: str | None, produced: Path, run_id: int, run_attempt: int,
+                          max_attempt: int = 1) -> list[str]:
+    """Stage exactly the complete targets this run attempt created, or nothing.
+
+    With the switch not exactly '1' nothing is read and no command runs. Otherwise the
+    produced list must exist and name this run attempt, and every listed target must
+    verify (verify_created_targets) before one `add` of the exact paths. Any refusal
+    raises a typed CustodyError, adds nothing, and resets every ORACLE path in the index
+    to the checked-out commit, so the outcome commit that follows carries no ORACLE byte."""
+    if flag != "1":
+        return []
+    try:
+        _require(_positive(run_attempt) and run_attempt <= max_attempt, "ORACLE_CUSTODY_ATTEMPT_NOT_ALLOWED")
+        produced = Path(produced)
+        _require(os.path.lexists(produced), "ORACLE_CUSTODY_STAGE_MANIFEST_MISSING")
+        keys = parse_produced(_read_regular(produced.parent, produced.name, 65536),
+                              run_id=run_id, run_attempt=run_attempt)
+        paths = verify_created_targets(Path(repo_root), keys, _oracle_changes(Path(repo_root)))
+        if paths:
+            _index_command(Path(repo_root), "add", "--", *paths)
+        return paths
+    except Exception:
+        _index_command(Path(repo_root), "reset", "-q", "--", *STAGE_ROOTS)
+        raise
 
 
 def parse_paginated_listing(text: str) -> list:
@@ -894,7 +1015,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     _require(args.event in EVENT_UNIVERSE, "ORACLE_CUSTODY_EVENT_NOT_ALLOWED")
     _require(1 <= args.run_attempt <= args.max_attempt, "ORACLE_CUSTODY_ATTEMPT_NOT_ALLOWED")
     _require(_positive(args.issue), "ORACLE_CUSTODY_ARGUMENT_INVALID")
-    keys = parse_produced(_read_regular(Path(args.produced).parent, Path(args.produced).name, 65536))
+    keys = parse_produced(_read_regular(Path(args.produced).parent, Path(args.produced).name, 65536),
+                          run_id=args.run_id, run_attempt=args.run_attempt)
     existing = parse_paginated_listing(Path(args.existing).read_text(encoding="utf-8"))
     bodies = {key: build_receipt_from_tree(Path(args.repo_root), key, repository=args.repository,
                                            workflow_path=args.workflow_path, run_id=args.run_id,
@@ -923,8 +1045,21 @@ def _cmd_readback(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stage(args: argparse.Namespace) -> int:
+    flag = os.environ.get(FOLLOWUP_SWITCH)
+    if flag != "1":
+        print("ORACLE_SETTLEMENT_STAGE_OFF")
+        return 0
+    paths = stage_created_targets(Path(args.repo_root), flag=flag, produced=Path(args.produced), run_id=args.run_id,
+                                  run_attempt=args.run_attempt, max_attempt=args.max_attempt)
+    for path in paths:
+        print(f"ORACLE_SETTLEMENT_STAGED_PATH {path}")
+    print(f"ORACLE_SETTLEMENT_STAGED {len(paths)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="ORACLE settlement custody receipt (plan/readback only; no network)")
+    parser = argparse.ArgumentParser(description="ORACLE settlement custody receipt (plan/stage/readback; no network)")
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan", help="build canonical receipt bodies for evidence created in this run")
     plan.add_argument("--repo-root", required=True)
@@ -940,6 +1075,12 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--event", required=True)
     plan.add_argument("--head-sha", required=True)
     plan.add_argument("--out-dir", required=True)
+    stage = sub.add_parser("stage", help="add exactly the complete targets this run attempt created, or nothing")
+    stage.add_argument("--repo-root", required=True)
+    stage.add_argument("--produced", required=True)
+    stage.add_argument("--run-id", required=True, type=int)
+    stage.add_argument("--run-attempt", required=True, type=int)
+    stage.add_argument("--max-attempt", type=int, default=1)
     readback = sub.add_parser("readback", help="check a posted comment against the planned body")
     readback.add_argument("--request", required=True)
     readback.add_argument("--readback", required=True)
@@ -947,7 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
     readback.add_argument("--issue", required=True, type=int)
     args = parser.parse_args(argv)
     try:
-        return _cmd_plan(args) if args.command == "plan" else _cmd_readback(args)
+        return {"plan": _cmd_plan, "stage": _cmd_stage, "readback": _cmd_readback}[args.command](args)
     except CustodyError as exc:
         print(exc.code, file=sys.stderr)
         return 2

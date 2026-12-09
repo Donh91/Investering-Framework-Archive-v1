@@ -265,9 +265,10 @@ class Chain:
     # ------------------------------------------------------------------ hop 4: custody receipt for this run
     def plan_receipt(self, produced_keys: list[str]) -> str:
         work = Path(tempfile.mkdtemp(dir=self.repo.parent))
-        (work / "produced.json").write_bytes(sp.produced_manifest_bytes(produced_keys))
-        (work / "existing.json").write_text("[]\n")
         run = self.run_fx
+        (work / "produced.json").write_bytes(sp.produced_manifest_bytes(
+            produced_keys, run_id=run["run_id"], run_attempt=run["run_attempt"]))
+        (work / "existing.json").write_text("[]\n")
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
             code = cr.main(["plan", "--repo-root", str(self.repo), "--produced", str(work / "produced.json"),

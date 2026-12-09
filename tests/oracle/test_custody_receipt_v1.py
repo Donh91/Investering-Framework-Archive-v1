@@ -758,7 +758,8 @@ class PosterCliTests(OfflineCase):
         self.repo = self.tmp / "repo"
         self.w.write_tree(self.repo)
         self.produced = self.tmp / "produced.json"
-        self.produced.write_text(json.dumps({"contract": cr.PRODUCED_CONTRACT, "created": [self.w.key]}))
+        self.produced.write_text(json.dumps({"contract": cr.PRODUCED_CONTRACT, "created": [self.w.key],
+                                             "run_id": RUN_ID, "run_attempt": 1}))
         self.existing = self.tmp / "existing.json"
         self.existing.write_text("[]\n[]\n")
         self.out = self.tmp / "out"
@@ -829,10 +830,19 @@ class PosterCliTests(OfflineCase):
         self.assertIn("ORACLE_CUSTODY_TREE_READ_FAILED", stderr)
 
     def test_plan_refuses_a_malformed_produced_manifest(self):
-        self.produced.write_text(json.dumps({"contract": cr.PRODUCED_CONTRACT, "created": [self.w.key, self.w.key]}))
+        self.produced.write_text(json.dumps({"contract": cr.PRODUCED_CONTRACT, "created": [self.w.key, self.w.key],
+                                             "run_id": RUN_ID, "run_attempt": 1}))
         code, _, stderr = self.plan()
         self.assertEqual(code, 2)
         self.assertIn("ORACLE_CUSTODY_PRODUCED_INVALID", stderr)
+
+    def test_plan_refuses_a_produced_list_of_another_run(self):
+        self.produced.write_text(json.dumps({"contract": cr.PRODUCED_CONTRACT, "created": [self.w.key],
+                                             "run_id": RUN_ID - 1, "run_attempt": 1}))
+        code, _, stderr = self.plan()
+        self.assertEqual(code, 2)
+        self.assertIn("ORACLE_CUSTODY_PRODUCED_RUN_MISMATCH", stderr)
+        self.assertFalse(self.out.exists())
 
     def test_readback_prints_the_posted_line_or_fails(self):
         request = self.tmp / "request.json"

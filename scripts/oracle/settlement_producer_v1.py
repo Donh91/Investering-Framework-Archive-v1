@@ -11,9 +11,9 @@ and write, once:
 
 in exactly the FORECAST_SETTLEMENT_ORACLE_EVIDENCE_v1 format that
 read_verified_oracle_settlement(...) on main reads, plus the per-run
-ORACLE_SETTLEMENT_PRODUCED_v1 list the custody receipt step reads
-(custody_receipt_v1.parse_produced). ETHBTC is two synchronized legs, never
-the direct ETHBTC instrument.
+ORACLE_SETTLEMENT_PRODUCED_v1 list, bound to the run attempt, that the staging
+and custody receipt steps read (custody_receipt_v1.parse_produced). ETHBTC is
+two synchronized legs, never the direct ETHBTC instrument.
 
 What this module does NOT contain: a production price client, a publication
 reader, or any network call. Price bytes come from an injected KlineSource.
@@ -37,7 +37,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -170,10 +170,46 @@ def _check_admission(binding: Mapping[str, Any], admission: Any) -> dict:
     return {"receipt_id": admission["receipt_id"], "receipt_sha256": admission["receipt_sha256"]}
 
 
-def observe_leg(symbol: str, target: datetime, source: KlineSource, *, as_of: datetime) -> tuple[dict, bytes]:
+class AcquisitionClock:
+    """Trusted runner clock, distinct from the fixed due/replay cutoff (CP036, #2479/7539288487).
+
+    A truthful live source stamps its receipt AFTER the cutoff, so `retrieved <= as_of` alone
+    refuses every live read. With this clock each read is bounded instead by two samples of
+    one non-decreasing UTC clock that starts at the cutoff: started <= retrieved <= upper.
+    Only a reviewed live runner may pass one (R2); without it (replay, tests) behaviour is
+    unchanged. A local clock is not authenticated provenance: custody still checks the job
+    and step windows."""
+
+    def __init__(self, cutoff: datetime, read: Callable[[], datetime]):
+        _require(_aware(cutoff) and callable(read), "ORACLE_PRODUCER_ARGUMENT_INVALID")
+        self._last = cutoff.astimezone(UTC)
+        self._read = read
+
+    def sample(self) -> datetime:
+        try:
+            now = self._read()
+            _require(_aware(now), "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID")
+            now = now.astimezone(UTC)
+            _require(now >= self._last, "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID")
+        except ProducerError:
+            raise
+        except Exception:
+            raise ProducerError("ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID") from None
+        self._last = now
+        return now
+
+
+def observe_leg(symbol: str, target: datetime, source: KlineSource, *, as_of: datetime,
+                observation_clock: AcquisitionClock | None = None) -> tuple[dict, bytes]:
     """One exact closed-minute observation through the original owner request and parser."""
+    _require(_aware(as_of) and _aware(target), "ORACLE_PRODUCER_ARGUMENT_INVALID")
+    _require(as_of >= target, "ORACLE_PRODUCER_NOT_DUE")
+    _require(observation_clock is None or isinstance(observation_clock, AcquisitionClock),
+             "ORACLE_PRODUCER_ARGUMENT_INVALID")
     url, opened = owner.binance_request(symbol, target)
     _require(opened == target - timedelta(minutes=1), "ORACLE_PRODUCER_TARGET_NOT_MINUTE_ALIGNED")
+    started = observation_clock.sample() if observation_clock is not None else None
+    _require(started is None or started >= as_of, "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID")
     try:
         response = source.get(url)
     except ProducerError:
@@ -187,7 +223,9 @@ def observe_leg(symbol: str, target: datetime, source: KlineSource, *, as_of: da
     _require(_aware(response.retrieved_at), "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID")
     retrieved = response.retrieved_at.astimezone(UTC)
     _require(retrieved >= target, "ORACLE_PRODUCER_OBSERVATION_BEFORE_TARGET")
-    _require(retrieved <= as_of, "ORACLE_PRODUCER_OBSERVATION_AFTER_AS_OF")
+    upper = as_of if observation_clock is None else observation_clock.sample()
+    _require(started is None or retrieved >= started, "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID")
+    _require(retrieved <= upper, "ORACLE_PRODUCER_OBSERVATION_AFTER_AS_OF")
     try:
         obs = owner.parse_binance(raw, symbol, target, opened)
     except owner.SettlementSourceError:
@@ -225,14 +263,16 @@ def build_oracle_settlement(binding: Mapping[str, Any], admission: Mapping[str, 
 
 def produce_oracle_settlement(binding: Mapping[str, Any], publication: Any, source: KlineSource, *,
                               as_of: datetime,
-                              expected: custody.ExpectedCustody = custody.COMPASS_OUTCOMES_RECEIPTS) -> ProducedSettlement:
+                              expected: custody.ExpectedCustody = custody.COMPASS_OUTCOMES_RECEIPTS,
+                              observation_clock: AcquisitionClock | None = None) -> ProducedSettlement:
     """Validate, refuse before due, recompute admission from the CN publication
     comment itself (a caller cannot pass an admission), observe every leg, build.
     Writes nothing."""
     target, symbols = validate_binding(binding, as_of)
     _require(as_of >= target, "ORACLE_PRODUCER_NOT_DUE")
     checked = _check_admission(binding, admission_for_publication(binding, publication, expected))
-    legs = {symbol: observe_leg(symbol, target, source, as_of=as_of) for symbol in symbols}
+    legs = {symbol: observe_leg(symbol, target, source, as_of=as_of,
+                                observation_clock=observation_clock) for symbol in symbols}
     return build_oracle_settlement(binding, checked, legs)
 
 
@@ -373,8 +413,12 @@ def write_oracle_settlement(repo_root: Path, produced: ProducedSettlement) -> st
 
 
 def existing_evidence_matches(repo_root: Path, binding: Mapping[str, Any]) -> bool:
-    """True when evidence for this exact binding is already stored (never re-fetch);
-    False when absent. Evidence for another binding under this key fails closed."""
+    """True when evidence for this exact binding is already stored AND its stored bytes verify
+    (never re-fetch): contract, authority, admission shape, canonical bytes and digest, the exact
+    legs as regular files with their raw SHA-256 and length (check_produced). False when absent.
+    Evidence for another binding under this key is WRITE_CONFLICT; any other stored defect is
+    EXISTING_EVIDENCE_INVALID (CP037, #2479/7539357905), never ALREADY_PRESENT. Present is not
+    settled: only a verifying run-bound receipt settles."""
     path = Path(repo_root) / custody.evidence_path(binding["target_key"])
     if not os.path.lexists(path):
         return False
@@ -385,11 +429,27 @@ def existing_evidence_matches(repo_root: Path, binding: Mapping[str, Any]) -> bo
     doc = _parse_evidence(raw, "ORACLE_PRODUCER_EXISTING_EVIDENCE_INVALID")
     _require(isinstance(doc["oracle_binding"], dict) and owner.digest(doc["oracle_binding"]) == owner.digest(dict(binding)),
              "ORACLE_PRODUCER_WRITE_CONFLICT")
+    key = binding["target_key"]
+    bad = "ORACLE_PRODUCER_EXISTING_EVIDENCE_INVALID"
+    try:
+        _require(doc["contract"] == owner.ORACLE_EVIDENCE_CONTRACT
+                 and doc["owner_contract"] == owner.OWNER_CONTRACT
+                 and doc["settlement_contract_version"] == owner.ORACLE_SETTLEMENT_CONTRACT
+                 and doc["authority"] == owner.AUTHORITY, bad)
+        _check_admission(binding, doc["admission"])
+        legs = tuple((symbol, custody.raw_path(key, symbol),
+                      custody._read_regular(Path(repo_root), custody.raw_path(key, symbol), RAW_LIMIT))
+                     for symbol in custody._legs_for(key))
+        check_produced(ProducedSettlement(
+            key, owner.digest(dict(binding)), custody.evidence_path(key), raw, legs))
+    except (custody.CustodyError, ProducerError):
+        raise ProducerError(bad) from None
     return True
 
 
 def produce_due_settlements(repo_root: Path, targets: Sequence[tuple[Mapping[str, Any], Any]],
-                            source: KlineSource, *, as_of: datetime) -> dict:
+                            source: KlineSource, *, as_of: datetime,
+                            observation_clock: AcquisitionClock | None = None) -> dict:
     """Batch over (binding, CN publication comment) pairs. Per-target isolation: one failure
     never blocks another target and is reported with its typed code. Returns
     {"statuses": {target_key: status}, "created": [...], "errors": {target_key: code}}."""
@@ -411,7 +471,8 @@ def produce_due_settlements(repo_root: Path, targets: Sequence[tuple[Mapping[str
                 statuses[key] = "ALREADY_PRESENT"
                 continue
             statuses[key] = write_oracle_settlement(
-                repo_root, produce_oracle_settlement(binding, publication, source, as_of=as_of))
+                repo_root, produce_oracle_settlement(binding, publication, source, as_of=as_of,
+                                                    observation_clock=observation_clock))
             if statuses[key] == "CREATED":
                 created.append(key)
         except ProducerError as exc:
@@ -420,13 +481,13 @@ def produce_due_settlements(repo_root: Path, targets: Sequence[tuple[Mapping[str
     return {"statuses": statuses, "created": sorted(created), "errors": errors}
 
 
-def produced_manifest_bytes(created: Sequence[str]) -> bytes:
-    """The ORACLE_SETTLEMENT_PRODUCED_v1 list the receipt step reads; round-trips
-    through custody_receipt_v1.parse_produced."""
-    raw = json.dumps({"contract": PRODUCED_CONTRACT, "created": sorted(created)},
-                     sort_keys=True, separators=(",", ":")).encode()
+def produced_manifest_bytes(created: Sequence[str], *, run_id: int, run_attempt: int) -> bytes:
+    """The ORACLE_SETTLEMENT_PRODUCED_v1 list the staging and receipt steps read, bound
+    to this run attempt; round-trips through custody_receipt_v1.parse_produced."""
+    raw = json.dumps({"contract": PRODUCED_CONTRACT, "created": sorted(created), "run_id": run_id,
+                      "run_attempt": run_attempt}, sort_keys=True, separators=(",", ":")).encode()
     try:
-        custody.parse_produced(raw)
+        custody.parse_produced(raw, run_id=run_id, run_attempt=run_attempt)
     except custody.CustodyError:
         raise ProducerError("ORACLE_PRODUCER_PRODUCED_INVALID") from None
     return raw
@@ -450,12 +511,15 @@ def main(argv: list[str] | None = None) -> int:
     produce.add_argument("--repo-root", required=True)
     produce.add_argument("--now-utc", required=True)
     produce.add_argument("--produced", required=True)
+    produce.add_argument("--run-id", required=True, type=int)
+    produce.add_argument("--run-attempt", required=True, type=int)
     args = parser.parse_args(argv)
     try:
         now = owner.parse_dt(args.now_utc)
         targets = _production_targets(Path(args.repo_root), now)
         result = produce_due_settlements(Path(args.repo_root), targets, _production_source(), as_of=now)
-        Path(args.produced).write_bytes(produced_manifest_bytes(result["created"]))
+        Path(args.produced).write_bytes(produced_manifest_bytes(result["created"], run_id=args.run_id,
+                                                                run_attempt=args.run_attempt))
         print(json.dumps(result, sort_keys=True))
         return 2 if result["errors"] else 0
     except ProducerError as exc:

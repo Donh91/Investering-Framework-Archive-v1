@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -284,14 +285,184 @@ class BatchTests(ProducerCase):
         self.assertEqual(self.stored(), {})
 
 
+class StoredEvidenceIntegrityTests(ProducerCase):
+    """CP037 (#2479/7539357905): stored evidence is ALREADY_PRESENT only when its stored bytes
+    verify (contract, authority, admission, canonical digest, exact legs, raw SHA-256 and length,
+    regular files). Otherwise the target FAILS typed: no fetch, no rewrite, no created entry, and
+    other targets continue. Valid stored bytes still mean present, never settled."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = self.binding_for("ETHBTC", 14)
+        self.key = self.target["target_key"]
+        self.evidence = sp.custody.evidence_path(self.key)
+        self.btc_leg = sp.custody.raw_path(self.key, "BTCUSDT")
+
+    def redigest(self, edit):
+        def apply(repo):
+            doc = json.loads((repo / self.evidence).read_bytes())
+            edit(doc)
+            doc.pop("evidence_sha256")
+            doc["evidence_sha256"] = owner.digest(doc)
+            (repo / self.evidence).write_bytes(owner.canon(doc))
+        return apply
+
+    def symlink_leg(self, repo):
+        elsewhere = repo.parent / "elsewhere-leg.json"
+        elsewhere.write_bytes((repo / self.btc_leg).read_bytes())
+        (repo / self.btc_leg).unlink()
+        os.symlink(elsewhere, repo / self.btc_leg)
+
+    def wrong_digest(self, repo):
+        doc = json.loads((repo / self.evidence).read_bytes())
+        doc["evidence_sha256"] = "0" * 64
+        (repo / self.evidence).write_bytes(owner.canon(doc))
+
+    def cases(self):
+        leg = lambda repo: repo / self.btc_leg                                   # noqa: E731
+        return {
+            "missing_leg": lambda repo: leg(repo).unlink(),
+            "changed_leg": lambda repo: leg(repo).write_bytes(leg(repo).read_bytes() + b" "),
+            "empty_leg": lambda repo: leg(repo).write_bytes(b""),
+            "symlink_leg": self.symlink_leg,
+            "wrong_evidence_digest": self.wrong_digest,
+            "missing_leg_metadata": self.redigest(lambda d: d["legs"]["BTCUSDT"].pop("source_retrieved_at_utc")),
+            "wrong_raw_length": self.redigest(
+                lambda d: d["legs"]["BTCUSDT"].update(source_raw_bytes=d["legs"]["BTCUSDT"]["source_raw_bytes"] + 1)),
+            "extra_leg": self.redigest(lambda d: d["legs"].update(ETHBTC=dict(d["legs"]["BTCUSDT"]))),
+            "wrong_authority": self.redigest(lambda d: d["authority"].update(extra=True)),
+            "wrong_admission": self.redigest(lambda d: d["admission"].update(receipt_id=d["admission"]["receipt_id"] + 1)),
+            "wrong_contract": self.redigest(lambda d: d.update(contract="ANOTHER_EVIDENCE_v1")),
+            "noncanonical_bytes": lambda repo: (repo / self.evidence).write_bytes(
+                (repo / self.evidence).read_bytes() + b"\n"),
+        }
+
+    def reset_storage(self):
+        for root in (cr.EVIDENCE_ROOT, cr.RAW_ROOT):
+            shutil.rmtree(self.repo / root, ignore_errors=True)
+        self.assertEqual(sp.write_oracle_settlement(self.repo, self.produce(binding=self.target)), "CREATED")
+
+    def test_corrupt_stored_target_fails_typed_without_fetch_or_rewrite(self):
+        btc_url = owner.binance_request("BTCUSDT", owner.parse_dt(self.binding["target_at_utc"]))[0]
+        for name, corrupt in self.cases().items():
+            with self.subTest(case=name):
+                self.reset_storage()
+                corrupt(self.repo)
+                before = {p: raw for p, raw in self.stored().items() if self.key in p}
+                self.c.source.calls.clear()
+                result = sp.produce_due_settlements(
+                    self.repo, [(self.target, self.c.publication), (self.binding, self.c.publication)],
+                    self.c.source, as_of=self.c.produce_as_of)
+                self.assertEqual(result["statuses"], {self.key: "FAILED", self.binding["target_key"]: "CREATED"})
+                self.assertEqual(result["errors"], {self.key: "ORACLE_PRODUCER_EXISTING_EVIDENCE_INVALID"})
+                self.assertEqual(result["created"], [self.binding["target_key"]])
+                self.assertEqual(self.c.source.calls, [btc_url])          # only the other target was fetched
+                self.assertEqual({p: raw for p, raw in self.stored().items() if self.key in p}, before)
+                shutil.rmtree(self.repo / cr.EVIDENCE_ROOT)
+                shutil.rmtree(self.repo / cr.RAW_ROOT)
+
+    def test_valid_stored_target_is_present_without_fetch(self):
+        self.reset_storage()
+        self.c.source.calls.clear()
+        self.assertIs(sp.existing_evidence_matches(self.repo, self.target), True)
+        result = sp.produce_due_settlements(self.repo, [(self.target, self.c.publication)], self.c.source,
+                                            as_of=self.c.produce_as_of)
+        self.assertEqual(result, {"statuses": {self.key: "ALREADY_PRESENT"}, "created": [], "errors": {}})
+        self.assertEqual(self.c.source.calls, [])
+        other = {**self.target, "manifest_sha256": "f" * 64}                 # binding conflict stays its own code
+        self.assertCode("ORACLE_PRODUCER_WRITE_CONFLICT", lambda: sp.existing_evidence_matches(self.repo, other))
+
+
+class AcquisitionClockTests(ProducerCase):
+    """CP036 (#2479/7539288487): a truthful live source stamps its receipt AFTER the fixed due
+    cutoff, which `retrieved <= as_of` alone always refuses. An optional trusted batch clock
+    bounds each read instead: cutoff <= started <= retrieved <= upper. Replay (no clock) is
+    unchanged. The clock is local, not authenticated provenance."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = self.binding_for("ETHBTC", 14)
+        self.cutoff = self.c.produce_as_of
+        self.ms = timedelta(milliseconds=1)
+
+    def source(self, btc_delay, eth_delay):
+        stamp = lambda delay: (lambda r: dataclasses.replace(r, retrieved_at=self.cutoff + delay))  # noqa: E731
+        return syn.FixtureKlineSource(self.c.fx["observations"],
+                                      overrides={"BTCUSDT": stamp(btc_delay), "ETHUSDT": stamp(eth_delay)})
+
+    def clock(self, *offsets, cutoff=None):
+        values = iter([self.cutoff + offset if isinstance(offset, timedelta) else offset for offset in offsets])
+        return sp.AcquisitionClock(cutoff or self.cutoff, lambda: next(values))
+
+    def live(self, source, clock):
+        return sp.produce_oracle_settlement(self.target, self.c.publication, source, as_of=self.cutoff,
+                                            observation_clock=clock)
+
+    def test_replay_without_a_clock_is_unchanged(self):
+        self.assertCode("ORACLE_PRODUCER_OBSERVATION_AFTER_AS_OF",
+                        lambda: self.produce(self.source(self.ms, 2 * self.ms), binding=self.target))
+        produced = self.produce(self.source(timedelta(0), timedelta(0)), binding=self.target)
+        self.assertEqual(produced, self.produce(self.source(timedelta(0), timedelta(0)), binding=self.target))
+
+    def test_live_two_leg_acquisition_after_the_cutoff_is_accepted(self):
+        ms = self.ms
+        produced = self.live(self.source(ms, 500 * ms), self.clock(0 * ms, 2 * ms, 2 * ms, 600 * ms))
+        legs = json.loads(produced.evidence_bytes)["legs"]
+        self.assertEqual(legs["BTCUSDT"]["source_retrieved_at_utc"], owner.iso(self.cutoff + ms))
+        self.assertEqual(legs["ETHUSDT"]["source_retrieved_at_utc"], owner.iso(self.cutoff + 500 * ms))
+        clock = self.clock(0 * ms, 2 * ms, 2 * ms, 600 * ms)
+        result = sp.produce_due_settlements(self.repo, [(self.target, self.c.publication)],
+                                            self.source(ms, 500 * ms), as_of=self.cutoff, observation_clock=clock)
+        self.assertEqual(result["statuses"], {self.target["target_key"]: "CREATED"})
+
+    def test_clock_refusals_are_typed(self):
+        ms = self.ms
+        naive = (self.cutoff + ms).replace(tzinfo=None)
+        cases = {
+            "ORACLE_PRODUCER_RETRIEVAL_CLOCK_INVALID": [
+                (self.source(ms, 500 * ms), self.clock(-ms, 2 * ms, 2 * ms, 600 * ms)),       # before the cutoff
+                (self.source(ms, 500 * ms), self.clock(naive, 2 * ms, 2 * ms, 600 * ms)),     # naive
+                (self.source(ms, 500 * ms), self.clock(2 * ms, 3 * ms, 3 * ms, 600 * ms)),    # cached, before read
+                (self.source(ms, 500 * ms), self.clock(0 * ms, 2 * ms, ms, 600 * ms)),        # cross-leg regression
+                (self.source(ms, 500 * ms), self.clock(0 * ms)),                              # clock fails
+            ],
+            "ORACLE_PRODUCER_OBSERVATION_AFTER_AS_OF": [
+                (self.source(5 * ms, 500 * ms), self.clock(0 * ms, 2 * ms, 6 * ms, 600 * ms)),  # after upper
+            ],
+        }
+        for code, runs in cases.items():
+            for index, (source, clock) in enumerate(runs):
+                with self.subTest(code=code, case=index):
+                    self.assertCode(code, lambda: self.live(source, clock))
+        self.assertCode("ORACLE_PRODUCER_ARGUMENT_INVALID",
+                        lambda: sp.AcquisitionClock(self.cutoff.replace(tzinfo=None), lambda: self.cutoff))
+        self.assertCode("ORACLE_PRODUCER_ARGUMENT_INVALID",
+                        lambda: self.live(self.source(ms, ms), object()))
+
+    def test_not_due_reads_no_clock_and_fetches_nothing(self):
+        read = mock.Mock(side_effect=AssertionError("clock read"))
+        early = owner.parse_dt(self.target["target_at_utc"]) - self.ms
+        source = self.source(self.ms, self.ms)
+        self.assertCode("ORACLE_PRODUCER_NOT_DUE", lambda: sp.produce_oracle_settlement(
+            self.target, self.c.publication, source, as_of=early, observation_clock=sp.AcquisitionClock(early, read)))
+        self.assertEqual((source.calls, read.called), ([], False))
+
+
 class ManifestAndCliTests(ProducerCase):
     def test_manifest_round_trips_through_the_custody_parser(self):
         keys = [self.binding_for("ETH", 14)["target_key"], self.binding["target_key"]]
-        raw = sp.produced_manifest_bytes(keys)
-        self.assertEqual(cr.parse_produced(raw), sorted(keys))
-        self.assertEqual(raw, sp.produced_manifest_bytes(list(reversed(keys))))
-        self.assertEqual(cr.parse_produced(sp.produced_manifest_bytes([])), [])
-        self.assertCode("ORACLE_PRODUCER_PRODUCED_INVALID", lambda: sp.produced_manifest_bytes(["not-a-key"]))
+        bound = {"run_id": 48500000101, "run_attempt": 1}
+        raw = sp.produced_manifest_bytes(keys, **bound)
+        self.assertEqual(cr.parse_produced(raw, **bound), sorted(keys))
+        self.assertEqual(raw, sp.produced_manifest_bytes(list(reversed(keys)), **bound))
+        self.assertEqual(cr.parse_produced(sp.produced_manifest_bytes([], **bound), **bound), [])
+        self.assertCode("ORACLE_PRODUCER_PRODUCED_INVALID", lambda: sp.produced_manifest_bytes(["not-a-key"], **bound))
+        self.assertCode("ORACLE_PRODUCER_PRODUCED_INVALID", lambda: sp.produced_manifest_bytes(keys, run_id=0, run_attempt=1))
+        # The list names its run attempt: another run or attempt reading it is refused.
+        for other in ({"run_id": 48500000102, "run_attempt": 1}, {"run_id": 48500000101, "run_attempt": 2}):
+            with self.assertRaises(cr.CustodyError) as caught:
+                cr.parse_produced(raw, **other)
+            self.assertEqual(caught.exception.code, "ORACLE_CUSTODY_PRODUCED_RUN_MISMATCH")
 
     def test_cli_refuses_until_production_wiring_and_writes_nothing(self):
         produced = self.tmp / "produced.json"
@@ -300,7 +471,7 @@ class ManifestAndCliTests(ProducerCase):
             out, err = io.StringIO(), io.StringIO()
             with redirect_stdout(out), redirect_stderr(err):
                 status = sp.main(["produce", "--repo-root", str(self.repo), "--now-utc", now,
-                                  "--produced", str(produced)])
+                                  "--run-id", "48500000101", "--run-attempt", "1", "--produced", str(produced)])
             self.assertEqual((status, out.getvalue(), err.getvalue()), (2, "", code + "\n"))
             self.assertFalse(produced.exists())
         self.assertEqual(self.stored(), {})
@@ -308,7 +479,8 @@ class ManifestAndCliTests(ProducerCase):
     def test_cli_script_entry_point_refuses_in_an_isolated_interpreter(self):
         env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONHASHSEED": "0", "HOME": str(self.tmp)}
         proc = subprocess.run([sys.executable, "-I", str(PRODUCER_SOURCE), "produce", "--repo-root", str(self.repo),
-                               "--now-utc", "2026-12-28T12:00:00Z", "--produced", str(self.tmp / "p.json")],
+                               "--now-utc", "2026-12-28T12:00:00Z", "--run-id", "48500000101", "--run-attempt", "1",
+                               "--produced", str(self.tmp / "p.json")],
                               cwd=self.tmp, env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr),
                          (2, "", "ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED\n"))

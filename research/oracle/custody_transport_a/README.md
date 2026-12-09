@@ -16,14 +16,15 @@ Author: Claude (sole ORACLE implementation writer, Chief ACK #1156/7522354956).
 
 | Path | Role |
 |---|---|
-| `scripts/oracle/settlement_producer_v1.py` | **Producer.** For one binding, observes the last closed Binance 1m candle `[target-60 s, target-1 ms]` per leg through the original `owner.binance_request` and `owner.parse_binance`, recomputes admission from the CN publication comment itself, and builds `FORECAST_SETTLEMENT_ORACLE_EVIDENCE_v1` bytes plus raw legs (pure). Writes them once (descriptor-bound, no symlinks, raw legs first, evidence last, identical bytes no-op, differing bytes fail closed). Batch with per-target isolation, and the `ORACLE_SETTLEMENT_PRODUCED_v1` list. Price bytes come only from an injected `KlineSource` (interface). **No production client, no network.** The `produce` CLI exits 2 with `ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED`. |
-| `scripts/oracle/custody_receipt_v1.py` | **Custody.** `ORACLE_SETTLEMENT_RECEIPT_v1`: builder, strict verifier, `make_authenticated_custody` adapter, `plan`/`readback` CLI. New in this head: it verifies the **issuer Pages run** the binding names (workflow path, id and name; `main`; head equal to the binding's `site_checkout_sha`; attempt; event; completed success; publication comment inside the run window), and that every leg's **retrieval time lies inside the settlement job, before the receipt step** (`ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN`). |
+| `scripts/oracle/settlement_producer_v1.py` | **Producer.** For one binding, observes the last closed Binance 1m candle `[target-60 s, target-1 ms]` per leg through the original `owner.binance_request` and `owner.parse_binance`, recomputes admission from the CN publication comment itself, and builds `FORECAST_SETTLEMENT_ORACLE_EVIDENCE_v1` bytes plus raw legs (pure). Writes them once (descriptor-bound, no symlinks, raw legs first, evidence last, identical bytes no-op, differing bytes fail closed). Batch with per-target isolation, and the `ORACLE_SETTLEMENT_PRODUCED_v1` list, bound to its run id and attempt. Stored evidence counts as `ALREADY_PRESENT` only when its stored bytes verify (CP037); otherwise the target fails `ORACLE_PRODUCER_EXISTING_EVIDENCE_INVALID` with no fetch and no rewrite. An optional `AcquisitionClock` (CP036) bounds a live read after the due cutoff; replay without it is unchanged. Price bytes come only from an injected `KlineSource` (interface). **No production client, no network.** The `produce` CLI exits 2 with `ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED`. |
+| `scripts/oracle/custody_receipt_v1.py` | **Custody.** `ORACLE_SETTLEMENT_RECEIPT_v1`: builder, strict verifier, `make_authenticated_custody` adapter, `plan`/`stage`/`readback` CLI. `stage` (for the owner-gated commit step) adds exactly the paths of the targets this run attempt created, or nothing: see "Staging" below. New in this head: it verifies the **issuer Pages run** the binding names (workflow path, id and name; `main`; head equal to the binding's `site_checkout_sha`; attempt; event; completed success; publication comment inside the run window), and that every leg's **retrieval time lies inside the settlement job, before the receipt step** (`ORACLE_CUSTODY_EVIDENCE_NOT_FROM_RUN`). |
 | `tests/oracle/fixtures/SYNTHETIC_ORACLE_CHAIN_v1.json` | The one chain fixture. Labelled `SYNTHETIC_TEST_ONLY_NOT_PRODUCTION` in its name and header; tests assert nothing reaches the production paths. |
 | `tests/oracle/synthetic_chain_v1.py` | Chain builder (not collected). Every hop is real code; only transports are in-memory fakes. |
 | `tests/oracle/test_settlement_chain_v1.py` | End to end, plus 26 typed rejections. |
 | `tests/oracle/test_settlement_producer_v1.py` | Producer and writer unit tests, CLI refusal, static boundary checks. |
 | `tests/oracle/test_custody_receipt_v1.py` | Verifier contract tests. |
 | `tests/oracle/test_custody_wiring_patch_v1.py` | Proves the two patches on temporary copies only. |
+| `tests/oracle/test_custody_staging_v1.py` | Runs the patched commit step for real (bash, a real index, a disposable local bare origin) and the `stage` function. |
 | `tests/oracle/test_default_off_v1.py` | Default-off byte-identity proof. |
 
 ## The chain, one observation, end to end (tests)
@@ -70,40 +71,54 @@ Two controls show the harness sees the switches: `CN_EXPERIMENTAL_STRATEGIC_V2='
 ## Proposed wiring: owner-gated patches, not applied
 
 - **`compass-outcomes.custody-wiring.patch.txt`**: workflow only.
-  - Base: main blob `3bebec11f557`, giving `34422a8e4722`. It also applies, with offset 2, to the #2472 head blob `f386df4f052e`.
-  - (A) A new step, `Produce ORACLE settlement evidence` (`id: oracle_producer`), after `Verify forecasts were not rewritten`. It is the only soft step (`continue-on-error: true`), like the existing optional research steps, so an ORACLE error never blocks original outcome maturation.
-  - (B) The commit step stages only **complete** ORACLE targets: each evidence file (written last) with its own raw legs. A partial write is never staged.
-  - (C) A new step, `Post ORACLE settlement custody receipts`, after the remote readback. It posts receipts only for targets the producer listed as created, then fails the job (so the existing incident opens) if the producer step failed.
-  - Each new step reads its own literal `'0'` and runs no command unless it is `1`.
-  - It uses the workflow's existing `contents: write` and `issues: write`. No trigger, permission, action, secret, job or existing step changes.
-- **`switch-pins-test.patch.txt`**: against #2472's blob `846fdea161ea`, giving `2f4255e73c39`.
-  - It turns #2472's pin test into exact `(file, step, line)` sites: one for the V2 switch, five for the followup switch (three env literals and two guards).
+  - Base: main blob `f386df4f052e` (#2472 merged; main `44401bed`), giving `64748d732326`. Additions only.
+  - (A) A new step, `Produce ORACLE settlement evidence` (`id: oracle_producer`), after `Verify forecasts were not rewritten`. It is the only soft step (`continue-on-error: true`), like the existing optional research steps, so an ORACLE error never blocks original outcome maturation. It first clears the run-local produced list `$RUNNER_TEMP/oracle-settlement-produced-<run_id>-<run_attempt>.json`, then the producer writes it, bound to that run id and attempt.
+  - (B) The existing commit step gains its own literal `'0'` and one ORACLE sub-block (see "Staging" below). The outcome staging, commit, push and readback lines are unchanged and never read the switch.
+  - (C) A new step, `Post ORACLE settlement custody receipts`, after the remote readback. It first fails the job if any ORACLE path was left out of that push (a refused staging), then posts receipts only for targets the run-bound list names, and fails the job (so the existing incident opens) if the producer step failed.
+  - Each ORACLE site reads its own step's literal `'0'` and runs no command unless it is exactly `1`.
+  - It uses the workflow's existing `contents: write` and `issues: write`. No trigger, permission, action, secret or job changes.
+- **`switch-pins-test.patch.txt`**: against main blob `846fdea161ea`, giving `bc7ebd38cbbd`.
+  - It turns #2472's pin test into exact `(file, step, line)` sites: one for the V2 switch, seven for the followup switch (four env literals and three guards).
 - **`test_custody_wiring_patch_v1.py`** checks the following on a temporary copy:
   - `git apply --check` succeeds (or the patch is already applied), and the test fails as stale otherwise;
   - YAML structure: nothing else changes;
   - step order;
   - every switch site is `'0'` or its guard, never a comment;
   - only the producer is soft, and with `'1'` a failed producer still fails the job;
-  - with `'0'`, both steps run no command under bash (fake binaries) and write nothing;
-  - staging picks only complete targets, never a partial write or a temp file;
+  - with `'0'`, the two new steps and the staging sub-block run no command under bash (fake binaries) and write nothing;
+  - one run-local produced list, never a fixed `/tmp` path;
   - the pin patch names exactly the wired sites.
+
+### Staging (CP035, #2479/7539150426)
+
+On `5dd039cc` the staging block had no guard and added every ORACLE JSON it found. Run for real (bash, a real index, a local bare origin), it pushed 3 planted paths with the switch `'0'`, 1 for evidence without legs, 2 for an ETHBTC target missing a leg, 4 with an extra raw JSON, and 5 with a target the run never produced (`test_custody_staging_v1.py`, red on `5dd039cc`).
+
+Now, with the literal exactly `'1'`, the sub-block calls `custody_receipt_v1.py stage`, which is all or nothing:
+
+1. the attempt is within policy (attempt 1, as `plan`);
+2. the run-local produced list exists and names this run id and attempt (`PRODUCED_RUN_MISMATCH`, `STAGE_MANIFEST_MISSING`);
+3. the ORACLE part of the tree is exactly the untracked files of the listed targets: no staged, modified, deleted or ignored ORACLE path (`STAGE_TREE_NOT_CLEAN`), no unlisted path such as planted evidence, an unrelated target, an extra or temp file (`STAGE_UNLISTED_PATH`), no listed path missing (`STAGE_EVIDENCE_MISSING`, `STAGE_LEG_MISSING`) or already tracked (`STAGE_NOT_CREATED_THIS_RUN`);
+4. each listed target verifies with the same reader as `plan` (exact leg set, regular files, strict schema and digest, raw SHA-256 and length) and was observed at or after its target time (`STAGE_NOT_DUE`);
+5. then one `add` of the exact paths, with literal pathspecs.
+
+A refusal prints its typed code, adds nothing, resets any ORACLE path in the index to the checked-out state, and never blocks the outcome commit. The receipt step then fails the job after the push (`ORACLE_SETTLEMENT_EVIDENCE_NOT_ON_MAIN`), so the existing incident opens. Planted evidence plus a planted list written by an earlier step of the same job remains possible in principle; the verifier's job-window check (g) still refuses evidence observed outside the settlement job.
 
 ## Production-coupling requirements (all before any switch flips)
 
-- **R1.** #2472 merges first. Main's `test_oracle_native_workflows_do_not_enable_issuer_or_receipt_followup` forbids the switch name in any workflow, and the pin patch targets #2472's test.
+- **R1.** Done: #2472 merged as `4d127819`. Both patches apply-check against main `44401bed`.
 - **R2.** A reviewed production `KlineSource` adapter over the owner's existing transport (`owner.fetch_bytes`):
   - GET only;
   - the exact owner URL;
   - the real receipt time.
 
-  It replaces `_production_source`.
-- **R3.** Production due targets: `(binding, publication)` pairs from the existing consumer's receipt reader (`_receipt_documents`, `_receipt_frozen_targets`, `oracle_settlement_binding`), due targets only. It replaces `_production_targets`.
+  It replaces `_production_source`, and the live runner passes one `AcquisitionClock` (CP036) so a truthful receipt time after the cutoff is accepted. Candidate CP039 is not in this PR.
+- **R3.** Production due targets: `(binding, publication)` pairs from the existing consumer's receipt reader (`_receipt_documents`, `_receipt_frozen_targets`, `oracle_settlement_binding`), due targets only. It replaces `_production_targets`. Candidate CP040 edits the existing consumer and needs the owner's scope confirmation first; it is not in this PR.
 - **R4.** Custody wiring: pass `make_authenticated_custody(api, snapshot, COMPASS_OUTCOMES_RECEIPTS)` through #2472's `main(authenticated_custody=)`.
   - `api` is a read-only GET client for the fixed endpoints: comment by id, index listing, run, attempt jobs, issuer run.
   - `snapshot` is a main-pinned reader plus an ancestry check.
 - **R5.** A non-Claude exact-head review of this PR.
 - **R6.** The owner applies both patches, rebased if the wiring test reports them stale, together with the S1 pins below, in one reviewed change.
-- **R7.** Owner-present activation: flip all three followup literals together, under the existing release, #722 runtime authority and #2318 concurrence gates. There is no W50 backfill and no W51 activation in this PR.
+- **R7.** Owner-present activation: flip all four followup literals together, under the existing release, #722 runtime authority and #2318 concurrence gates. There is no W50 backfill and no W51 activation in this PR.
 - **R8.** The open owner decisions below are resolved.
 
 ## S1 pins needed when the workflow patch is applied
@@ -117,8 +132,7 @@ Precomputed values hold only if nothing else in `.github` or those two files cha
 
 | Base | `.github` after | lane blob after |
 |---|---|---|
-| #2472 head `cf7d89a1` (the intended base, R1) | `912e9fa2a9d5fe1198766f8d3f412cdd3b4d8ffa` | `249a45f9b4fd77db9cc355c43928375e06f77614` |
-| main `9a98234c` (not allowed before R1) | `5127c527303b85ccdbf93c54c9ccc9f60d2c36ad` | `4e102197d435825263394dd1cc49c4416e1a8db0` |
+| main `44401bed` (after #2472) | `70cb114b4879bf61490732b04abe9b528a029e7f` | `c86d573439ecefdf4bdb6f0314ea0d2224fa30cf` |
 
 Unchanged:
 
@@ -145,11 +159,20 @@ GitHub does not record which run posted an issue comment. Another workflow on ma
 - **Issuer attempt policy (new).** `issuer_attempts = {1}`. If a Pages deploy needed a re-run, that week's targets can never verify. Allowing `{1, 2}` widens replay surface; the decision is the owner's.
 - **Settlement recovery.** Attempt 1 only. If the receipt step fails after the evidence reached main, the target stays pending (the reader returns None) until the owner decides. There is no automatic backfill.
 
+## Review inputs at this head
+
+| Input | Decision |
+|---|---|
+| CP035 #2479/7539150426 (staging) | Applied, own implementation: run-bound list, all-or-nothing, reset on refusal, receipt-step surfacing. The CP038 staging helper was not used: it accepts a missing list silently, reads an unbound list, and checks evidence only against its own embedded binding. |
+| CP036 #2479/7539288487 (live clock) | Applied: the CP038 producer delta, unchanged, apply-checked against producer blob `5bdb5f21`. Not wired: the CLI still refuses. |
+| CP037 #2479/7539357905 (stored evidence) | Applied: the same CP038 delta; twelve corrupt cases were `ALREADY_PRESENT` on `5dd039cc` and now fail typed. |
+| CP039, CP040 (R2 adapter, R3 discovery) | Not applied: production adapters stay refusing, and CP040 edits the existing consumer, which needs owner scope confirmation. |
+
 ## Rollback
 
 - **Now:** delete this PR's paths. Nothing imports them, and the default-off test shows no existing output changes.
 - **After the patches are applied:**
-  - keep the literals `'0'`: every new step exits before any command, and staging finds nothing;
+  - keep the literals `'0'`: every new step and the staging sub-block run no command;
   - or revert both patches and the two pin edits together.
 - **After activation:**
   - set the literals back to `'0'`;

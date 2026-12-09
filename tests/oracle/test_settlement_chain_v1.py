@@ -330,7 +330,8 @@ class ChainRejectionTests(ChainCase):
     def test_duplicate_target_in_the_produced_manifest(self):
         c = self.chain()
         key = c.binding()["target_key"]
-        self.assertCode("ORACLE_PRODUCER_PRODUCED_INVALID", lambda: sp.produced_manifest_bytes([key, key]))
+        self.assertCode("ORACLE_PRODUCER_PRODUCED_INVALID",
+                        lambda: sp.produced_manifest_bytes([key, key], run_id=1, run_attempt=1))
 
     def test_second_different_evidence_for_the_same_key_is_refused(self):
         c = self.chain()
