@@ -280,5 +280,46 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertIn("| H15_21D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
         self.assertIn("| H21_30D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
 
+    def test_strategic_anchor_real_archive_readback_without_analyst_relabel(self):
+        import json
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        path = "04_MARKET_LEARNING/handlekompas/strategic/anchors/2026/12/07/SC-20261207-e6469007c24d.json"
+        anchor = json.loads((root / path).read_text(encoding="utf-8"))
+        p = {"contract": "STRATEGIC_COMPASS_LATEST_POINTER_v1",
+             "anchor_path": path, "anchor_id": anchor["anchor_id"],
+             "anchor_sha256": anchor["anchor_sha256"],
+             "issued_at_utc": anchor["issued_at_utc"],
+             "source_fingerprint": anchor["source_fingerprint"],
+             "source_binding_status": "VERIFIED",
+             "cn_expected_package_sha256": anchor["source_bindings"]["cycle_navigator"]["expected_package_sha256"],
+             "strategic_21_30d_direction": "NO_EDGE",
+             "cycle_4_8w_direction": "UNAVAILABLE"}
+        text = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                           strategic_anchor=anchor, strategic_pointer=p)
+        self.assertIn("STRATEGIC CONTEXT NO_EDGE", text)
+        self.assertIn("STRATEGIC CONTEXT UNAVAILABLE", text)
+        self.assertIn("base: No proven edge.", text)
+        self.assertIn("bull: Broad recovery confirms.", text)
+        self.assertIn("bear: Contraction persists.", text)
+        self.assertIn(anchor["issued_at_utc"], text)
+        self.assertIn(anchor["anchor_id"], text)
+        self.assertNotIn("PRO ANALYSIS, retning", text)
+        self.assertNotIn("50%", text)
+        self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        for bad in ({**p, "anchor_sha256": "0"*64},
+                    {**p, "source_fingerprint": "0"*64},
+                    {**p, "cn_expected_package_sha256": "0"*64},
+                    {**p, "source_binding_status": "UNAVAILABLE"}):
+            with self.subTest(bad=bad):
+                rejected = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                                       strategic_anchor=anchor, strategic_pointer=bad)
+                self.assertNotIn("Broad recovery confirms.", rejected)
+        for clock in ("2026-12-07T09:30:00Z", "2026-12-16T12:00:00Z"):
+            rejected = render_chat(ledger(), official(), as_of_utc=clock,
+                                   strategic_anchor=anchor, strategic_pointer=p)
+            self.assertNotIn("Broad recovery confirms.", rejected)
+
 if __name__ == "__main__":
     unittest.main()
