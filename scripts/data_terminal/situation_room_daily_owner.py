@@ -818,11 +818,18 @@ def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
     terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
     local_raw, prior = _publication_read(intake), _publication_read(terminal)
     terminal_families = validate_newsft_terminal_receipts(root)
+    if terminal_families & families:
+        raise ValueError("NEWSFT terminal/frozen conflict")
     rows = plan_newsft_abstentions(local_raw, main_raw, terminal_families, families,
                                   datetime.now(timezone.utc), head)
     if rows:
         after = (prior or b"") + _publication_append(rows)
         validate_newsft_terminal_receipts(root, terminal_bytes=after)
+        # Recheck native main and local forward cards immediately before local
+        # publication. This is not a remote compare-and-swap or timed proof;
+        # final publication still requires the existing single-writer gate.
+        if _newsft_native_census(repo_root) != (head, main_raw, families):
+            raise ValueError("NEWSFT census changed during reconciliation")
         if (_publication_read(intake) != local_raw or _publication_read(terminal) != prior
                 or (root / "OWNER_WRITE_INTENT.json").exists()):
             raise ValueError("NEWSFT reconciliation input changed")
