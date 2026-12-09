@@ -104,6 +104,7 @@ jobs:
         shell: bash
         env:
           CN_OFFLINE_ONLY: '1'
+          CN_EXPERIMENTAL_STRATEGIC_V2: '0'
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
