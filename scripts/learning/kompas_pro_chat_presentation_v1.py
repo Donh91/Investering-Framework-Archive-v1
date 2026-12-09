@@ -8,12 +8,16 @@ become original CN forecasts, official targets or scored prospective rows.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import hashlib
 import math
 import re
 from typing import Any, Mapping
 
-from scripts.data_ping.truth_integrity import IntegrityError, PinnedGitHubSnapshot, normalized_sha256
+from scripts.cycle_navigator.daily_price_journey import daily_product_acceptance
+from scripts.data_ping.truth_integrity import (
+    GitHubObject, IntegrityError, PinnedGitHubSnapshot, Reader, RefResolver, normalized_sha256,
+)
 from scripts.learning.kompas_pro_horizon_readback_v2 import HORIZON_IDS, validate_route_and_ledger
 
 CONTRACT = "KOMPAS_PRO_CHAT_PRESENTATION_v1"
@@ -356,6 +360,72 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     return "\n".join(hdr) + "\n"
 
 
+def _render_original_weekly_ranges(read, now: datetime) -> tuple[str, str]:
+    """Independently read the original CN public freeze; never generate a range."""
+    cn = "05_CYCLE_NAVIGATOR/"
+    latest, _ = read(cn + "LATEST_CYCLE_NAVIGATOR_POINTER.json")
+    year, week = latest.get("iso_year"), latest.get("iso_week")
+    if type(year) is not int or type(week) is not int:
+        raise ValueError("KOMPAS_WEEK_ID_INVALID")
+    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+    week_id = f"{year:04d}-W{week:02d}"
+    directory = f"{cn}weekly/{year:04d}/W{week:02d}"
+    if (latest.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+            or latest.get("week_dir") != directory
+            or latest.get("status") not in ("OK", "DEGRADED")
+            or latest.get("consumer_receipt_state") != "VERIFIED"
+            or latest.get("consumer_receipt_status") != "PASS"
+            or type(latest.get("issue_number")) is not int
+            or type(latest.get("public_issue_number")) is not int):
+        raise ValueError("KOMPAS_WEEK_POINTER_INVALID")
+    specific, _ = read(f"{directory}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+    if specific != latest:
+        raise ValueError("KOMPAS_WEEK_POINTER_CONFLICT")
+
+    freeze_path = f"{directory}/CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+    freeze, freeze_digest = read(freeze_path, canonical_bytes=False)
+    receipt, _ = read(f"{directory}/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json")
+    if (receipt.get("contract") != "CN_SITE_PUBLIC_FREEZE_RECEIPT_v1"
+            or receipt.get("status") != "SITE_FROZEN_SOURCE_OF_RECORD"
+            or receipt.get("public_site_is_valid_distribution_channel") is not True
+            or receipt.get("forecast_week") != week_id
+            or receipt.get("source_forecast_freeze_path") != freeze_path
+            or receipt.get("machine_issue_number") != latest["issue_number"]
+            or receipt.get("public_issue_number") != latest["public_issue_number"]
+            or receipt.get("source_forecast_freeze_sha256") != freeze_digest
+            or latest.get("forecast_freeze_sha256") != freeze_digest):
+        raise ValueError("KOMPAS_WEEK_PUBLIC_FREEZE_NOT_VERIFIED")
+    product = receipt.get("daily_product_acceptance")
+    if not isinstance(product, dict):
+        raise ValueError("KOMPAS_WEEK_PRODUCT_RECEIPT_REQUIRED")
+    issued = _parse_utc(product.get("issued_at_utc"))
+    if (issued > now or type(receipt.get("frozen_unix")) is not int
+            or receipt["frozen_unix"] != issued.timestamp()
+            or product.get("status") != "COMPLETE"
+            or daily_product_acceptance(freeze, year, week, issued) != product):
+        raise ValueError("KOMPAS_WEEK_PRICE_RANGE_NOT_ISSUED")
+    historical = now >= monday + timedelta(days=7)
+    status = "HISTORICAL_FROZEN_WEEK" if historical else "CURRENT_FROZEN_WEEK"
+    label = "Historisk uge" if historical else "Frosset ugeinterval"
+    if latest["status"] == "DEGRADED":
+        label += " · begrænset kildedækning"
+    lines = ["", "## Prisintervaller · Cycle Navigator",
+             f"{label} {week_id} · udstedt {product['issued_at_utc']}.",
+             "Oprindelige dagsintervaller. Ikke sandsynligheder eller ny prognose.",
+             "| Dato (UTC) | BTC | ETH |", "|---|---|---|"]
+    path = freeze["daily_price_path"]
+    def original_range(point, asset):
+        unit = freeze["price_quote"][asset]
+        def display(value):
+            return f"{value:,.2f}".translate(str.maketrans(",.", ".,"))
+        return f"{display(point['low'])}–{display(point['high'])} {unit}"
+
+    for day, (btc, eth) in enumerate(zip(path["BTC"]["points"], path["ETH"]["points"])):
+        b, e = original_range(btc, "BTC"), original_range(eth, "ETH")
+        lines.append(f"| {monday + timedelta(days=day):%d/%m} | {b} | {e} |")
+    return "\n".join(lines) + "\n", status
+
+
 def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
                           as_of_utc: str, analyst: Mapping[str, Any] | None = None,
                           interpretation: str = "Ingen uafhængig prognose konkluderet."
@@ -372,10 +442,14 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
     prompt_dir = "07_PROMPTS_AND_AGENTS/action_compass/"
     src = "04_MARKET_LEARNING/handlekompas/"
 
+    read_cache = {}
+
     def read(path: str, *, canonical_bytes: bool = True):
         # The existing snapshot checks exact ref and path; use its raw digest
         # rather than reserializing the original CN package.
-        v, meta = snapshot.read_json(path)
+        if path not in read_cache:
+            read_cache[path] = snapshot.read_json(path)
+        v, meta = read_cache[path]
         raw_digest = meta["raw_response_sha256"]
         blob = meta.get("git_blob_sha")
         if not isinstance(blob, str) or not re.fullmatch(r"[a-f0-9]{40}", blob):
@@ -484,8 +558,40 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
     except (IntegrityError, KeyError, TypeError, ValueError):
         pass
 
+    weekly_status = "UNAVAILABLE"
+    try:
+        weekly, weekly_status = _render_original_weekly_ranges(read, now)
+    except (IntegrityError, KeyError, TypeError, ValueError, OverflowError):
+        weekly = "\n## Prisintervaller · Cycle Navigator\nIkke tilgængelig: ingen verificeret original udstedelse for visningen.\n"
     output = render_chat(ledger, official, official_pointer=op, as_of_utc=as_of_utc,
                          analyst=analyst, strategic_anchor=strategic, strategic_pointer=sp,
                          interpretation=interpretation)
-    return output, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
-                    "strategic_status": strategic_status, "source_package_status": cn_status}
+    return output + weekly, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
+                             "strategic_status": strategic_status, "source_package_status": cn_status,
+                             "weekly_range_status": weekly_status}
+
+
+
+def render_from_canonical_main(prompt: str, *, resolve_main: RefResolver, read_object: Reader,
+                               as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                               interpretation: str = "Ingen uafhængig prognose konkluderet."
+                               ) -> tuple[str, dict[str, Any]]:
+    """Adapter for the existing repository-aware chat caller, not an issuer.
+
+    The caller must resolve native Archive main and obtain Git objects from
+    that authenticated source. No prompt-provided ref, cached fallback, local
+    checkout override, or write/dispatch path is accepted here.
+    """
+    def bound_reader(path: str, ref: str) -> GitHubObject:
+        obj = read_object(path, ref)
+        if not isinstance(obj, GitHubObject) or not isinstance(obj.raw, bytes):
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "invalid_git_object")
+        hashed = hashlib.sha1(f"blob {len(obj.raw)}\0".encode(), usedforsecurity=False)
+        hashed.update(obj.raw)
+        if obj.git_blob_sha != hashed.hexdigest():
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "git_blob_bytes_mismatch")
+        return obj
+
+    snapshot = PinnedGitHubSnapshot.open("Donh91/Investering-Framework-Archive-v1", resolve_main, bound_reader)
+    return render_canonical_chat(prompt, snapshot, as_of_utc=as_of_utc, analyst=analyst,
+                                 interpretation=interpretation)
