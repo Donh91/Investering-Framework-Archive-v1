@@ -1,65 +1,81 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-09T02:07:00.314150Z",
+    "as_of_utc": "2026-12-09T17:16:58.553955Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "7db6519f08bd01706a6379d8d1268aa2f81bc98fd42a4ab703121884d18d7ef1",
+    "context_sha256": "bfa8dabc5324ec423e715238c1c8fa8be63ff035a5321041f4409b79bbe8fa18",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
-      "as_of_utc": "2026-12-08T16:59:56Z",
+      "as_of_utc": "2026-12-09T17:08:40Z",
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "gh-48112552302-1",
-      "context_sha256": "4c1970097e1b2a39dcffbcc43937e98a15a9b8b4d204f0f9fe246b3449e87aed",
+      "capture_run_id": "gh-48357581869-1",
+      "context_sha256": "dc9ca2f4267755bbe67ec84e545c287aab9a9dc8dbcb6f6eb862656e27e06de8",
       "pit_method": "NATIVE_CAPTURE",
-      "ratio_change_3_sessions": 0.078,
+      "ratio_change_3_sessions": 0.048,
       "scoring_allowed": false,
-      "session_date": "2026-12-07",
+      "session_date": "2026-12-08",
       "source_class": "FRED_CBOE_TERM_STRUCTURE",
-      "source_sha256": "4003439ad59761f459d60018db1f413e7e0e306c03d90dab2a26248edd4168d4",
+      "source_sha256": "56a6d3f95e869ac47cc506553da4568507c3402eb4f32b79ca8a9491bf24b2dc",
       "status": "AVAILABLE",
       "term_structure_class": "CONTANGO",
-      "vix_3m_ratio": 0.977
+      "vix_3m_ratio": 0.957
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-09T00:05:04.497283Z",
+      "as_of_utc": "2026-12-09T17:08:50.529000Z",
       "assets": {
         "BTC": {
           "24h": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 894000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 2753000,
+            "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 18399000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 18342000,
+            "status": "AVAILABLE_LOWER_BOUND"
           }
         },
         "ETH": {
           "24h": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 2359000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 1435000,
+            "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 17409000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 16830000,
+            "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-48192489389-1",
-      "context_sha256": "751d7ef7c26f8a884c7cf37fb1fb7c2ed077d3116b15ec021d7bb263a78664c8",
+      "capture_run_id": "pfr-48357581869-1",
+      "context_sha256": "bfcc23ece11d5b7814e50cb0f590a1cfa06e9c531394d57f7f84fe1715c64395",
       "pit_method": "NATIVE_CAPTURE",
-      "reason": "OKX_CAPTURE_OR_PERSISTED_EVIDENCE_GAP",
+      "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "d42296af72539b01916eb6c4638f33b2000791dda1f4f809565b0f403564bc17",
-      "status": "UNAVAILABLE"
+      "source_sha256": "17477ee1f24b1e890251d5f3efdde65408c47bfa8b6c7a4b491564ef4fc434ad",
+      "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
-    "status": "PARTIAL"
+    "status": "AVAILABLE"
   },
   "contract": "MASTER_MONDAY_LEARNING_PACKET_v1",
   "contradictions": [],
@@ -78,7 +94,7 @@
     "weeks_behind": 2
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-09T02:07:00.314150Z",
+  "generated_at_utc": "2026-12-09T17:16:58.553955Z",
   "iso_week": 50,
   "iso_year": 2026,
   "live_consumption_allowed": false,
