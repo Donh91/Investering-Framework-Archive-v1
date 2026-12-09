@@ -838,7 +838,8 @@ def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
 
 def validate_newsft_terminal_receipts(root: Path, *, terminal_bytes: bytes | None = None) -> set[str]:
     """Read immutable missed/abstained dispositions, never authorize scoring."""
-    records = _publication_rows(terminal_bytes if terminal_bytes is not None else\n                                _publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    records = _publication_rows(terminal_bytes if terminal_bytes is not None else
+                                _publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
     if not records:
         return set()
     raw = _publication_read(root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl")
