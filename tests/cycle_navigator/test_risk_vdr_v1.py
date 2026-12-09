@@ -1,4 +1,10 @@
-"""VDR_v1, the deterministic weekly pullback risk renewal (owner D1 2026-12-03). Red-first against main 0af2130d.
+"""VDR_v1, the deterministic weekly pullback risk rule, qualified in SHADOW first (DOT disposition on #2496).
+
+Red-first against main 0af2130d and, for the point-in-time binding, against #2496 head 9d252d76, whose reader
+filtered bar clocks only: a Sunday 23:00Z bar first committed at Monday 02:00Z flipped UNAVAILABLE to EVALUATED
+under the same as_of. The shadow record now reads the tape from one immutable input commit, the last commit of
+the checked-out line at or before the knowledge cutoff, and records the bar-window end, the knowledge cutoff,
+the input commit clock and the issue clock separately.
 
 Rule (Bridge CN-CRITICAL-REDESIGN-20261203 section 4.3, pre-registered round numbers, never fitted):
   d30  = close / max(close over the last 30 days) - 1
@@ -8,7 +14,10 @@ Rule (Bridge CN-CRITICAL-REDESIGN-20261203 section 4.3, pre-registered round num
   BUILDING if d30 <= -5% or vpct >= 0.60; NORMAL otherwise. Never CONFIRMED. A missing hour gives UNAVAILABLE.
 """
 import csv
+import json
 import math
+import os
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -156,56 +165,182 @@ def write_tape(root, closes, *, status=lambda t: "PASS", duplicate=None):
                 writer.writerow([t.strftime("%Y-%m-%dT%H:%M:%SZ"), repr(c), "1.0", status(t)])
 
 
-class TapeTest(unittest.TestCase):
-    def test_renew_reads_the_committed_layout_and_binds_its_sources(self):
+UTC_FAR = datetime(2100, 1, 1, tzinfo=UTC)
+
+
+def git(root, *args, when=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_AUTHOR_NAME="tape", GIT_AUTHOR_EMAIL="tape@example.invalid",
+               GIT_COMMITTER_NAME="tape", GIT_COMMITTER_EMAIL="tape@example.invalid",
+               GIT_CONFIG_NOSYSTEM="1", HOME=str(root))
+    if when is not None:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when.strftime("%Y-%m-%dT%H:%M:%S+0000")
+    return subprocess.run(["git", "-C", str(root), "-c", "commit.gpgsign=false", *args], env=env,
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(root, when):
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "--allow-empty", "-m", "tape", when=when)
+    return git(root, "rev-parse", "HEAD")
+
+
+def tape_repo(root, closes, when, **kwargs):
+    git(root, "init", "-q")
+    write_tape(root, closes, **kwargs)
+    return commit(root, when)
+
+
+def shadow(root, cutoff, issued=None):
+    return issuer.vdr_shadow(Path(root), AS_OF, cutoff, issued or cutoff)
+
+
+def stamp(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def encode(record):
+    return json.dumps(record, sort_keys=True)
+
+
+class ShadowTapeTest(unittest.TestCase):
+    def test_reads_the_tape_at_the_input_commit_and_records_every_clock(self):
+        committed, cutoff, issued = AS_OF + timedelta(minutes=40), AS_OF + 2 * H, AS_OF + 3 * H
         with tempfile.TemporaryDirectory() as root:
-            write_tape(root, series(calm_now))
-            record = issuer.vdr_renew(Path(root), AS_OF)
-        self.assertEqual(record["contract"], "CN_RISK_RENEWAL_v1")
-        self.assertEqual(record["method"], "VDR_v1")
-        self.assertEqual(record["status"], "EVALUATED")
-        self.assertEqual(record["pullback_risk_state"], "NORMAL")
-        self.assertEqual(record["source"]["asset"], "BTC")
+            sha = tape_repo(root, series(calm_now), committed)
+            record = issuer.vdr_shadow(Path(root), AS_OF, cutoff, issued)
+        self.assertEqual((record["contract"], record["method"], record["mode"]), ("CN_RISK_SHADOW_VDR_v1", "VDR_v1", "SHADOW"))
+        self.assertEqual((record["status"], record["pullback_risk_state"]), ("EVALUATED", "NORMAL"))
+        self.assertEqual(record["forecast_week"], "2026-W51")
+        self.assertEqual(record["clocks"], {
+            "bar_window_end_utc": stamp(AS_OF), "knowledge_cutoff_utc": stamp(cutoff), "issued_at_utc": stamp(issued),
+            "input_commit": sha, "input_commit_committed_at_utc": stamp(committed)})
+        self.assertEqual(record["source"]["input_commit"], sha)
         self.assertEqual(record["source"]["hours"], WINDOW_HOURS)
         self.assertRegex(record["source"]["rows_sha256"], r"^[0-9a-f]{64}$")
-        self.assertFalse(any(record["authority"].values()))
+        flags = {k: v for k, v in record["authority"].items() if isinstance(v, bool)}
+        self.assertTrue(flags and not any(flags.values()), record["authority"])
+        self.assertIn("official_output", flags)
+
+    def test_a_bar_first_committed_after_the_cutoff_never_changes_the_record(self):
+        late = AS_OF - H  # the Sunday 23:00Z bar
+        closes = series(calm_now)
+        early = {t: c for t, c in closes.items() if t != late}
+        with tempfile.TemporaryDirectory() as root:
+            first = tape_repo(root, early, AS_OF + timedelta(minutes=20))
+            before = shadow(root, AS_OF + H)
+            write_tape(root, closes)
+            second = commit(root, AS_OF + 2 * H)
+            after_insert = shadow(root, AS_OF + H)
+            later_cutoff = shadow(root, AS_OF + 3 * H)
+        self.assertEqual((before["status"], before["reason"]), ("UNAVAILABLE", "MISSING_HOUR"))
+        self.assertEqual(before["pullback_risk_state"], "UNAVAILABLE")
+        self.assertEqual(before["clocks"]["input_commit"], first)
+        self.assertEqual(encode(after_insert), encode(before))
+        self.assertEqual((later_cutoff["status"], later_cutoff["clocks"]["input_commit"]), ("EVALUATED", second))
+        self.assertEqual(later_cutoff["clocks"]["bar_window_end_utc"], stamp(AS_OF))
+        self.assertEqual(later_cutoff["clocks"]["knowledge_cutoff_utc"], stamp(AS_OF + 3 * H))
+
+    def test_a_correction_committed_after_the_cutoff_never_changes_the_record(self):
+        target = AS_OF - 30 * H
+        closes = series(calm_now)
+        corrected = dict(closes)
+        corrected[target] = closes[target] * 1.02
+        with tempfile.TemporaryDirectory() as root:
+            tape_repo(root, closes, AS_OF + timedelta(minutes=20))
+            before = shadow(root, AS_OF + H)
+            write_tape(root, corrected)
+            fixed = commit(root, AS_OF + 2 * H)
+            same_cutoff = shadow(root, AS_OF + H)
+            after_fix = shadow(root, AS_OF + 3 * H)
+            write_tape(root, corrected, duplicate=target)
+            commit(root, AS_OF + 4 * H)
+            after_duplicate = shadow(root, AS_OF + 5 * H)
+        self.assertEqual(before["status"], "EVALUATED")
+        self.assertEqual(encode(same_cutoff), encode(before))
+        self.assertEqual((after_fix["status"], after_fix["clocks"]["input_commit"]), ("EVALUATED", fixed))
+        self.assertNotEqual(after_fix["source"]["rows_sha256"], before["source"]["rows_sha256"])
+        self.assertEqual((after_duplicate["status"], after_duplicate["reason"]), ("UNAVAILABLE", "MISSING_HOUR"))
+
+    def test_uncommitted_tape_edits_are_never_read(self):
+        with tempfile.TemporaryDirectory() as root:
+            tape_repo(root, series(calm_now), AS_OF + timedelta(minutes=20))
+            before = shadow(root, AS_OF + H)
+            write_tape(root, series(hot_now))
+            for path in sorted((Path(root) / "03_DAILY_CAPTURE_LOGS").rglob("*.csv"))[-3:]:
+                path.unlink()
+            after = shadow(root, AS_OF + H)
+        self.assertEqual(encode(after), encode(before))
 
     def test_non_pass_rows_and_conflicting_duplicates_are_missing(self):
         target = AS_OF - 30 * H
         with tempfile.TemporaryDirectory() as root:
-            write_tape(root, series(calm_now), status=lambda t: "FAIL" if t == target else "PASS")
-            self.assertEqual(issuer.vdr_renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
+            tape_repo(root, series(calm_now), AS_OF, status=lambda t: "FAIL" if t == target else "PASS")
+            self.assertEqual(shadow(root, AS_OF + H)["reason"], "MISSING_HOUR")
         with tempfile.TemporaryDirectory() as root:
-            write_tape(root, series(calm_now), duplicate=target)
-            self.assertEqual(issuer.vdr_renew(Path(root), AS_OF)["reason"], "MISSING_HOUR")
+            tape_repo(root, series(calm_now), AS_OF, duplicate=target)
+            self.assertEqual(shadow(root, AS_OF + H)["reason"], "MISSING_HOUR")
 
-    def test_an_unreadable_tape_is_unavailable(self):
+    def test_no_commit_at_or_before_the_cutoff_is_unavailable(self):
         with tempfile.TemporaryDirectory() as root:
-            record = issuer.vdr_renew(Path(root), AS_OF)
-        self.assertEqual(record["status"], "UNAVAILABLE")
+            tape_repo(root, series(calm_now), AS_OF + 5 * H)
+            record = shadow(root, AS_OF + H)
+        self.assertEqual((record["status"], record["reason"]), ("UNAVAILABLE", "INPUT_COMMIT_UNAVAILABLE"))
+        self.assertIsNone(record["clocks"]["input_commit"])
         self.assertEqual(record["pullback_risk_state"], "UNAVAILABLE")
+
+    def test_a_cutoff_before_the_bar_window_end_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as root:
+            tape_repo(root, series(calm_now), AS_OF - 2 * H)
+            record = shadow(root, AS_OF - timedelta(minutes=1))
+        self.assertEqual(record["reason"], "KNOWLEDGE_CUTOFF_BEFORE_WINDOW_END")
+
+    def test_not_a_repository_or_bad_clocks_are_unavailable_never_raised(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(shadow(root, AS_OF + H)["reason"], "INPUT_COMMIT_UNAVAILABLE")
+            for cutoff in (None, "2026-12-14T01:00:00Z", datetime(2026, 12, 14, 1)):
+                self.assertEqual(issuer.vdr_shadow(Path(root), AS_OF, cutoff, AS_OF + H)["reason"],
+                                 "KNOWLEDGE_CUTOFF_INVALID", cutoff)
+            self.assertEqual(issuer.vdr_shadow(Path(root), AS_OF + timedelta(minutes=30), AS_OF + H,
+                                               AS_OF + H)["reason"], "AS_OF_INVALID")
+
+
+class WriteOnceTest(unittest.TestCase):
+    def test_the_first_shadow_of_a_week_is_kept_so_unavailable_stays_unavailable(self):
+        unavailable = {"contract": "CN_RISK_SHADOW_VDR_v1", "status": "UNAVAILABLE", "reason": "MISSING_HOUR"}
+        evaluated = {"contract": "CN_RISK_SHADOW_VDR_v1", "status": "EVALUATED", "pullback_risk_state": "HIGH"}
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / issuer.VDR_SHADOW_FILE
+            data, existed = issuer.vdr_shadow_bytes(path, unavailable)
+            self.assertFalse(existed)
+            self.assertEqual(json.loads(data), unavailable)
+            path.write_bytes(data)
+            again, existed = issuer.vdr_shadow_bytes(path, evaluated)
+            self.assertTrue(existed)
+            self.assertEqual(again, data)
+            self.assertEqual(path.read_bytes(), data)
 
 
 class CommittedTapeTest(unittest.TestCase):
-    """The committed hourly tape at fixed past clocks gives pinned states (spec test 1)."""
+    """The committed hourly tape at fixed past clocks gives pinned states (spec test 1), read at HEAD."""
 
-    def test_w49_issue_clock_reads_high(self):
-        record = issuer.vdr_renew(REPO, datetime(2026, 11, 30, tzinfo=UTC))
+    def test_w49_monday_reads_high(self):
+        record = issuer.vdr_shadow(REPO, datetime(2026, 11, 30, tzinfo=UTC), UTC_FAR, UTC_FAR)
         self.assertEqual(record["status"], "EVALUATED")
         self.assertEqual(record["pullback_risk_state"], "HIGH")
         self.assertEqual(round(record["inputs"]["drawdown_30d_pct"], 2), -25.66)
         self.assertEqual(round(record["inputs"]["return_7d_pct"], 2), -2.05)
         self.assertEqual(record["inputs"]["sigma_168h_percentile_90d"], 0.9)
 
-    def test_w50_issue_clock_reads_high(self):
-        record = issuer.vdr_renew(REPO, datetime(2026, 12, 7, tzinfo=UTC))
+    def test_w50_monday_reads_high(self):
+        record = issuer.vdr_shadow(REPO, datetime(2026, 12, 7, tzinfo=UTC), UTC_FAR, UTC_FAR)
         self.assertEqual(record["pullback_risk_state"], "HIGH")
         self.assertEqual(round(record["inputs"]["drawdown_30d_pct"], 2), -39.07)
         self.assertEqual(round(record["inputs"]["return_7d_pct"], 2), -22.64)
         self.assertEqual(record["inputs"]["sigma_168h_percentile_90d"], 1.0)
 
     def test_before_ninety_six_days_of_tape_it_is_unavailable(self):
-        record = issuer.vdr_renew(REPO, datetime(2026, 11, 2, tzinfo=UTC))
+        record = issuer.vdr_shadow(REPO, datetime(2026, 11, 2, tzinfo=UTC), UTC_FAR, UTC_FAR)
         self.assertEqual(record["status"], "UNAVAILABLE")
 
 
