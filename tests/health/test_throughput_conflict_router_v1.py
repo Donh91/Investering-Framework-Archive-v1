@@ -37,7 +37,7 @@ DIRECTOR_PASS = receipt("DAILY_DIRECTOR_SHADOW", "PASS")
 DIRECTOR_NO_DELTA = receipt("DAILY_DIRECTOR_SHADOW", "SKIPPED_NO_DELTA")
 DIRECTOR_ANALYZED = receipt("DAILY_DIRECTOR_SHADOW", "SKIPPED_OWNER_RUN_ALREADY_ANALYZED")
 REVIEW_PASS = receipt("DAILY_CONFLICT_REVIEW", "PASS")
-REVIEW_FAIL = receipt("DAILY_CONFLICT_REVIEW", "FAILED")
+REVIEW_FAIL = receipt("DAILY_CONFLICT_REVIEW", "API_OUTPUT_INVALID")  # api_gateway.py: PASS | API_OUTPUT_INVALID | COST_EXCEEDED
 
 
 def run(stamp: str, router: object, director: object = None, review: object = None) -> dict[str, object]:
@@ -118,6 +118,42 @@ class ConflictRouterMetrics(unittest.TestCase):
     def test_mismatched_review_receipt_does_not_count_as_a_review(self):
         got = self._metrics(run("2026/12/08/080000", ROUTER_CONFLICT, DIRECTOR_PASS, receipt("DAILY_DIRECTOR_SHADOW", "PASS")))
         self.assertEqual(got, expected(daily_conflicts_detected=1, eligible=1, unaccounted=1))
+
+    # VERITAS (Bridge #212/7559039120): only the exact receipt contract and documented statuses are evidence.
+    def test_only_the_exact_receipt_contract_is_director_evidence(self):
+        got = self._metrics(*(
+            run(f"2026/12/08/0{i}0000", ROUTER_CONFLICT, {**DIRECTOR_PASS, "contract": contract})
+            for i, contract in enumerate(("INVALID_API_AGENT_RECEIPT", "API_AGENT_RECEIPT_v2", "API_AGENT_RECEIPT_v3x",
+                                          "api_agent_receipt_v3", None, ["API_AGENT_RECEIPT_v3"]))
+        ))
+        self.assertEqual(got, expected(daily_conflicts_detected=6, director_evidence_missing=6))
+
+    def test_missing_boolean_or_undocumented_director_status_is_unproven(self):
+        statuses = (None, True, False, "", "pass", "SKIPPED_SOMETHING_NEW", "FAILED", 0, {"status": "PASS"})
+        runs = [run(f"2026/12/08/0{i}0000", ROUTER_BUDGET, {**DIRECTOR_PASS, "status": status})
+                for i, status in enumerate(statuses)]
+        runs.append(run("2026/12/08/100000", ROUTER_BUDGET, {k: v for k, v in DIRECTOR_PASS.items() if k != "status"}))
+        self.assertEqual(self._metrics(*runs), expected(daily_conflicts_detected=10, director_evidence_missing=10))
+
+    def test_every_documented_attempted_director_status_is_eligible(self):
+        got = self._metrics(*(
+            run(f"2026/12/08/0{i}0000", ROUTER_BUDGET, receipt("DAILY_DIRECTOR_SHADOW", status))
+            for i, status in enumerate(("PASS", "API_OUTPUT_INVALID", "COST_EXCEEDED"))
+        ))
+        self.assertEqual(got, expected(daily_conflicts_detected=3, eligible=3, skipped_budget_guard=3))
+
+    def test_a_review_receipt_needs_the_exact_contract_and_a_documented_status(self):
+        bad = ({**REVIEW_PASS, "contract": "INVALID_API_AGENT_RECEIPT"}, {**REVIEW_PASS, "status": None},
+               {**REVIEW_PASS, "status": True}, {**REVIEW_PASS, "status": "FAILED"},
+               {k: v for k, v in REVIEW_PASS.items() if k != "status"})
+        got = self._metrics(*(run(f"2026/12/08/0{i}0000", ROUTER_CONFLICT, DIRECTOR_PASS, review)
+                              for i, review in enumerate(bad)))
+        self.assertEqual(got, expected(daily_conflicts_detected=5, eligible=5, unaccounted=5))
+        got = self._metrics(
+            run("2026/12/08/080000", ROUTER_CONFLICT, DIRECTOR_PASS, receipt("DAILY_CONFLICT_REVIEW", "API_OUTPUT_INVALID")),
+            run("2026/12/08/090000", ROUTER_CONFLICT, DIRECTOR_PASS, receipt("DAILY_CONFLICT_REVIEW", "COST_EXCEEDED")),
+        )
+        self.assertEqual(got, expected(daily_conflicts_detected=2, eligible=2, failed=2))
 
     def test_contradictory_evidence_is_flagged(self):
         got = self._metrics(
