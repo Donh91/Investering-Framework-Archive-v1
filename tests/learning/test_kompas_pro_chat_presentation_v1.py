@@ -456,5 +456,68 @@ class TestKompasProChatView(unittest.TestCase):
                     self.assertIn("Ikke sandsynligheder eller ny prognose", chat)
 
 
+    def test_existing_cn_range_outcomes_use_complete_pinned_utc_days(self):
+        import hashlib
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_from_canonical_main
+
+        # Test-only capture rows, never evidence of production market prices.
+        root = Path(__file__).resolve().parents[2]
+        prefix = "05_CYCLE_NAVIGATOR/weekly/2026/W50"
+        latest = "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
+        pointer = f"{prefix}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json"
+        tape = "03_DAILY_CAPTURE_LOGS/hourly/2026/12/"
+        at = "2026-12-09T14:30:00Z"
+        cases = ((None, "2026-12-09T14:20:00Z", 4), (None, None, 0),
+                 (None, "2026-12-09T14:31:00Z", 0),
+                 ("late_window", "2026-12-09T14:20:00Z", 2),
+                 ("partial", "2026-12-09T14:20:00Z", 2),
+                 ("duplicate", "2026-12-09T14:20:00Z", 2),
+                 ("bad_hash", "2026-12-09T14:20:00Z", 2),
+                 ("wrong_commit", "2026-12-09T14:20:00Z", 2))
+        for mode, known, count in cases:
+            with self.subTest(mode=mode, known=known):
+                reads = []
+                def read(path, ref):
+                    reads.append(path)
+                    origin = ref
+                    if path.startswith(tape):
+                        label = path.rsplit("/", 1)[-1].removesuffix(".csv")
+                        start = datetime.fromisoformat(label).replace(tzinfo=timezone.utc)
+                        rows = ["timestamp_utc,source_window_end_utc,spot_status,btc_low,btc_high,btc_close,eth_low,eth_high,eth_close"]
+                        def iso(dt):
+                            return dt.isoformat().replace("+00:00", "Z")
+                        last = (start + timedelta(days=1))  # capture batches can span several bars
+                        is_first = label.endswith("-07")
+                        if is_first and mode == "late_window":
+                            last = datetime(2026, 12, 9, 14, 21, tzinfo=timezone.utc)
+                        for hour in range(23 if is_first and mode == "partial" else 24):
+                            rows.append(f"{iso(start+timedelta(hours=hour))},{iso(last)},PASS,47000,48000,47428.06,1400,1450,1442.96")
+                        if is_first and mode == "duplicate":
+                            rows.append(rows[-1])
+                        b = ("\n".join(rows)+"\n").encode()
+                        if is_first and mode == "wrong_commit":
+                            origin = "e"*40
+                    else:
+                        b = (root / (pointer if path == latest else path)).read_bytes()
+                    blob = hashlib.sha1(f"blob {len(b)}\0".encode()+b, usedforsecurity=False).hexdigest()
+                    if path == tape+"2026-12-07.csv" and mode == "bad_hash":
+                        blob = "f"*40
+                    return GitHubObject(path, origin, b, blob)
+
+                chat, result = render_from_canonical_main("Kompas", resolve_main=lambda: "a"*40, read_object=read,
+                                                          as_of_utc=at, snapshot_observed_at_utc=known)
+                self.assertEqual(result["weekly_outcome_count"], count)
+                self.assertEqual(result["weekly_range_status"], "CURRENT_FROZEN_WEEK")
+                self.assertIn("Afventer døgnluk", chat)
+                self.assertNotIn(tape+"2026-12-09.csv", reads)
+                self.assertEqual([p for p in reads if p.startswith(tape)],
+                                 [tape+"2026-12-07.csv", tape+"2026-12-08.csv"] if count else [])
+                self.assertEqual("47.428,06 USDT (over)" in chat, bool(count))
+                self.assertEqual("1.442,96 USDT (i interval)" in chat, bool(count))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,11 +8,13 @@ become original CN forecasts, official targets or scored prospective rows.
 """
 from __future__ import annotations
 
+import csv
 from datetime import datetime, timedelta, timezone
 import hashlib
+import io
 import math
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from scripts.cycle_navigator.daily_price_journey import daily_product_acceptance
 from scripts.data_ping.truth_integrity import (
@@ -360,7 +362,54 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     return "\n".join(hdr) + "\n"
 
 
-def _render_original_weekly_ranges(read, now: datetime) -> tuple[str, str]:
+def _source_day_closes(raw: bytes, day: datetime, observed: datetime) -> dict[str, float]:
+    """The existing public UTC hourly tape; reproduce its complete-day eligibility.
+
+    This is a readback of native Binance BTCUSDT/ETHUSDT spot closes, not a
+    settlement writer, new issuer, range score or substitute for official
+    weekly outcome. Conflicting/duplicate hours are never resolved by order.
+    """
+    required = {"timestamp_utc", "source_window_end_utc", "spot_status",
+                *(f"{a}_{k}" for a in ("btc", "eth") for k in ("low", "high", "close"))}
+    with io.StringIO(raw.decode("utf-8"), newline="") as tape:
+        reader = csv.DictReader(tape, strict=True)
+        fields = reader.fieldnames or []
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError("KOMPAS_HOURLY_FIELDS_INVALID")
+        known = {}
+        for row in reader:
+            opened = _parse_utc(row["timestamp_utc"])
+            captured_through = _parse_utc(row["source_window_end_utc"])
+            if (None in row or not day <= opened < day + timedelta(days=1)
+                    or opened.minute or opened.second or opened.microsecond
+                    or not opened + timedelta(hours=1) <= captured_through <= observed
+                    or opened in known
+                    or row["spot_status"] not in ("PASS", "OK")):
+                raise ValueError("KOMPAS_HOURLY_EVIDENCE_INVALID")
+            known[opened] = row
+    if set(known) != {day + timedelta(hours=h) for h in range(24)}:
+        raise ValueError("KOMPAS_HOURLY_DAY_INCOMPLETE")
+    result = {}
+    for asset in ("BTC", "ETH"):
+        symbol = asset.lower()
+        prices = []
+        for hour in range(24):
+            row = known[day + timedelta(hours=hour)]
+            try:
+                low, close, high = (float(row[f"{symbol}_{key}"]) for key in ("low", "close", "high"))
+            except (TypeError, ValueError):
+                break
+            if not (all(math.isfinite(x) for x in (low, close, high)) and 0 < low <= close <= high):
+                break
+            prices.append(close)
+        if len(prices) == 24:
+            result[asset] = prices[-1]
+    return result
+
+
+def _render_original_weekly_ranges(
+    read, now: datetime, read_hourly: Callable[[str, datetime], dict[str, float]] | None = None,
+) -> tuple[str, str, int]:
     """Independently read the original CN public freeze; never generate a range."""
     cn = "05_CYCLE_NAVIGATOR/"
     latest, _ = read(cn + "LATEST_CYCLE_NAVIGATOR_POINTER.json")
@@ -400,7 +449,7 @@ def _render_original_weekly_ranges(read, now: datetime) -> tuple[str, str]:
         raise ValueError("KOMPAS_WEEK_PRODUCT_RECEIPT_REQUIRED")
     issued = _parse_utc(product.get("issued_at_utc"))
     if (issued > now or type(receipt.get("frozen_unix")) is not int
-            or receipt["frozen_unix"] != issued.timestamp()
+            or int(issued.timestamp()) != receipt["frozen_unix"]
             or product.get("status") != "COMPLETE"
             or daily_product_acceptance(freeze, year, week, issued) != product):
         raise ValueError("KOMPAS_WEEK_PRICE_RANGE_NOT_ISSUED")
@@ -414,21 +463,43 @@ def _render_original_weekly_ranges(read, now: datetime) -> tuple[str, str]:
              "Oprindelige dagsintervaller. Ikke sandsynligheder eller ny prognose.",
              "| Dato (UTC) | BTC | ETH |", "|---|---|---|"]
     path = freeze["daily_price_path"]
-    def original_range(point, asset):
-        unit = freeze["price_quote"][asset]
-        def display(value):
-            return f"{value:,.2f}".translate(str.maketrans(",.", ".,"))
-        return f"{display(point['low'])}–{display(point['high'])} {unit}"
+    def display(value):
+        return f"{value:,.2f}".translate(str.maketrans(",.", ".,"))
 
+    def cell(point, asset, close, maturity):
+        unit = freeze["price_quote"][asset]
+        value = f"{display(point['low'])}–{display(point['high'])} {unit}"
+        if close is None:
+            return f"{value} · {maturity}"
+        if unit != "USDT":
+            return f"{value} · luk {display(close)} USDT (ikke sammenlignet)"
+        membership = "under" if close < point["low"] else "over" if close > point["high"] else "i interval"
+        return f"{value} · luk {display(close)} USDT ({membership})"
+
+    count = 0
     for day, (btc, eth) in enumerate(zip(path["BTC"]["points"], path["ETH"]["points"])):
-        b, e = original_range(btc, "BTC"), original_range(eth, "ETH")
-        lines.append(f"| {monday + timedelta(days=day):%d/%m} | {b} | {e} |")
-    return "\n".join(lines) + "\n", status
+        start = monday + timedelta(days=day)
+        closed = start + timedelta(days=1) <= now
+        maturity = "Døgnluk ikke verificeret" if closed else "Afventer døgnluk"
+        values = {}
+        if closed and read_hourly is not None:
+            source = f"03_DAILY_CAPTURE_LOGS/hourly/{start:%Y/%m/%Y-%m-%d}.csv"
+            try:
+                values = read_hourly(source, start)
+            except (IntegrityError, OSError, csv.Error, KeyError, TypeError, ValueError):
+                pass
+        count += len(values)
+        b, e = cell(btc, "BTC", values.get("BTC"), maturity), cell(eth, "ETH", values.get("ETH"), maturity)
+        lines.append(f"| {start:%d/%m} | {b} | {e} |")
+    if count:
+        lines.append("Døgnluk er observationer ved 00:00 UTC. Placeringen er ikke den officielle ugescore.")
+    return "\n".join(lines) + "\n", status, count
 
 
 def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
                           as_of_utc: str, analyst: Mapping[str, Any] | None = None,
-                          interpretation: str = "Ingen uafhængig prognose konkluderet."
+                          interpretation: str = "Ingen uafhængig prognose konkluderet.",
+                          _read_hourly: Callable[[str, datetime], dict[str, float]] | None = None
                           ) -> tuple[str, dict[str, Any]]:
     """Invoke the existing PRO route from one caller-authenticated Archive main snapshot.
 
@@ -558,9 +629,9 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
     except (IntegrityError, KeyError, TypeError, ValueError):
         pass
 
-    weekly_status = "UNAVAILABLE"
+    weekly_status, outcome_count = "UNAVAILABLE", 0
     try:
-        weekly, weekly_status = _render_original_weekly_ranges(read, now)
+        weekly, weekly_status, outcome_count = _render_original_weekly_ranges(read, now, _read_hourly)
     except (IntegrityError, KeyError, TypeError, ValueError, OverflowError):
         weekly = "\n## Prisintervaller · Cycle Navigator\nIkke tilgængelig: ingen verificeret original udstedelse for visningen.\n"
     output = render_chat(ledger, official, official_pointer=op, as_of_utc=as_of_utc,
@@ -568,23 +639,27 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
                          interpretation=interpretation)
     return output + weekly, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
                              "strategic_status": strategic_status, "source_package_status": cn_status,
-                             "weekly_range_status": weekly_status}
+                             "weekly_range_status": weekly_status, "weekly_outcome_count": outcome_count}
 
 
 
 def render_from_canonical_main(prompt: str, *, resolve_main: RefResolver, read_object: Reader,
                                as_of_utc: str, analyst: Mapping[str, Any] | None = None,
-                               interpretation: str = "Ingen uafhængig prognose konkluderet."
+                               interpretation: str = "Ingen uafhængig prognose konkluderet.",
+                               snapshot_observed_at_utc: str | None = None
                                ) -> tuple[str, dict[str, Any]]:
     """Adapter for the existing repository-aware chat caller, not an issuer.
 
     The caller must resolve native Archive main and obtain Git objects from
     that authenticated source. No prompt-provided ref, cached fallback, local
-    checkout override, or write/dispatch path is accepted here.
+    checkout override, or write/dispatch path is accepted here. Outcomes
+    additionally require the time the authenticated main was actually read.
+    An old evaluation cannot use a later capture or fill an unfinished day.
     """
     def bound_reader(path: str, ref: str) -> GitHubObject:
         obj = read_object(path, ref)
-        if not isinstance(obj, GitHubObject) or not isinstance(obj.raw, bytes):
+        if (not isinstance(obj, GitHubObject) or not isinstance(obj.raw, bytes)
+                or obj.path != path or obj.commit_sha != ref):
             raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "invalid_git_object")
         hashed = hashlib.sha1(f"blob {len(obj.raw)}\0".encode(), usedforsecurity=False)
         hashed.update(obj.raw)
@@ -593,5 +668,23 @@ def render_from_canonical_main(prompt: str, *, resolve_main: RefResolver, read_o
         return obj
 
     snapshot = PinnedGitHubSnapshot.open("Donh91/Investering-Framework-Archive-v1", resolve_main, bound_reader)
+    # The observer supplies the time of its trusted ref read, not the
+    # committer timestamp on an arbitrary snapshot or a price-bar clock.
+    try:
+        observed = _parse_utc(snapshot_observed_at_utc)
+    except ValueError:
+        observed = None
+    known = observed is not None and observed <= _parse_utc(as_of_utc)
+
+    def read_hourly(path: str, day: datetime) -> dict[str, float]:
+        if observed is None:  # unreachable from the admitted caller
+            return {}
+        try:
+            return _source_day_closes(bound_reader(path, snapshot.commit_sha).raw, day, observed)
+        except IntegrityError:
+            raise
+        except Exception as exc:
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "hourly_unavailable") from exc
+
     return render_canonical_chat(prompt, snapshot, as_of_utc=as_of_utc, analyst=analyst,
-                                 interpretation=interpretation)
+                                 interpretation=interpretation, _read_hourly=read_hourly if known else None)
