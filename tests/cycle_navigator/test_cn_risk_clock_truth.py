@@ -181,7 +181,7 @@ class IssuerRiskClockTest(unittest.TestCase):
     def test_renewal_codes_are_the_registered_enums(self):
         self.assertEqual(cn_origin.RENEWAL_STATUSES, ("RENEWED", "NOT_RENEWED"))
         self.assertEqual(cn_origin.RENEWAL_REASONS, ("NO_WEEKLY_RISK_ASSESSOR", "SLOT_UNUSED", "BUDGET_BLOCKED",
-                                              "LEDGER_UNREADABLE", "DETERMINISTIC_RULE_UNAVAILABLE", "UNKNOWN"))
+                                              "LEDGER_UNREADABLE", "UNKNOWN"))
         self.assertEqual(cn_origin.renewal_reason(real_package(49)), "NO_WEEKLY_RISK_ASSESSOR")
         self.assertEqual(cn_origin.renewal_reason(real_package(45)), "UNKNOWN")
         stated = real_package(49)

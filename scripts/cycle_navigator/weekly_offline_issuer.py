@@ -68,47 +68,45 @@ def _risk_clock(previous, issue, origin, as_of):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# VDR_v1: deterministic weekly pullback risk renewal (owner D1 2026-12-03). It lives in this module, whose
-# path the S1 required-job manifest already lists, so the canonical issuer gains no new executed path.
-# ---------------------------------------------------------------------------------------------------------
-"""VDR_v1: the deterministic, price-only weekly pullback risk renewal of the CN weekly issuer.
-
-Owner D1 (2026-12-03): when no valid paid weekly risk renewal exists, the deterministic VDR is the canonical floor
-and the state it issues carries ``state_basis = RENEWED_BY_DETERMINISTIC_RULE`` (RISK_STATE_BRIER_v1
-renewal_hierarchy rank 2). The rule is the Bridge CN-CRITICAL-REDESIGN-20261203 section 4.3 rule, copied exactly:
-pre-registered round numbers, not fitted and never tuned on scored weeks. It is uncalibrated; every official state
-it issues is scored by RISK_STATE_BRIER_v1 against the M6 BTC -10% barrier.
-
-BTC only, from the committed hourly tape (``03_DAILY_CAPTURE_LOGS/hourly``). Point in time: the window ends at
-``as_of`` (the forecast week's Monday 00:00Z, so the last bar is the completed week's Sunday 23:00Z bar).
-
-  close = the close of the last bar before as_of
-  d30   = close / max(close over the last 30 x 24 bars) - 1
-  sigma = population standard deviation of the 168 hourly log returns of the 169 closes ending at a clock
-  vpct  = weak percentile of sigma at as_of among the 90 daily samples sigma(as_of - k days), k = 0..89:
-          the share of samples <= the current one (the current sample is counted)
-  r7    = close / the close 168 bars earlier - 1
-
-  HIGH      if d30 <= -20%, or (vpct >= 0.90 and r7 <= -10%)
-  ELEVATED  if d30 <= -10%, or vpct >= 0.80
-  BUILDING  if d30 <= -5%,  or vpct >= 0.60
-  NORMAL    otherwise. VDR never emits CONFIRMED.
-
-A missing, non-PASS, non-finite, non-positive or conflicting duplicate hour anywhere in the window gives
-UNAVAILABLE, never NORMAL. No API, no model, no network, no trading or portfolio authority.
-"""
+# VDR_v1 SHADOW: the deterministic, price-only weekly pullback risk rule (owner D1 2026-12-03), qualified in
+# shadow first (DOT disposition on #2496, Bridge #212/7553925346). It never changes the official protection
+# state, its age, the publication, bands or actions: owner D2 (RISK_STATE_BRIER_v1 promotion_rule) makes VDR
+# replacing the inherited state an official-output change that needs four valid scored weeks and a
+# retrospective adjudication, never an automatic switch. It lives in this module, whose path the S1
+# required-job manifest already lists, so the canonical issuer gains no new executed path.
+#
+# Rule (Bridge CN-CRITICAL-REDESIGN-20261203 section 4.3, pre-registered round numbers, never fitted or tuned):
+#   close = the close of the last bar before as_of (the forecast week's Monday 00:00Z)
+#   d30   = close / max(close over the last 30 x 24 bars) - 1
+#   sigma = population standard deviation of the 168 hourly log returns of the 169 closes ending at a clock
+#   vpct  = weak percentile of sigma at as_of among the 90 daily samples sigma(as_of - k days), k = 0..89
+#   r7    = close / the close 168 bars earlier - 1
+#   HIGH if d30 <= -20% or (vpct >= 0.90 and r7 <= -10%); ELEVATED if d30 <= -10% or vpct >= 0.80;
+#   BUILDING if d30 <= -5% or vpct >= 0.60; NORMAL otherwise. VDR never emits CONFIRMED.
+# A missing, non-PASS, non-finite, non-positive or conflicting duplicate hour anywhere in the window gives
+# UNAVAILABLE, never NORMAL.
+#
+# Point in time (DOT clock finding): filtering bar clocks is not provenance. The tape is read from ONE
+# immutable input commit, the last commit of the checked-out first-parent line whose committer time is at or
+# before the knowledge cutoff, never from the working tree; a bar or correction first committed after the
+# cutoff cannot change the record. The record keeps four clocks apart: the bar-window end (as_of), the
+# knowledge cutoff, the input commit's committer time and the issue time. The publisher writes the record once
+# per forecast week, so an UNAVAILABLE shadow stays UNAVAILABLE.
+# No API, no model, no network, no trading or portfolio authority.
 import csv
 import hashlib
+import io
 import json
+import re
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Mapping
 
-
-
-VDR_CONTRACT = "CN_RISK_RENEWAL_v1"
+VDR_CONTRACT = "CN_RISK_SHADOW_VDR_v1"
 VDR_METHOD = "VDR_v1"
-VDR_STATE_BASIS = "RENEWED_BY_DETERMINISTIC_RULE"
+VDR_MODE = "SHADOW"
+VDR_SHADOW_FILE = "CYCLE_NAVIGATOR_RISK_SHADOW_VDR.json"
 VDR_TAPE_DIR = "03_DAILY_CAPTURE_LOGS/hourly"
 VDR_STATES = ("NORMAL", "BUILDING", "ELEVATED", "HIGH")
 
@@ -117,7 +115,6 @@ VDR_RETURN_BARS = 168
 VDR_SIGMA_RETURNS = 168
 VDR_SIGMA_SAMPLES = 90
 VDR_HOUR = timedelta(hours=1)
-VDR_DAY = timedelta(days=1)
 # Oldest bar the rule reads: the first close of the oldest daily sigma sample.
 VDR_WINDOW_BARS = (VDR_SIGMA_SAMPLES - 1) * 24 + VDR_SIGMA_RETURNS + 1
 
@@ -131,8 +128,14 @@ VDR_RULE = {
     "BUILDING": "d30 <= -5% or vpct >= 0.60",
     "NORMAL": "otherwise; never CONFIRMED",
 }
-VDR_AUTHORITY = {"api_request": False, "model_inference": False, "trading": False, "portfolio_execution": False,
-             "fitted_to_outcomes": False}
+VDR_AUTHORITY = {
+    "official_output": False, "publication": False, "automatic_promotion": False, "api_request": False,
+    "model_inference": False, "trading": False, "portfolio_execution": False, "fitted_to_outcomes": False,
+    "promotion_rule": ("RISK_STATE_BRIER_v1 promotion_rule (owner D2): VDR replacing the inherited state is an "
+                       "official-output change; it needs 4 valid scored weeks under a locked registration and a "
+                       "retrospective adjudication; never automatic, never on one week"),
+}
+VDR_GIT_TIMEOUT_SECONDS = 120
 
 
 def vdr_classify(d30: float, vpct: float, r7: float) -> str:
@@ -154,8 +157,12 @@ def _vdr_stamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _vdr_aware(value: Any) -> bool:
+    return isinstance(value, datetime) and value.utcoffset() is not None
+
+
 def _vdr_valid_as_of(as_of: Any) -> bool:
-    return (isinstance(as_of, datetime) and as_of.utcoffset() == timedelta(0)
+    return (_vdr_aware(as_of) and as_of.utcoffset() == timedelta(0)
             and as_of.minute == 0 and as_of.second == 0 and as_of.microsecond == 0)
 
 
@@ -167,8 +174,7 @@ def _vdr_price(value: Any) -> float | None:
 
 
 def _vdr_unavailable(as_of: Any, reason: str, **extra: Any) -> dict[str, Any]:
-    return {"contract": VDR_CONTRACT, "method": VDR_METHOD, "status": "UNAVAILABLE", "reason": reason,
-            "pullback_risk_state": "UNAVAILABLE",
+    return {"method": VDR_METHOD, "status": "UNAVAILABLE", "reason": reason, "pullback_risk_state": "UNAVAILABLE",
             "as_of_utc": _vdr_stamp(as_of) if _vdr_valid_as_of(as_of) else None, **extra}
 
 
@@ -187,7 +193,7 @@ def vdr_evaluate(closes: Mapping[datetime, Any], as_of: Any) -> dict[str, Any]:
     missing = [clock for clock, price in zip(window, prices) if price is None]
     if missing:
         return _vdr_unavailable(as_of, "MISSING_HOUR", missing_hour_count=len(missing),
-                            first_missing_bar_open_utc=_vdr_stamp(missing[0]))
+                                first_missing_bar_open_utc=_vdr_stamp(missing[0]))
     close = prices[-1]
     peak = max(prices[-VDR_DRAWDOWN_BARS:])
     d30 = close / peak - 1
@@ -198,7 +204,7 @@ def vdr_evaluate(closes: Mapping[datetime, Any], as_of: Any) -> dict[str, Any]:
         samples.append(_vdr_sigma(prices[end - VDR_SIGMA_RETURNS - 1:end]))
     vpct = vdr_weak_percentile(samples)
     return {
-        "contract": VDR_CONTRACT, "method": VDR_METHOD, "status": "EVALUATED", "reason": None,
+        "method": VDR_METHOD, "status": "EVALUATED", "reason": None,
         "pullback_risk_state": vdr_classify(d30, vpct, r7),
         "as_of_utc": _vdr_stamp(as_of), "last_bar_open_utc": _vdr_stamp(window[-1]),
         "inputs": {
@@ -215,22 +221,56 @@ def vdr_evaluate(closes: Mapping[datetime, Any], as_of: Any) -> dict[str, Any]:
     }
 
 
-def vdr_load_btc_closes(repo_root: Path, first: datetime, last: datetime) -> tuple[dict[datetime, float], list[list[Any]]]:
-    """BTC closes from the committed hourly tape for bars first..last (inclusive). A row counts only with
+def _vdr_git(repo_root: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    return subprocess.run(["git", "-C", str(repo_root), *args], input=stdin, capture_output=True, check=True,
+                          timeout=VDR_GIT_TIMEOUT_SECONDS).stdout
+
+
+def vdr_input_commit(repo_root: Path, knowledge_cutoff: datetime, ref: str = "HEAD") -> tuple[str, datetime] | None:
+    """The last commit of ``ref``'s first-parent line whose committer time is at or before the cutoff, or None."""
+    try:
+        sha = _vdr_git(repo_root, "rev-list", "-1", "--first-parent",
+                       "--min-age=%d" % math.floor(knowledge_cutoff.timestamp()), ref, "--").decode().strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            return None
+        committed = datetime.fromtimestamp(int(_vdr_git(repo_root, "show", "-s", "--format=%ct", sha).decode().strip()),
+                                           timezone.utc)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return (sha, committed) if committed <= knowledge_cutoff else None
+
+
+def _vdr_tape_blobs(repo_root: Path, commit: str, days: list[date]) -> list[bytes | None]:
+    """The tape file of each day as stored in ``commit`` (one ``git cat-file --batch`` call); None when absent."""
+    specs = ["%s:%s/%04d/%02d/%s.csv" % (commit, VDR_TAPE_DIR, day.year, day.month, day.isoformat()) for day in days]
+    out = _vdr_git(repo_root, "cat-file", "--batch", stdin=("\n".join(specs) + "\n").encode())
+    blobs: list[bytes | None] = []
+    pos = 0
+    for _ in specs:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].split()
+        pos = end + 1
+        if len(header) == 3 and header[2].isdigit():
+            size = int(header[2])
+            blobs.append(out[pos:pos + size] if header[1] == b"blob" else None)
+            pos += size + 1
+        else:
+            blobs.append(None)
+    return blobs
+
+
+def vdr_load_btc_closes(repo_root: Path, commit: str, first: datetime,
+                        last: datetime) -> tuple[dict[datetime, float], list[list[Any]]]:
+    """BTC closes for bars first..last (inclusive) from the tape stored in ``commit``. A row counts only with
     spot_status PASS and a finite positive close; a clock seen twice with different closes is dropped."""
     closes: dict[datetime, float] = {}
     conflicts: set[datetime] = set()
     rows: list[list[Any]] = []
-    day = first.date()
-    while day <= last.date():
-        path = Path(repo_root) / VDR_TAPE_DIR / f"{day.year:04d}" / f"{day.month:02d}" / f"{day.isoformat()}.csv"
-        day += timedelta(days=1)
-        try:
-            with path.open(newline="") as handle:
-                records = list(csv.DictReader(handle))
-        except OSError:
+    days = [first.date() + timedelta(days=i) for i in range((last.date() - first.date()).days + 1)]
+    for blob in _vdr_tape_blobs(repo_root, commit, days):
+        if blob is None:
             continue
-        for record in records:
+        for record in csv.DictReader(io.StringIO(blob.decode("utf-8", errors="replace"), newline="")):
             try:
                 clock = datetime.fromisoformat(str(record.get("timestamp_utc")).replace("Z", "+00:00"))
                 value = float(record.get("btc_close"))
@@ -249,118 +289,57 @@ def vdr_load_btc_closes(repo_root: Path, first: datetime, last: datetime) -> tup
     return closes, sorted(rows)
 
 
-def vdr_renew(repo_root: Path, as_of: Any) -> dict[str, Any]:
-    """The weekly VDR record for ``as_of``, bound to the exact tape rows it read. Never raises."""
+def vdr_shadow(repo_root: Path, as_of: Any, knowledge_cutoff: Any, issued_at: Any, ref: str = "HEAD") -> dict[str, Any]:
+    """The week's VDR_v1 shadow record: evaluated at ``as_of`` from the tape known at ``knowledge_cutoff``.
+
+    Never raises. Never an official state: the issuer's protection is not read or changed here."""
+    week = as_of.isocalendar() if _vdr_valid_as_of(as_of) else None
+    clocks = {"bar_window_end_utc": _vdr_stamp(as_of) if _vdr_valid_as_of(as_of) else None,
+              "knowledge_cutoff_utc": _vdr_stamp(knowledge_cutoff) if _vdr_aware(knowledge_cutoff) else None,
+              "issued_at_utc": _vdr_stamp(issued_at) if _vdr_aware(issued_at) else None,
+              "input_commit": None, "input_commit_committed_at_utc": None}
+
+    def finish(record: dict[str, Any]) -> dict[str, Any]:
+        return {"contract": VDR_CONTRACT, "mode": VDR_MODE,
+                "forecast_week": "%04d-W%02d" % (week[0], week[1]) if week else None,
+                **record, "clocks": clocks, "authority": VDR_AUTHORITY}
+
     if not _vdr_valid_as_of(as_of):
-        return _vdr_unavailable(as_of, "AS_OF_INVALID", authority=VDR_AUTHORITY)
+        return finish(_vdr_unavailable(as_of, "AS_OF_INVALID"))
+    if not _vdr_aware(knowledge_cutoff):
+        return finish(_vdr_unavailable(as_of, "KNOWLEDGE_CUTOFF_INVALID"))
+    if knowledge_cutoff < as_of:
+        return finish(_vdr_unavailable(as_of, "KNOWLEDGE_CUTOFF_BEFORE_WINDOW_END"))
+    found = vdr_input_commit(repo_root, knowledge_cutoff, ref)
+    if found is None:
+        return finish(_vdr_unavailable(as_of, "INPUT_COMMIT_UNAVAILABLE"))
+    commit, committed = found
+    clocks["input_commit"], clocks["input_commit_committed_at_utc"] = commit, _vdr_stamp(committed)
     first, last = as_of - VDR_WINDOW_BARS * VDR_HOUR, as_of - VDR_HOUR
     try:
-        closes, rows = vdr_load_btc_closes(repo_root, first, last)
-    except Exception as exc:  # the issuer must never fail on the risk floor
-        return _vdr_unavailable(as_of, "TAPE_UNREADABLE:" + type(exc).__name__, authority=VDR_AUTHORITY)
+        closes, rows = vdr_load_btc_closes(repo_root, commit, first, last)
+    except Exception as exc:  # the publisher must never fail on a shadow
+        return finish(_vdr_unavailable(as_of, "TAPE_UNREADABLE:" + type(exc).__name__))
     record = vdr_evaluate(closes, as_of)
     record["source"] = {
-        "asset": "BTC", "tape": VDR_TAPE_DIR, "first_bar_open_utc": _vdr_stamp(first), "last_bar_open_utc": _vdr_stamp(last),
+        "asset": "BTC", "tape": VDR_TAPE_DIR, "input_commit": commit,
+        "first_bar_open_utc": _vdr_stamp(first), "last_bar_open_utc": _vdr_stamp(last),
         "hours": VDR_WINDOW_BARS, "rows_read": len(rows),
         "rows_sha256": hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest(),
     }
-    record["authority"] = VDR_AUTHORITY
-    return record
+    return finish(record)
 
 
-# Public protection copy for a VDR_v1 renewal: plain evidence statements with no digits, as
-# daily_price_journey.validated_public_copy requires. The numbers stay in the typed drivers.
-VDR_PUBLIC_COPY = {
-    "HIGH": (
-        ("A simple price rule rates pullback risk high: Bitcoin is far below its recent peak or falling fast on unusually high volatility.",
-         "En simpel prisregel vurderer pullback-risikoen som høj: Bitcoin ligger langt under sin seneste top eller falder hurtigt med usædvanlig høj volatilitet."),
-        ("Watch whether Bitcoin stops making lower lows and volatility cools from its recent extremes.",
-         "Hold øje med, om Bitcoin holder op med at lave lavere bunde, og om volatiliteten køler af fra sine seneste yderpunkter."),
-        ("The rating eases if Bitcoin recovers toward its recent peak and volatility falls back to its usual range.",
-         "Vurderingen lempes, hvis Bitcoin retter sig op mod sin seneste top, og volatiliteten falder tilbage til sit normale niveau.")),
-    "ELEVATED": (
-        ("A simple price rule rates pullback risk elevated: Bitcoin is well below its recent peak or volatility is unusually high.",
-         "En simpel prisregel vurderer pullback-risikoen som forhøjet: Bitcoin ligger et godt stykke under sin seneste top, eller volatiliteten er usædvanlig høj."),
-        ("Watch whether the decline from the recent peak deepens or volatility keeps rising.",
-         "Hold øje med, om faldet fra den seneste top bliver dybere, eller om volatiliteten fortsætter med at stige."),
-        ("The rating eases if Bitcoin recovers toward its recent peak and volatility returns to its usual range.",
-         "Vurderingen lempes, hvis Bitcoin retter sig op mod sin seneste top, og volatiliteten vender tilbage til sit normale niveau.")),
-    "BUILDING": (
-        ("A simple price rule rates pullback risk as building: Bitcoin has slipped below its recent peak or volatility is above its usual range.",
-         "En simpel prisregel vurderer, at pullback-risikoen er under opbygning: Bitcoin er gledet under sin seneste top, eller volatiliteten er over sit normale niveau."),
-        ("Watch whether the slip from the recent peak extends or volatility rises further.",
-         "Hold øje med, om glidningen fra den seneste top fortsætter, eller om volatiliteten stiger yderligere."),
-        ("The rating eases if Bitcoin holds near its recent peak while volatility settles.",
-         "Vurderingen lempes, hvis Bitcoin holder sig nær sin seneste top, mens volatiliteten falder til ro.")),
-    "NORMAL": (
-        ("A simple price rule rates pullback risk normal: Bitcoin trades near its recent peak and volatility is within its usual range.",
-         "En simpel prisregel vurderer pullback-risikoen som normal: Bitcoin handler nær sin seneste top, og volatiliteten er inden for sit normale niveau."),
-        ("Watch for a clear drop from the recent peak or a jump in volatility.",
-         "Hold øje med et tydeligt fald fra den seneste top eller et spring i volatiliteten."),
-        ("The rating rises if Bitcoin falls well below its recent peak or volatility becomes unusually high.",
-         "Vurderingen hæves, hvis Bitcoin falder et godt stykke under sin seneste top, eller volatiliteten bliver usædvanlig høj.")),
-}
-VDR_INPUT_KEYS = ("btc_close", "btc_max_close_30d", "drawdown_30d_pct", "return_7d_pct", "sigma_168h",
-                  "sigma_168h_percentile_90d", "sigma_168h_daily_samples")
-
-
-def _valid_vdr_renewal(renewal, year, week):
-    """A VDR_v1 record evaluated for THIS forecast week (as_of = its Monday 00:00Z), or None. Fail closed."""
-    if not isinstance(renewal, dict) or renewal.get("contract") != VDR_CONTRACT:
-        return None
-    if renewal.get("method") != VDR_METHOD or renewal.get("status") != "EVALUATED":
-        return None
-    if renewal.get("pullback_risk_state") not in VDR_STATES:
-        return None
-    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
-    if renewal.get("as_of_utc") != utc_stamp(monday):
-        return None
-    inputs = renewal.get("inputs")
-    if not isinstance(inputs, dict) or any(
-            isinstance(inputs.get(k), bool) or not isinstance(inputs.get(k), (int, float))
-            or not math.isfinite(inputs[k]) for k in VDR_INPUT_KEYS):
-        return None
-    return renewal
-
-
-def _vdr_protection(renewal, issue, as_of):
-    """Owner D1 floor: the protection state renewed by VDR_v1 in this issue (state_basis RENEWED_BY_DETERMINISTIC_RULE)."""
-    state, inputs = renewal["pullback_risk_state"], renewal["inputs"]
-    (summary, _), (watch, _), (weakens, _) = VDR_PUBLIC_COPY[state]
-    as_of_ok = isinstance(as_of, datetime) and as_of.utcoffset() is not None
-    return {
-        "pullback_risk_state": state,
-        "pullback_class": ("Price-only rule VDR_v1 (uncalibrated): BTC 30-day drawdown %.2f%%, 7-day return %.2f%%, "
-                           "168h volatility percentile %.2f over %d daily samples."
-                           % (inputs["drawdown_30d_pct"], inputs["return_7d_pct"],
-                              inputs["sigma_168h_percentile_90d"], inputs["sigma_168h_daily_samples"])),
-        "distribution_risk": "UNKNOWN",
-        "drivers": ["BTC 30-day drawdown %.2f%% (rule thresholds -5%%, -10%%, -20%%)." % inputs["drawdown_30d_pct"],
-                    "BTC 7-day return %.2f%% (HIGH branch at -10%% with volatility percentile >= 0.90)." % inputs["return_7d_pct"],
-                    "168h volatility percentile %.2f of %d daily samples (thresholds 0.60, 0.80, 0.90)."
-                    % (inputs["sigma_168h_percentile_90d"], inputs["sigma_168h_daily_samples"]),
-                    "Deterministic price-only rule VDR_v1, uncalibrated; scored by RISK_STATE_BRIER_v1."],
-        "eta_window": "UNAVAILABLE",
-        "confidence_quality": "LOW",
-        "invalidation": ("Rule-based: the state changes only when the BTC drawdown, 7-day return or volatility "
-                         "percentile crosses a pre-registered threshold at a later weekly issue."),
-        "public_explanation": {"contract": "CN_PUBLIC_PROTECTION_COPY_v1", "summary": summary, "watch_for": watch,
-                               "weakens_if": weakens, "onset_start_day": None, "onset_end_day": None},
-        "state_basis": VDR_STATE_BASIS,
-        "inherited_from_issue_number": None,
-        "risk_last_evaluated_at_utc": utc_stamp(as_of) if as_of_ok else None,
-        "risk_age_days": 0 if as_of_ok else None,
-        "risk_age_as_of_utc": utc_stamp(as_of) if as_of_ok else None,
-        "renewal": {"status": "RENEWED", "reason": None, "contract": VDR_CONTRACT, "method": VDR_METHOD,
-                    "data_as_of_utc": renewal["as_of_utc"], "last_bar_open_utc": renewal.get("last_bar_open_utc"),
-                    "inputs": {k: inputs[k] for k in VDR_INPUT_KEYS}, "source": renewal.get("source")},
-        "risk_origin": {"status": "RESOLVED", "method": "EVALUATED_THIS_ISSUE",
-                        "chain_issue_numbers": [issue], "issues_carried": 0},
-    }
+def vdr_shadow_bytes(path: Path, record: Mapping[str, Any]) -> tuple[bytes, bool]:
+    """Write-once: the bytes of an existing shadow file for the week (kept as is), else the new record's."""
+    path = Path(path)
+    if path.exists():
+        return path.read_bytes(), True
+    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode(), False
 
 
 def build_offline_value(context, baseline, previous, year, week, issue, public_issue,
-                        protection_origin=None, as_of=None, risk_renewal=None):
+                        protection_origin=None, as_of=None):
     source = context.get("completed_week_hourly_capture") or {}
     mm = context.get("master_monday_pointer") or {}
     diag = source.get("hourly_gap_diagnostics") or {}
@@ -525,17 +504,6 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
     # forward from the prior issue, not re-evaluated. Say so instead of presenting an inherited state as current.
     # CN repair item 1 (risk-clock truth): label-only fields; no band, price, path or forecast number changes.
     decision["protection"].update(_risk_clock(previous, issue, protection_origin, as_of))
-    # Owner D1 (2026-12-03), RISK_STATE_BRIER_v1 renewal_hierarchy rank 2: with no valid paid renewal, the
-    # deterministic VDR_v1 is the canonical floor. A valid record for this forecast week renews the state; an
-    # unavailable or invalid one leaves the carried state and says why it was not renewed.
-    vdr = _valid_vdr_renewal(risk_renewal, year, week)
-    if vdr is not None:
-        decision["protection"].update(_vdr_protection(vdr, issue, as_of))
-    elif risk_renewal is not None:
-        detail = risk_renewal.get("reason") if isinstance(risk_renewal, dict) else None
-        decision["protection"]["renewal"] = {
-            "status": "NOT_RENEWED", "reason": "DETERMINISTIC_RULE_UNAVAILABLE", "method": VDR_METHOD,
-            "detail": str(detail)[:120] if isinstance(detail, str) and detail else "INVALID_RENEWAL_RECORD"}
     decision["issuer_method"] = METHOD
     lines=["# Cycle Navigator "+week_id,"","Method: "+METHOD,
            "ISSUED after completed source week. Original UTC issue/freeze clock is recorded by the publisher.",
@@ -553,20 +521,6 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
               "Daily uncertainty bands and expected close are separate original day-level hypotheses.",
               "## Day-window summary"] + [k+": "+v for k,v in freeze["intraday_map"].items()]
     lines += ["","## 2–3 weeks",medium,"","## 4–8 weeks",long]
-    if risk_renewal is not None:
-        protection = decision["protection"]
-        if vdr is not None:
-            i = vdr["inputs"]
-            lines += ["", "## Pullback risk",
-                      "%s, renewed in this issue by the deterministic price-only rule VDR_v1 (uncalibrated). "
-                      "BTC 30-day drawdown %.2f%%, 7-day return %.2f%%, 168h volatility percentile %.2f over %d daily "
-                      "samples; tape through the bar opening %s." % (
-                          vdr["pullback_risk_state"], i["drawdown_30d_pct"], i["return_7d_pct"],
-                          i["sigma_168h_percentile_90d"], i["sigma_168h_daily_samples"], vdr.get("last_bar_open_utc"))]
-        else:
-            lines += ["", "## Pullback risk",
-                      "%s, carried from an earlier issue and not renewed: the deterministic rule VDR_v1 was "
-                      "unavailable (%s)." % (protection.get("pullback_risk_state"), protection["renewal"]["detail"])]
     # CN repair item 2 (CN_PUBLIC_SELF_CALIBRATION_v1): the publisher supplies the scored prior week from
     # W49 on; it is text only and changes no forecast, band, score of record or protection field.
     if "prior_week_self_calibration" in context:
@@ -599,7 +553,6 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
           {"en":week_text,"da":"Afsluttet kildeuge angiver en betinget kurssekvens med risiko for test og mulig rekyl. Ikke en AI-beregnet eller kalibreret prognose."},
           {"en":medium,"da":"Ingen verificeret 2–3-ugers prissti eller bekræftet bred altcoin-rotation."},
           {"en":long,"da":"4–8-ugers prissti og markedsfase er ikke tilgængelige."}]
-          + ([{"en":en,"da":da} for en,da in VDR_PUBLIC_COPY[vdr["pullback_risk_state"]]] if vdr is not None else [])
     }
 
 # Versioned experimental strategic contract; no public promotion authority.

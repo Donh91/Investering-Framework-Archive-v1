@@ -21,7 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_renew, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_shadow, vdr_shadow_bytes, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -746,10 +746,12 @@ def build_weekly_price_product_diagnostic(
     }
 
 
-def weekly_risk_renewal(repo: Path, target_year: int, target_week: int) -> dict[str, Any]:
-    """The VDR_v1 record for the forecast week, evaluated at its Monday 00:00Z (the completed week's end)."""
+def weekly_risk_shadow(repo: Path, target_year: int, target_week: int, *, knowledge_cutoff: datetime,
+                       issued_at: datetime) -> dict[str, Any]:
+    """The VDR_v1 SHADOW record for the forecast week: bar window ending at its Monday 00:00Z, tape read from the
+    last main commit at or before ``knowledge_cutoff``. Never an official state (owner D2, RISK_STATE_BRIER_v1)."""
     week_start = datetime.combine(date.fromisocalendar(target_year, target_week, 1), datetime.min.time(), timezone.utc)
-    return vdr_renew(repo, week_start)
+    return vdr_shadow(repo, week_start, knowledge_cutoff, issued_at)
 
 
 def main() -> None:
@@ -934,14 +936,9 @@ def main() -> None:
     protection_origin = (origin_for_week_dir(repo, prior_pointer.get("week_dir"), prev_issue)
                          if prev_machine is not None and prior_pointer is not None
                          else {"status": "UNRESOLVED", "reason": "PRIOR_POINTER_UNAVAILABLE", "chain_issue_numbers": []})
-    # Owner D1 (2026-12-03): the deterministic VDR_v1 floor renews the pullback risk state from the committed
-    # hourly BTC tape, point in time at the forecast week's Monday 00:00Z. It never raises; an incomplete tape
-    # leaves the carried state with reason DETERMINISTIC_RULE_UNAVAILABLE.
-    risk_renewal = weekly_risk_renewal(repo, target_year, target_week)
     value = build_offline_value(context, range_forecast, prev_machine,
                                 target_year, target_week, issue, public_issue,
-                                protection_origin=protection_origin, as_of=parse_utc(slot),
-                                risk_renewal=risk_renewal)
+                                protection_origin=protection_origin, as_of=parse_utc(slot))
     raw = {"id": None, "usage": {"input_tokens": 0, "output_tokens": 0},
            "status": "completed", "issuer_method": OFFLINE_ISSUER_METHOD,
            "api_request_performed": False}
@@ -1152,6 +1149,15 @@ def main() -> None:
                                          generated_unix=generated_unix, completed_capture=weekly_capture,
                                          range_forecast=range_forecast)
     source_manifest["range_benchmark_freeze"] = benchmark_snapshot
+    # VDR_v1 SHADOW (owner D1 destination, D2 calibration first; DOT disposition on #2496): evaluated at the
+    # forecast week's Monday 00:00Z from the tape known at the publication slot clock, written once per week and
+    # bound here by hash. It never changes the protection state, publication, bands or actions.
+    shadow_path = target_dir / VDR_SHADOW_FILE
+    shadow_bytes, shadow_existed = vdr_shadow_bytes(shadow_path, weekly_risk_shadow(
+        repo, target_year, target_week, knowledge_cutoff=parse_utc(slot),
+        issued_at=datetime.fromtimestamp(generated_unix, tz=timezone.utc)))
+    source_manifest["risk_shadow"] = {"file": VDR_SHADOW_FILE, "sha256": sha256_bytes(shadow_bytes),
+                                      "mode": "SHADOW", "official_output": False}
     if self_calibration_entry is not None:
         source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600
@@ -1174,6 +1180,8 @@ def main() -> None:
     (target_dir / "CYCLE_NAVIGATOR_READABLE.md").write_text(value["readable_markdown"].rstrip() + "\n")
     (target_dir / "CYCLE_NAVIGATOR_X_READY.md").write_text(value["x_ready_markdown"].rstrip() + "\n")
     (target_dir / "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json").write_bytes(canonical_bytes(source_manifest))
+    if not shadow_existed:
+        shadow_path.write_bytes(shadow_bytes)
     binding = {
         "contract": "CN_PUBLIC_SERIES_BINDING_v1",
         "forecast_week": f"{target_year:04d}-W{target_week:02d}",
