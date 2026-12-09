@@ -46,13 +46,33 @@ def gh_api(endpoint: str) -> object:
     return json.loads(out.stdout)
 
 
+def check_active_page(doc: object, per_page: int, status: str | None = None) -> list[dict]:
+    """One census page, or ValueError: a page that contradicts itself is unread, never zero active runs.
+
+    Within one page every id is a positive, distinct run id. A status-filtered page holds only rows of that
+    status; GitHub's action_required filter matches the conclusion, so a completed row concluded
+    action_required is the one allowed exception. The same id on two different pages is expected (one run seen
+    by two reads) and is merged by the caller."""
+    rows = M.check_runs_page(doc, per_page)
+    ids: set[int] = set()
+    for row in rows:
+        if row["id"] < 1 or row["id"] in ids:
+            raise ValueError("ACTIVE_PAGE_ID_CONTRADICTION")
+        ids.add(row["id"])
+        if status is not None and row["status"] != status and not (
+                status == "action_required" and row["status"] == "completed"
+                and row.get("conclusion") == "action_required"):
+            raise ValueError("ACTIVE_PAGE_FILTER_CONTRADICTION:status=%s" % status)
+    return rows
+
+
 def active_runs(workflow: str, api=gh_api) -> list[dict]:
     """Every run of `workflow` that any census read shows as not completed (one row per id)."""
     base = f"repos/{M.REPO}/actions/workflows/{workflow}/runs"
-    reads = [M.check_runs_page(api(f"{base}?per_page={PER_PAGE}"), PER_PAGE)]
+    reads = [check_active_page(api(f"{base}?per_page={PER_PAGE}"), PER_PAGE)]
     for status in ACTIVE_STATUS_FILTERS:
         doc = api(f"{base}?status={status}&per_page={STATUS_PAGE}")
-        rows = M.check_runs_page(doc, STATUS_PAGE)
+        rows = check_active_page(doc, STATUS_PAGE, status)
         if doc["total_count"] > STATUS_PAGE:
             raise ValueError("ACTIVE_CENSUS_INCOMPLETE:status=%s:count=%d" % (status, doc["total_count"]))
         reads.append(rows)

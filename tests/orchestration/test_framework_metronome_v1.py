@@ -1131,5 +1131,81 @@ class EntrySignalGuardShellTest(unittest.TestCase):
                     self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
 
 
+    def test_census_page_contradictions_are_unread_not_zero(self):
+        done = {"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-09T02:05:00Z"}
+        queued = {"id": 8, "status": "queued", "conclusion": None, "created_at": "2026-12-09T02:06:00Z"}
+        cases = {
+            # a status=queued page that returns a completed row: the filter answer contradicts itself
+            "filter_returns_completed_row": {"RUNS": [runs_page()], "RUNS:queued": [runs_page(done)]},
+            "filter_returns_other_status": {"RUNS": [runs_page()], "RUNS:waiting": [runs_page(queued)]},
+            "duplicate_id_within_newest_page": {"RUNS": [runs_page(done, dict(done))]},
+            "duplicate_id_within_status_page": {"RUNS": [runs_page()],
+                                                "RUNS:queued": [runs_page(queued, dict(queued))]},
+            "id_zero": {"RUNS": [runs_page(dict(done, id=0))]},
+            "negative_id": {"RUNS": [runs_page(dict(done, id=-4))]},
+        }
+        for case, api in cases.items():
+            for name in GUARDS:
+                with self.subTest(case=case, guard=name):
+                    out, dispatched, _ = self.guard(name, api)
+                    self.assertNotEqual(out.returncode, 0)
+                    self.assertEqual(dispatched, [])
+                    self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
+
+    def test_census_page_controls_that_stay_valid(self):
+        done = {"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-09T02:05:00Z"}
+        approval = dict(done, id=9, conclusion="action_required")
+        running = {"id": 8, "status": "in_progress", "conclusion": None, "created_at": "2026-12-09T02:06:00Z"}
+        # GitHub's action_required filter matches the conclusion: a completed row there is not a contradiction
+        self.assert_dispatched_once({"RUNS": [runs_page(done)], "RUNS:action_required": [runs_page(approval)]})
+        # the same active run seen by the newest page AND its status page is one run, still blocking
+        self.assert_blocked({"RUNS": [runs_page(running, done)], "RUNS:in_progress": [runs_page(running)]})
+
+
+# ---- the shell callers: only a clean decimal count may decide (stub helper output, real bash branches) ----
+class EntrySignalGuardCountShapeTest(unittest.TestCase):
+
+    def run_with_helper_output(self, name, output, code=0):
+        import json
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        work = pathlib.Path(tempfile.mkdtemp())
+        (work / "python3").write_text("#!/bin/sh\nprintf '%%s' \"$FAKE_ACTIVE\"\nexit %d\n" % code)
+        (work / "python3").chmod(0o755)
+        (work / "gh").write_text(FAKE_GH.format(python=sys.executable))
+        (work / "gh").chmod(0o755)
+        (work / "fx.json").write_text(json.dumps({"api": {}}))
+        env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", GH_TOKEN="offline-fixture", GITHUB_RUN_ID="123",
+                   FAKE_ACTIVE=output, FAKE_GH_FIXTURE=str(work / "fx.json"), FAKE_GH_LOG=str(work / "gh.log"))
+        out = subprocess.run(["bash", "-c", guard_script(GUARDS[name])], cwd=ROOT, env=env, capture_output=True,
+                             text=True, timeout=60)
+        calls = [json.loads(line) for line in (work / "gh.log").read_text().splitlines()] if (work / "gh.log").exists() else []
+        return out, [c for c in calls if c[:2] == ["workflow", "run"]]
+
+    def test_malformed_count_stops_the_step_without_dispatch(self):
+        for output in ("", "abc", "1\n2", "-1", "01", "+1", "1 ", " 1", "0x1", "1.0", "\n"):
+            for name in GUARDS:
+                with self.subTest(output=output, guard=name):
+                    out, dispatched = self.run_with_helper_output(name, output)
+                    self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                    self.assertEqual(dispatched, [])
+                    self.assertIn("ENTRY_SIGNAL_ACTIVE_COUNT_INVALID", out.stderr)
+
+    def test_clean_counts_keep_their_branches(self):
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched = self.run_with_helper_output(name, "0")
+                self.assertEqual((out.returncode, len(dispatched)), (0, 1), out.stderr)
+                for output in ("1", "3", "99999999999999999999999"):   # huge: nonzero without integer conversion
+                    out, dispatched = self.run_with_helper_output(name, output)
+                    self.assertEqual((out.returncode, dispatched), (0, []), out.stderr)
+                    self.assertIn("ALREADY_ACTIVE count=%s" % output, out.stdout)
+                out, dispatched = self.run_with_helper_output(name, "", code=2)   # helper failure: set -e stops
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(dispatched, [])
+
+
 if __name__ == "__main__":
     unittest.main()

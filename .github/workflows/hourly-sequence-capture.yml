@@ -252,7 +252,11 @@ jobs:
         run: |
           set -euo pipefail
           active=$(python3 scripts/orchestration/workflow_active_count_v1.py --workflow entry-signal-ledger.yml)
-          if [ "$active" -gt 0 ]; then
+          if [[ ! "$active" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "ENTRY_SIGNAL_ACTIVE_COUNT_INVALID" >&2
+            exit 2
+          fi
+          if [ "$active" != "0" ]; then
             echo "ENTRY_SIGNAL_HANDOFF_ALREADY_ACTIVE count=$active"
           else
             gh workflow run entry-signal-ledger.yml --ref main
