@@ -34,6 +34,12 @@ EVIDENCE_IDENTITY_EXCLUDED = (
     "normalized_state.altseason_carry.age_hours", "normalized_state.altseason_carry.carry_origin",
 )
 _STATUS_KEYS = ("status", "classification", "hourly_status")
+ENTRY_LATEST_PATH = "04_MARKET_LEARNING/entry_signals/LATEST.json"
+# How the Entry reference was bound (provenance only, never part of the evidence identity). The
+# Entry run writes its LATEST before the workflow commits, so its wrapper passes that reference
+# explicitly; the committed HEAD binding remains for standalone callers only.
+ENTRY_BINDING_EXPLICIT = "EXPLICIT_ENTRY_RUN_OUTPUT"
+ENTRY_BINDING_COMMITTED = "COMMITTED_HEAD_SNAPSHOT"
 REGISTRY = "02_DATA_PING/source_integrations/2026-09-02__auto-market-state-source-admission-v1_1.json"
 REPLAY = "02_DATA_PING/development_validation/2026-09-01__auto-market-state-replay-report-v1.json"
 BREADTH_OWNER = "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json"
@@ -799,12 +805,40 @@ def _status_vector(value: Any) -> dict[str, Any]:
     return out
 
 
+class EntryReferenceBindingError(ValueError):
+    """An explicit Entry reference that is incomplete or does not carry Entry's recomputed identity."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+
+
+def explicit_entry_reference(entry_latest: Any, entry_evidence_identity_sha256: Any) -> dict[str, Any] | None:
+    """The Entry reference passed in by the Entry run, or None when nothing was passed (HEAD binding).
+
+    Both parts are required together, and the reference must carry exactly the evidence identity
+    Entry recomputed in that run; anything else fails closed before AUTO reads or writes anything.
+    """
+    if entry_latest is None and entry_evidence_identity_sha256 is None:
+        return None
+    if entry_latest is None or entry_evidence_identity_sha256 is None:
+        raise EntryReferenceBindingError("AUTO_ENTRY_REFERENCE_BINDING_INCOMPLETE",
+                                         "the Entry reference and its recomputed evidence identity go together")
+    recorded = nested(entry_latest, "evidence_identity", "sha256")
+    if (not isinstance(entry_evidence_identity_sha256, str) or len(entry_evidence_identity_sha256) != 64
+            or recorded != entry_evidence_identity_sha256):
+        raise EntryReferenceBindingError("AUTO_ENTRY_REFERENCE_IDENTITY_MISMATCH",
+                                         f"reference={recorded} recomputed={entry_evidence_identity_sha256}")
+    return dict(entry_latest)
+
+
 def evidence_identity(packet: Mapping[str, Any]) -> dict[str, Any]:
     """Consumer-side effective evidence identity of an assembled packet.
 
-    The normalized source content (hourly row, breadth owner, live anchor, ...) plus
-    each lane's health status and the scoring policy inputs. A freshness degradation
-    or a changed source changes it; a replay at another clock or HEAD does not.
+    The normalized source content (hourly row, breadth owner, live anchor, the bound
+    Entry reference with its evidence identity, ...) plus each lane's health status and
+    the scoring policy inputs. A freshness degradation or a changed source changes it; a
+    replay at another clock or HEAD does not.
     """
     state = dict(packet.get("normalized_state") or {})
     entry = state.get("entry_signal_reference")
@@ -832,7 +866,9 @@ def evidence_identity(packet: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None) -> dict[str, Any]:
+def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None, *, entry_latest: Mapping[str, Any] | None = None,
+             entry_evidence_identity_sha256: str | None = None) -> dict[str, Any]:
+    explicit_entry = explicit_entry_reference(entry_latest, entry_evidence_identity_sha256)
     now = (now_utc or datetime.now(timezone.utc)).astimezone(timezone.utc)
     snapshot = ti.GitCliSnapshot.open_repo(repo_root, repository=REPO, ref="HEAD")
     health: dict[str, dict[str, Any]] = {}
@@ -891,7 +927,11 @@ def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None) -> d
     else:
         catalyst_status = "UNAVAILABLE"
     health["catalyst_context"] = {**catalyst_read_health, "status": catalyst_status, "classification": "CATALYST_DISCOVERY_ONLY_REFERENCE", "decision_context_required": False}
-    entry, entry_read_health = read_json(snapshot, "04_MARKET_LEARNING/entry_signals/LATEST.json")
+    if explicit_entry is None:
+        entry, entry_read_health = read_json(snapshot, ENTRY_LATEST_PATH)
+        entry_read_health["binding"] = ENTRY_BINDING_COMMITTED
+    else:
+        entry, entry_read_health = explicit_entry, {"status": "PASS", "path": ENTRY_LATEST_PATH, "binding": ENTRY_BINDING_EXPLICIT}
     health["entry_signal_reference"] = {**entry_read_health, "status": "PASS" if entry and entry.get("contract") == "ENTRY_SIGNAL_LATEST_v1" and nested(entry, "authority", "portfolio_execution") is False else "UNAVAILABLE", "classification": "ENTRY_SIGNAL_REFERENCE_NON_BINDING"}
     registry, _ = read_json(snapshot, REGISTRY)
     replay, _ = read_json(snapshot, REPLAY)
@@ -996,6 +1036,7 @@ def assemble(repo_root: Path = Path.cwd(), now_utc: datetime | None = None) -> d
                 "state": entry.get("state"),
                 "observer_state": entry.get("observer_state"),
                 "authority": entry.get("authority"),
+                "evidence_identity_sha256": nested(entry, "evidence_identity", "sha256"),
             },
             "scalar_values": scalar_values,
         },
@@ -1047,8 +1088,10 @@ def write_packet(packet: Mapping[str, Any], root: Path) -> dict[str, Any]:
     if isinstance(identity, str):
         published = read_back_publication(root)
         if (published is not None and published["pointer"].get("evidence_identity_sha256") == identity
-                and nested(published["packet"], "evidence_identity", "sha256") == identity):
-            # Same effective evidence is already published and verifies: no new packet, LATEST stays.
+                and nested(published["packet"], "evidence_identity", "sha256") == identity
+                and evidence_identity(published["packet"])["sha256"] == identity):
+            # Same effective evidence is already published and its content recomputes to it:
+            # no new packet, LATEST stays.
             current = published["pointer"]
             return {"publication_status": SAME_EVIDENCE_NOOP, "packet_path": current["packet_path"], "pointer_path": pointer_path.as_posix(), "packet_sha256": current["packet_sha256"], "validation_status": current.get("validation_status"), "decision_context_status": current.get("decision_context_status"), "evidence_identity_sha256": identity, "readback_verified": True}
     generated = ptime(packet["packet_generated_at_utc"]) or datetime.now(timezone.utc)
@@ -1081,8 +1124,9 @@ def write_packet(packet: Mapping[str, Any], root: Path) -> dict[str, Any]:
     return {"publication_status": PUBLISHED, "packet_path": path.as_posix(), "pointer_path": pointer_path.as_posix(), "packet_sha256": packet["packet_sha256"], "validation_status": packet["validation_status"], "decision_context_status": packet.get("decision_context_status"), "evidence_identity_sha256": identity, "readback_verified": True}
 
 
-def assemble_and_write(repo_root: Path = Path.cwd(), output_root: Path = DEFAULT_ROOT, now_utc: datetime | None = None) -> dict[str, Any]:
-    packet = assemble(repo_root, now_utc)
+def assemble_and_write(repo_root: Path = Path.cwd(), output_root: Path = DEFAULT_ROOT, now_utc: datetime | None = None, *,
+                       entry_latest: Mapping[str, Any] | None = None, entry_evidence_identity_sha256: str | None = None) -> dict[str, Any]:
+    packet = assemble(repo_root, now_utc, entry_latest=entry_latest, entry_evidence_identity_sha256=entry_evidence_identity_sha256)
     return {**write_packet(packet, output_root), "replacement_score": packet["replacement_score"], "blockers": packet["blockers"], "optional_degraded_lanes": packet["optional_degraded_lanes"]}
 
 
