@@ -26,6 +26,26 @@ in-memory price table cannot fool the guard):
   ``scripts/api_agent/api_gateway.py`` (never imported)
 * site pins and the expiry window: ``MODEL_ROUTE_PINS_V1.json`` next to this file
 
+Input rules (NEXUS review 6248703270):
+
+* A verification or review date is only the exact ``YYYY-MM-DD`` form. A
+  timestamp, trailing text, the ISO basic form or a non-string is
+  unverifiable and counts as ``EXPIRED_ROUTE``.
+* A verification date after today's UTC date is ``FUTURE_VERIFICATION_DATE``.
+  The fields are UTC calendar dates, so the clock tolerance is whole days:
+  ``FUTURE_DATE_TOLERANCE_DAYS = 0``. A date written in a local zone that is
+  already on the next day blocks until UTC catches up, which is fail-closed
+  and clears itself.
+* A pricing profile needs ``input`` and ``output`` rates (else
+  ``NO_PRICING_PROFILE``). Each rate must be an ``int`` or ``float`` (never
+  ``bool``), finite and greater than zero (else ``INVALID_PRICING_PROFILE``).
+  Zero is rejected on purpose: every route this guard covers is a paid POST,
+  no free tier exists in the price table, and 0.0 is the known symptom of an
+  unpriced model (``meme_alpha_runtime.py`` prices an unknown model at 0.0).
+  A genuinely free tier would need its own reviewed allowance.
+
+Each of these rejections also names the offending field in ``details``.
+
 The guard never edits a payload, a receipt or any historical record. Model ids
 live only in the JSON sources, not in this file (D2 ratchet).
 """
@@ -33,7 +53,9 @@ from __future__ import annotations
 
 import ast
 import json
+import math
 import os
+import re
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -46,14 +68,17 @@ DEFAULT_MODE = "OFF"
 
 UNKNOWN_MODEL = "UNKNOWN_MODEL"
 NO_PRICING_PROFILE = "NO_PRICING_PROFILE"
+INVALID_PRICING_PROFILE = "INVALID_PRICING_PROFILE"
 UNQUALIFIED_ROUTE = "UNQUALIFIED_ROUTE"
 EXPIRED_ROUTE = "EXPIRED_ROUTE"
+FUTURE_VERIFICATION_DATE = "FUTURE_VERIFICATION_DATE"
 HIDDEN_FALLBACK = "HIDDEN_FALLBACK"
 PINNED_LEGACY = "PINNED_LEGACY"
 GUARD_ERROR = "GUARD_ERROR"
 INVALID_GUARD_MODE = "INVALID_GUARD_MODE"
 
-BLOCKING_REASONS = frozenset({UNKNOWN_MODEL, NO_PRICING_PROFILE, UNQUALIFIED_ROUTE, EXPIRED_ROUTE, HIDDEN_FALLBACK, GUARD_ERROR})
+BLOCKING_REASONS = frozenset({UNKNOWN_MODEL, NO_PRICING_PROFILE, INVALID_PRICING_PROFILE, UNQUALIFIED_ROUTE, EXPIRED_ROUTE,
+                              FUTURE_VERIFICATION_DATE, HIDDEN_FALLBACK, GUARD_ERROR})
 INFO_REASONS = frozenset({PINNED_LEGACY, INVALID_GUARD_MODE})
 ALL_REASONS = BLOCKING_REASONS | INFO_REASONS
 
@@ -68,6 +93,11 @@ PIN_REASONS_WITHOUT_REVIEW = frozenset({"FROZEN_EXPERIMENT", "HISTORICAL_READBAC
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 PINS_RELATIVE = "scripts/model_guard/MODEL_ROUTE_PINS_V1.json"
+
+# Verification dates are UTC calendar dates: a date more than this many days after today's UTC date is rejected.
+FUTURE_DATE_TOLERANCE_DAYS = 0
+STRICT_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+PRICE_RATE_KEYS = ("input", "output")
 
 
 class ModelRouteBlocked(RuntimeError):
@@ -117,17 +147,39 @@ def load_sources(root: Path | None = None, pins_path: Path | None = None) -> dic
 
 
 def _date(value: Any) -> date | None:
-    if not isinstance(value, str):
+    """Only the exact YYYY-MM-DD form; anything else is unverifiable."""
+    if not isinstance(value, str) or STRICT_DATE.fullmatch(value) is None:
         return None
     try:
-        return date.fromisoformat(value[:10])
+        return date.fromisoformat(value)
     except ValueError:
         return None
 
 
-def _expired(verified: Any, today: date, max_age_days: int) -> bool:
+def _verification_problem(verified: Any, today: date, max_age_days: int) -> str | None:
     day = _date(verified)
-    return day is None or (today - day).days > max_age_days
+    if day is None:
+        return EXPIRED_ROUTE
+    if (day - today).days > FUTURE_DATE_TOLERANCE_DAYS:
+        return FUTURE_VERIFICATION_DATE
+    if (today - day).days > max_age_days:
+        return EXPIRED_ROUTE
+    return None
+
+
+def _price_problem(price: Any) -> str | None:
+    """None for a usable pricing profile, else the typed reason."""
+    if not isinstance(price, dict) or any(key not in price for key in PRICE_RATE_KEYS):
+        return NO_PRICING_PROFILE
+    for key in PRICE_RATE_KEYS:
+        rate = price[key]
+        if type(rate) not in (int, float):  # exact types: bool is an int subclass
+            return INVALID_PRICING_PROFILE
+        if isinstance(rate, float) and not math.isfinite(rate):
+            return INVALID_PRICING_PROFILE
+        if rate <= 0:
+            return INVALID_PRICING_PROFILE
+    return None
 
 
 def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: str | None = None,
@@ -147,7 +199,15 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
     forbidden_auto = set(sol_max.get("forbidden_auto_models") or [])
 
     reasons: list[str] = []
+    details: list[str] = []
     add = lambda r: reasons.append(r) if r not in reasons else None
+
+    def check_verified(label: str, value: Any) -> None:
+        problem = _verification_problem(value, today, max_age)
+        if problem is not None:
+            add(problem)
+            details.append("%s:%s=%r today=%s" % (problem, label, value, today.isoformat()))
+
     canonical = None
     if task is not None:
         cfg = tasks.get(task)
@@ -165,8 +225,11 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
         if not known:
             add(UNKNOWN_MODEL)
         price = prices.get(model)
-        if not (isinstance(price, dict) and isinstance(price.get("input"), (int, float)) and isinstance(price.get("output"), (int, float))):
-            add(NO_PRICING_PROFILE)
+        price_problem = _price_problem(price)
+        if price_problem is not None:
+            add(price_problem)
+            if price_problem == INVALID_PRICING_PROFILE:
+                details.append("%s:PRICES_PER_MILLION[%r]=%r" % (price_problem, model, price))
         sol_row = sol_rows.get(model) or {}
         via_sol_max = (site in set(pins.get("sol_max_policy_sites") or []) and sol_row.get("verified_available") is True
                        and model not in forbidden_auto)
@@ -181,17 +244,16 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
                     add(EXPIRED_ROUTE)
             elif _date(review) is None or _date(review) < today:
                 add(EXPIRED_ROUTE)
+                details.append("%s:pin review_by_utc=%r today=%s" % (EXPIRED_ROUTE, review, today.isoformat()))
         elif known:
             row = policy_models.get(model) if isinstance(policy_models.get(model), dict) else {}
             via_registry = (model in latest and row.get("api_eligible") is True
                             and row.get("automatic_selection_forbidden") is not True
                             and "COMPAT_READBACK" not in str(row.get("routing_note") or ""))
             if via_registry:
-                if _expired(refresh.get("verified_at_utc_date"), today, max_age):
-                    add(EXPIRED_ROUTE)
+                check_verified("registry model_refresh.verified_at_utc_date", refresh.get("verified_at_utc_date"))
             elif via_sol_max:
-                if _expired(sol_row.get("verified_utc_date"), today, max_age):
-                    add(EXPIRED_ROUTE)
+                check_verified("sol_max %s verified_utc_date" % model, sol_row.get("verified_utc_date"))
             else:
                 add(UNQUALIFIED_ROUTE)
         declared = override == CAPABILITY_OVERRIDE or (override == SOL_MAX_SELECTION and via_sol_max)
@@ -208,6 +270,7 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
         "override": override,
         "verdict": "BLOCK" if blocking else "ALLOW",
         "reasons": reasons,
+        "details": details,
         "evaluated_on_utc": today.isoformat(),
     }
 
@@ -239,7 +302,7 @@ def guard_post(site: str, payload: Any, *, task: str | None = None, declared_mod
                             today=today, sources=load_sources(root, pins_path))
     except Exception as exc:  # noqa: BLE001  (WARN logs it; ENFORCE fails closed)
         decision = {"contract": CONTRACT, "site": site, "task": task, "model": model, "verdict": "BLOCK",
-                    "reasons": [GUARD_ERROR], "error": "%s:%s" % (type(exc).__name__, str(exc)[:200])}
+                    "reasons": [GUARD_ERROR], "details": [], "error": "%s:%s" % (type(exc).__name__, str(exc)[:200])}
     if not valid:
         decision["reasons"] = list(decision.get("reasons") or []) + [INVALID_GUARD_MODE]
     decision["mode"] = mode

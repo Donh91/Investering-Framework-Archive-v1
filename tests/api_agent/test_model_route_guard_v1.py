@@ -5,6 +5,8 @@ patched to raise for the whole module, so a test that reached the network would 
 
 Covers:
   * every reason code, positive and negative, on a synthetic policy tree;
+  * the NEXUS review 6248703270 controls (red first): a verification date in the future, a non-strict date string,
+    and boolean, negative, zero, non-finite or non-numeric price rates are all rejected with a typed reason;
   * the modes: OFF by default (no file read, no output), WARN (stderr only, payload untouched, never raises),
     ENFORCE (raises before the transport is called; reachable only by the exact env value);
   * the real policy files on main (registry, routing policy, Sol MAX policy, gateway price table, pins);
@@ -268,8 +270,10 @@ class ReasonCodeTest(SyntheticBase):
     def test_every_reason_code_is_exercised_and_classified(self):
         self.assertEqual(guard.BLOCKING_REASONS & guard.INFO_REASONS, frozenset())
         self.assertEqual(guard.ALL_REASONS, {
-            "UNKNOWN_MODEL", "NO_PRICING_PROFILE", "UNQUALIFIED_ROUTE", "EXPIRED_ROUTE", "HIDDEN_FALLBACK",
-            "GUARD_ERROR", "PINNED_LEGACY", "INVALID_GUARD_MODE"})
+            "UNKNOWN_MODEL", "NO_PRICING_PROFILE", "INVALID_PRICING_PROFILE", "UNQUALIFIED_ROUTE", "EXPIRED_ROUTE",
+            "FUTURE_VERIFICATION_DATE", "HIDDEN_FALLBACK", "GUARD_ERROR", "PINNED_LEGACY", "INVALID_GUARD_MODE"})
+        self.assertIn(guard.INVALID_PRICING_PROFILE, guard.BLOCKING_REASONS)
+        self.assertIn(guard.FUTURE_VERIFICATION_DATE, guard.BLOCKING_REASONS)
 
     def test_evaluate_is_pure_given_sources(self):
         before = copy.deepcopy(self.sources)
@@ -362,6 +366,129 @@ class ModeTest(SyntheticBase):
         d = guard.guard_post(SITE_DIRECT, self.payload("m-nobody-knows"), mode="HARD", today=TODAY, root=self.root, stream=io.StringIO())
         self.assertEqual(d["action"], "WARN")
 
+    def test_misspelled_enforce_is_visible_on_every_decision(self):
+        # A deployment that meant ENFORCE but misspelled it is not silent: every decision line names the
+        # effective mode and carries INVALID_GUARD_MODE, even when the route itself is allowed.
+        for model in ("m-cur", "m-nobody-knows"):
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {guard.ENV_MODE: "Enforce"}, clear=True):
+                guard.guard_post(SITE_DIRECT, self.payload(model), today=TODAY, root=self.root, stream=err)
+            logged = json.loads(err.getvalue().splitlines()[0].split(" ", 1)[1])
+            self.assertEqual(logged["mode"], "WARN", model)
+            self.assertIn(guard.INVALID_GUARD_MODE, logged["reasons"], model)
+
+
+# ------------------------------------------------------------------------------- NEXUS review 6248703270 findings
+# Red-first controls for the exact-head review of 15a947ec: a verification date in the future, and boolean,
+# negative, zero or non-finite price rates, all returned ALLOW. They must be rejected with a typed reason.
+PRICE_TABLE_TEMPLATE = (
+    "PRICES_PER_MILLION = {\n"
+    "    'm-cur': {'input': %s, 'output': %s},\n"
+    "    'm-sol': {'input': 2.0, 'output': 10.0},\n"
+    "    'm-max': {'input': 2.0, 'output': 10.0},\n"
+    "    'm-legacy': {'input': 2.0, 'output': 12.0},\n"
+    "}\n")
+
+
+class ReviewFindingsTest(SyntheticBase):
+    def tree(self, tmp, **kw):
+        return guard.load_sources(synthetic_tree(Path(tmp), **kw))
+
+    def test_future_date_tolerance_is_explicit(self):
+        # The verification fields are UTC calendar dates, so the tolerance is whole days. Zero: a date after
+        # today's UTC date is rejected; today's date itself is accepted.
+        self.assertEqual(guard.FUTURE_DATE_TOLERANCE_DAYS, 0)
+
+    def test_future_registry_verification_date_is_rejected(self):
+        for ahead in (1, 2, 400):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = self.tree(tmp, registry_date=(TODAY + timedelta(days=ahead)).isoformat())
+                d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+            self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.FUTURE_VERIFICATION_DATE]), ahead)
+            self.assertTrue(any("verified_at_utc_date" in x for x in d["details"]), d["details"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.tree(tmp, registry_date=TODAY.isoformat())
+            d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+        self.assertEqual((d["verdict"], d["reasons"]), ("ALLOW", []))
+
+    def test_future_sol_max_verification_date_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.tree(tmp, sol_date=(TODAY + timedelta(days=1)).isoformat())
+            d = guard.evaluate(SITE_BG, "m-max", today=TODAY, sources=src)
+        self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.FUTURE_VERIFICATION_DATE]))
+        self.assertTrue(any("verified_utc_date" in x for x in d["details"]), d["details"])
+
+    def test_verification_date_must_be_a_strict_iso_calendar_date(self):
+        # Only the exact YYYY-MM-DD form is a verification date; timestamps, trailing text, the ISO basic form
+        # and non-strings are unverifiable and count as expired.
+        for bad in ("2026-09-30T00:00:00Z", "2026-09-30junk", "20260930", " 2026-09-30", "2026-9-30", "2026-02-30", 20260930, True, None):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = self.tree(tmp, registry_date=bad)
+                d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+            self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.EXPIRED_ROUTE]), repr(bad))
+        # A pin review date follows the same rule.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.tree(tmp, pins_extra=[{"site": "p.py", "model": "m-legacy", "reason": "OWNER_MANUAL", "review_by_utc": "2027-01-31T00:00:00Z"}])
+            d = guard.evaluate("p.py", "m-legacy", today=TODAY, sources=src)
+        self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.PINNED_LEGACY, guard.EXPIRED_ROUTE]))
+
+    def test_bool_price_rates_are_rejected(self):
+        # bool is an int subclass, so True/False passed an isinstance(int, float) check.
+        for inp, out in (("True", "-1.0"), ("True", "0.5"), ("0.1", "False"), ("False", "False")):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = self.tree(tmp, price_source=PRICE_TABLE_TEMPLATE % (inp, out))
+                d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+            self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.INVALID_PRICING_PROFILE]), (inp, out))
+            self.assertTrue(d["details"], (inp, out))
+
+    def test_negative_zero_and_non_finite_price_rates_are_rejected(self):
+        # 1e999 is a Python literal that evaluates to inf, so it can come from the gateway source text.
+        for inp, out in (("-0.1", "0.5"), ("0.1", "-0.5"), ("0", "0.5"), ("0.1", "0.0"), ("0.0", "0.0"), ("-0.0", "0.5"),
+                         ("1e999", "0.5"), ("0.1", "-1e999"), ("'0.1'", "0.5"), ("None", "0.5"), ("[0.1]", "0.5")):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = self.tree(tmp, price_source=PRICE_TABLE_TEMPLATE % (inp, out))
+                d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+            self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.INVALID_PRICING_PROFILE]), (inp, out))
+        # NaN cannot be written as a literal; it can reach evaluate() through an in-memory sources dict.
+        for bad in (float("nan"), float("inf"), -float("inf")):
+            src = copy.deepcopy(self.sources)
+            src["prices"]["m-cur"] = {"input": bad, "output": 0.5}
+            d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+            self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.INVALID_PRICING_PROFILE]), bad)
+        # Positive int and float rates stay valid.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.tree(tmp, price_source=PRICE_TABLE_TEMPLATE % ("1", "0.5"))
+            self.assertEqual(guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)["verdict"], "ALLOW")
+
+    def test_missing_rate_is_still_no_pricing_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = self.tree(tmp, price_source="PRICES_PER_MILLION = {'m-cur': {'output': 0.5}}\n")
+            d = guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)
+        self.assertEqual(d["reasons"], [guard.NO_PRICING_PROFILE])
+
+    def test_new_rejections_are_visible_in_warn_and_block_in_enforce(self):
+        calls = []
+        payload = {"model": "m-cur", "input": "x"}
+        cases = (
+            (dict(registry_date=(TODAY + timedelta(days=3)).isoformat()), guard.FUTURE_VERIFICATION_DATE),
+            (dict(price_source=PRICE_TABLE_TEMPLATE % ("True", "-1.0")), guard.INVALID_PRICING_PROFILE),
+        )
+        for kw, reason in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = synthetic_tree(Path(tmp), **kw)
+                err = io.StringIO()
+                d = guard.guard_post(SITE_DIRECT, payload, mode="WARN", today=TODAY, root=root, stream=err)
+                logged = json.loads(err.getvalue().splitlines()[0].split(" ", 1)[1])
+                self.assertEqual((d["action"], logged["action"]), ("WARN", "WARN"), reason)
+                self.assertIn(reason, logged["reasons"])
+                self.assertTrue(logged["details"], reason)
+                with self.assertRaises(guard.ModelRouteBlocked) as ctx:
+                    guard.guard_post(SITE_DIRECT, payload, mode="ENFORCE", today=TODAY, root=root, stream=io.StringIO())
+                    calls.append(payload)
+                self.assertIn(reason, str(ctx.exception))
+                self.assertEqual(ctx.exception.decision["action"], "BLOCK")
+        self.assertEqual(calls, [])
+
 
 class RealPolicyTest(unittest.TestCase):
     """The guard against the policy files that are on main today."""
@@ -420,6 +547,27 @@ class RealPolicyTest(unittest.TestCase):
         for model in sol_ids:
             d = guard.evaluate(SITE_GW, model, task=task, override=guard.SOL_MAX_SELECTION, today=today, sources=self.sources)
             self.assertEqual(d["verdict"], "ALLOW", model)
+
+    def test_nexus_review_controls_on_real_policy_files(self):
+        # The two offline controls from NEXUS review 6248703270, on a copy of the real sources: each was ALLOW.
+        task, cfg = next(iter(self.registry["tasks"].items()))
+        today = self.verified + timedelta(days=69)  # 2026-12-08
+        self.assertEqual(guard.evaluate(SITE_GW, cfg["model"], task=task, today=today, sources=self.sources)["verdict"], "ALLOW")
+        future = copy.deepcopy(self.sources)
+        future["registry"]["model_refresh"]["verified_at_utc_date"] = (today + timedelta(days=30)).isoformat()
+        d = guard.evaluate(SITE_GW, cfg["model"], task=task, today=today, sources=future)
+        self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.FUTURE_VERIFICATION_DATE]))
+        rates = copy.deepcopy(self.sources)
+        rates["prices"][cfg["model"]] = {"input": True, "output": -1.0}
+        d = guard.evaluate(SITE_GW, cfg["model"], task=task, today=today, sources=rates)
+        self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.INVALID_PRICING_PROFILE]))
+
+    def test_every_real_price_rate_is_a_finite_positive_number(self):
+        for model, row in self.sources["prices"].items():
+            for key in ("input", "output"):
+                self.assertIn(type(row[key]), (int, float), (model, key))
+                self.assertGreater(row[key], 0, (model, key))
+            self.assertIsNone(guard._price_problem(row), model)
 
     def test_known_findings_are_caught(self):
         today = date(2026, 12, 8)
