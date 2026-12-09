@@ -380,15 +380,53 @@ class RunCommentTest(TreeCase):
         d = derivation.derive(self.tree(self.files("#!scripts/pub/helper.py\npython scripts/build/build.py")))
         self.assertIn("scripts/pub/helper.py", d["writer_job_executed_paths"])
 
-    def test_heredoc_comment_line_is_stripped_and_that_is_safe(self):
-        # Pinned behaviour: a "# path" line inside a heredoc is stripped too. Safe here: the generated x.sh runs under
-        # bash, which never executes it either. In general a heredoc line starting with "# " is a comment in every
-        # language of sp._CODE_SUFFIXES (.py, .sh) or a syntax error (.js/.mjs/.cjs, which keep "#!" only). A path the
-        # heredoc really runs ("python scripts/plain/report.py") still seeds.
-        run = ("cat > x.sh <<'EOF'\n# scripts/pub/helper.py\npython scripts/plain/report.py\nEOF\n"
-               "bash x.sh\npython scripts/build/build.py")
-        d = derivation.derive(self.tree(self.files(run)))
-        self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py", "scripts/plain/report.py"])
+    def writer(self, run, **step):
+        files = base_files()
+        files[".github/workflows/w.yml"] = workflow({
+            "build": {"runs-on": "ubuntu-latest", "permissions": {"contents": "write"}, "steps": [{"run": run, **step}]}})
+        return derivation.derive(self.tree(files))["writer_job_executed_paths"]
+
+    def test_hash_lines_that_are_data_keep_their_paths(self):
+        """Review 6248703031 (#2480): a '#' line inside a here-document, a YAML block scalar the script writes, or a quoted
+        multiline string is data, not a comment. Its path stays in the scan. So do lines the lexer cannot prove inert."""
+        cases = {
+            "here-document, quoted delimiter": "cat > list.txt <<'EOF'\n# scripts/pub/helper.py\nEOF\npython scripts/build/build.py list.txt",
+            "here-document, <<- and tab-indented delimiter": "cat > list.txt <<-END\n\t# scripts/pub/helper.py\n\tEND\npython scripts/build/build.py",
+            "YAML block scalar written by the script": "cat > cfg.yml <<EOF\nfiles: |\n  # scripts/pub/helper.py\nEOF\npython scripts/build/build.py --config cfg.yml",
+            "double-quoted multiline string": "printf '%s' \"first\n# scripts/pub/helper.py\n\" > list.txt\npython scripts/build/build.py",
+            "single-quoted multiline string": "echo 'first\n# scripts/pub/helper.py\n' > list.txt\npython scripts/build/build.py",
+            "ANSI-C quoted multiline string": "echo $'first\n# scripts/pub/helper.py\n' > list.txt\npython scripts/build/build.py",
+            "ANSI-C string with an escaped quote": "echo $'it\\'s\n# scripts/pub/helper.py\n' > list.txt\npython scripts/build/build.py",
+            "multiline command substitution": "LIST=$(\n# scripts/pub/helper.py\necho x\n)\npython scripts/build/build.py",
+            "line continuation into a '#' line": "python scripts/build/build.py \\\n# scripts/pub/helper.py",
+            "after an unmodelled construct": "cat <<\n# scripts/pub/helper.py\npython scripts/build/build.py",
+        }
+        for label, run in cases.items():
+            with self.subTest(case=label):
+                paths = self.writer(run)
+                self.assertIn("scripts/pub/helper.py", paths)
+                self.assertIn("scripts/build/build.py", paths)
+
+    def test_non_bash_shells_and_non_run_fields_are_never_filtered(self):
+        for shell in ("pwsh", "python", "cmd", "node {0}"):
+            with self.subTest(shell=shell):
+                self.assertIn("scripts/pub/helper.py", self.writer("# scripts/pub/helper.py\npython scripts/build/build.py", shell=shell))
+        for shell in ("bash", "sh", "bash --noprofile --norc -eo pipefail {0}"):
+            with self.subTest(shell=shell):
+                self.assertNotIn("scripts/pub/helper.py", self.writer("# scripts/pub/helper.py\npython scripts/build/build.py", shell=shell))
+        # with: and env: block scalars are data: the filter only reads run scripts
+        self.assertIn("scripts/pub/helper.py", self.writer("python scripts/build/build.py",
+                                                           env={"LIST": "# scripts/pub/helper.py\n# more\n"}))
+
+    def test_top_level_comments_after_a_closed_construct_are_still_dropped(self):
+        # precision is kept: once a here-document or a multiline quote has closed, a top-level comment is inert again
+        for run in ("cat > x <<'EOF'\nkeep me\nEOF\n# scripts/plain/report.py\npython scripts/build/build.py",
+                    "echo \"a\nb\"\n# scripts/plain/report.py\npython scripts/build/build.py",
+                    "echo \"it's $(date) and #1\"\n# scripts/plain/report.py\npython scripts/build/build.py",
+                    "# don't run scripts/pub/helper.py\n# scripts/plain/report.py\npython scripts/build/build.py",
+                    "python scripts/build/build.py  # it's fine\n# scripts/plain/report.py"):
+            with self.subTest(run=run):
+                self.assertEqual(self.writer(run), ["scripts/build/build.py"])
 
     def test_real_paths_next_to_comments_still_seed(self):
         """Negative cases: a path that really runs is never lost because a comment sits next to it."""
@@ -441,6 +479,49 @@ class RunCommentTest(TreeCase):
                 from_comments |= closure
         self.assertLessEqual(removed, from_comments)
         self.assertEqual(removed & set(stripped["secret_job_executed_paths"]), set())
+
+    def test_control_privileged_closures_on_the_real_tree_job_by_job(self):
+        """Control without the main/head union (review 6248703031): on the real tree, job by job, filtered and raw
+        closures come from the SAME tree. Every secret job's closure is identical. Every other privileged job's
+        filtered closure is a subset of its raw one, and anything it loses is reachable only from that job's inert
+        comment lines. The motivating comment (framework-learning-operations.yml, job operate) is still inert, and no
+        workflow or job sets a default shell the bash lexer would misread."""
+        tree = derivation.Tree(ROOT)
+        jobs = [(f"{name}:{jid}", doc, job) for name, _text, doc in tree.workflows() for jid, job in (doc.get("jobs") or {}).items()
+                if derivation.receives_secret(doc, job) or derivation.write_scoped(doc, job) or derivation.names_token(job)]
+        self.assertGreater(len(jobs), 50)
+        filtered = {key: tree.full_closure(job)[0] for key, _doc, job in jobs}
+        raw_tree = derivation.Tree(ROOT)
+        with mock.patch.object(derivation, "uncommented_steps", lambda steps: steps):
+            raw = {key: raw_tree.full_closure(job)[0] for key, _doc, job in jobs}
+        lost_somewhere = False
+        for key, doc, job in jobs:
+            with self.subTest(job=key):
+                self.assertLessEqual(filtered[key], raw[key])
+                if derivation.receives_secret(doc, job):
+                    self.assertEqual(filtered[key], raw[key])
+                lost = raw[key] - filtered[key]
+                if lost:
+                    lost_somewhere = True
+                    inert = [line for step in tree.expanded_steps(job) if isinstance(step.get("run"), str)
+                             for i, line in enumerate(step["run"].split("\n")) if i in derivation.inert_comment_lines(step["run"])]
+                    frontier = tree.job_seed("\n".join(inert))
+                    reach = set(frontier)
+                    while frontier:
+                        frontier = {p for rel in frontier for p in tree.file_edges(rel)[0] if not p.startswith(".github/")} - reach
+                        reach |= frontier
+                    self.assertLessEqual(lost, reach)
+        self.assertTrue(lost_somewhere, "the motivating false positive is still removed")
+        operate = [s["run"] for name, _text, doc in tree.workflows() if name == "framework-learning-operations.yml"
+                   for s in ((doc.get("jobs") or {}).get("operate") or {}).get("steps") or [] if "breaks imports from scripts/" in str(s.get("run"))]
+        self.assertEqual(len(operate), 1)
+        lines = operate[0].split("\n")
+        self.assertTrue(any("breaks imports from scripts/" in lines[i] for i in derivation.inert_comment_lines(operate[0])))
+        for name, _text, doc in tree.workflows():
+            for scope in [doc] + [j for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)]:
+                shell = (((scope.get("defaults") or {}).get("run") or {}).get("shell"))
+                with self.subTest(defaults=name):
+                    self.assertTrue(shell is None or derivation.BASH_SHELL.match(str(shell)), "extend uncommented_steps for this default shell")
 
     def test_real_tree_owner_gated_lists_and_jobs_are_unchanged(self):
         """A precision fix, not a weaker gate: on the real workflows, every OWNER_GATED list and every job list is

@@ -140,16 +140,119 @@ def persists_checkout_credential(job):
     return False
 
 
-# A full-line "#" comment in a run script (bash, sh, pwsh and python never execute it). "#" must be followed by blank or
-# end of line, so "#!", "#include" and "#define" stay. Inline trailing comments stay too: conservative, they can only
-# add a path, never hide one.
-RUN_COMMENT_LINE = re.compile(r"^[ \t]*#(?:[ \t].*)?$", re.M)
+# Path seeding ignores only DEMONSTRABLY INERT comment lines of bash/sh run scripts (Archive #2480; review 6248703031).
+# A line is dropped only when its first non-blank character is "#" followed by a blank or the end of the line, AND it
+# sits at the top level of the script: outside any quote, $'...', backquote, $( ) substitution, here-document body or
+# line continuation. "#!", "#include" and inline trailing comments always stay. A "#" line that is data (here-document,
+# a YAML block scalar the script writes, a multiline string) keeps its path. At the first construct the small lexer
+# below does not model, every later line of that script is kept. Steps on any other shell are never filtered, and
+# neither are with:/env: values. A kept line can only add a path; a dropped one is never executed by the shell.
+RUN_COMMENT_LINE = re.compile(r"^[ \t]*#(?:[ \t].*)?$")
+BASH_SHELL = re.compile(r"^(?:bash|sh)(?:\s|$)")
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([A-Za-z0-9_.-]+))")
+_WORD_BREAK = frozenset(" \t;&|()<>")
+
+
+def _bash_line(line, stack):
+    """Lex one script line from the quoting state `stack` (a list; [] is the top level).
+    Returns (stack, here-document delimiters opened on this line, continued, modelled)."""
+    stack, docs, i, n, word_start = list(stack), [], 0, len(line), True
+    while i < n:
+        c, top = line[i], (stack[-1] if stack else "")
+        if top == "'":
+            if c == "'":
+                stack.pop()
+            i += 1
+            continue
+        if top == "$'":
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                stack.pop()
+            i += 1
+            continue
+        if c == "\\":
+            if i == n - 1:
+                return stack, docs, True, True                  # backslash-newline: the command continues
+            i, word_start = i + 2, False
+            continue
+        if top in ('"', "`"):
+            if c == top:
+                stack.pop()
+            elif top == '"' and c == "`":
+                stack.append("`")
+            elif top == '"' and line.startswith("$(", i):
+                stack.append("$(")
+                i += 2
+                continue
+            i += 1
+            continue
+        # command context: the top level or inside $( )
+        if c == "#" and word_start:
+            return stack, docs, False, True                     # a comment ends the line
+        if line.startswith("$'", i):
+            stack.append("$'")
+            i, word_start = i + 2, False
+            continue
+        if line.startswith("$(", i):
+            stack.append("$(")
+            i, word_start = i + 2, True
+            continue
+        if line.startswith("<<<", i):
+            i, word_start = i + 3, True
+            continue
+        if line.startswith("<<", i):
+            m = _HEREDOC.match(line, i)
+            if not m:
+                return stack, docs, False, False                # a "<<" this lexer cannot read
+            docs.append((next(g for g in m.groups()[1:] if g is not None), m.group(1) == "-"))
+            i, word_start = m.end(), False
+            continue
+        if c in ("'", '"', "`"):
+            stack.append(c)
+        elif c == ")" and top == "$(":
+            stack.pop()
+        word_start = c in _WORD_BREAK
+        i += 1
+    return stack, docs, False, True
+
+
+def inert_comment_lines(script):
+    """Indexes of the lines of a bash/sh script that are demonstrably inert comments (see RUN_COMMENT_LINE)."""
+    inert, stack, pending, body, continued = set(), [], [], None, False
+    for index, line in enumerate(script.split("\n")):
+        if body is not None:                                    # here-document body: data, always kept
+            delim, strip_tabs = body
+            if (line.lstrip("\t") if strip_tabs else line) == delim:
+                body = pending.pop(0) if pending else None
+            continue
+        if not stack and not continued and RUN_COMMENT_LINE.fullmatch(line):
+            inert.add(index)
+            continue
+        stack, docs, continued, modelled = _bash_line(line, stack)
+        if not modelled:
+            break                                               # keep this line and every later one
+        pending.extend(docs)
+        if pending and not continued:
+            if stack:
+                break                                           # a body opened inside a quote or substitution: ambiguous
+            body = pending.pop(0)
+    return inert
 
 
 def uncommented_steps(steps):
-    """Steps with full-line comments removed from their run scripts, for path seeding only."""
-    return [dict(s, run=RUN_COMMENT_LINE.sub("", s["run"])) if isinstance(s, dict) and isinstance(s.get("run"), str) else s
-            for s in steps]
+    """Steps whose bash/sh run scripts have their demonstrably inert comment lines blanked, for path seeding only."""
+    out = []
+    for s in steps:
+        run, shell = (s.get("run"), s.get("shell")) if isinstance(s, dict) else (None, None)
+        if not isinstance(run, str) or not (shell is None or (isinstance(shell, str) and BASH_SHELL.match(shell))):
+            out.append(s)
+            continue
+        inert = inert_comment_lines(run)
+        lines = run.split("\n")
+        out.append(dict(s, run="\n".join("" if i in inert else line for i, line in enumerate(lines))))
+    return out
 
 
 def run_lines(job):
