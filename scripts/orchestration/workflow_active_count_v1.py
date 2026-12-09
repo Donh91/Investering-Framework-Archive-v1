@@ -5,15 +5,18 @@ rich-breadth-checkpoint.yml) instead of their former inline `gh run list | jq` c
 
     active=$(python3 scripts/orchestration/workflow_active_count_v1.py --workflow entry-signal-ledger.yml)
 
-It reads the newest 20 runs of the workflow on any branch (as `gh run list --limit 20` did) through `gh api`
-(the job's GH_TOKEN; read-only GETs). Every run whose status is not "completed" counts, whatever the status says
-(queued, in_progress, pending, waiting, requested or anything unknown). The only run that is not counted is one of
-the 2026-12-07 incident runs that framework_metronome_v1.verify_incident_stuck proves in this call: same pinned
-fields, a fresh attempt-1 jobs answer with zero jobs, and a re-read of the run after it that has not changed.
-That predicate is the metronome's own function, imported, not a copy.
+Census, through `gh api` (the job's GH_TOKEN; read-only GETs), on any branch:
+  - every run in each active status (status=queued, in_progress, waiting, requested, pending, action_required),
+    complete: a status page that does not hold all its runs (total_count > 100) is an unreadable census;
+  - plus the newest 20 runs (what `gh run list --limit 20` read), so a status outside that list still counts.
+Every run whose status is not "completed" in any of these reads counts, whatever the status says. The only run that
+is not counted is one of the 2026-12-07 incident runs that framework_metronome_v1.verify_incident_stuck proves in
+this call: same pinned fields, a fresh attempt-1 jobs answer with zero jobs, and a re-read of the run after it that
+has not changed. That predicate is the metronome's own function, imported, not a copy.
 
-stdout: the count (one integer). stderr: one line per incident run checked. Any unreadable or malformed runs page
-exits 2 with nothing on stdout, so the guard's `set -e` stops the step and nothing is dispatched.
+stdout: the count (one integer). stderr: one line per incident run checked. Any unreadable, malformed or
+incomplete runs page exits 2 with nothing on stdout, so the guard's `set -e` stops the step and nothing is
+dispatched.
 """
 from __future__ import annotations
 
@@ -28,7 +31,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import framework_metronome_v1 as M  # noqa: E402
 
-PER_PAGE = 20
+PER_PAGE = 20                 # newest runs, any status (the former `gh run list --limit 20`)
+STATUS_PAGE = 100             # one complete page per active status, or the census is unreadable
+ACTIVE_STATUS_FILTERS = ("queued", "in_progress", "waiting", "requested", "pending", "action_required")
 GH_TIMEOUT_SECONDS = 30
 
 
@@ -41,13 +46,31 @@ def gh_api(endpoint: str) -> object:
     return json.loads(out.stdout)
 
 
+def active_runs(workflow: str, api=gh_api) -> list[dict]:
+    """Every run of `workflow` that any census read shows as not completed (one row per id)."""
+    base = f"repos/{M.REPO}/actions/workflows/{workflow}/runs"
+    reads = [M.check_runs_page(api(f"{base}?per_page={PER_PAGE}"), PER_PAGE)]
+    for status in ACTIVE_STATUS_FILTERS:
+        doc = api(f"{base}?status={status}&per_page={STATUS_PAGE}")
+        rows = M.check_runs_page(doc, STATUS_PAGE)
+        if doc["total_count"] > STATUS_PAGE:
+            raise ValueError("ACTIVE_CENSUS_INCOMPLETE:status=%s:count=%d" % (status, doc["total_count"]))
+        reads.append(rows)
+    active: dict[int, dict] = {}
+    for rows in reads:
+        for row in rows:
+            if row["status"] != "completed":
+                active.setdefault(row["id"], row)
+    return list(active.values())
+
+
 def active_count(workflow: str, now: dt.datetime, api=gh_api) -> tuple[int, list[str]]:
-    rows = M.check_runs_page(api(f"repos/{M.REPO}/actions/workflows/{workflow}/runs?per_page={PER_PAGE}"), PER_PAGE)
+    rows = active_runs(workflow, api)
     proven, lines = M.incident_census(
         rows, "GUARD", workflow, now,
         lambda rid: api(f"repos/{M.REPO}/actions/runs/{int(rid)}/attempts/1/jobs?per_page=30"),
         lambda rid: api(f"repos/{M.REPO}/actions/runs/{int(rid)}"))
-    return sum(1 for r in rows if r["status"] != "completed" and r["id"] not in proven), lines
+    return sum(1 for r in rows if r["id"] not in proven), lines
 
 
 def main(argv: list[str] | None = None) -> int:

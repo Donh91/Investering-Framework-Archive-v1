@@ -952,8 +952,13 @@ if args[:2] == ["run", "list"]:          # the pre-fix guards: gh's --json/--jq,
     sys.stdout.write(out.stdout); sys.stderr.write(out.stderr); sys.exit(out.returncode)
 if args and args[0] == "api":
     endpoint = args[-1]
-    key = ("RUNS" if "/actions/workflows/" in endpoint else "JOBS:" + endpoint.split("/")[-4] if "/jobs" in endpoint
-           else "RUN:" + endpoint.rsplit("/", 1)[-1])
+    status = endpoint.split("status=")[1].split("&")[0] if "status=" in endpoint else None
+    key = (("RUNS:" + status if status else "RUNS") if "/actions/workflows/" in endpoint
+           else "JOBS:" + endpoint.split("/")[-4] if "/jobs" in endpoint else "RUN:" + endpoint.rsplit("/", 1)[-1])
+    if status and key not in fx["api"]:  # GitHub's status filter over the same runs, unless a case overrides it
+        page = fx["api"]["RUNS"][0]
+        rows = [r for r in page["workflow_runs"] if r.get("status") == status] if isinstance(page, dict) else []
+        fx["api"][key] = [page if not isinstance(page, dict) else {{"total_count": len(rows), "workflow_runs": rows}}]
     state = os.environ["FAKE_GH_LOG"] + ".n." + key.replace(":", "_")
     n = int(open(state).read()) if os.path.exists(state) else 0
     open(state, "w").write(str(n + 1))
@@ -1047,9 +1052,11 @@ class EntrySignalGuardShellTest(unittest.TestCase):
         self.assert_dispatched_once(api)
         out, _, calls = self.guard("hourly", api)
         self.assertIn("INCIDENT_STUCK_RUN_EXEMPT run_id=47899572581 census=GUARD workflow=entry-signal-ledger.yml", out.stderr)
-        # jobs read for attempt 1 first, then the re-read of the exact run, and nothing else
-        self.assertEqual([c[-1] for c in calls if c[0] == "api"], [
-            f"repos/{M.REPO}/actions/workflows/entry-signal-ledger.yml/runs?per_page=20",
+        # complete census first, then the jobs read for attempt 1, then the re-read of the exact run; nothing else
+        base = f"repos/{M.REPO}/actions/workflows/entry-signal-ledger.yml/runs"
+        self.assertEqual([c[-1] for c in calls if c[0] == "api"], [f"{base}?per_page=20"] + [
+            f"{base}?status={st}&per_page=100"
+            for st in ("queued", "in_progress", "waiting", "requested", "pending", "action_required")] + [
             f"repos/{M.REPO}/actions/runs/{ENTRY}/attempts/1/jobs?per_page=30",
             f"repos/{M.REPO}/actions/runs/{ENTRY}"])
         # the next cycle: the run just dispatched is queued and blocks a second one
@@ -1089,13 +1096,33 @@ class EntrySignalGuardShellTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.assert_blocked(api)
 
+    def test_active_run_older_than_the_newest_20_still_blocks(self):
+        # 1859 runs: the newest 20 are completed, an older run is still in progress (only the status census sees it)
+        newest = [{"id": 48300000000 - i, "status": "completed", "conclusion": "success",
+                   "created_at": "2026-12-09T02:%02d:00Z" % i} for i in range(20)]
+        older = {"id": 48000000000, "status": "in_progress", "conclusion": None, "created_at": "2026-12-08T09:00:00Z"}
+        self.assert_blocked({"RUNS": [{"total_count": 1859, "workflow_runs": newest}],
+                             "RUNS:in_progress": [{"total_count": 1, "workflow_runs": [older]}]})
+        # a status page that cannot hold all its runs is an incomplete census: the step stops, nothing dispatched
+        many = [dict(older, id=48000000000 + i, status="queued") for i in range(100)]
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched, _ = self.guard(name, {"RUNS": [{"total_count": 1859, "workflow_runs": newest}],
+                                                       "RUNS:queued": [{"total_count": 101, "workflow_runs": many}]})
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(dispatched, [])
+                self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
+
     def test_unreadable_census_stops_the_step_before_any_dispatch(self):
         good = incident_row(ENTRY)
         for case, api in {"runs_http_error": {"RUNS": ["ERROR"]},
                           "count_contradiction": {"RUNS": [{"total_count": 5, "workflow_runs": [good]}]},
                           "row_without_created_at": {"RUNS": [runs_page({"id": 3, "status": "queued"})]},
                           "row_without_status": {"RUNS": [runs_page({"id": 3, "created_at": "2026-12-09T00:00:00Z"})]},
-                          "not_a_page": {"RUNS": [[]]}}.items():
+                          "not_a_page": {"RUNS": [[]]},
+                          "status_page_error": {"RUNS": [runs_page()], "RUNS:waiting": ["ERROR"]},
+                          "status_page_contradiction": {"RUNS": [runs_page()],
+                                                        "RUNS:pending": [{"total_count": 2, "workflow_runs": []}]}}.items():
             for name in GUARDS:
                 with self.subTest(case=case, guard=name):
                     out, dispatched, _ = self.guard(name, api)
