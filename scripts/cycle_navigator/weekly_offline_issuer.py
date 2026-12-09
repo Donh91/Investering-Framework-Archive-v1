@@ -5,11 +5,12 @@ an API response, a trade action or an override of archived prior forecasts.
 """
 from __future__ import annotations
 from copy import deepcopy
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 import math
 
 from scripts.cycle_navigator.daily_price_journey import (
     INHERITED_BASIS, OFFLINE_ISSUER_METHOD, issue_time, protection_inherited, risk_age_days, utc_stamp)
+from scripts.cycle_navigator import risk_vdr
 
 METHOD = OFFLINE_ISSUER_METHOD
 DIM_IDS = ("REGIME_RESILIENCE", "LEADERSHIP", "ROTATION_TRANSMISSION",
@@ -67,8 +68,99 @@ def _risk_clock(previous, issue, origin, as_of):
     }
 
 
+# Public protection copy for a VDR_v1 renewal: plain evidence statements with no digits, as
+# daily_price_journey.validated_public_copy requires. The numbers stay in the typed drivers.
+VDR_PUBLIC_COPY = {
+    "HIGH": (
+        ("A simple price rule rates pullback risk high: Bitcoin is far below its recent peak or falling fast on unusually high volatility.",
+         "En simpel prisregel vurderer pullback-risikoen som høj: Bitcoin ligger langt under sin seneste top eller falder hurtigt med usædvanlig høj volatilitet."),
+        ("Watch whether Bitcoin stops making lower lows and volatility cools from its recent extremes.",
+         "Hold øje med, om Bitcoin holder op med at lave lavere bunde, og om volatiliteten køler af fra sine seneste yderpunkter."),
+        ("The rating eases if Bitcoin recovers toward its recent peak and volatility falls back to its usual range.",
+         "Vurderingen lempes, hvis Bitcoin retter sig op mod sin seneste top, og volatiliteten falder tilbage til sit normale niveau.")),
+    "ELEVATED": (
+        ("A simple price rule rates pullback risk elevated: Bitcoin is well below its recent peak or volatility is unusually high.",
+         "En simpel prisregel vurderer pullback-risikoen som forhøjet: Bitcoin ligger et godt stykke under sin seneste top, eller volatiliteten er usædvanlig høj."),
+        ("Watch whether the decline from the recent peak deepens or volatility keeps rising.",
+         "Hold øje med, om faldet fra den seneste top bliver dybere, eller om volatiliteten fortsætter med at stige."),
+        ("The rating eases if Bitcoin recovers toward its recent peak and volatility returns to its usual range.",
+         "Vurderingen lempes, hvis Bitcoin retter sig op mod sin seneste top, og volatiliteten vender tilbage til sit normale niveau.")),
+    "BUILDING": (
+        ("A simple price rule rates pullback risk as building: Bitcoin has slipped below its recent peak or volatility is above its usual range.",
+         "En simpel prisregel vurderer, at pullback-risikoen er under opbygning: Bitcoin er gledet under sin seneste top, eller volatiliteten er over sit normale niveau."),
+        ("Watch whether the slip from the recent peak extends or volatility rises further.",
+         "Hold øje med, om glidningen fra den seneste top fortsætter, eller om volatiliteten stiger yderligere."),
+        ("The rating eases if Bitcoin holds near its recent peak while volatility settles.",
+         "Vurderingen lempes, hvis Bitcoin holder sig nær sin seneste top, mens volatiliteten falder til ro.")),
+    "NORMAL": (
+        ("A simple price rule rates pullback risk normal: Bitcoin trades near its recent peak and volatility is within its usual range.",
+         "En simpel prisregel vurderer pullback-risikoen som normal: Bitcoin handler nær sin seneste top, og volatiliteten er inden for sit normale niveau."),
+        ("Watch for a clear drop from the recent peak or a jump in volatility.",
+         "Hold øje med et tydeligt fald fra den seneste top eller et spring i volatiliteten."),
+        ("The rating rises if Bitcoin falls well below its recent peak or volatility becomes unusually high.",
+         "Vurderingen hæves, hvis Bitcoin falder et godt stykke under sin seneste top, eller volatiliteten bliver usædvanlig høj.")),
+}
+VDR_INPUT_KEYS = ("btc_close", "btc_max_close_30d", "drawdown_30d_pct", "return_7d_pct", "sigma_168h",
+                  "sigma_168h_percentile_90d", "sigma_168h_daily_samples")
+
+
+def _valid_vdr_renewal(renewal, year, week):
+    """A VDR_v1 record evaluated for THIS forecast week (as_of = its Monday 00:00Z), or None. Fail closed."""
+    if not isinstance(renewal, dict) or renewal.get("contract") != risk_vdr.CONTRACT:
+        return None
+    if renewal.get("method") != risk_vdr.METHOD or renewal.get("status") != "EVALUATED":
+        return None
+    if renewal.get("pullback_risk_state") not in risk_vdr.STATES:
+        return None
+    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+    if renewal.get("as_of_utc") != utc_stamp(monday):
+        return None
+    inputs = renewal.get("inputs")
+    if not isinstance(inputs, dict) or any(
+            isinstance(inputs.get(k), bool) or not isinstance(inputs.get(k), (int, float))
+            or not math.isfinite(inputs[k]) for k in VDR_INPUT_KEYS):
+        return None
+    return renewal
+
+
+def _vdr_protection(renewal, issue, as_of):
+    """Owner D1 floor: the protection state renewed by VDR_v1 in this issue (state_basis RENEWED_BY_DETERMINISTIC_RULE)."""
+    state, inputs = renewal["pullback_risk_state"], renewal["inputs"]
+    (summary, _), (watch, _), (weakens, _) = VDR_PUBLIC_COPY[state]
+    as_of_ok = isinstance(as_of, datetime) and as_of.utcoffset() is not None
+    return {
+        "pullback_risk_state": state,
+        "pullback_class": ("Price-only rule VDR_v1 (uncalibrated): BTC 30-day drawdown %.2f%%, 7-day return %.2f%%, "
+                           "168h volatility percentile %.2f over %d daily samples."
+                           % (inputs["drawdown_30d_pct"], inputs["return_7d_pct"],
+                              inputs["sigma_168h_percentile_90d"], inputs["sigma_168h_daily_samples"])),
+        "distribution_risk": "UNKNOWN",
+        "drivers": ["BTC 30-day drawdown %.2f%% (rule thresholds -5%%, -10%%, -20%%)." % inputs["drawdown_30d_pct"],
+                    "BTC 7-day return %.2f%% (HIGH branch at -10%% with volatility percentile >= 0.90)." % inputs["return_7d_pct"],
+                    "168h volatility percentile %.2f of %d daily samples (thresholds 0.60, 0.80, 0.90)."
+                    % (inputs["sigma_168h_percentile_90d"], inputs["sigma_168h_daily_samples"]),
+                    "Deterministic price-only rule VDR_v1, uncalibrated; scored by RISK_STATE_BRIER_v1."],
+        "eta_window": "UNAVAILABLE",
+        "confidence_quality": "LOW",
+        "invalidation": ("Rule-based: the state changes only when the BTC drawdown, 7-day return or volatility "
+                         "percentile crosses a pre-registered threshold at a later weekly issue."),
+        "public_explanation": {"contract": "CN_PUBLIC_PROTECTION_COPY_v1", "summary": summary, "watch_for": watch,
+                               "weakens_if": weakens, "onset_start_day": None, "onset_end_day": None},
+        "state_basis": risk_vdr.STATE_BASIS,
+        "inherited_from_issue_number": None,
+        "risk_last_evaluated_at_utc": utc_stamp(as_of) if as_of_ok else None,
+        "risk_age_days": 0 if as_of_ok else None,
+        "risk_age_as_of_utc": utc_stamp(as_of) if as_of_ok else None,
+        "renewal": {"status": "RENEWED", "reason": None, "contract": risk_vdr.CONTRACT, "method": risk_vdr.METHOD,
+                    "data_as_of_utc": renewal["as_of_utc"], "last_bar_open_utc": renewal.get("last_bar_open_utc"),
+                    "inputs": {k: inputs[k] for k in VDR_INPUT_KEYS}, "source": renewal.get("source")},
+        "risk_origin": {"status": "RESOLVED", "method": "EVALUATED_THIS_ISSUE",
+                        "chain_issue_numbers": [issue], "issues_carried": 0},
+    }
+
+
 def build_offline_value(context, baseline, previous, year, week, issue, public_issue,
-                        protection_origin=None, as_of=None):
+                        protection_origin=None, as_of=None, risk_renewal=None):
     source = context.get("completed_week_hourly_capture") or {}
     mm = context.get("master_monday_pointer") or {}
     diag = source.get("hourly_gap_diagnostics") or {}
@@ -233,6 +325,17 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
     # forward from the prior issue, not re-evaluated. Say so instead of presenting an inherited state as current.
     # CN repair item 1 (risk-clock truth): label-only fields; no band, price, path or forecast number changes.
     decision["protection"].update(_risk_clock(previous, issue, protection_origin, as_of))
+    # Owner D1 (2026-12-03), RISK_STATE_BRIER_v1 renewal_hierarchy rank 2: with no valid paid renewal, the
+    # deterministic VDR_v1 is the canonical floor. A valid record for this forecast week renews the state; an
+    # unavailable or invalid one leaves the carried state and says why it was not renewed.
+    vdr = _valid_vdr_renewal(risk_renewal, year, week)
+    if vdr is not None:
+        decision["protection"].update(_vdr_protection(vdr, issue, as_of))
+    elif risk_renewal is not None:
+        detail = risk_renewal.get("reason") if isinstance(risk_renewal, dict) else None
+        decision["protection"]["renewal"] = {
+            "status": "NOT_RENEWED", "reason": "DETERMINISTIC_RULE_UNAVAILABLE", "method": risk_vdr.METHOD,
+            "detail": str(detail)[:120] if isinstance(detail, str) and detail else "INVALID_RENEWAL_RECORD"}
     decision["issuer_method"] = METHOD
     lines=["# Cycle Navigator "+week_id,"","Method: "+METHOD,
            "ISSUED after completed source week. Original UTC issue/freeze clock is recorded by the publisher.",
@@ -250,6 +353,20 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
               "Daily uncertainty bands and expected close are separate original day-level hypotheses.",
               "## Day-window summary"] + [k+": "+v for k,v in freeze["intraday_map"].items()]
     lines += ["","## 2–3 weeks",medium,"","## 4–8 weeks",long]
+    if risk_renewal is not None:
+        protection = decision["protection"]
+        if vdr is not None:
+            i = vdr["inputs"]
+            lines += ["", "## Pullback risk",
+                      "%s, renewed in this issue by the deterministic price-only rule VDR_v1 (uncalibrated). "
+                      "BTC 30-day drawdown %.2f%%, 7-day return %.2f%%, 168h volatility percentile %.2f over %d daily "
+                      "samples; tape through the bar opening %s." % (
+                          vdr["pullback_risk_state"], i["drawdown_30d_pct"], i["return_7d_pct"],
+                          i["sigma_168h_percentile_90d"], i["sigma_168h_daily_samples"], vdr.get("last_bar_open_utc"))]
+        else:
+            lines += ["", "## Pullback risk",
+                      "%s, carried from an earlier issue and not renewed: the deterministic rule VDR_v1 was "
+                      "unavailable (%s)." % (protection.get("pullback_risk_state"), protection["renewal"]["detail"])]
     # CN repair item 2 (CN_PUBLIC_SELF_CALIBRATION_v1): the publisher supplies the scored prior week from
     # W49 on; it is text only and changes no forecast, band, score of record or protection field.
     if "prior_week_self_calibration" in context:
@@ -282,6 +399,7 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
           {"en":week_text,"da":"Afsluttet kildeuge angiver en betinget kurssekvens med risiko for test og mulig rekyl. Ikke en AI-beregnet eller kalibreret prognose."},
           {"en":medium,"da":"Ingen verificeret 2–3-ugers prissti eller bekræftet bred altcoin-rotation."},
           {"en":long,"da":"4–8-ugers prissti og markedsfase er ikke tilgængelige."}]
+          + ([{"en":en,"da":da} for en,da in VDR_PUBLIC_COPY[vdr["pullback_risk_state"]]] if vdr is not None else [])
     }
 
 # Versioned experimental strategic contract; no public promotion authority.

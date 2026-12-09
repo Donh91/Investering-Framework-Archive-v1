@@ -22,6 +22,7 @@ from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reje
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
 from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.risk_vdr import renew as renew_risk_floor
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -746,6 +747,12 @@ def build_weekly_price_product_diagnostic(
     }
 
 
+def weekly_risk_renewal(repo: Path, target_year: int, target_week: int) -> dict[str, Any]:
+    """The VDR_v1 record for the forecast week, evaluated at its Monday 00:00Z (the completed week's end)."""
+    week_start = datetime.combine(date.fromisocalendar(target_year, target_week, 1), datetime.min.time(), timezone.utc)
+    return renew_risk_floor(repo, week_start)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
@@ -928,9 +935,14 @@ def main() -> None:
     protection_origin = (origin_for_week_dir(repo, prior_pointer.get("week_dir"), prev_issue)
                          if prev_machine is not None and prior_pointer is not None
                          else {"status": "UNRESOLVED", "reason": "PRIOR_POINTER_UNAVAILABLE", "chain_issue_numbers": []})
+    # Owner D1 (2026-12-03): the deterministic VDR_v1 floor renews the pullback risk state from the committed
+    # hourly BTC tape, point in time at the forecast week's Monday 00:00Z. It never raises; an incomplete tape
+    # leaves the carried state with reason DETERMINISTIC_RULE_UNAVAILABLE.
+    risk_renewal = weekly_risk_renewal(repo, target_year, target_week)
     value = build_offline_value(context, range_forecast, prev_machine,
                                 target_year, target_week, issue, public_issue,
-                                protection_origin=protection_origin, as_of=parse_utc(slot))
+                                protection_origin=protection_origin, as_of=parse_utc(slot),
+                                risk_renewal=risk_renewal)
     raw = {"id": None, "usage": {"input_tokens": 0, "output_tokens": 0},
            "status": "completed", "issuer_method": OFFLINE_ISSUER_METHOD,
            "api_request_performed": False}
