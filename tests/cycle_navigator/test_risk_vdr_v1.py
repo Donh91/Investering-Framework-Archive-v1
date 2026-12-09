@@ -307,17 +307,17 @@ class ShadowTapeTest(unittest.TestCase):
 
 class WriteOnceTest(unittest.TestCase):
     def test_the_first_shadow_of_a_week_is_kept_so_unavailable_stays_unavailable(self):
-        unavailable = {"contract": "CN_RISK_SHADOW_VDR_v1", "status": "UNAVAILABLE", "reason": "MISSING_HOUR"}
-        evaluated = {"contract": "CN_RISK_SHADOW_VDR_v1", "status": "EVALUATED", "pullback_risk_state": "HIGH"}
         with tempfile.TemporaryDirectory() as root:
+            unavailable = issuer.vdr_shadow(Path(root), AS_OF, AS_OF + H, AS_OF + H)
+            self.assertEqual(unavailable["reason"], "INPUT_COMMIT_UNAVAILABLE")
+            evaluated = {**unavailable, "status": "EVALUATED", "reason": None, "pullback_risk_state": "HIGH"}
             path = Path(root) / issuer.VDR_SHADOW_FILE
-            data, existed = issuer.vdr_shadow_bytes(path, unavailable)
-            self.assertFalse(existed)
+            row = issuer.vdr_shadow_persist(path, unavailable)
+            data = path.read_bytes()
+            self.assertEqual((row["binding"], row["origin"]), ("BOUND", "WRITTEN"))
             self.assertEqual(json.loads(data), unavailable)
-            path.write_bytes(data)
-            again, existed = issuer.vdr_shadow_bytes(path, evaluated)
-            self.assertTrue(existed)
-            self.assertEqual(again, data)
+            again = issuer.vdr_shadow_persist(path, evaluated)
+            self.assertEqual((again["binding"], again["origin"], again["sha256"]), ("BOUND", "EXISTING", row["sha256"]))
             self.assertEqual(path.read_bytes(), data)
 
 

@@ -103,10 +103,11 @@ class PublisherWiringTest(unittest.TestCase):
                          ("parse_utc", ["slot"]))
 
     def test_the_shadow_file_is_written_once_and_bound_into_the_source_manifest(self):
+        # Write-once persistence and its manifest row: test_cn_vdr_shadow_publication_boundary_v1 (DOT CP03).
         source = PUBLISHER.read_text()
-        self.assertEqual(len(publisher_calls("vdr_shadow_bytes")), 1)
-        self.assertIn('source_manifest["risk_shadow"]', source)
-        self.assertIn("if not shadow_existed:", source)
+        self.assertEqual(len(publisher_calls("vdr_shadow_persist")), 1)
+        self.assertIn('source_manifest["risk_shadow"] = vdr_shadow_persist(', source)
+        self.assertEqual(publisher_calls("vdr_shadow_bytes"), [])
         self.assertEqual(issuer.VDR_SHADOW_FILE, "CYCLE_NAVIGATOR_RISK_SHADOW_VDR.json")
 
 
