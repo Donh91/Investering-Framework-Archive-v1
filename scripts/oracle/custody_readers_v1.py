@@ -115,10 +115,10 @@ class LocalMainSnapshot:
         self.commit_sha = head
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
-        command = ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(self._root), *args]
+        # The argv stays a literal list inside the call: the S1 isolation derivation must see that the command is git.
         try:
-            return subprocess.run(command, capture_output=True, timeout=VCS_TIMEOUT_SECONDS, check=False,
-                                  env=_vcs_env())
+            return subprocess.run(["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(self._root), *args],
+                                  capture_output=True, timeout=VCS_TIMEOUT_SECONDS, check=False, env=_vcs_env())
         except (OSError, subprocess.SubprocessError):
             raise custody.CustodyError("ORACLE_CUSTODY_SNAPSHOT_READ_FAILED") from None
 
