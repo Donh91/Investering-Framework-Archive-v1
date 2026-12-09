@@ -972,22 +972,20 @@ class Round7ProbabilityTests(unittest.TestCase):
         kill = doc["renewal_kill"]
         return doc, (doc["verdict"], kill["status"], kill.get("second_comparator"), kill.get("echo_weeks"))
 
-    def test_vdr_weeks_reach_the_kill_through_the_runner(self):
+    def test_a_raw_vdr_map_never_reaches_the_kill_through_the_runner(self):
         rows, bars = self.alternating(), self.bars_from("2026-W50", 14)
         doc, out = self.brier({"rows": rows, "bars": bars})
         self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
         self.assertNotIn("vdr_pairing", doc["renewal_kill"])
         self.assertFalse(any("pair_keys" in w for w in doc["weeks"]) or any("pair_key" in r for r in doc["rows"]))
-        scalar = {w: 0.0 for w in self.WEEKS}  # a weekly mean without row identities never pairs
-        doc, out = self.brier({"rows": rows, "bars": bars, "vdr_weeks": scalar})
-        self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
-        self.assertEqual(doc["renewal_kill"]["vdr_pairing"]["reason"], "VDR_ENTRY_MALFORMED")
-        # A perfect VDR second comparator on the same day, clock, start price and outcome: no gain over it.
-        vdr = {w: {"mean_brier": 0.0, "pair_keys": [[r["day"], r["forecast_clock_utc"], 100.0, 0]
-                                                    for r in rows if r["week"] == w]} for w in self.WEEKS}
-        doc, out = self.brier({"rows": rows, "bars": bars, "vdr_weeks": vdr})
-        self.assertEqual(out, ("PASS", "KILLED", "VDR_v1", 0))
-        self.assertEqual(doc["renewal_kill"]["vdr_pairing"], {"status": "PAIRED", "weeks": 8})
+        # Even a perfect VDR map on the same day, clock, start price and outcome is refused from the inputs:
+        # declared identity is not proof of origin (DOT #212/7562315191).
+        for vdr in ({w: 0.0 for w in self.WEEKS},
+                    {w: {"mean_brier": 0.0, "pair_keys": [[r["day"], r["forecast_clock_utc"], 100.0, 0]
+                                                          for r in rows if r["week"] == w]} for w in self.WEEKS}):
+            doc, out = self.brier({"rows": rows, "bars": bars, "vdr_weeks": vdr})
+            self.assertEqual(out, ("PASS", "NOT_KILLED", "CLIMATOLOGY", 0))
+            self.assertEqual(doc["renewal_kill"]["vdr_pairing"], {"status": "DISABLED", "reason": "RAW_VDR_MAP_REFUSED"})
 
     def test_rows_before_the_first_week_never_reach_the_kill(self):
         pre = self.rows(schema.weeks_from("2026-W42", 8), lambda i: "ELEVATED")

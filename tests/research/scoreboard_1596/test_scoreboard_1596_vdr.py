@@ -259,10 +259,11 @@ class PairingTests(unittest.TestCase):
         return runner.run(reg, {"rows": rows, "bars": self.bars}, now or self.NOW, registration_sha256=digest,
                           lock_commit_utc=sup.LOCK)
 
-    def kill(self, brier_rows, vdr_weeks):
+    def kill(self, brier_rows, vdr_doc):
+        """The official renewal kill with the VDR verdict passed by code (the only route; see runner.run)."""
         reg, digest = sup.registration(BRIER)
-        doc = runner.run(reg, {"rows": brier_rows, "bars": self.bars, "vdr_weeks": vdr_weeks}, self.NOW,
-                         registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        doc = runner.run(reg, {"rows": brier_rows, "bars": self.bars}, self.NOW, registration_sha256=digest,
+                         lock_commit_utc=sup.LOCK, vdr_verdict=vdr_doc)
         self.assertEqual(doc["verdict"], "PASS")
         return doc["renewal_kill"]
 
@@ -275,9 +276,9 @@ class PairingTests(unittest.TestCase):
 
     def test_identical_scored_rows_pair_all_eight_weeks(self):
         vdr = on_time(vdr_rows("2026-W51", 8))
-        weeks = pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW)
-        self.assertEqual(sorted(weeks), self.WEEKS)
-        kill = self.kill(brier_rows_like(vdr), weeks)
+        doc = self.vdr_doc(vdr)
+        self.assertEqual(sorted(pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)), self.WEEKS)
+        kill = self.kill(brier_rows_like(vdr), doc)
         self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]), ("VDR_v1", {"status": "PAIRED", "weeks": 8}))
 
     def test_the_real_cadence_six_vdr_days_never_pair_seven_official_days(self):
@@ -286,16 +287,15 @@ class PairingTests(unittest.TestCase):
         vdr = vdr_rows("2026-W51", 8)
         doc = self.vdr_doc(vdr)
         self.assertEqual(doc["rows"][0]["reason"], "STATE_COMMITTED_AFTER_CLOCK")
-        weeks = pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)
-        self.assertEqual(sorted(weeks), self.WEEKS)
-        kill = self.kill(brier_rows_like(vdr), weeks)
+        self.assertEqual(sorted(pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)), self.WEEKS)
+        kill = self.kill(brier_rows_like(vdr), doc)
         self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]),
                          ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH", "week": "2026-W51"}))
 
     def test_equal_row_counts_on_different_days_never_pair(self):
         vdr = vdr_rows("2026-W51", 8)  # Tuesday to Sunday testable
         official = [r for r in brier_rows_like(vdr) if pf.day_start(r["day"]).weekday() != 6]  # Monday to Saturday
-        kill = self.kill(official, pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW))
+        kill = self.kill(official, self.vdr_doc(vdr))
         self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]["reason"]), ("CLIMATOLOGY", "VDR_ROWS_MISMATCH"))
 
     def test_an_altered_clock_or_start_price_never_pairs(self):
@@ -306,9 +306,9 @@ class PairingTests(unittest.TestCase):
             with self.subTest(changed=name):
                 vdr = copy.deepcopy(base)
                 vdr[10].update(change)
-                weeks = pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW)
-                self.assertEqual(len(weeks), 8)
-                kill = self.kill(brier_rows_like(base), weeks)
+                doc = self.vdr_doc(vdr)
+                self.assertEqual(len(pf.vdr_weeks_from_verdict(doc, as_of=self.NOW)), 8)
+                kill = self.kill(brier_rows_like(base), doc)
                 self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]),
                                  ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_ROWS_MISMATCH",
                                                   "week": base[10]["week"]}))
@@ -319,6 +319,72 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(pf.vdr_weeks_from_verdict(later, as_of=self.NOW), {})
         self.assertEqual(len(pf.vdr_weeks_from_verdict(later, as_of=self.NOW + H)), 8)
         self.assertEqual(pf.vdr_weeks_from_verdict(later, as_of=None), {})
+
+    def test_a_raw_vdr_map_in_the_inputs_is_refused(self):
+        # DOT #212/7562315191: declared identity and time are not proof of origin, so the production
+        # comparator takes no raw map; only code passing a verdict (a custody-checked loader) can pair.
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        raw = pf.vdr_weeks_from_verdict(self.vdr_doc(vdr), as_of=self.NOW)
+        reg, digest = sup.registration(BRIER)
+        doc = runner.run(reg, {"rows": brier_rows_like(vdr), "bars": self.bars, "vdr_weeks": raw}, self.NOW,
+                         registration_sha256=digest, lock_commit_utc=sup.LOCK)
+        self.assertEqual((doc["renewal_kill"]["second_comparator"], doc["renewal_kill"]["vdr_pairing"]),
+                         ("CLIMATOLOGY", {"status": "DISABLED", "reason": "RAW_VDR_MAP_REFUSED"}))
+        self.assertNotIn("vdr", runner.main.__code__.co_names + runner.main.__code__.co_varnames)
+
+    def test_a_rejected_verdict_is_recorded_and_pairs_nothing(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        later = self.vdr_doc(vdr, now=self.NOW + H)
+        kill = self.kill(brier_rows_like(vdr), later)
+        self.assertEqual((kill["second_comparator"], kill["vdr_pairing"]),
+                         ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_VERDICT_REJECTED"}))
+
+    def test_the_verdict_envelope_and_the_brier_domain_are_required(self):
+        good = self.vdr_doc(on_time(vdr_rows("2026-W51", 8)))
+        self.assertEqual(len(pf.vdr_weeks_from_verdict(good, as_of=self.NOW)), 8)
+        for name, change in {
+            "no contract": lambda d: d.pop("contract"),
+            "another contract": lambda d: d.update(contract="X"),
+            "no verdict": lambda d: d.pop("verdict"),
+            "verdict outside the enum": lambda d: d.update(verdict="GREAT"),
+            "no registration sha256": lambda d: d.pop("registration_sha256"),
+            "short registration sha256": lambda d: d.update(registration_sha256="ab" * 8),
+            "no prereg sha256": lambda d: d.pop("prereg_sha256"),
+            "another family": lambda d: d.update(family="F-INT"),
+            "negative mean": lambda d: d["subject_weeks"]["2026-W51"].update(mean_brier=-0.01),
+            "mean above 1": lambda d: d["subject_weeks"]["2026-W51"].update(mean_brier=1.01),
+            "unrepresentable mean": lambda d: d["subject_weeks"]["2026-W51"].update(mean_brier=10 ** 400),
+            "unrepresentable price": lambda d: d["subject_weeks"]["2026-W51"]["pair_keys"][0].__setitem__(2, 10 ** 400),
+        }.items():
+            with self.subTest(change=name):
+                bad = copy.deepcopy(good)
+                change(bad)
+                self.assertEqual(pf.vdr_weeks_from_verdict(bad, as_of=self.NOW), {})
+
+    def test_the_consumer_rejects_an_impossible_mean(self):
+        # DOT's 8-week example: one impossible negative mean with identical row keys must not flip the kill.
+        p = pf.params(sup.registration(BRIER)[0])
+        weeks = [{"week": w, "valid": True, "pending_rows": 0, "testable_rows": 7, "renewal_week": True,
+                  "monday_state": ("BUILDING", "HIGH")[i % 2],
+                  "mean_brier": {"SUBJECT": 0.1, "CONSTANT_ELEVATED": 0.2, "CLIMATOLOGY": 0.15}}
+                 for i, w in enumerate(self.WEEKS)]
+        keys = {w: [[(schema.week_start(w) + timedelta(days=d)).strftime("%Y-%m-%d"),
+                     sup.z(schema.week_start(w) + timedelta(days=d, hours=6)), 100.125, 0] for d in range(7)]
+                for w in self.WEEKS}
+        vdr = {w: {"mean_brier": 0.17, "pair_keys": k} for w, k in keys.items()}
+        self.assertEqual(pf.renewal_kill(weeks, p, vdr_weeks=vdr, pair_keys=keys)["status"], "NOT_KILLED")
+        for value in (-1.0, 2.0, 10 ** 400, True):
+            with self.subTest(mean=str(value)[:12]):
+                bad = copy.deepcopy(vdr)
+                bad[self.WEEKS[0]]["mean_brier"] = value
+                out = pf.renewal_kill(weeks, p, vdr_weeks=bad, pair_keys=keys)
+                self.assertEqual((out["status"], out["second_comparator"], out["vdr_pairing"]["reason"]),
+                                 ("NOT_KILLED", "CLIMATOLOGY", "VDR_ENTRY_MALFORMED"))
+
+    def test_the_same_rows_note_promises_the_grid_not_identical_scored_sets(self):
+        note = sup.registration(VDR)[0]["notes"][0]
+        self.assertIn("same eligible daily grid and event", note)
+        self.assertIn("does not guarantee identical scored sets", note)
 
     def test_malformed_row_identities_in_a_verdict_pair_nothing(self):
         good = self.vdr_doc(on_time(vdr_rows("2026-W51", 8)))
