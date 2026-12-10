@@ -83,7 +83,7 @@
   "contract": "RESEARCH_META_ORCHESTRATOR_STATE_v1",
   "controller_conflicts": [],
   "deep_research_authorized": false,
-  "evidence_fingerprint": "51d1fddfeb04ccab538d2931907d3dd9625fa8a97d44bbde083217ca8f25bc64",
+  "evidence_fingerprint": "19bab6a414b10bdb9255392f1ed601bd1985b7f167cb18c7cd610b13c415b603",
   "execution_proof": {
     "action_id": "13d1b85e8767f77d95a3",
     "canonical_effect": false,
@@ -125,21 +125,6 @@
       "source": "SHADOW_REGISTRY",
       "specialist_action": "RECOVER_EVALUATOR",
       "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
-    },
-    {
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
-      "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_EXACT",
-      "orchestrator_action": "SUPPRESS_DUPLICATE_RESEARCH",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-b48f43cde9781341"
     },
     {
       "canonical_effect": false,
@@ -200,6 +185,21 @@
       "source": "CYCLE_NAVIGATOR",
       "specialist_action": "CONTINUE_CALIBRATION",
       "target": ""
+    },
+    {
+      "canonical_effect": false,
+      "decision_surface": "CALIBRATION_QUALITY",
+      "evidence_fingerprint": "1ca739f2b7e8a6f6c7021a330fac1bcdf7a94cabb2f5a59c228c875cfbea0a27",
+      "execution_mode": "AUTO_OBSERVE",
+      "impact_tier": "LOW",
+      "novelty_verdict": null,
+      "orchestrator_action": "WAIT_FOR_EVIDENCE",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "No evidence-backed escalation or surviving AI research hypothesis justified a new bounded research item.",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "CONTINUE_OBSERVING",
+      "target": "MONTHLY_AI_LEARNING_COUNCIL"
     },
     {
       "canonical_effect": false,
