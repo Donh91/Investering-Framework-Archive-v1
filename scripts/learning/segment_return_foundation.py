@@ -6,9 +6,17 @@ import csv
 import json
 import math
 import statistics
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+# One reviewed exclusion policy for every capitalization proxy: reuse the AMS owner list, never fork it.
+from scripts.data_ping.auto_market_state import NON_BETA_PROXY_EXCLUSIONS as NON_BETA_EXCLUSIONS  # noqa: E402
 
 CONTRACT = "SEGMENT_RETURN_RESEARCH_FOUNDATION_v1"
 SOURCE_CONTRACT = "C5E_TOP100_BREADTH_OWNER_v1_2"
@@ -19,6 +27,23 @@ RANK_BUCKETS = {
     "RANK_26_50": (26, 50),
     "RANK_51_100": (51, 100),
 }
+
+# Beta-eligible bands use the same rank windows and exact-id exclusion policy as
+# auto_market_state.capitalization_transmission_proxy (parity is tested).
+NON_BETA_POLICY_ID = "CAP_TRANSMISSION_NON_BETA_EXCLUSIONS_2026_10_01_A"
+BETA_BANDS = {
+    "BETA_LARGE_3_20": (3, 20),
+    "BETA_MID_21_50": (21, 50),
+    "BETA_SMALL_51_100": (51, 100),
+}
+AMS_BAND_FOR_BETA_BAND = {
+    "BETA_LARGE_3_20": "LARGE_ALT_PROXY",
+    "BETA_MID_21_50": "MID_ALT_PROXY",
+    "BETA_SMALL_51_100": "SMALL_ALT_PROXY",
+}
+# Diagnostic only: a band member that never moves is surfaced for AMS policy review, never auto-excluded.
+SUSPECTED_NON_BETA_MIN_OBSERVATIONS = 10
+SUSPECTED_NON_BETA_MAX_ABS_DAILY_RETURN = 0.005
 
 # Mirror the repository's existing 4h settled-interval convention (3.5-4.5h)
 # proportionally for a 24h research interval: 24h +/- 12.5% = 21-27h.
@@ -160,11 +185,15 @@ def cohort_return(
     current_normalized_ids: set[str],
     low: int,
     high: int,
+    exclude: Any = (),
+    member_returns_out: dict[str, float] | None = None,
 ) -> dict[str, Any]:
-    cohort = [
+    window = [
         row for row in prior_rows.values()
         if low <= int(row["filtered_rank"]) <= high
     ]
+    cohort = [row for row in window if row["asset_id"] not in exclude]
+    excluded_ids = sorted(row["asset_id"] for row in window if row["asset_id"] in exclude)
     returns: list[float] = []
     market_caps: list[float] = []
     matched_assets: list[str] = []
@@ -180,6 +209,8 @@ def cohort_return(
         else:
             returns.append(value)
             matched_assets.append(asset_id)
+            if member_returns_out is not None:
+                member_returns_out[asset_id] = value
             if asset_id not in current_normalized_ids:
                 raw_fallback_assets.append(asset_id)
         cap = finite_positive(row.get("market_cap_usd"))
@@ -200,6 +231,8 @@ def cohort_return(
         "prior_market_cap_median_usd": statistics.median(market_caps) if market_caps else None,
         "prior_market_cap_max_usd": max(market_caps) if market_caps else None,
         "matched_asset_ids": matched_assets,
+        "excluded_non_beta_asset_ids": excluded_ids,
+        "non_beta_member_ids": sorted(row["asset_id"] for row in cohort if row["asset_id"] in NON_BETA_EXCLUSIONS),
     }
 
 
@@ -207,7 +240,10 @@ def eligible_daily_interval(interval_hours: float) -> bool:
     return DAILY_INTERVAL_MIN_HOURS <= interval_hours <= DAILY_INTERVAL_MAX_HOURS
 
 
-def build_rows(snapshot_root: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def build_rows(
+    snapshot_root: Path,
+    member_returns_out: dict[str, list[float]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     snapshots = canonical_daily_snapshots(snapshot_root)
     output_rows: list[dict[str, Any]] = []
     lineage: list[dict[str, Any]] = []
@@ -232,6 +268,17 @@ def build_rows(snapshot_root: Path) -> tuple[list[dict[str, Any]], list[dict[str
             name: cohort_return(prior_rows, current_prices, current_normalized_ids, low, high)
             for name, (low, high) in RANK_BUCKETS.items()
         }
+        band_member_returns: dict[str, float] = {}
+        beta_bands = {
+            name: cohort_return(
+                prior_rows, current_prices, current_normalized_ids, low, high,
+                exclude=NON_BETA_EXCLUSIONS, member_returns_out=band_member_returns,
+            )
+            for name, (low, high) in BETA_BANDS.items()
+        }
+        if member_returns_out is not None and interval_ok:
+            for asset_id, value in band_member_returns.items():
+                member_returns_out.setdefault(asset_id, []).append(value)
         raw_returns = {
             "BTC": btc_raw,
             "ETH": eth_raw,
@@ -239,6 +286,7 @@ def build_rows(snapshot_root: Path) -> tuple[list[dict[str, Any]], list[dict[str
             "RANK_26_50": buckets["RANK_26_50"]["return"],
             "RANK_51_100": buckets["RANK_51_100"]["return"],
             "MICROCAPS": None,
+            **{name: beta_bands[name]["return"] for name in BETA_BANDS},
         }
 
         row = {
@@ -253,8 +301,10 @@ def build_rows(snapshot_root: Path) -> tuple[list[dict[str, Any]], list[dict[str
             "RANK_26_50": raw_returns["RANK_26_50"] if interval_ok else None,
             "RANK_51_100": raw_returns["RANK_51_100"] if interval_ok else None,
             "MICROCAPS": None,
+            **{name: (raw_returns[name] if interval_ok else None) for name in BETA_BANDS},
             "raw_point_to_point_returns": raw_returns,
             "bucket_diagnostics": buckets,
+            "beta_band_diagnostics": beta_bands,
         }
         output_rows.append(row)
         lineage.append({
@@ -277,6 +327,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     fields = [
         "date", "prior_date", "interval_hours", "daily_interval_eligible",
         "BTC", "ETH", "RANK_3_25", "RANK_26_50", "RANK_51_100", "MICROCAPS",
+        *BETA_BANDS,
     ]
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
@@ -286,7 +337,8 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def build_report(snapshot_root: Path, csv_path: Path, generated_at_utc: str | None = None) -> dict[str, Any]:
-    rows, lineage = build_rows(snapshot_root)
+    member_returns: dict[str, list[float]] = {}
+    rows, lineage = build_rows(snapshot_root, member_returns)
     generated = (
         parse_utc(generated_at_utc).isoformat().replace("+00:00", "Z")
         if generated_at_utc and parse_utc(generated_at_utc)
@@ -303,6 +355,53 @@ def build_report(snapshot_root: Path, csv_path: Path, generated_at_utc: str | No
             for bucket in RANK_BUCKETS
         )
     )
+    eligible = [row for row in rows if row["daily_interval_eligible"]]
+    suspected = sorted(
+        (
+            {
+                "asset_id": asset_id,
+                "observations": len(values),
+                "max_abs_daily_return": round(max(abs(value) for value in values), 8),
+                "action": "REVIEW_FOR_AMS_POLICY_NOT_EXCLUDED",
+            }
+            for asset_id, values in member_returns.items()
+            if asset_id not in NON_BETA_EXCLUSIONS
+            and len(values) >= SUSPECTED_NON_BETA_MIN_OBSERVATIONS
+            and max(abs(value) for value in values) < SUSPECTED_NON_BETA_MAX_ABS_DAILY_RETURN
+        ),
+        key=lambda item: item["asset_id"],
+    )
+    beta_eligible_bands = {
+        "status": "RESEARCH_ONLY_PENDING_TAXONOMY_DECISION",
+        "canonical_market_cap_band_mapping": False,
+        "windows": {name: list(window) for name, window in BETA_BANDS.items()},
+        "auto_market_state_band_parity": AMS_BAND_FOR_BETA_BAND,
+        "non_beta_exclusion_policy": {
+            "policy_id": NON_BETA_POLICY_ID,
+            "source": "scripts/data_ping/auto_market_state.py:NON_BETA_PROXY_EXCLUSIONS",
+            "match_semantics": "EXACT_ASSET_ID_ONLY_NO_HEURISTIC_INFERENCE",
+            "excluded_asset_ids": sorted(NON_BETA_EXCLUSIONS),
+        },
+        "return_method": "PRIOR_SNAPSHOT_FROZEN_RANK_WINDOW_MINUS_POLICY_EXCLUSIONS_EQUAL_WEIGHT_FULL_MEMBERSHIP_PRICE_COVERAGE",
+        "complete_daily_row_count": sum(
+            1 for row in eligible
+            if all(row["beta_band_diagnostics"][name]["complete_price_coverage"] for name in BETA_BANDS)
+        ),
+        "legacy_rank_proxy_non_beta_member_days": {
+            bucket: sum(len(row["bucket_diagnostics"][bucket]["non_beta_member_ids"]) for row in eligible)
+            for bucket in RANK_BUCKETS
+        },
+        "suspected_unlisted_non_beta": suspected,
+        "suspicion_rule": {
+            "minimum_daily_observations": SUSPECTED_NON_BETA_MIN_OBSERVATIONS,
+            "max_abs_daily_return_below": SUSPECTED_NON_BETA_MAX_ABS_DAILY_RETURN,
+            "effect": "DIAGNOSTIC_ONLY_NO_AUTOMATIC_EXCLUSION",
+        },
+        "decision_required": (
+            "Owner contract decision: whether these AMS rank windows plus the reviewed exclusion policy become "
+            "the canonical LARGE/MID/SMALL taxonomy for GOVERNED_SEGMENT_RETURN_SERIES_v1. MICROCAPS stays unavailable."
+        ),
+    }
     return {
         "contract": CONTRACT,
         "status": "RESEARCH_ONLY_NOT_DEL_OWNER",
@@ -328,6 +427,7 @@ def build_report(snapshot_root: Path, csv_path: Path, generated_at_utc: str | No
         "csv_path": csv_path.as_posix(),
         "rows": rows,
         "lineage": lineage,
+        "beta_eligible_bands": beta_eligible_bands,
         "rank_proxy_semantics": {
             "RANK_3_25": "Prior snapshot filtered CoinGecko market-cap ranks 3-25, research proxy only.",
             "RANK_26_50": "Prior snapshot filtered CoinGecko market-cap ranks 26-50, research proxy only.",
@@ -344,6 +444,7 @@ def build_report(snapshot_root: Path, csv_path: Path, generated_at_utc: str | No
                 "MICROCAP_RETURN_OWNER_MISSING",
                 "RANK_PROXIES_MUST_NOT_BE_RELABELED_AS_CAP_BUCKETS",
             ],
+            "resolved_preconditions": ["NON_BETA_CONTAMINATION_REMOVED_IN_BETA_ELIGIBLE_BANDS"],
         },
         "authority": {
             "research_only": True,
