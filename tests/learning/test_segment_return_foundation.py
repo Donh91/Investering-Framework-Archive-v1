@@ -260,8 +260,88 @@ class SegmentReturnFoundationTests(unittest.TestCase):
             header = csv_path.read_text(encoding="utf-8").splitlines()[0]
             self.assertEqual(
                 header,
-                "date,prior_date,interval_hours,daily_interval_eligible,BTC,ETH,RANK_3_25,RANK_26_50,RANK_51_100,MICROCAPS",
+                "date,prior_date,interval_hours,daily_interval_eligible,BTC,ETH,RANK_3_25,RANK_26_50,RANK_51_100,MICROCAPS,"
+                "BETA_LARGE_3_20,BETA_MID_21_50,BETA_SMALL_51_100",
             )
+            # The beta-eligible bands remove a reviewed contamination source; they do not settle
+            # the canonical taxonomy, so DEL stays fail-closed.
+            self.assertEqual(report["beta_eligible_bands"]["status"], "RESEARCH_ONLY_PENDING_TAXONOMY_DECISION")
+            self.assertFalse(report["beta_eligible_bands"]["canonical_market_cap_band_mapping"])
+            self.assertIn(
+                "RANK_PROXIES_MUST_NOT_BE_RELABELED_AS_CAP_BUCKETS",
+                report["del_activation"]["blockers"],
+            )
+
+    def two_day_beta_fixture(self, root: Path, *, drop_member: str | None = None) -> None:
+        """Ranks 3-20 hold 17 beta assets (+10%) and one AMS-listed non-beta asset (0%)."""
+        prior = [row("bitcoin", 1, 100.0, 1000.0), row("ethereum", 2, 50.0, 500.0)]
+        current = [row("bitcoin", 1, 100.0, 1000.0), row("ethereum", 2, 50.0, 500.0)]
+        for rank in range(3, 21):
+            asset = "tether-gold" if rank == 5 else f"beta{rank}"
+            prior.append(row(asset, rank, 10.0, 100.0 - rank))
+            if asset == drop_member:
+                continue
+            current.append(row(asset, rank, 10.0 if asset == "tether-gold" else 11.0, 100.0 - rank))
+        self.write_snapshot(root, "2026-09-26", snapshot("2026-09-26T10:00:00Z", prior))
+        self.write_snapshot(root, "2026-09-27", snapshot("2026-09-27T10:00:00Z", current))
+
+    def test_beta_band_excludes_ams_listed_non_beta_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "breadth"
+            self.two_day_beta_fixture(root)
+            rows, _ = foundation.build_rows(root)
+            beta = rows[0]["beta_band_diagnostics"]["BETA_LARGE_3_20"]
+            self.assertAlmostEqual(rows[0]["BETA_LARGE_3_20"], 0.10)
+            self.assertEqual(beta["excluded_non_beta_asset_ids"], ["tether-gold"])
+            self.assertEqual(beta["cohort_count"], 17)
+            # The legacy rank proxy keeps its published semantics and stays contaminated.
+            self.assertAlmostEqual(rows[0]["RANK_3_25"], 17 * 0.10 / 18)
+            self.assertEqual(rows[0]["bucket_diagnostics"]["RANK_3_25"]["non_beta_member_ids"], ["tether-gold"])
+
+    def test_excluded_member_without_price_does_not_block_beta_band(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "breadth"
+            self.two_day_beta_fixture(root, drop_member="tether-gold")
+            rows, _ = foundation.build_rows(root)
+            self.assertAlmostEqual(rows[0]["BETA_LARGE_3_20"], 0.10)
+            self.assertIsNone(rows[0]["RANK_3_25"])
+
+    def test_beta_band_keeps_full_membership_rule(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "breadth"
+            self.two_day_beta_fixture(root, drop_member="beta7")
+            rows, _ = foundation.build_rows(root)
+            self.assertIsNone(rows[0]["BETA_LARGE_3_20"])
+            self.assertEqual(rows[0]["beta_band_diagnostics"]["BETA_LARGE_3_20"]["missing_asset_ids"], ["beta7"])
+
+    def test_beta_windows_and_policy_match_auto_market_state(self) -> None:
+        from scripts.data_ping import auto_market_state as ams
+
+        breadth = {"constituents": [
+            {"asset_id": f"a{rank}", "filtered_rank": rank, "change_24h_pct": 1.0} for rank in range(1, 101)
+        ]}
+        proxy = ams.capitalization_transmission_proxy(breadth)
+        windows = {name: tuple(proxy["buckets"][name]["rank_window"]) for name in foundation.AMS_BAND_FOR_BETA_BAND.values()}
+        mine = {foundation.AMS_BAND_FOR_BETA_BAND[name]: window for name, window in foundation.BETA_BANDS.items()}
+        self.assertEqual(windows, mine)
+        self.assertEqual(proxy["non_beta_exclusion_policy"]["policy_id"], foundation.NON_BETA_POLICY_ID)
+        self.assertIs(foundation.NON_BETA_EXCLUSIONS, ams.NON_BETA_PROXY_EXCLUSIONS)
+
+    def test_stable_like_unlisted_asset_is_flagged_but_not_excluded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "breadth"
+            for day in range(1, 13):
+                rows = [row("bitcoin", 1, 100.0 + day, 1000.0), row("ethereum", 2, 50.0, 500.0)]
+                rows.append(row("quiet-dollar", 60, 1.0 + (0.0005 if day % 2 else 0.0), 10.0))
+                rows.append(row("wild", 61, 10.0 * (1.1 if day % 2 else 1.0), 9.0))
+                stamp = f"2026-10-{day:02d}T10:00:00Z"
+                self.write_snapshot(root, stamp[:10], snapshot(stamp, rows))
+            report = foundation.build_report(root, Path(tmp) / "f.csv", "2026-10-13T00:00:00Z")
+            flagged = report["beta_eligible_bands"]["suspected_unlisted_non_beta"]
+            self.assertEqual([item["asset_id"] for item in flagged], ["quiet-dollar"])
+            self.assertEqual(flagged[0]["action"], "REVIEW_FOR_AMS_POLICY_NOT_EXCLUDED")
+            members = report["rows"][-1]["beta_band_diagnostics"]["BETA_SMALL_51_100"]["matched_asset_ids"]
+            self.assertIn("quiet-dollar", members)
 
     def test_invalid_snapshot_is_ignored_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
