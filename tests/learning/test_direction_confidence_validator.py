@@ -355,6 +355,96 @@ def test_qa_commit_is_not_a_canonical_main_source_even_after_merge(tmp_path, mer
         owner.exact_hourly_close_at_commit(root, qa_commit, datetime(2026, 8, 31, 11, tzinfo=timezone.utc), "BTC")
 
 
+MAIN_SHA = "a" * 40
+SOURCE_SHA = "b" * 40
+
+
+def fake_git(fail_phase=None, exc=None):
+    """Every git call of require_canonical_main_commit answered offline: a shallow checkout whose remote main has
+    SOURCE_SHA on its first-parent history. `fail_phase` raises `exc` instead of answering."""
+    import subprocess
+    calls = []
+
+    def run(cmd, **kwargs):
+        phase = cmd[1]
+        calls.append(phase)
+        if phase == fail_phase:
+            raise exc
+        out = {"ls-remote": MAIN_SHA + "\trefs/heads/main\n", "rev-parse": "true\n",
+               "rev-list": MAIN_SHA + "\n" + SOURCE_SHA + "\n"}.get(phase, "")
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="remote: https://token@example.invalid secret")
+    return run, calls
+
+
+@pytest.mark.parametrize("phase", ["ls-remote", "rev-parse", "cat-file", "fetch", "rev-list"])
+@pytest.mark.parametrize("kind", ["TimeoutExpired", "FileNotFoundError"])
+def test_canonical_main_git_failure_names_only_its_phase_and_kind(tmp_path, monkeypatch, capsys, phase, kind):
+    import subprocess
+    exc = subprocess.TimeoutExpired(["git", phase, "https://token@example.invalid"], 60) if kind == "TimeoutExpired" \
+        else FileNotFoundError(2, "No such file", "/secret/path/git")
+    run, calls = fake_git(phase, exc)
+    monkeypatch.setattr(owner.subprocess, "run", run)
+    monkeypatch.setattr(owner, "_CANONICAL_MAIN_CACHE", {})
+    with pytest.raises(RuntimeError, match="^CANONICAL_MAIN_AUTHORITY_UNAVAILABLE$"):
+        owner.require_canonical_main_commit(tmp_path, SOURCE_SHA)
+    assert calls[-1] == phase
+    err = capsys.readouterr().err
+    assert err == f"CANONICAL_MAIN_GIT_FAILURE phase={phase} kind={kind}\n"   # nothing else: no stderr, URL or path
+
+
+def test_canonical_main_success_and_membership_print_nothing(tmp_path, monkeypatch, capsys):
+    run, calls = fake_git()
+    monkeypatch.setattr(owner.subprocess, "run", run)
+    monkeypatch.setattr(owner, "_CANONICAL_MAIN_CACHE", {})
+    assert owner.require_canonical_main_commit(tmp_path, SOURCE_SHA) == MAIN_SHA
+    assert calls == ["ls-remote", "rev-parse", "cat-file", "fetch", "rev-list"]
+    monkeypatch.setattr(owner, "_CANONICAL_MAIN_CACHE", {})
+    with pytest.raises(RuntimeError, match="SOURCE_COMMIT_NOT_ON_CANONICAL_MAIN"):
+        owner.require_canonical_main_commit(tmp_path, "c" * 40)
+    assert capsys.readouterr().err == ""
+
+
+MEASURED_FULL_HISTORY_FETCH_SECONDS = 81   # depth-1 checkout -> --unshallow of main, 24,996 commits / 569 MB, 2026-12-09
+
+
+def slow_history_fetch(fetch_seconds):
+    """Offline git where the history fetch needs `fetch_seconds` and every other call is instant: a call whose
+    timeout is shorter than its duration raises TimeoutExpired, exactly as subprocess.run would."""
+    import subprocess
+    run, calls = fake_git()
+    timeouts = {}
+
+    def timed(cmd, **kwargs):
+        timeouts.setdefault(cmd[1], kwargs.get("timeout"))
+        if cmd[1] == "fetch" and (kwargs.get("timeout") is None or kwargs["timeout"] < fetch_seconds):
+            calls.append("fetch")
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return run(cmd, **kwargs)
+    return timed, calls, timeouts
+
+
+def test_full_main_history_fetch_has_its_own_bound_and_other_git_calls_keep_60s(tmp_path, monkeypatch, capsys):
+    run, calls, timeouts = slow_history_fetch(MEASURED_FULL_HISTORY_FETCH_SECONDS)
+    monkeypatch.setattr(owner.subprocess, "run", run)
+    monkeypatch.setattr(owner, "_CANONICAL_MAIN_CACHE", {})
+    assert owner.require_canonical_main_commit(tmp_path, SOURCE_SHA) == MAIN_SHA
+    assert calls == ["ls-remote", "rev-parse", "cat-file", "fetch", "rev-list"]   # same authority chain, still --unshallow
+    assert {phase: t for phase, t in timeouts.items() if phase != "fetch"} == {
+        "ls-remote": 60, "rev-parse": 60, "cat-file": 60, "rev-list": 60}
+    assert 60 < timeouts["fetch"] <= 240   # bounded: checkout + tests + fetch + ~4 min validation fit the 10 min job
+    assert capsys.readouterr().err == ""
+
+
+def test_history_fetch_beyond_its_bound_still_fails_closed_with_phase_receipt(tmp_path, monkeypatch, capsys):
+    run, calls, timeouts = slow_history_fetch(241)
+    monkeypatch.setattr(owner.subprocess, "run", run)
+    monkeypatch.setattr(owner, "_CANONICAL_MAIN_CACHE", {})
+    with pytest.raises(RuntimeError, match="^CANONICAL_MAIN_AUTHORITY_UNAVAILABLE$"):
+        owner.require_canonical_main_commit(tmp_path, SOURCE_SHA)
+    assert calls[-1] == "fetch" and "rev-list" not in calls      # no membership answer without the history
+    assert capsys.readouterr().err == "CANONICAL_MAIN_GIT_FAILURE phase=fetch kind=TimeoutExpired\n"
+
+
 def test_registration_must_have_its_config_and_binding_on_main(tmp_path):
     root, pred_path, _, _ = complete_ledger_fixture(tmp_path, with_outcome=False)
     (root / REGISTRY).write_text("# No T12 registration on this source commit\n")
