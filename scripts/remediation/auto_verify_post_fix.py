@@ -69,6 +69,102 @@ def json_path(value: Any, dotted: str) -> Any:
     return current
 
 
+def first_attempt_success(row: dict[str, Any]) -> bool:
+    attempt = row.get("run_attempt")
+    return type(attempt) is int and attempt == 1 and row.get("conclusion") == "success"
+
+
+def natural_scheduled_sample(
+    repo_root: Path,
+    task: dict[str, Any],
+    predicate: dict[str, Any],
+    run_provider: Callable[[str], list[dict[str, Any]]],
+) -> tuple[str, int, str, list[dict[str, Any]] | None, str]:
+    """Newest natural schedule runs on main at or after the evidence floor.
+
+    Returns (workflow, count, evidence_floor, sample, error); sample is None
+    when the evidence floor is invalid. Rerunning an old due event is not a
+    fresh natural observation.
+    """
+    workflow = str(predicate.get("workflow") or "")
+    count = int(predicate.get("count") or 0)
+    merge_sha = str(task.get("merge_commit_sha") or "")
+    evidence_floor = str(predicate.get("after_sha") or merge_sha)
+    if predicate.get("after_sha") and not is_ancestor(repo_root, merge_sha, evidence_floor):
+        return workflow, count, evidence_floor, None, f"{workflow}: INVALID_EVIDENCE_FLOOR after_sha={evidence_floor} task_merge_sha={merge_sha}"
+    runs = sorted(run_provider(workflow), key=lambda row: str(row.get("created_at") or ""), reverse=True)
+    seen_ids: set[int] = set()
+    natural: list[dict[str, Any]] = []
+    for row in runs:
+        run_id = row.get("id")
+        if type(run_id) is not int or run_id <= 0 or run_id in seen_ids:
+            continue
+        seen_ids.add(run_id)
+        if (
+            row.get("event") != "schedule"
+            or row.get("head_branch") != "main"
+            or row.get("status") != "completed"
+            or not is_ancestor(repo_root, evidence_floor, str(row.get("head_sha") or ""))
+        ):
+            continue
+        # The runs API returns only the LATEST attempt for each run id.
+        # A rerun obscures the original result. Keep its chronological slot
+        # and count it NOT successful, never let an older success replace it.
+        natural.append(row)
+    return workflow, count, evidence_floor, natural[:count] if count > 0 else [], ""
+
+
+def run_snapshot_commit(repo_root: Path, subject: str, author: str, path: str, run_head: str) -> tuple[str, str]:
+    """The single commit in HEAD history that this run published for `path`.
+
+    Returns (commit, "") or ("", reason). Fails closed on no match, more than
+    one match (a rerun publishes again), a foreign author, a commit that does
+    not descend from the run head, or a commit that did not write `path`.
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "log", "--format=%H%x1f%an%x1f%s", "--fixed-strings", f"--grep={subject}", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return "", "SNAPSHOT_LOOKUP_FAILED"
+    exact = [parts for parts in (line.split("\x1f") for line in proc.stdout.splitlines()) if len(parts) == 3 and parts[2] == subject]
+    if not exact:
+        return "", "SNAPSHOT_COMMIT_MISSING"
+    if len(exact) > 1:
+        return "", f"SNAPSHOT_COMMIT_AMBIGUOUS={len(exact)}"
+    commit, commit_author, _ = exact[0]
+    if commit_author != author:
+        return "", f"SNAPSHOT_AUTHOR={commit_author}"
+    if not is_ancestor(repo_root, run_head, commit):
+        return "", "SNAPSHOT_NOT_FROM_RUN_HEAD"
+    changed = subprocess.run(
+        ["git", "-C", str(repo_root), "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if changed.returncode != 0 or path not in changed.stdout.splitlines():
+        return "", "SNAPSHOT_PATH_NOT_WRITTEN"
+    return commit, ""
+
+
+def read_snapshot(repo_root: Path, commit: str, path: str) -> Any:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "show", f"{commit}:{path}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
 def evaluate_predicate(
     repo_root: Path,
     task: dict[str, Any],
@@ -95,42 +191,57 @@ def evaluate_predicate(
         run_states = [f"{row.get('id')}:{row.get('conclusion')}" for row in sample]
         return ok, f"{workflow}: evidence_floor={evidence_floor_sha} successful_runs={successes}/{count} sampled_runs={','.join(run_states)}"
     if kind == "N_NATURAL_SCHEDULED_SUCCESSFUL_RUNS":
-        # Rerunning an old due event is not a fresh natural observation.
-        workflow = str(predicate.get("workflow") or "")
-        count = int(predicate.get("count") or 0)
-        merge_sha = str(task.get("merge_commit_sha") or "")
-        evidence_floor = str(predicate.get("after_sha") or merge_sha)
-        if predicate.get("after_sha") and not is_ancestor(repo_root, merge_sha, evidence_floor):
-            return False, f"{workflow}: INVALID_EVIDENCE_FLOOR after_sha={evidence_floor} task_merge_sha={merge_sha}"
-        runs = sorted(run_provider(workflow), key=lambda row: str(row.get("created_at") or ""), reverse=True)
-        seen_ids: set[int] = set()
-        natural: list[dict[str, Any]] = []
-        for row in runs:
-            run_id = row.get("id")
-            if type(run_id) is not int or run_id <= 0 or run_id in seen_ids:
-                continue
-            seen_ids.add(run_id)
-            if (
-                row.get("event") != "schedule"
-                or row.get("head_branch") != "main"
-                or row.get("status") != "completed"
-                or not is_ancestor(repo_root, evidence_floor, str(row.get("head_sha") or ""))
-            ):
-                continue
-            # The runs API returns only the LATEST attempt for each run id.
-            # A rerun obscures the original result. Keep its chronological slot
-            # and count it NOT successful, never let an older success replace it.
-            natural.append(row)
-        sample = natural[:count] if count > 0 else []
-
-        def first_attempt_success(row: dict[str, Any]) -> bool:
-            attempt = row.get("run_attempt")
-            return type(attempt) is int and attempt == 1 and row.get("conclusion") == "success"
-
+        workflow, count, evidence_floor, sample, error = natural_scheduled_sample(repo_root, task, predicate, run_provider)
+        if sample is None:
+            return False, error
         successes = sum(first_attempt_success(row) for row in sample)
         ok = count > 0 and len(sample) == count and successes == count
         states = ",".join(f"{row['id']}#{row.get('run_attempt')}:{row.get('conclusion')}" for row in sample)
         return ok, f"{workflow}: first_attempt_schedule_only evidence_floor={evidence_floor} successful_runs={successes}/{count} sampled_runs={states}"
+    if kind == "N_NATURAL_SCHEDULED_RUN_SNAPSHOTS":
+        # Same natural selection, but each sampled run must be judged by the
+        # snapshot that run itself published, never by the floating file.
+        workflow, count, evidence_floor, sample, error = natural_scheduled_sample(repo_root, task, predicate, run_provider)
+        if sample is None:
+            return False, error
+        path = str(predicate.get("snapshot_path") or "")
+        template = str(predicate.get("snapshot_commit_subject") or "")
+        author = str(predicate.get("snapshot_commit_author") or "")
+        fields = predicate.get("snapshot_fields")
+        if not path or "{run_id}" not in template or not author or not isinstance(fields, dict) or not fields:
+            return False, f"{workflow}: INVALID_SNAPSHOT_SPEC"
+        failures: list[str] = []
+        bound: list[str] = []
+        for row in sample:
+            run_id = row["id"]
+            if not first_attempt_success(row):
+                failures.append(f"{run_id}#{row.get('run_attempt')}:{row.get('conclusion')}")
+                continue
+            subject = template.replace("{run_id}", str(run_id))
+            commit, problem = run_snapshot_commit(repo_root, subject, author, path, str(row.get("head_sha") or ""))
+            if problem:
+                failures.append(f"{run_id}:{problem}")
+                continue
+            snapshot = read_snapshot(repo_root, commit, path)
+            if not isinstance(snapshot, dict):
+                failures.append(f"{run_id}:SNAPSHOT_UNREADABLE")
+                continue
+            mismatched: list[str] = []
+            for field, expected in sorted(fields.items()):
+                try:
+                    actual = json_path(snapshot, str(field))
+                except KeyError:
+                    mismatched.append(f"{field}=<missing>")
+                    continue
+                if actual != expected:
+                    mismatched.append(f"{field}={actual!r}")
+            if mismatched:
+                failures.append(f"{run_id}:{commit[:12]}:" + ",".join(mismatched))
+                continue
+            bound.append(f"{run_id}#1@{commit}")
+        ok = count > 0 and len(sample) == count and not failures
+        detail = "PASS" if not failures else ";".join(failures)
+        return ok, f"{workflow}: first_attempt_schedule_snapshots evidence_floor={evidence_floor} bound={len(bound)}/{count} snapshots={','.join(bound)} checks={detail}"
     if kind == "N_HEALTH_HISTORY_MATCH":
         count = int(predicate.get("count") or 0)
         task_merge_sha = str(task.get("merge_commit_sha") or "")
