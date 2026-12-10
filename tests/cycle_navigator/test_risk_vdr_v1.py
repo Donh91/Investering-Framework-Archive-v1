@@ -84,6 +84,50 @@ class ClassifyBoundaryTest(unittest.TestCase):
         self.assertEqual(issuer.vdr_weak_percentile([2.0, 1.0, 3.0, 4.0]), 0.5)
 
 
+class ExactBoundaryEvaluateTest(unittest.TestCase):
+    """Codex P2 on #2496 (discussion_r4869835480): on complete positive tapes a close exactly on a threshold keeps the
+    inclusive state. In floats 80,000 / 100,000 - 1 is -0.19999999999999996 (ELEVATED instead of HIGH) and
+    90,000 / 100,000 - 1 is -0.09999999999999998 (BUILDING instead of ELEVATED), while the record shows -20 and -10."""
+
+    @staticmethod
+    def drawdown_tape(close, base):
+        # The last nine days sit flat at ``close`` (so sigma168h is the lowest daily sample, vpct 2/90) after a
+        # calm tape around ``base`` with one 100,000 close 400 hours back as the 30-day peak.
+        return series(calm_now, start=base, extra={**{age: close for age in range(1, 217)}, 400: 100000.0})
+
+    def test_exact_drawdown_thresholds_are_inclusive(self):
+        for close, base, state in ((80000.0, 90000.0, "HIGH"), (90000.0, 95000.0, "ELEVATED"),
+                                   (95000.0, 97000.0, "BUILDING")):
+            with self.subTest(close=close):
+                result = issuer.vdr_evaluate(self.drawdown_tape(close, base), AS_OF)
+                self.assertEqual(result["inputs"]["btc_max_close_30d"], 100000.0)
+                self.assertEqual(result["inputs"]["drawdown_30d_pct"], round(100 * (close / 100000.0 - 1), 6))
+                self.assertLess(result["inputs"]["sigma_168h_percentile_90d"], 0.6)
+                self.assertEqual(result["pullback_risk_state"], state)
+
+    def test_one_cent_inside_a_threshold_keeps_the_lower_state(self):
+        for close, base, state in ((80000.01, 90000.0, "ELEVATED"), (90000.01, 95000.0, "BUILDING"),
+                                   (95000.01, 97000.0, "NORMAL")):
+            with self.subTest(close=close):
+                self.assertEqual(issuer.vdr_evaluate(self.drawdown_tape(close, base), AS_OF)["pullback_risk_state"],
+                                 state)
+
+    def test_an_exact_seven_day_return_threshold_is_inclusive(self):
+        for close, state in ((90000.0, "HIGH"), (90000.01, "ELEVATED")):
+            with self.subTest(close=close):
+                closes = series(hot_now, start=95000.0, extra={169: 100000.0, 1: close})
+                result = issuer.vdr_evaluate(closes, AS_OF)
+                self.assertGreaterEqual(result["inputs"]["sigma_168h_percentile_90d"], 0.9)
+                self.assertGreater(result["inputs"]["drawdown_30d_pct"], -20)
+                self.assertEqual(result["pullback_risk_state"], state)
+
+    def test_classification_reads_floats_as_written(self):
+        c = issuer.vdr_classify
+        self.assertEqual(c(80000.0 / 100000.0 - 1 + 0.0, 0.0, 0.0), "ELEVATED")  # a float a hair above -0.2 stays so
+        self.assertEqual(c(0.0, 54 / 90, 0.0), "BUILDING")  # 0.6 exactly, as the weak percentile gives it
+        self.assertEqual(c(0.0, 0.6, 0.0), "BUILDING")
+
+
 class EvaluateTest(unittest.TestCase):
     def test_quiet_flat_tape_is_normal_with_ninety_daily_samples(self):
         result = issuer.vdr_evaluate(series(calm_now), AS_OF)
