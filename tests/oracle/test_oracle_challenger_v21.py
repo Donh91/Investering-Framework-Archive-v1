@@ -207,6 +207,22 @@ class ReproductionTests(unittest.TestCase):
         self.assertIn('"data_sha256": "' + wf.DATA_SHA256 + '"', text)
         self.assertIn('"prereg_commit": "' + ch.PREREG_COMMIT + '"', text)
 
+    def test_committed_results_stay_reviewable_in_a_pull_request(self):
+        """The merged #2477 harness writes one line per top-level key and per cell (#2477 commit 2892fd3b), because
+        GitHub's API returns no patch for a ~3,000-line indented RESULTS.json and S1's brief then marks the PR
+        no_patch. The challenger writes through the same dumps, so its committed file must be in that form too."""
+        text = (SCRIPT.parent / "RESULTS.json").read_text(encoding="utf-8")
+        self.assertLessEqual(text.count("\n"), 200)
+        self.assertEqual(text, wf.dumps(json.loads(text)))
+
+    def test_harness_change_since_the_reviewed_run_is_declared(self):
+        """Rebinding to the merged harness is honest only if the binding says what changed: the reproduction gate and
+        the canonical RESULTS.json text, never a metric."""
+        b = ch.verify_binding()
+        self.assertEqual(b["harness_change_since_original_run"],
+                         "REPRODUCTION_BINDING_GATE_AND_CANONICAL_RESULTS_TEXT_ONLY_METRICS_IDENTICAL")
+        self.assertEqual(b["harness_git_blob_reviewed_stack"], "63309a5c83e94f763891c467a37680e23f97b8ad")
+
 
 class ReproductionBindingTests(unittest.TestCase):
     def test_preregistration_cites_the_pinned_tape(self):
