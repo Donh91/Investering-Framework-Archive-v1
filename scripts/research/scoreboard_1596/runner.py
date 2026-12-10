@@ -205,9 +205,19 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
 def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registration_sha256: str,
         lock_commit_utc: datetime | None, vdr_verdict: Any = None) -> dict[str, Any]:
     """One verdict. ``vdr_verdict`` (code only, never from the inputs or the CLI) is the RISK_VDR_v1 verdict
-    for RISK_STATE_BRIER_v1's renewal kill; see run_probability."""
+    for RISK_STATE_BRIER_v1's renewal kill; see run_probability.
+
+    A supplied verdict is evidence the result depends on, so the record binds it as ``vdr_verdict_sha256``
+    (sha256 of its canonical bytes) next to ``inputs_sha256``. A verdict with no canonical JSON form gets
+    ``None`` and pairs nothing (CLIMATOLOGY). Without a verdict the record is unchanged."""
     inputs = normalize_inputs(inputs)
     doc = _base(registration if isinstance(registration, Mapping) else {}, registration_sha256, now, inputs)
+    if vdr_verdict is not None:
+        try:
+            doc["vdr_verdict_sha256"] = schema.sha256_bytes(schema.canonical_bytes(vdr_verdict))
+        except (TypeError, ValueError, RecursionError):
+            doc["vdr_verdict_sha256"] = None
+            vdr_verdict = {}  # not reproducible, so never a comparator: vdr_weeks_from_verdict rejects it
     errors = schema.validate_registration(registration, lock_commit_utc=lock_commit_utc)
     if errors:
         return {**doc, "verdict": schema.INVALID_REGISTRATION, "errors": errors}
