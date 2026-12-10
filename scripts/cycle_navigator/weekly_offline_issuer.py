@@ -377,15 +377,20 @@ def vdr_shadow_persist(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
     - an existing path that is not one (bad bytes, another week, a directory or link, unreadable) is neither bound
       nor rewritten: NOT_BOUND with the reason;
     - otherwise the record is written now and bound only when its bytes read back (origin WRITTEN).
-    A shadow read or write failure is NOT_BOUND; it never stops or changes the official issue."""
+    A shadow read or write failure is NOT_BOUND; it never stops or changes the official issue. The row also records
+    the run that seals the manifest (``vdr_publication_run``), which binds the publication durably in git."""
+    run: dict[str, Any] | None = None
+
     def not_bound(reason: str) -> dict[str, Any]:
-        return {**VDR_SHADOW_ROW, "binding": "NOT_BOUND", "origin": None, "reason": reason, "sha256": None}
+        return {**VDR_SHADOW_ROW, "binding": "NOT_BOUND", "origin": None, "reason": reason, "sha256": None,
+                "publication_run": run}
 
     def bound(data: bytes, origin: str) -> dict[str, Any]:
         return {**VDR_SHADOW_ROW, "binding": "BOUND", "origin": origin, "reason": None,
-                "sha256": hashlib.sha256(data).hexdigest()}
+                "sha256": hashlib.sha256(data).hexdigest(), "publication_run": run}
 
     try:
+        run = vdr_publication_run()
         path = Path(path)
         week = record.get("forecast_week") if isinstance(record, Mapping) else None
         if os.path.lexists(path):
@@ -412,6 +417,28 @@ def vdr_shadow_persist(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
         return not_bound("SHADOW_PERSISTENCE_FAILED:" + type(exc).__name__)
 
 
+def vdr_publication_run(environ: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    """The GitHub Actions run that seals the manifest, from its own environment; None outside Actions or when any
+    field is malformed. The start SHA is what the job checked out, never the publication commit."""
+    env = os.environ if environ is None else environ
+    run_id, attempt, start, ref = (str(env.get(key) or "") for key in
+                                   ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA", "GITHUB_WORKFLOW_REF"))
+    if not (re.fullmatch(r"[1-9][0-9]*", run_id) and re.fullmatch(r"[1-9][0-9]*", attempt)
+            and re.fullmatch(r"[0-9a-f]{40}", start) and ref.strip()):
+        return None
+    return {"run_id": int(run_id), "run_attempt": int(attempt), "start_sha": start, "workflow_ref": ref}
+
+
+def _vdr_positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _vdr_valid_run(run: Any) -> bool:
+    return (isinstance(run, dict) and _vdr_positive_int(run.get("run_id")) and _vdr_positive_int(run.get("run_attempt"))
+            and isinstance(run.get("start_sha"), str) and re.fullmatch(r"[0-9a-f]{40}", run["start_sha"]) is not None
+            and isinstance(run.get("workflow_ref"), str) and bool(run["workflow_ref"].strip()))
+
+
 def _vdr_ref_blob(repo_root: Path, commit: str, path: str) -> bytes | None:
     try:
         return _vdr_git(repo_root, "cat-file", "blob", "%s:%s" % (commit, path))
@@ -419,20 +446,52 @@ def _vdr_ref_blob(repo_root: Path, commit: str, path: str) -> bytes | None:
         return None
 
 
-def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main") -> dict[str, Any]:
-    """Independent durable readback of the week's optional shadow, read at one commit of ``ref``, never from the
-    work tree. The official readback does not cover the shadow and is never read as proof of it.
+def _vdr_first_parent_touches(repo_root: Path, commit: str, path: str) -> list[str] | None:
+    """The first-parent commits of ``commit`` that changed ``path``, oldest first; None when git cannot tell."""
+    try:
+        out = _vdr_git(repo_root, "--literal-pathspecs", "-c", "log.follow=false", "log", "--first-parent",
+                       "--format=%H", commit, "--", path)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return list(reversed(out.decode().split()))
 
-    SHADOW_DURABLE_PASS needs the whole chain at that commit: the delivery pointer binds the machine package and the
-    forecast freeze, the package binds the source manifest, the manifest's BOUND row binds the sidecar bytes, and
-    the sidecar is a valid shadow record of the manifest's target week. A NOT_BOUND row reads back as
-    SHADOW_NOT_BOUND, never as a pass. Never raises."""
+
+def _vdr_strict_ancestor(repo_root: Path, older: str, newer: str) -> bool:
+    if older == newer:
+        return False
+    try:
+        _vdr_git(repo_root, "merge-base", "--is-ancestor", older, newer)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main", *, start_sha: Any = None,
+                        head: Any = None, run_id: Any = None, run_attempt: Any = None) -> dict[str, Any]:
+    """Independent durable readback of the week's optional shadow, bound to the commit that actually published it.
+    The official readback does not cover the shadow and is never read as proof of it. Never raises.
+
+    The publication commit is the single first-parent commit of ``ref`` that introduced the week's source manifest;
+    the package, delivery pointer, freeze and sidecar must have been introduced by that same commit and never
+    changed since (a later commit fails even when it restores the bytes). Every byte is read at that commit, never
+    at the moving ref and never in the work tree; shallow history cannot prove it.
+
+    SHADOW_DURABLE_PASS needs the whole chain there (pointer -> package and freeze, package -> manifest, the
+    manifest's BOUND row -> sidecar bytes, a valid shadow record of the target week) and the run the row records:
+    its start SHA strictly before the publication commit. In the job, ``head`` (its HEAD after rebase and push),
+    ``start_sha``, ``run_id`` and ``run_attempt`` must match too, which rejects the no-diff exit, another run and
+    a later replacement. Without them the same proof is re-derivable from git alone. A NOT_BOUND row reads back as
+    SHADOW_NOT_BOUND, never as a pass."""
     receipt: dict[str, Any] = {"contract": VDR_READBACK_CONTRACT, "ref": ref, "commit": None, "week_dir": None,
                                "status": "SHADOW_READBACK_FAIL", "reasons": [], "artifacts": {},
-                               "official_output": False}
+                               "publication_commit": None, "publication_committed_at_utc": None,
+                               "publication_run": None, "official_output": False,
+                               "expected": {"start_sha": start_sha, "head": head, "run_id": run_id,
+                                            "run_attempt": run_attempt}}
 
     def fail(reason: str) -> dict[str, Any]:
-        receipt["reasons"].append(reason)
+        if reason not in receipt["reasons"]:
+            receipt["reasons"].append(reason)
         return receipt
 
     parts = str(week_dir).split("/") if isinstance(week_dir, str) else []
@@ -441,6 +500,10 @@ def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main"
     receipt["week_dir"] = "/".join(parts)
     if not isinstance(ref, str) or not ref or ref.startswith("-"):
         return fail("REF_UNRESOLVED")
+    sha_expected = [value for value in (start_sha, head) if value is not None]
+    if (any(not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{40}", value) is None for value in sha_expected)
+            or any(value is not None and not _vdr_positive_int(value) for value in (run_id, run_attempt))):
+        return fail("RUN_EXPECTATION_INVALID")
     try:
         commit = _vdr_git(repo_root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").decode().strip()
     except (OSError, subprocess.SubprocessError):
@@ -448,16 +511,32 @@ def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main"
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return fail("REF_UNRESOLVED")
     receipt["commit"] = commit
+    try:
+        shallow = _vdr_git(repo_root, "rev-parse", "--is-shallow-repository").decode().strip()
+    except (OSError, subprocess.SubprocessError):
+        shallow = "unknown"
+    if shallow != "false":
+        return fail("HISTORY_SHALLOW")
+    paths = {key: receipt["week_dir"] + "/" + name for key, name in VDR_READBACK_FILES.items()}
+    touches = {key: _vdr_first_parent_touches(repo_root, commit, path) for key, path in paths.items()}
+    if not touches["manifest"]:
+        return fail("MANIFEST_MISSING_AT_REF")
+    publication = touches["manifest"][0]
+    receipt["publication_commit"] = publication
+    try:
+        committed = int(_vdr_git(repo_root, "show", "-s", "--format=%ct", publication).decode().strip())
+        receipt["publication_committed_at_utc"] = _vdr_stamp(datetime.fromtimestamp(committed, timezone.utc))
+    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
+        return fail("PUBLICATION_COMMIT_UNREADABLE")
     blobs, sha = {}, {}
-    for key, name in VDR_READBACK_FILES.items():
-        relative = receipt["week_dir"] + "/" + name
-        blobs[key] = _vdr_ref_blob(repo_root, commit, relative)
+    for key, path in paths.items():
+        blobs[key] = _vdr_ref_blob(repo_root, publication, path)
         sha[key] = hashlib.sha256(blobs[key]).hexdigest() if blobs[key] is not None else None
-        receipt["artifacts"][key] = {"path": relative, "sha256": sha[key]}
+        receipt["artifacts"][key] = {"path": path, "sha256": sha[key]}
     docs = {}
     for key in ("pointer", "package", "manifest"):
         if blobs[key] is None:
-            fail(key.upper() + "_MISSING_AT_REF")
+            fail(key.upper() + "_MISSING_AT_PUBLICATION")
             continue
         try:
             docs[key] = json.loads(blobs[key])
@@ -466,7 +545,16 @@ def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main"
         if not isinstance(docs[key], dict):
             fail(key.upper() + "_UNPARSABLE")
     if blobs["freeze"] is None:
-        fail("FREEZE_MISSING_AT_REF")
+        fail("FREEZE_MISSING_AT_PUBLICATION")
+    for key in ("manifest", "package", "pointer", "freeze", "shadow"):
+        if touches[key] is None:
+            return fail("HISTORY_UNREADABLE")
+    for key in ("manifest", "package", "pointer", "freeze"):
+        found = touches[key]
+        if found and found[0] != publication:
+            fail(key.upper() + "_NOT_PUBLISHED_WITH_MANIFEST")
+        if len(found) > 1:
+            fail(key.upper() + "_REPLACED_AFTER_PUBLICATION")
     if receipt["reasons"]:
         return receipt
     if docs["pointer"].get("machine_package_sha256") != sha["package"]:
@@ -489,26 +577,64 @@ def vdr_shadow_readback(repo_root: Path, week_dir: Any, ref: str = "origin/main"
     if isinstance(year, bool) or isinstance(week, bool) or not isinstance(year, int) or not isinstance(week, int):
         return fail("MANIFEST_TARGET_WEEK_INVALID")
     if blobs["shadow"] is None:
-        return fail("SHADOW_MISSING_AT_REF")
+        return fail("SHADOW_MISSING_AT_PUBLICATION")
     if row.get("sha256") != sha["shadow"]:
         return fail("SHADOW_BYTES_DIFFER_FROM_MANIFEST")
+    found = touches["shadow"]
+    if not found or found[0] != publication:
+        return fail("SHADOW_NOT_PUBLISHED_WITH_MANIFEST")
+    if len(found) > 1:
+        return fail("SHADOW_REPLACED_AFTER_PUBLICATION")
     if not vdr_shadow_valid(blobs["shadow"], "%04d-W%02d" % (year, week)):
         return fail("SHADOW_RECORD_INVALID")
+    run = row.get("publication_run")
+    if not _vdr_valid_run(run):
+        return fail("RUN_NOT_RECORDED")
+    receipt["publication_run"] = run
+    if not _vdr_strict_ancestor(repo_root, run["start_sha"], publication):
+        fail("RUN_START_NOT_BEFORE_PUBLICATION")
+    for expected, recorded in ((start_sha, run["start_sha"]), (run_id, run["run_id"]),
+                               (run_attempt, run["run_attempt"])):
+        if expected is not None and expected != recorded:
+            fail("WRONG_RUN")
+    if head is not None and head != publication:
+        fail("NOT_PUBLISHED_BY_THIS_RUN")
+    if receipt["reasons"]:
+        return receipt
     receipt["status"] = "SHADOW_DURABLE_PASS"
     return receipt
 
 
+def _vdr_readback_parser():
+    """argparse whose usage errors exit 1, so exit 2 always means SHADOW_NOT_BOUND."""
+    import argparse
+
+    class Parser(argparse.ArgumentParser):
+        def error(self, message):
+            self.print_usage()
+            print("error: " + message)
+            raise SystemExit(1)
+    return Parser(description="Optional VDR SHADOW durable readback; never an official gate.")
+
+
 def vdr_shadow_readback_main(argv: list[str] | None = None) -> int:
     """CLI for the optional shadow readback step: exit 0 only on SHADOW_DURABLE_PASS, 2 on SHADOW_NOT_BOUND, 1 on
-    a failure. The workflow step runs it after the official readback and never lets it block the official issue."""
-    import argparse
-    ap = argparse.ArgumentParser(description="Optional VDR SHADOW durable readback; never an official gate.")
+    anything else. The workflow step passes the job's HEAD after push and its own run identity; it runs after the
+    official readback and never blocks the official issue."""
+    ap = _vdr_readback_parser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
     ap.add_argument("--pointer", default="05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json",
                     help="repository path of the pointer whose week_dir is read back, read at --ref")
     ap.add_argument("--ref", default="origin/main")
+    ap.add_argument("--start-sha", help="GITHUB_SHA of this run")
+    ap.add_argument("--head", help="this job's HEAD after its commit, rebase and push")
+    ap.add_argument("--run-id", help="GITHUB_RUN_ID of this run")
+    ap.add_argument("--run-attempt", help="GITHUB_RUN_ATTEMPT of this run")
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args(argv)
+
+    def number(text: Any) -> Any:
+        return int(text) if isinstance(text, str) and re.fullmatch(r"[0-9]+", text) else text
     commit = ""
     if not args.ref.startswith("-"):
         try:
@@ -529,11 +655,12 @@ def vdr_shadow_readback_main(argv: list[str] | None = None) -> int:
             except (ValueError, TypeError, KeyError, IndexError, RecursionError) as exc:
                 reason = "POINTER_UNREADABLE:" + type(exc).__name__
     if reason is None:
-        receipt = vdr_shadow_readback(args.repo_root, week_dir, commit)
+        receipt = vdr_shadow_readback(args.repo_root, week_dir, commit, start_sha=args.start_sha, head=args.head,
+                                      run_id=number(args.run_id), run_attempt=number(args.run_attempt))
     else:
         receipt = {"contract": VDR_READBACK_CONTRACT, "ref": commit or None, "commit": commit or None,
                    "week_dir": None, "status": "SHADOW_READBACK_FAIL", "artifacts": {}, "official_output": False,
-                   "reasons": [reason]}
+                   "publication_commit": None, "publication_run": None, "reasons": [reason]}
     receipt["requested_ref"] = args.ref
     receipt["pointer"] = args.pointer
     args.output.write_bytes(_vdr_canonical(receipt))
