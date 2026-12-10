@@ -14,12 +14,13 @@ import ast
 import copy
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
 import unittest
-from contextlib import nullcontext
-from datetime import datetime, timezone
+from contextlib import contextmanager, nullcontext
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -624,6 +625,169 @@ class ShadowReadback(unittest.TestCase):
             done = call(repo)
             self.assertEqual(done.returncode, 1, done.stderr)
             self.assertEqual(json.loads((repo / "r.json").read_bytes())["reasons"], ["POINTER_MISSING_AT_REF"])
+
+
+HOUR = timedelta(hours=1)
+MONDAY = datetime(2026, 12, 7, tzinfo=timezone.utc)  # the W50 bar window end
+ISSUED = datetime.fromtimestamp(GEN, timezone.utc)  # the W50 fixture's issue clock, 10:31:01Z
+
+
+def commit_tape_at(repo, when):
+    """Commit a complete hourly BTC tape for the W50 VDR window, with author and committer time ``when``."""
+    days = {}
+    for age in range(issuer.VDR_WINDOW_BARS, 0, -1):
+        t = MONDAY - age * HOUR
+        close = 90000.0 + 900.0 * math.sin(age / 11.0)
+        days.setdefault(t.date(), []).append("%s,%r,1.0,PASS" % (t.strftime("%Y-%m-%dT%H:%M:%SZ"), close))
+    for day, rows in days.items():
+        path = repo / issuer.VDR_TAPE_DIR / ("%04d" % day.year) / ("%02d" % day.month) / (day.isoformat() + ".csv")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("timestamp_utc,btc_close,eth_close,spot_status\n" + "\n".join(rows) + "\n")
+    stamp = when.strftime("%Y-%m-%dT%H:%M:%S+0000")
+    env = {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+    for args in (("init", "-q"), ("add", "-A"),
+                 ("-c", "user.name=Tape", "-c", "user.email=tape@example.invalid", "-c", "commit.gpgsign=false",
+                  "commit", "-qm", "tape")):
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+
+def evaluated_record(**clock_changes):
+    """A real EVALUATED W50 shadow (input committed 02:00Z, cutoff 03:00Z, issued 04:00Z), then ``clock_changes``."""
+    with TemporaryDirectory() as d:
+        commit_tape_at(Path(d), MONDAY + 2 * HOUR)
+        record = issuer.vdr_shadow(Path(d), MONDAY, MONDAY + 3 * HOUR, MONDAY + 4 * HOUR)
+    assert record["status"] == "EVALUATED", record
+    record["clocks"].update(clock_changes)
+    return record
+
+
+def without(record, *keys):
+    return {k: v for k, v in record.items() if k not in keys}
+
+
+@contextmanager
+def injected(record, validate_at_issuance=True):
+    """The real publication tail with ``record`` as the week's shadow. ``validate_at_issuance=False`` stands for a
+    writer that bound it anyway (an older or broken producer), so only the durable readback can still refuse it."""
+    with patch.object(publisher, "weekly_risk_shadow", lambda *a, **k: copy.deepcopy(record)), \
+            (nullcontext() if validate_at_issuance else patch.object(issuer, "vdr_shadow_valid", lambda d, w: True)):
+        yield
+
+
+class ShadowIntegrity(unittest.TestCase):
+    """NEXUS REQUEST_CHANGES on #2496 86dee3a1 (pullrequestreview-6277326594, Bridge #212/7581850221): a shadow whose
+    input was committed after issuance, one with no issue clock, and an EVALUATED record without its clocks, source,
+    inputs or state each reached SHADOW_DURABLE_PASS. Clocks are typed and ordered (input commit <= knowledge
+    cutoff <= issue; bar window end <= knowledge cutoff) and every EVALUATED field is required, both when the
+    shadow is issued and at its durable readback, on strict finite JSON. UNAVAILABLE and NOT_BOUND stay honest and
+    the official issue is never stopped."""
+
+    published = ShadowReadback.published
+    readback = ShadowReadback.readback
+    in_run = ShadowReadback.in_run
+    ensure_official = ExactPublicationBoundary.ensure_official
+
+    def assert_never_a_pass(self, record):
+        with TemporaryDirectory() as d:  # issuance: the real tail refuses to bind it and still publishes
+            repo, target, start, publication = self.published(d, prepare=lambda t: injected(record))
+            self.ensure_official(repo, target)
+            row = shadow_row(target)
+            self.assertEqual((row["binding"], row["reason"], row["sha256"]),
+                             ("NOT_BOUND", "SHADOW_RECORD_INVALID", None))
+            self.assertFalse(os.path.lexists(target / SHADOW))
+            self.assertEqual(self.readback(repo, **self.in_run(start, publication))["status"], "SHADOW_NOT_BOUND")
+        with TemporaryDirectory() as d:  # durable readback: bytes bound anyway never read back as a pass
+            repo, target, start, publication = self.published(
+                d, prepare=lambda t: injected(record, validate_at_issuance=False))
+            self.assertEqual(shadow_row(target)["binding"], "BOUND")
+            receipt = self.readback(repo, **self.in_run(start, publication))
+            self.assertEqual((receipt["status"], receipt["reasons"]), ("SHADOW_READBACK_FAIL", ["SHADOW_RECORD_INVALID"]))
+
+    def test_a_real_evaluated_shadow_still_passes_through_the_real_tail(self):
+        with TemporaryDirectory() as d:
+            commit_tape_at(Path(d), MONDAY + 5 * HOUR)  # before the 06:00Z slot, the knowledge cutoff
+            repo, target, start, publication = self.published(d)
+            self.ensure_official(repo, target)
+            record = json.loads((target / SHADOW).read_bytes())
+            self.assertEqual((record["status"], record["reason"]), ("EVALUATED", None))
+            self.assertIn(record["pullback_risk_state"], issuer.VDR_STATES)
+            self.assertEqual(record["clocks"]["knowledge_cutoff_utc"], "2026-12-07T06:00:00Z")
+            self.assertEqual(record["clocks"]["issued_at_utc"], "2026-12-07T10:31:01Z")
+            self.assertEqual(record["clocks"]["input_commit_committed_at_utc"], "2026-12-07T05:00:00Z")
+            receipt = self.readback(repo, **self.in_run(start, publication))
+            self.assertEqual((receipt["status"], receipt["reasons"]), ("SHADOW_DURABLE_PASS", []))
+
+    def test_an_input_committed_after_issuance_is_never_evaluated_or_passed(self):
+        # NEXUS case 1: source committed 02:00Z, issued 01:00Z, knowledge cutoff 03:00Z.
+        with TemporaryDirectory() as d:
+            commit_tape_at(Path(d), MONDAY + 2 * HOUR)
+            record = issuer.vdr_shadow(Path(d), MONDAY, MONDAY + 3 * HOUR, MONDAY + HOUR)
+        self.assertEqual((record["status"], record["reason"], record["pullback_risk_state"]),
+                         ("UNAVAILABLE", "KNOWLEDGE_CUTOFF_AFTER_ISSUE", "UNAVAILABLE"))
+        self.assertNotIn("inputs", record)
+        self.assert_never_a_pass(evaluated_record(issued_at_utc="2026-12-07T01:00:00Z"))
+        self.assert_never_a_pass(evaluated_record(input_commit_committed_at_utc="2026-12-07T03:30:00Z"))
+
+    def test_no_issue_clock_is_never_evaluated_or_passed(self):
+        # NEXUS case 2: the issue clock is missing.
+        with TemporaryDirectory() as d:
+            commit_tape_at(Path(d), MONDAY + 2 * HOUR)
+            for issued in (None, "2026-12-07T04:00:00Z", datetime(2026, 12, 7, 4)):
+                record = issuer.vdr_shadow(Path(d), MONDAY, MONDAY + 3 * HOUR, issued)
+                self.assertEqual((record["status"], record["reason"]), ("UNAVAILABLE", "ISSUED_AT_INVALID"), issued)
+                self.assertIsNone(record["clocks"]["issued_at_utc"])
+        self.assert_never_a_pass(evaluated_record(issued_at_utc=None))
+
+    def test_an_evaluated_record_without_its_clocks_source_inputs_or_state_is_never_passed(self):
+        # NEXUS case 3, plus each missing or mistyped part on its own.
+        good = evaluated_record()
+        bare = {k: good[k] for k in ("contract", "mode", "method", "forecast_week", "status", "authority")}
+        cases = {
+            "bare": bare,
+            "no_clocks": without(good, "clocks"), "no_source": without(good, "source"),
+            "no_inputs": without(good, "inputs"), "no_state": without(good, "pullback_risk_state"),
+            "state_unavailable": {**good, "pullback_risk_state": "UNAVAILABLE"},
+            "state_confirmed": {**good, "pullback_risk_state": "CONFIRMED"},
+            "a_reason": {**good, "reason": "MISSING_HOUR"},
+            "clock_not_utc_z": evaluated_record(knowledge_cutoff_utc="2026-12-07T03:00:00+00:00"),
+            "clock_a_number": evaluated_record(issued_at_utc=1796612400),
+            "no_input_commit": evaluated_record(input_commit=None),
+            "source_other_commit": {**good, "source": {**good["source"], "input_commit": "f" * 40}},
+            "inputs_missing_one": {**good, "inputs": without(good["inputs"], "sigma_168h")},
+            "inputs_a_string": {**good, "inputs": {**good["inputs"], "btc_close": "90000"}},
+            "other_week_window": evaluated_record(bar_window_end_utc="2026-11-30T00:00:00Z"),
+        }
+        for name, record in cases.items():
+            with self.subTest(name):
+                self.assert_never_a_pass(record)
+
+    def test_only_strict_finite_json_is_a_valid_shadow(self):
+        good = evaluated_record()
+        data = issuer._vdr_canonical(good)
+        self.assertTrue(issuer.vdr_shadow_valid(data, W50))
+        unavailable = issuer._vdr_canonical(unavailable_record())
+        self.assertTrue(issuer.vdr_shadow_valid(unavailable, W50))
+        close = json.dumps(good["inputs"]["btc_close"]).encode()
+        for literal in (b"NaN", b"Infinity", b"-Infinity", b"1e999"):
+            with self.subTest(literal):
+                bad = data.replace(b'"btc_close":' + close, b'"btc_close":' + literal, 1)
+                self.assertNotEqual(bad, data)
+                self.assertFalse(issuer.vdr_shadow_valid(bad, W50))
+        with TemporaryDirectory() as d:
+            row = issuer.vdr_shadow_persist(Path(d) / SHADOW, {**good, "inputs": {**good["inputs"],
+                                                                                 "btc_close": float("nan")}})
+            self.assertEqual(row["binding"], "NOT_BOUND")
+            self.assertFalse(os.path.lexists(Path(d) / SHADOW))
+
+    def test_unavailable_stays_a_valid_honest_shadow(self):
+        for reason in ("ISSUED_AT_INVALID", "KNOWLEDGE_CUTOFF_AFTER_ISSUE", "INPUT_COMMIT_UNAVAILABLE"):
+            with self.subTest(reason):
+                self.assertTrue(issuer.vdr_shadow_valid(issuer._vdr_canonical(unavailable_record(reason=reason)), W50))
+        for name, change in (("with_a_state", {"pullback_risk_state": "HIGH"}), ("no_reason", {"reason": None}),
+                             ("clock_mistyped", {"clocks": {**unavailable_record()["clocks"],
+                                                            "issued_at_utc": "yesterday"}})):
+            with self.subTest(name):
+                self.assertFalse(issuer.vdr_shadow_valid(issuer._vdr_canonical(unavailable_record(**change)), W50))
 
 
 class PublisherStructure(unittest.TestCase):
