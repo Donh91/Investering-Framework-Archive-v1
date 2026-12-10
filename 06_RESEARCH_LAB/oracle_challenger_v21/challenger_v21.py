@@ -38,7 +38,10 @@ BASE_COMMIT = "e60fe55b5407b5d6544c90684dd8c5643bfe884c"   # PR #2477 head (stac
 # reproduction-binding gate afterwards; the bound harness below gives byte-identical metrics.
 HARNESS_SHA256_ORIGINAL_RUN = "d778aa1ae53e32824d9238572fdad77e3ce41d6c3ff3c5470b2d82c5831a8019"
 HARNESS_GIT_BLOB_ORIGINAL_RUN = "6f6dcb5075d30845e7904d129cbd1b77d62dacd9"
-HARNESS_GIT_BLOB = "63309a5c83e94f763891c467a37680e23f97b8ad"
+# The harness blob NEXUS reviewed this stack against (#2477 at 4ef2a580). #2477 then changed only `dumps`, the
+# canonical RESULTS.json text (one line per top-level key and per cell, same JSON), and merged as 3d3a0ba2.
+HARNESS_GIT_BLOB_REVIEWED_STACK = "63309a5c83e94f763891c467a37680e23f97b8ad"
+HARNESS_GIT_BLOB = "5891bd13bae444c495121e1ea9602f1affd382b8"   # merged #2477 harness on main
 
 DAY = wf.DAY
 N_MIN = 10
@@ -283,7 +286,8 @@ def verify_binding(data=DATA):
                    harness_sha256=hashlib.sha256(harness_raw).hexdigest(),
                    harness_git_blob_original_run=HARNESS_GIT_BLOB_ORIGINAL_RUN,
                    harness_sha256_original_run=HARNESS_SHA256_ORIGINAL_RUN,
-                   harness_change_since_original_run="REPRODUCTION_BINDING_GATE_ONLY_METRICS_BYTE_IDENTICAL")
+                   harness_git_blob_reviewed_stack=HARNESS_GIT_BLOB_REVIEWED_STACK,
+                   harness_change_since_original_run="REPRODUCTION_BINDING_GATE_AND_CANONICAL_RESULTS_TEXT_ONLY_METRICS_IDENTICAL")
     return binding
 
 

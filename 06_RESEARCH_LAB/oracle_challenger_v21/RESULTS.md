@@ -163,18 +163,20 @@ The overlapping-sample conclusions therefore do not depend on the design-effect 
 
 ## Smallest safe delta, cost and kill
 
-- **Delta.** This PR adds only new files: the pre-registration, a script, the results (`.md` and `.json`) and one test module. It changes no producer, workflow, data file, harness or pin.
+- **Delta.** This PR adds new files (the pre-registration, a script, the results as `.md` and `.json`, and one test module) and 31 lines of synthetic paths to the shared test fixture. It changes no producer, workflow, data file, harness or pin.
 - **Cost.** Stdlib only. The script runs in about 1.7 s, and the challenger tests in about 7 s.
 - **Kill.** KC1, KC2 and KC4 fired. The pre-registered consequence is that the challenger is not proposed as a nominal interval and goes no further than this note.
 
-## Reproduction binding (added 2026-12-08; metrics unchanged)
+## Reproduction binding (added 2026-12-08, rebound to the merged #2477 harness 2026-12-10; metrics unchanged)
 
 - The official reproduction, `run()` (used by `--check` and by the default write of `RESULTS.json`), refuses to start, with exit code 2 and a `REFUSED:` message, unless all three inputs are pinned:
   - **Tape:** the #2477 binding: path, sha256 `f3adc5716343c3a6e7dca812f4ca2d607abb5dd37495a7fa268ab41e5e889bd8` and blob `9df69fa3a5675c46d529a277ecd5a7a73693b1e2`.
   - **Issuer:** the issuer blob `79e65245975d22496d637edc4b57e6722907d759`, whose v2 band is the `V2` comparator.
-  - **Harness:** the imported #2477 harness at blob `63309a5c83e94f763891c467a37680e23f97b8ad`.
-- **Harness provenance.** The original run used harness blob `6f6dcb5075d30845e7904d129cbd1b77d62dacd9` (sha256 `d778aa1a…a8019`). Since then the harness has gained only the binding gate.
-- **What changed in `RESULTS.json`.** It gains `meta.reproduction_binding`, and `meta.harness_sha256` now holds the bound harness's hash. Every other key, including every metric, verdict and headline, is byte-identical to the original run.
+  - **Harness:** the imported #2477 harness as merged on main (3d3a0ba2), blob `5891bd13bae444c495121e1ea9602f1affd382b8`.
+- **Harness provenance.** The original run used harness blob `6f6dcb5075d30845e7904d129cbd1b77d62dacd9` (sha256 `d778aa1a…a8019`). Since then the harness has gained two things, neither of which changes a metric:
+  - the binding gate (blob `63309a5c…`, the version NEXUS reviewed this stack against);
+  - the canonical `RESULTS.json` text, one line per top-level key and per cell, added when #2477 was finished (2026-12-10). The JSON is the same; only its layout changed, so a pull request diff can show it.
+- **What changed in `RESULTS.json`.** It gains `meta.reproduction_binding`, and `meta.harness_sha256` now holds the bound harness's hash. Every other key, including every metric, verdict and headline, is identical to the original run. Since 2026-12-10 the file uses the harness's canonical layout (31 lines instead of 2,484), and the parsed JSON is unchanged apart from the binding's harness fields.
 - **Fixtures.** Synthetic price paths are in `tests/oracle/fixtures/SYNTHETIC_oracle_price_paths.py`. Tests prove that a fixture path cannot produce official results.
 
 ## TAPE_CLOSED_FOR_ORACLE_TUNING
