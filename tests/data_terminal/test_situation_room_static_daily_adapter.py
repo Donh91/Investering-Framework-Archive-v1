@@ -280,5 +280,68 @@ class SituationRoomStaticDailyAdapterTests(unittest.TestCase):
         self.assertLess(result["source_coverage"]["primary_pass"], 3)
 
 
+    def test_published_outcome_matches_live_gate_for_mixed_primary_coverage(self):
+        date = "2026-11-28"
+        clock = f"{date}T20:00:00Z"
+        urls = {source: url for source, _, url in adapter.sources_for_date(date)}
+        path = "/PressRoom/PressReleases/10000-26"
+        article = f"https://www.cftc.gov{path}"
+        empty = b"<html><title>Press releases</title></html>"
+        listing = f'<html><a href="{path}">CFTC publishes digital asset rule</a></html>'.encode()
+        detail = (
+            f'<html><title>CFTC publishes digital asset rule</title>'
+            f'<meta property="article:published_time" content="{date}T13:00:00Z"></html>'
+        ).encode()
+        cases = (
+            ("partial_with_event", {"SEC"}, True, "UNKNOWN_DUE_TO_SOURCE_FAILURE", "DEGRADED", 78),
+            ("partial_without_event", {"SEC"}, False, "UNKNOWN_DUE_TO_SOURCE_FAILURE", "DEGRADED", 78),
+            ("full_with_event", set(), True, "MATERIAL_CATALYSTS_FOUND", "PASS", 0),
+            ("full_without_event", set(), False, "NO_NEW_MATERIAL_CATALYST", "PASS", 0),
+            ("total_failure", set(urls) - {"SITUATION_ROOM"}, False, "COLLECTOR_FAILURE", "DEGRADED", 2),
+        )
+        for name, failed, has_event, outcome, status, code in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                failures = {urls[src] for src in failed}
+
+                def fake_fetch(url, timeout=15):
+                    if url in failures:
+                        return adapter.owner.FetchResult(url, "FAIL", None, clock, b"", "HTTPError", clock)
+                    content = detail if url == article else listing if has_event and url == urls["CFTC"] else empty
+                    return adapter.owner.FetchResult(url, "PASS", 200, clock, content, None, clock)
+
+                root = Path(tmp)
+                args = ["situation_room_static_daily_adapter", "--output-root", tmp, "--date-utc", date]
+                with patch.object(adapter.owner, "fetch", side_effect=fake_fetch), \
+                     patch.object(adapter.owner, "utc_now", return_value=clock), \
+                     patch("sys.argv", args), patch("builtins.print"):
+                    if code == 0:
+                        adapter.main()
+                    else:
+                        with self.assertRaises(SystemExit) as stopped:
+                            adapter.main()
+                        self.assertEqual(stopped.exception.code, code)
+                latest = json.loads((root / "LATEST.json").read_text())
+                dated = json.loads(Path(latest["path"]).read_text())
+                self.assertEqual((latest["daily_result"], latest["run_status"]), (outcome, status))
+                self.assertEqual((dated["daily_result"], dated["run_status"]), (outcome, status))
+                self.assertEqual(latest["run_id"], dated["run_id"])
+                self.assertEqual(len(dated["events"]), int(has_event))
+                if has_event:
+                    event = dated["events"][0]
+                    self.assertEqual(event["verification_status"], "PRIMARY_SOURCE_VERIFIED")
+                    ledger_event = json.loads((root / "EVENT_LEDGER.jsonl").read_text())
+                    self.assertEqual(ledger_event["event_id"], event["event_id"])
+                    candidate = json.loads((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_text())
+                    self.assertEqual(candidate["event_id"], event["event_id"])
+                    self.assertFalse(candidate["admitted_to_N50"])
+                    self.assertFalse(candidate["outcome_scoring_authorized"])
+                if code == 2:
+                    with self.assertRaises(ValueError):
+                        adapter.verify_live_owner_outcome(dated, code)
+                else:
+                    self.assertEqual(adapter.verify_live_owner_outcome(dated, code), (6 - len(failed), 6))
+                self.assertFalse(dated["canonical_effect"])
+
+
 if __name__ == "__main__":
     unittest.main()

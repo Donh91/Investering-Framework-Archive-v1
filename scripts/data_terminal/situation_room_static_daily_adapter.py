@@ -83,6 +83,17 @@ def apply_situation_room_retrieval_fail_closed(result: dict) -> None:
         result["run_status"] = "DEGRADED"
 
 
+def apply_primary_coverage_fail_closed(result: dict) -> None:
+    # The collector can establish an event with partial data, but cannot verify
+    # the day's overall coverage. Keep the event and its evidence for research.
+    if result["daily_result"] != "MATERIAL_CATALYSTS_FOUND":
+        return
+    coverage = result["source_coverage"]
+    if 0 < coverage["primary_pass"] < coverage["primary_total"]:
+        result["daily_result"] = "UNKNOWN_DUE_TO_SOURCE_FAILURE"
+        result["run_status"] = "DEGRADED"
+
+
 def verify_live_owner_outcome(result: dict, exit_code: int) -> tuple[int, int]:
     """Verify the live check's status against the configured landing-page receipts."""
     coverage = result["source_coverage"]
@@ -138,6 +149,7 @@ def run(output_root: Path, date_utc: str, timeout: int = 15) -> dict:
 
     apply_dated_discovery_fail_closed(result, date_utc)
     apply_situation_room_retrieval_fail_closed(result)
+    apply_primary_coverage_fail_closed(result)
     result["collection_route"] = "SITUATION_ROOM_STATIC_DATED_OWNER_v1"
     result.setdefault("retrieval", {})
     result["retrieval"].update({
