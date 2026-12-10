@@ -157,7 +157,23 @@ def _official_current(official: Mapping[str, Any], pointer: Mapping[str, Any] | 
         or pointer.get("compass_sha256") != sha
         or pointer.get("issued_at_utc") != official.get("issued_at_utc")):
         return False
-    native = ((official.get("source_bindings") or {}).get("auto_market_state") or {})
+    # An invalid nested source must withhold official authority, not crash
+    # the independent PRO analysis or Strategic/CN context presentation.
+    for key in ("source_bindings", "market_reference", "horizons", "protection_tracker", "sell_assessment"):
+        if official.get(key) is not None and not isinstance(official[key], Mapping):
+            return False
+    bindings = official.get("source_bindings") or {}
+    native = bindings.get("auto_market_state") or {}
+    if not isinstance(native, Mapping) or not isinstance(native.get("freshness"), Mapping):
+        return False
+    if any(v is not None and not isinstance(v, Mapping) for v in (official.get("horizons") or {}).values()):
+        return False
+    protect = official.get("protection_tracker") or {}
+    sell = official.get("sell_assessment") or {}
+    if any(v is not None and not isinstance(v, str) for v in (
+        protect.get("pullback_risk_state"), protect.get("confidence_quality"), sell.get("state")
+    )):
+        return False
     if ((native.get("freshness") or {}).get("status") != "PASS"
         or not isinstance(native.get("packet_sha256"), str)
         or pointer.get("source_packet_sha256") != native.get("packet_sha256")):
@@ -265,6 +281,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     official_ok = _official_current(official, official_pointer, now)
     strategic = _strategic_context(strategic_pointer, strategic_anchor, now)
     raw = official.get("market_reference") or {}
+    if not isinstance(raw, Mapping):
+        raw = {}
     btc_spot = raw.get("btc_usdt")
     try:
         spot_time = _parse_utc(raw.get("observation_open_utc"))
@@ -588,6 +606,8 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
             raise ValueError("KOMPAS_STRATEGIC_CONTEXT_UNAVAILABLE")
         sources = value["source_bindings"]
         cn, prev = sources["cycle_navigator"], sources["official_compass"]
+        if not isinstance(cn, Mapping) or not isinstance(prev, Mapping):
+            raise ValueError("KOMPAS_STRATEGIC_SOURCE_BINDINGS_INVALID")
         year, week = cn.get("iso_year"), cn.get("iso_week")
         if type(year) is not int or type(week) is not int:
             raise ValueError("KOMPAS_CN_WEEK_INVALID")

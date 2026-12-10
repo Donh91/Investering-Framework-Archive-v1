@@ -83,6 +83,37 @@ class TestKompasProChatView(unittest.TestCase):
         horizon_lines = text.split("## Horisonter, BTC\n")[1].split("\n## Mit taktiske Kompas")[0]
         self.assertEqual(sum(s.startswith("|") and len(s.split("|")) > 2 and s.split("|")[1].strip() in HORIZON_IDS for s in horizon_lines.splitlines()), 14)
 
+    def test_malformed_nested_official_never_crashes_or_admits_action(self):
+        def changed(path, value):
+            o = official()
+            target = o
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            return o
+
+        cases = (
+            (("source_bindings",), ["bad"]),
+            (("source_bindings", "auto_market_state"), "bad"),
+            (("source_bindings", "auto_market_state", "freshness"), ["PASS"]),
+            (("market_reference",), ["bad"]),
+            (("horizons",), ["bad"]),
+            (("horizons", "NEXT_12H"), "DOWN"),
+            (("protection_tracker",), ["bad"]),
+            (("protection_tracker", "pullback_risk_state"), ["HIGH"]),
+            (("protection_tracker", "confidence_quality"), {}),
+            (("sell_assessment",), ["bad"]),
+            (("sell_assessment", "state"), ["SELL"]),
+        )
+        for path, value in cases:
+            with self.subTest(path=path):
+                text = render_chat(ledger(), changed(path, value), official_pointer=pointer(),
+                                   as_of_utc=AS_OF, analyst={"H1_3D": row()})
+                self.assertIn("OFFICIEL HANDLING IKKE TILGÆNGELIG", text)
+                self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+                self.assertIn("PRO ANALYSIS, base", text)
+                self.assertIn("Pullback Radar:** UKENDT", text)
+
     def test_degraded_official_does_not_remove_pro_analysis(self):
         text = render_chat(ledger(), official("DEGRADED"), official_pointer=pointer("DEGRADED"), as_of_utc=AS_OF,
                            analyst={"H1_3D": row()})
