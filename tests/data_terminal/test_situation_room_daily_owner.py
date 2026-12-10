@@ -467,6 +467,44 @@ class SituationRoomOwnerTests(unittest.TestCase):
                 owner.write_outputs(root, daily)
             self.assertEqual(before, receipt.read_bytes())
 
+    def test_completed_retry_rejects_lost_or_changed_published_evidence(self):
+        for case in ("dated", "latest", "ledger", "intake", "malformed_tail"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                daily = self._transaction_fixture()
+                owner.write_outputs(root, daily)
+                dated = root / "2026/11/2026-11-16.json"
+                if case == "dated":
+                    dated.write_bytes(owner._publication_json({**daily, "run_status": "CHANGED"}))
+                elif case == "latest":
+                    latest = root / "LATEST.json"
+                    latest.write_bytes(owner._publication_json({**json.loads(latest.read_bytes()), "run_status": "CHANGED"}))
+                elif case == "ledger":
+                    (root / "EVENT_LEDGER.jsonl").write_text('{"event_id":"REPLACED"}\n')
+                elif case == "intake":
+                    (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").unlink()
+                else:
+                    ledger = root / "EVENT_LEDGER.jsonl"
+                    ledger.write_bytes(ledger.read_bytes() + b"bad")
+                before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                with self.assertRaises(ValueError):
+                    owner.write_outputs(root, daily)
+                self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_completed_retry_preserves_legitimate_later_append(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_LATER", "event_family_id": "EVF_LATER"}]}
+            owner.write_outputs(root, later)
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+            self.assertEqual(json.loads((root / "LATEST.json").read_bytes())["run_id"], "R2")
+            self.assertEqual(len(owner._publication_rows((root / "EVENT_LEDGER.jsonl").read_bytes())), 2)
+
     def test_readback_failure_recovers_committed_target_without_duplicate(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

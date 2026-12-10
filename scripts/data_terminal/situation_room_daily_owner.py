@@ -1017,6 +1017,43 @@ def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
     intent_path.unlink()
 
 
+def _publication_prefix_matches(content: bytes | None, expected: str) -> bool:
+    """A completed append-only ledger may grow, but its original bytes must survive."""
+    if content is None:
+        return False
+    _publication_rows(content)
+    digest = hashlib.sha256()
+    if digest.hexdigest() == expected:
+        return True
+    for line in content.splitlines(keepends=True):
+        digest.update(line)
+        if digest.hexdigest() == expected:
+            return True
+    return False
+
+
+def _verify_completed_publication(root, dated, previous, receipt, run_id, result_digest):
+    published = receipt.get("published_sha256")
+    date_key = dated.relative_to(root).as_posix()
+    required = {date_key, "LATEST.json", "EVENT_LEDGER.jsonl"}
+    if (not isinstance(published, dict) or not required <= set(published)
+            or set(published) - (required | {"NEWSFT_PROSPECTIVE_INTAKE.jsonl"})
+            or any(not isinstance(v, str) or not re.fullmatch(r"[a-f0-9]{64}", v) for v in published.values())
+            or published[date_key] != result_digest):
+        raise ValueError("completed owner publication binding invalid")
+    if previous.get("run_id") == run_id and _publication_digest(_publication_read(dated)) != result_digest:
+        raise ValueError("completed owner dated record mismatch")
+    latest_raw = _publication_read(root / "LATEST.json")
+    latest = json.loads(latest_raw) if latest_raw is not None else None
+    if not isinstance(latest, dict) or not isinstance(latest.get("run_id"), str):
+        raise ValueError("completed owner latest pointer missing or invalid")
+    if latest["run_id"] == run_id and _publication_digest(latest_raw) != published["LATEST.json"]:
+        raise ValueError("completed owner latest pointer mismatch")
+    for key in ("EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl"):
+        if key in published and not _publication_prefix_matches(_publication_read(root / key), published[key]):
+            raise ValueError("completed owner append-only history mismatch: " + key)
+
+
 def write_outputs(root: Path, result: dict) -> dict:
     terminal_families = validate_newsft_terminal_receipts(root)
     date_utc = result["observation_date_utc"]
@@ -1059,6 +1096,9 @@ def write_outputs(root: Path, result: dict) -> dict:
         if not dated.exists():
             raise ValueError("completed owner run missing dated record")
         previous = json.loads(dated.read_bytes())
+        if not isinstance(previous, dict):
+            raise ValueError("completed owner dated record invalid")
+        _verify_completed_publication(root, dated, previous, receipt, run_id, result_digest)
         return {
             "status": "RETAINED_PRIOR_RECORD",
             "authoritative_run_id": previous.get("run_id"),
