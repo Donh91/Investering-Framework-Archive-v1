@@ -381,6 +381,60 @@ class PairingTests(unittest.TestCase):
                 self.assertEqual((out["status"], out["second_comparator"], out["vdr_pairing"]["reason"]),
                                  ("NOT_KILLED", "CLIMATOLOGY", "VDR_ENTRY_MALFORMED"))
 
+    def official(self, brier_rows, vdr_doc=None):
+        reg, digest = sup.registration(BRIER)
+        kwargs = {} if vdr_doc is None else {"vdr_verdict": vdr_doc}
+        return runner.run(reg, {"rows": brier_rows, "bars": self.bars}, self.NOW, registration_sha256=digest,
+                          lock_commit_utc=sup.LOCK, **kwargs)
+
+    def test_two_verdicts_on_identical_inputs_are_told_apart_by_the_output(self):
+        # Codex P2 on #2498 (discussion_r4869944724): the same official rows, bars and time give opposite renewal-kill
+        # results for an ELEVATED and a NORMAL VDR verdict, so the output must bind the verdict it used.
+        elevated = self.vdr_doc(on_time(vdr_rows("2026-W51", 8, states="ELEVATED")))
+        normal = self.vdr_doc(on_time(vdr_rows("2026-W51", 8, states="NORMAL")))
+        rows = brier_rows_like(on_time(vdr_rows("2026-W51", 8, states="ELEVATED")))
+        self.assertEqual(rows, brier_rows_like(on_time(vdr_rows("2026-W51", 8, states="NORMAL"))))
+        a, b = self.official(rows, elevated), self.official(rows, normal)
+        self.assertNotEqual(a["renewal_kill"]["status"], b["renewal_kill"]["status"])
+        self.assertEqual(a["inputs_sha256"], b["inputs_sha256"])
+        self.assertNotEqual(a["vdr_verdict_sha256"], b["vdr_verdict_sha256"])
+        for doc, verdict in ((a, elevated), (b, normal)):
+            self.assertEqual(doc["vdr_verdict_sha256"], schema.sha256_bytes(schema.canonical_bytes(verdict)))
+
+    def test_the_same_verdict_gives_the_same_digest_and_bytes(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        verdict = self.vdr_doc(vdr)
+        reordered = dict(reversed(list(json.loads(json.dumps(verdict)).items())))  # same content, other key order
+        first, again = self.official(brier_rows_like(vdr), verdict), self.official(brier_rows_like(vdr), reordered)
+        self.assertEqual(first["vdr_verdict_sha256"], again["vdr_verdict_sha256"])
+        self.assertEqual(runner.render(first), runner.render(again))
+
+    def test_without_a_verdict_the_output_has_no_verdict_binding(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        doc = self.official(brier_rows_like(vdr))
+        self.assertNotIn("vdr_verdict_sha256", doc)
+        self.assertEqual(doc["renewal_kill"]["second_comparator"], "CLIMATOLOGY")
+
+    def test_a_rejected_verdict_is_still_bound(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        later = self.vdr_doc(vdr, now=self.NOW + H)
+        doc = self.official(brier_rows_like(vdr), later)
+        self.assertEqual(doc["renewal_kill"]["vdr_pairing"], {"status": "UNPAIRED", "reason": "VDR_VERDICT_REJECTED"})
+        self.assertEqual(doc["vdr_verdict_sha256"], schema.sha256_bytes(schema.canonical_bytes(later)))
+
+    def test_a_verdict_without_a_canonical_form_never_pairs(self):
+        vdr = on_time(vdr_rows("2026-W51", 8))
+        good = self.vdr_doc(vdr)
+        for name, bad_value in {"a set": {1, 2}, "an object": object(), "nan": float("nan")}.items():
+            with self.subTest(value=name):
+                bad = copy.deepcopy(good)
+                bad["unhashable"] = bad_value
+                doc = self.official(brier_rows_like(vdr), bad)
+                self.assertIsNone(doc["vdr_verdict_sha256"])
+                self.assertEqual((doc["renewal_kill"]["second_comparator"], doc["renewal_kill"]["vdr_pairing"]),
+                                 ("CLIMATOLOGY", {"status": "UNPAIRED", "reason": "VDR_VERDICT_REJECTED"}))
+                runner.render(doc)  # the record itself stays strict JSON
+
     def test_the_same_rows_note_promises_the_grid_not_identical_scored_sets(self):
         note = sup.registration(VDR)[0]["notes"][0]
         self.assertIn("same eligible daily grid and event", note)
