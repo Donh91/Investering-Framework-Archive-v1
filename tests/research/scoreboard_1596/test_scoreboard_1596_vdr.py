@@ -415,6 +415,27 @@ class PairingTests(unittest.TestCase):
         self.assertNotIn("vdr_verdict_sha256", doc)
         self.assertEqual(doc["renewal_kill"]["second_comparator"], "CLIMATOLOGY")
 
+    def test_identical_canonical_bytes_give_identical_results(self):
+        # NEXUS exact-head review on #2498 8b1fcca1 (pullrequestreview-6277319874): with only errors [] -> () the
+        # digest was the same but KILLED / VDR_v1 became NOT_KILLED / CLIMATOLOGY, because the original object was
+        # scored. The runner must score exactly what it hashed, so one digest always means one result.
+        vdr = on_time(vdr_rows("2026-W51", 8, states="NORMAL"))
+        verdict = self.vdr_doc(vdr)
+        base = self.official(brier_rows_like(vdr), verdict)
+        self.assertEqual((base["renewal_kill"]["status"], base["renewal_kill"]["second_comparator"]),
+                         ("KILLED", "VDR_v1"))
+        variants = {
+            "errors as a tuple": lambda d: d.update(errors=()),
+            "pair keys as tuples": lambda d: d["subject_weeks"]["2026-W51"].update(
+                pair_keys=[tuple(k) for k in d["subject_weeks"]["2026-W51"]["pair_keys"]]),
+        }
+        for name, change in variants.items():
+            with self.subTest(variant=name):
+                other = copy.deepcopy(verdict)
+                change(other)
+                self.assertEqual(schema.canonical_bytes(other), schema.canonical_bytes(verdict))
+                self.assertEqual(runner.render(self.official(brier_rows_like(vdr), other)), runner.render(base))
+
     def test_a_rejected_verdict_is_still_bound(self):
         vdr = on_time(vdr_rows("2026-W51", 8))
         later = self.vdr_doc(vdr, now=self.NOW + H)
