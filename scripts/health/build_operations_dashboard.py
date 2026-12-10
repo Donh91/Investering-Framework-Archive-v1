@@ -103,8 +103,13 @@ def verified_weekly_target(root: Path, weekly: dict | None):
     # packages embed a semantic package_sha256 and the pointer intentionally
     # binds to that value; comparing it to final bytes is self-referential and
     # produced a permanent false RED.
-    semantic = value.get('package_sha256') if isinstance(value,dict) else None
-    semantic_ok = value.get('contract') == 'MASTER_MONDAY_MACHINE_PACKAGE_v1' and semantic == declared
+    # A semantic binding counts only when the producer seal recomputes (canonical
+    # package without package_sha256, as consumer_receipt.stamp_target writes it);
+    # otherwise a changed body under an unchanged field would still read MATCH.
+    # Same acceptance as scripts/architecture/build_latest_handoff.trusted_weekly_pointer.
+    if not isinstance(value,dict) or value.get('contract') != 'MASTER_MONDAY_MACHINE_PACKAGE_v1': return None,rel,'TARGET_HASH_MISMATCH'
+    semantic = value.get('package_sha256')
+    semantic_ok = semantic == declared and isinstance(semantic,str) and hashlib.sha256((json.dumps({k:v for k,v in value.items() if k!='package_sha256'},sort_keys=True,separators=(',',':'))+'\n').encode()).hexdigest() == semantic
     if actual != declared and not semantic_ok: return None,rel,'TARGET_HASH_MISMATCH'
     return value,rel,'MATCH'
 

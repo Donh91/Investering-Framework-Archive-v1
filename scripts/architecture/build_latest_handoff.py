@@ -65,8 +65,9 @@ def trusted_daily_director(path: Path, value: dict | None) -> bool:
 def trusted_weekly_pointer(repo_root: Path, value) -> bool:
     """A Master Monday delivery pointer may become latest_weekly_output only if its
     package verifies the way the Operations Dashboard verifies it
-    (verified_weekly_target): byte sha256, or the package's own semantic
-    package_sha256. The package must also lie inside the repository."""
+    (verified_weekly_target): a MASTER_MONDAY_MACHINE_PACKAGE_v1 bound by byte sha256,
+    or by its semantic package_sha256 when that seal recomputes. The package must
+    also lie inside the repository."""
     if not isinstance(value, dict) or value.get('contract') != 'MASTER_MONDAY_DELIVERY_POINTER_v1':
         return False
     rel = value.get('machine_package_path'); declared = value.get('machine_package_sha256')
@@ -79,12 +80,22 @@ def trusted_weekly_pointer(repo_root: Path, value) -> bool:
     except (OSError, ValueError):
         return False
     package = load(target)
-    if package is None:
+    if not isinstance(package, dict) or package.get('contract') != 'MASTER_MONDAY_MACHINE_PACKAGE_v1':
         return False
     if hashlib.sha256(raw).hexdigest() == declared:
         return True
-    return (isinstance(package, dict) and package.get('contract') == 'MASTER_MONDAY_MACHINE_PACKAGE_v1'
-            and package.get('package_sha256') == declared)
+    return package.get('package_sha256') == declared and master_monday_seal_recomputes(package)
+
+
+def master_monday_seal_recomputes(package) -> bool:
+    """Recompute the producer seal as scripts/orchestration/consumer_receipt.py stamps it:
+    sha256 of the canonical package without package_sha256 only (consumer_receipt stays hashed).
+    A declared digest that merely equals the package's own field is not verification."""
+    sealed = package.get('package_sha256') if isinstance(package, dict) else None
+    if not isinstance(sealed, str) or not sealed:
+        return False
+    body = {k: v for k, v in package.items() if k != 'package_sha256'}
+    return hashlib.sha256(canon(body)).hexdigest() == sealed
 
 
 def latest_trusted_daily_director(root: Path):
