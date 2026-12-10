@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "06_RESEARCH_LAB/scoreboard_1596/registrations/REGISTRY_INDEX.json",
+    "06_RESEARCH_LAB/scoreboard_1596/registrations/RISK_VDR_v1.json",
+    "scripts/research/scoreboard_1596/probability_family.py",
+    "scripts/research/scoreboard_1596/runner.py",
+    "tests/data_ping/test_compass_event_refresh.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_probability.py",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_vdr.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-6e0ad28d6f2a26ba",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(scoreboard): RISK_VDR_v1 registration and carried-state F-PRB scoring (red-first) WO-CN2-06 names RISK_VDR_v1 with its first week after merge and the kill \"VDR reads ELEVATED on >= 90% of days over 8 weeks\". The VDR shadow state is issued once per ISO week and carried over its days, so it is on main BEFORE a row's clock; RISK_STATE_BRIER_v1's guard rejects that by design. These tests pin a carried guard, the constant-state kill, the 5-of-7 week validity, the lock deadline 2026-12-14T00:00Z (first week 2026-W51) and the VDR weeks fed to RISK_STATE_BRIER_v1's renewal kill. They fail again",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "06_RESEARCH_LAB/scoreboard_1596/registrations/REGISTRY_INDEX.json": "9f4287af06e6f56ba9aadde12fea020b2807a32c",
+    "06_RESEARCH_LAB/scoreboard_1596/registrations/RISK_VDR_v1.json": "3277ad2679d741ed23a43e63e39ccf18ec31d653",
+    "scripts/research/scoreboard_1596/probability_family.py": "289727d372b69b7e9779a821cb8ca7bc9e7c96cb",
+    "scripts/research/scoreboard_1596/runner.py": "6ba3652811d6dd849f709a8242b5d91080a18071",
+    "tests/data_ping/test_compass_event_refresh.py": "f5b688e596f3d8c39bdf7345059331e0304b33ad",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_probability.py": "bdd5d9fee85d0553ef8cf006c8608b0147e7091d",
+    "tests/research/scoreboard_1596/test_scoreboard_1596_vdr.py": "a0cb35142e2d50e069cb18ffd5c1c71b9732f61a"
+  },
+  "source_commit_sha": "6e0ad28d6f2a26ba0f5925c69ef90c790f7706f2",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-10T10:47:30Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "feat(scoreboard): lock RISK_VDR_v1 and score the carried weekly VDR state (WO-CN2-06) (#2498)"
+}
