@@ -208,16 +208,20 @@ def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registra
     for RISK_STATE_BRIER_v1's renewal kill; see run_probability.
 
     A supplied verdict is evidence the result depends on, so the record binds it as ``vdr_verdict_sha256``
-    (sha256 of its canonical bytes) next to ``inputs_sha256``. A verdict with no canonical JSON form gets
-    ``None`` and pairs nothing (CLIMATOLOGY). Without a verdict the record is unchanged."""
+    (sha256 of its canonical bytes) next to ``inputs_sha256``, and the comparator reads exactly those bytes
+    parsed back, never the caller's object: one digest always means one result. A verdict with no canonical
+    JSON form gets ``None`` and pairs nothing (CLIMATOLOGY). Without a verdict the record is unchanged."""
     inputs = normalize_inputs(inputs)
     doc = _base(registration if isinstance(registration, Mapping) else {}, registration_sha256, now, inputs)
     if vdr_verdict is not None:
         try:
-            doc["vdr_verdict_sha256"] = schema.sha256_bytes(schema.canonical_bytes(vdr_verdict))
+            canonical = schema.canonical_bytes(vdr_verdict)
         except (TypeError, ValueError, RecursionError):
             doc["vdr_verdict_sha256"] = None
             vdr_verdict = {}  # not reproducible, so never a comparator: vdr_weeks_from_verdict rejects it
+        else:
+            doc["vdr_verdict_sha256"] = schema.sha256_bytes(canonical)
+            vdr_verdict = json.loads(canonical)  # score what was hashed (a tuple becomes the list it is written as)
     errors = schema.validate_registration(registration, lock_commit_utc=lock_commit_utc)
     if errors:
         return {**doc, "verdict": schema.INVALID_REGISTRATION, "errors": errors}
