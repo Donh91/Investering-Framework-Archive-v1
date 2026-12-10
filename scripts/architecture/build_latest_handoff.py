@@ -18,12 +18,13 @@ def load(p):
 
 def canon(v): return (json.dumps(v, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
-def latest(root, name='*.json'):
+def latest(root, name='*.json', accept=None):
     rows = []
     if root.exists():
         for p in root.rglob(name):
             v = load(p)
             if not v: continue
+            if accept is not None and not accept(v): continue
             raw = next((v.get(k) for k in ('captured_at_utc', 'completed_at_utc', 'created_at_utc', 'generated_at_utc', 'freeze_utc', 'retrieved_at_utc', 'timestamp_utc') if v.get(k)), None)
             # Repository output paths are timestamp-ordered (YYYY/MM/DD/HHMMSS). Use the
             # path as a deterministic fallback/tiebreaker so documents without a supported
@@ -59,6 +60,31 @@ def trusted_daily_director(path: Path, value: dict | None) -> bool:
             continue
         return True
     return False
+
+
+def trusted_weekly_pointer(repo_root: Path, value) -> bool:
+    """A Master Monday delivery pointer may become latest_weekly_output only if its
+    package verifies the way the Operations Dashboard verifies it
+    (verified_weekly_target): byte sha256, or the package's own semantic
+    package_sha256. The package must also lie inside the repository."""
+    if not isinstance(value, dict) or value.get('contract') != 'MASTER_MONDAY_DELIVERY_POINTER_v1':
+        return False
+    rel = value.get('machine_package_path'); declared = value.get('machine_package_sha256')
+    if not isinstance(rel, str) or not rel or not isinstance(declared, str) or not declared:
+        return False
+    target = repo_root / rel
+    try:
+        target.resolve().relative_to(repo_root.resolve())
+        raw = target.read_bytes()
+    except (OSError, ValueError):
+        return False
+    package = load(target)
+    if package is None:
+        return False
+    if hashlib.sha256(raw).hexdigest() == declared:
+        return True
+    return (isinstance(package, dict) and package.get('contract') == 'MASTER_MONDAY_MACHINE_PACKAGE_v1'
+            and package.get('package_sha256') == declared)
 
 
 def latest_trusted_daily_director(root: Path):
@@ -182,7 +208,7 @@ def incident_resolution_state(root: Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--repo-root', type=Path, default=Path('.')); a = ap.parse_args(); r = a.repo_root; now = datetime.now(timezone.utc)
-    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json'); health = latest(r/'research/architecture_health')
+    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda v: trusted_weekly_pointer(r, v));health = latest(r/'research/architecture_health')
     accepted = latest(r/'research/data_ping_bridge/accepted'); experiment = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json'); dispatch = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_DISPATCH_MANIFEST.json'); receipt_sync = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_RECEIPT_SYNC.json'); remediation = direct(r/'research/remediation/LATEST_REMEDIATION_QUEUE.json'); codex = direct(r/'research/remediation/LATEST_CODEX_READY_TASKS.json')
     incident_state = incident_resolution_state(r)
     incidents = incident_state['open_incidents']
