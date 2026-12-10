@@ -4,7 +4,7 @@
       "candidate_id": "codex-research-completion-reconciliation-v1",
       "checks": [
         {
-          "evidence": "remediation-maturation.yml: evidence_floor=40e2158c6a0855ca1c9b5d9dbf20bd92d364cc9a successful_runs=2/2 sampled_runs=48075578684:success,47994104679:success",
+          "evidence": "remediation-maturation.yml: evidence_floor=40e2158c6a0855ca1c9b5d9dbf20bd92d364cc9a successful_runs=2/2 sampled_runs=48374462806:success,48210401199:success",
           "kind": "N_CONSECUTIVE_SUCCESSFUL_RUNS",
           "pass": true
         },
@@ -24,7 +24,7 @@
       "candidate_id": "codex-operational-observability-pointer-truth-v1",
       "checks": [
         {
-          "evidence": "operations-dashboard.yml: evidence_floor=59cebf63bf6bdc44f00358346d5c1b4b7f3a64d5 successful_runs=2/2 sampled_runs=47995044757:success,47993423495:success",
+          "evidence": "operations-dashboard.yml: evidence_floor=59cebf63bf6bdc44f00358346d5c1b4b7f3a64d5 successful_runs=2/2 sampled_runs=48487091847:success,48377519412:success",
           "kind": "N_CONSECUTIVE_SUCCESSFUL_RUNS",
           "pass": true
         },
@@ -54,7 +54,7 @@
       "candidate_id": "codex-automation-health-workflow-pagination-v1",
       "checks": [
         {
-          "evidence": "health_history: evidence_floor=e2e990aa6a403274ef92b3c6d3dc8c3a68230ea0 matched=2/2 runs=47992913352,47859563299 checks=PASS",
+          "evidence": "health_history: evidence_floor=e2e990aa6a403274ef92b3c6d3dc8c3a68230ea0 matched=2/2 runs=48486530178,48370162586 checks=PASS",
           "kind": "N_HEALTH_HISTORY_MATCH",
           "pass": true
         },
@@ -69,8 +69,13 @@
       "candidate_id": "codex-automation-health-cadence-aware-staleness-v1",
       "checks": [
         {
-          "evidence": "health_history: evidence_floor=666740a3a94a27cb7e4cce421b123d0d0b32ec38 matched=2/2 runs=47992913352,47859563299 checks=47859563299:forbidden_findings=cycle-navigator-autonomous-calibration-loop.yml:SCHEDULE_STALE",
+          "evidence": "health_history: evidence_floor=666740a3a94a27cb7e4cce421b123d0d0b32ec38 matched=2/2 runs=48486530178,48370162586 checks=PASS",
           "kind": "N_HEALTH_HISTORY_MATCH",
+          "pass": true
+        },
+        {
+          "evidence": "MISSION_CONVERGENCE_REQUIRED",
+          "kind": "MISSION_CONVERGENCE",
           "pass": false
         }
       ]
@@ -99,7 +104,7 @@
       "candidate_id": "codex-situation-room-daily-static-root-cause-v1",
       "checks": [
         {
-          "evidence": "situation-room-daily-static.yml: first_attempt_schedule_only evidence_floor=8aebb7d224b77bcacb587f66b58ac4f252c48d13 successful_runs=1/1 sampled_runs=47915173060#1:success",
+          "evidence": "situation-room-daily-static.yml: first_attempt_schedule_only evidence_floor=8aebb7d224b77bcacb587f66b58ac4f252c48d13 successful_runs=1/1 sampled_runs=48420355597#1:success",
           "kind": "N_NATURAL_SCHEDULED_SUCCESSFUL_RUNS",
           "pass": true
         },
@@ -114,8 +119,8 @@
   "contract": "CODEX_POST_FIX_VERIFICATION_REPORT_v1",
   "coverage": {
     "machine_spec_configured": 6,
-    "machine_spec_unconfigured": 35,
-    "post_fix_total": 41
+    "machine_spec_unconfigured": 37,
+    "post_fix_total": 43
   },
   "skipped": [
     {
@@ -205,6 +210,11 @@
       "reason": "NO_MACHINE_VERIFICATION_SPEC"
     },
     {
+      "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
+      "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
+      "reason": "NO_MACHINE_VERIFICATION_SPEC"
+    },
+    {
       "candidate_id": "codex-research-intraday-retired-entry-dependency-v1",
       "post_fix_gate": "NEGATIVE_RETIRED_ENTRY_AUTHORITY_TEST_PLUS_POSITIVE_NON_DEAD_RESEARCH_ELIGIBILITY_TEST_PLUS_MAIN_READBACK",
       "reason": "NO_MACHINE_VERIFICATION_SPEC"
@@ -230,8 +240,13 @@
       "reason": "NO_MACHINE_VERIFICATION_SPEC"
     },
     {
-      "candidate_id": "codex-research-prospective-p0-validity-repair-v1",
-      "post_fix_gate": "FULL_P0_NEGATIVE_CONTROL_PASS_THEN_NEW_FUTURE_FLOOR_AFTER_COMPLETE_POST_REPAIR_OWNERS",
+      "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
+      "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
+      "reason": "NO_MACHINE_VERIFICATION_SPEC"
+    },
+    {
+      "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
+      "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
       "reason": "NO_MACHINE_VERIFICATION_SPEC"
     },
     {

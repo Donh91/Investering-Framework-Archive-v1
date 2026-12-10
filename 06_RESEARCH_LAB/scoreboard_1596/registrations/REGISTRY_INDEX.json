@@ -35,9 +35,17 @@
       "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/RISK_STATE_BRIER_v1.json",
       "prereg_sha256": "67eda4908540d92d721193f2bc63a3e8bd54fe144cc6dc46d1aaeeada0c6159c",
       "sha256": "61aca6d780cc003da843baad9bfa52a1a8cfde56dc323da01171a20bdb37ce61"
+    },
+    {
+      "bytes": 14668,
+      "id": "RISK_VDR_v1",
+      "path": "06_RESEARCH_LAB/scoreboard_1596/registrations/RISK_VDR_v1.json",
+      "prereg_sha256": "26d308d5553ef39af2dc661e95a3d5ce2f2b49cf31ec4e6d00be537334755e61",
+      "sha256": "0b137ea239a0b3821c57518ea0e36ea4966d4a8365a9e3cb634399e65a540a04"
     }
   ],
   "hash_rule": "sha256 of the exact file bytes; prereg_sha256 is the sha256 of the canonical JSON (sort_keys, separators ',' ':', UTF-8) of the registration without its prereg_sha256 field",
+  "lock_deadline_scope": "lock_deadline_utc above is the WO-CN2-01 batch's (E1_CN_DAILY_CLOSE_BAND_v1, P1_GATE_4W_v1, P1_KILL_8W_v1, RISK_STATE_BRIER_v1); a later registration carries its own lock_deadline_utc (RISK_VDR_v1: 2026-12-14T00:00:00Z, WO-CN2-06)",
   "lock_deadline_utc": "2026-12-07T00:00:00Z",
   "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
   "lock_time_rule": "locked_at_utc is null in every registration; the lock time is the first main commit holding the exact blob, checked against lock_deadline_utc",

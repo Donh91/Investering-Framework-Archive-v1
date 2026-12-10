@@ -1,0 +1,284 @@
+{
+  "authority": {
+    "canonical_state_change": false,
+    "experiment_promotion": false,
+    "market_rule_change": false,
+    "portfolio_execution": false,
+    "source_owner_creation": false,
+    "threshold_change": false
+  },
+  "classification_counts": {
+    "CONTEXT_ONLY": 1,
+    "EVIDENTIAL": 2,
+    "NEW_INFORMATION": 1
+  },
+  "classified_deltas": [
+    {
+      "claim": "New settled session 2026-12-09",
+      "classification": "NEW_INFORMATION",
+      "id": "D-SETTLE"
+    },
+    {
+      "claim": "ETHBTC settled evidence advanced.",
+      "classification": "EVIDENTIAL",
+      "id": "D-ETHBTC"
+    },
+    {
+      "claim": "ETHBTC settled close crossed below the existing registered 0.0300 reference.",
+      "classification": "EVIDENTIAL",
+      "id": "D-GATE-BREAK"
+    },
+    {
+      "claim": "Settled BTC/ETH relative-leadership sequence changed.",
+      "classification": "CONTEXT_ONLY",
+      "id": "D-LEADERSHIP"
+    }
+  ],
+  "contract": "NATIVE_OTA_READBACK_v1",
+  "early_trigger": {
+    "adaptive_rotation_attention": true,
+    "note": "Adaptive cadence is attention-only and does not create a rule or force a native OTA report.",
+    "reasons": [
+      "ETHBTC_SETTLED_CROSS_BELOW_REGISTERED_0_0300"
+    ],
+    "triggered": true
+  },
+  "eth_leadership": {
+    "classification": "DESCRIPTIVE_RELATIVE_LEADERSHIP_ONLY",
+    "consecutive_btc_led_settled": 5,
+    "in_progress_leader": "ETH",
+    "in_progress_relative_pp": 1.9643980005098594,
+    "in_progress_semantics": "IN_PROGRESS_CONTEXT_ONLY",
+    "latest_settled_relative_pp": -0.8950148823684057,
+    "settled_eth_led_last_4": 0,
+    "settled_eth_led_last_6": 1,
+    "settled_sessions_last_4": 4,
+    "settled_sessions_last_6": 6
+  },
+  "ethbtc_gate": {
+    "consecutive_settled_closes_at_or_above": 0,
+    "in_progress": {
+      "close_margin_pct": 1.9000000000000128,
+      "date_utc": "2026-12-10",
+      "hour_count": 15,
+      "latest_close": 0.03057,
+      "low": 0.02994,
+      "low_margin_pct": -0.19999999999998908,
+      "semantics": "IN_PROGRESS_NEVER_SETTLED_EVIDENCE"
+    },
+    "last7_close_margin_monotonic_compression": false,
+    "last7_close_margin_slope_pp_per_session": -0.478571428571427,
+    "last7_low_margin_monotonic_compression": false,
+    "last7_low_margin_slope_pp_per_session": 0.717857142857144,
+    "last7_settled_close_margin_pct": [
+      1.8000000000000016,
+      3.600000000000003,
+      2.9333333333333433,
+      2.8000000000000025,
+      1.4000000000000012,
+      0.6666666666666821,
+      -0.19999999999998908
+    ],
+    "last7_settled_low_margin_pct": [
+      -7.433333333333336,
+      -0.2666666666666706,
+      0.13333333333334085,
+      2.200000000000002,
+      1.2666666666666826,
+      0.2666666666666595,
+      -1.4666666666666606
+    ],
+    "latest_settled_close": 0.02994,
+    "latest_settled_close_margin_pct": -0.19999999999998908,
+    "latest_settled_date_utc": "2026-12-09",
+    "latest_settled_low": 0.02956,
+    "latest_settled_low_margin_pct": -1.4666666666666606,
+    "registered_level_read_only": 0.03,
+    "settled_close_crossed_below_on_latest": true,
+    "settled_close_reclaimed_on_latest": false,
+    "threshold_authority": "READ_ONLY_EXISTING_REGISTERED_LEVEL"
+  },
+  "gap_accounting": {
+    "framework_data_gaps": [],
+    "ota_context_gaps": [],
+    "rule": "If a native owner artifact exists, absence from an external/legacy OTA context is OTA_CONTEXT_GAP, not FRAMEWORK_DATA_GAP."
+  },
+  "generated_at_utc": "2026-12-10T16:00:15Z",
+  "governance": {
+    "canonical_state_change": false,
+    "do_not_force_finding": true,
+    "experiment_promotion": false,
+    "framework_interpretation": "DEFERRED_TO_CURRENT_CANONICAL_OWNERS",
+    "new_threshold": false,
+    "portfolio_action": "NONE_FROM_NATIVE_OTA"
+  },
+  "in_progress_session": {
+    "btc": {
+      "close": 47881.34,
+      "high": 50434.99,
+      "low": 47505.4,
+      "open": 50431.94,
+      "return_pct": -5.0575091896127855
+    },
+    "date_utc": "2026-12-10",
+    "eth": {
+      "close": 1463.42,
+      "high": 1510.62,
+      "low": 1450.07,
+      "open": 1510.13,
+      "return_pct": -3.093111189102926
+    },
+    "eth_minus_btc_return_pp": 1.9643980005098594,
+    "ethbtc": {
+      "close": 0.03057,
+      "high": 0.03065,
+      "low": 0.02994,
+      "open": 0.02995,
+      "return_pct": 2.0701168614357224
+    },
+    "hour_count": 15,
+    "last_hour_open_utc": "2026-12-10T14:00:00Z",
+    "session_status": "IN_PROGRESS_INCOMPLETE"
+  },
+  "legacy_claude_ota": {
+    "latest_source_run_timestamp_utc": "2026-08-07T19:22:30.567Z",
+    "may_override_native_owners": false,
+    "operational_role": "NONE_AFTER_NATIVE_PRODUCTION_PROOF",
+    "path": "04_MARKET_LEARNING/claude_ota/LATEST_CLAUDE_OTA_STATUS_v1.json",
+    "status": "LEGACY_CONTEXT_ONLY"
+  },
+  "mode": "TRIGGER_ONLY",
+  "owner_readback": {
+    "adaptive_cadence": {
+      "authority": "OPERATIONAL_SAMPLING_ONLY_NON_BINDING",
+      "boost_active": true,
+      "boost_reasons": [
+        "TOP100_PROXY_BREADTH_GE_45PCT"
+      ],
+      "ethbtc_live": null,
+      "generated_at_utc": "2026-12-10T01:31:59.523725+00:00",
+      "latest_top100_proxy_advance_ratio": 0.72,
+      "path": "03_DAILY_CAPTURE_LOGS/cadence/LATEST.json",
+      "registered_ethbtc_level_read_only": 0.03,
+      "status": "PASS"
+    },
+    "breadth": {
+      "advance_ratio": 0.16,
+      "advancers": 16,
+      "decliners": 82,
+      "evidence_role": "PROXY_ONLY_DESCRIPTIVE_ZERO_EXECUTION_WEIGHT",
+      "flat": 2,
+      "membership_hash": "1f7cb7c5563c5faadbc0088d7fff3901a911051cd5242577323fd6e9ea03e9ed",
+      "outperforming_btc_count": 87,
+      "outperforming_eth_count": 81,
+      "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+      "status": "PASS"
+    },
+    "etf": {
+      "authority": "SHADOW_ONLY",
+      "contract": "FARSIDE_ETF_OWNER_SNAPSHOT_v4",
+      "latest_final": {
+        "BTC": {
+          "date": "2026-12-08",
+          "reported_total": 418.2,
+          "session_final": true,
+          "total_parity": true
+        },
+        "ETH": {
+          "date": "2026-12-08",
+          "reported_total": -10.3,
+          "session_final": true,
+          "total_parity": true
+        }
+      },
+      "path": "research/etf_owner/LATEST_FARSIDE_ETF_OWNER.json",
+      "status": "PASS"
+    },
+    "pullback_forensics": {
+      "authority": {
+        "can_affect_canonical_state": false,
+        "can_affect_portfolio_action": false,
+        "can_change_market_rules": false,
+        "can_create_outcome_rows": false,
+        "evidence_class": "SHADOW_RESEARCH_ONLY"
+      },
+      "contract": "PULLBACK_FORENSICS_PASSIVE_CAPTURE_v1",
+      "lane1_executed_liquidations": {
+        "semantics": "LOWER_BOUND_WHERE_PAGE_COMPLETENESS_UNVERIFIED",
+        "status_by_asset": {
+          "BTC": "PASS",
+          "ETH": "PASS"
+        }
+      },
+      "lane2a_dvol": {
+        "status": "DEFERRED_FULLY_BACKFILLABLE"
+      },
+      "lane2b_moneyness_skew": {
+        "semantics": "MONEYNESS_BUCKET_SKEW_NOT_25_DELTA",
+        "status_by_asset": {
+          "BTC": "PASS",
+          "ETH": "PASS"
+        }
+      },
+      "lane3_orderbook": {
+        "reason": "MULTI_HOUR_CADENCE_CANNOT_EVIDENTIALLY_MEASURE_MINUTE_SCALE_REFILL_OR_EVAPORATION",
+        "status": "DEFERRED_BY_RATIFIED_PILOT"
+      },
+      "path": "03_DAILY_CAPTURE_LOGS/pullback_forensics/LATEST.json",
+      "status": "PASS"
+    },
+    "situation_room": {
+      "authority": "RESEARCH_ONLY_NON_CANONICAL",
+      "daily_result": "UNKNOWN_DUE_TO_SOURCE_FAILURE",
+      "l4_bridge_status": "PARTIAL_NATIVE_DISCOVERY_CONTEXT_NOT_FULL_L4_ATTRIBUTION_OWNER",
+      "l4_evidence_rule": "NO_L4_EVIDENCE_ROW_FROM_UNVERIFIED_DISCOVERY_OR_RETROSPECTIVE_TAGGING",
+      "observation_date_utc": "2026-12-09",
+      "owner_contract": "SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1",
+      "path": "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/LATEST.json",
+      "run_status": "DEGRADED",
+      "status": "PASS",
+      "unverified_discovery_count": 1,
+      "verified_event_count": 0
+    }
+  },
+  "qa": {
+    "data_missing_semantics": "UNKNOWN_NOT_ZERO",
+    "framework_gap_vs_context_gap_separated": true,
+    "in_progress_data_may_be_called_settled": false,
+    "in_progress_high_may_be_called_cycle_high": false,
+    "orderbook_delta_over_60m_allowed": false,
+    "settled_definition": "EXACTLY_24_UNIQUE_UTC_HOURLY_ROWS_00_THROUGH_23"
+  },
+  "report_hash_sha256": "70a48d41bd996eac25222c38897318ef8ddfb8218199b547c144673575f7e1b9",
+  "schema_version": 1,
+  "settled_session": {
+    "btc": {
+      "close": 50433.05,
+      "high": 51100.24,
+      "low": 46830.64,
+      "open": 47328.09,
+      "return_pct": 6.560501385118234
+    },
+    "date_utc": "2026-12-09",
+    "eth": {
+      "close": 1510.15,
+      "high": 1541.74,
+      "low": 1402.65,
+      "open": 1429.18,
+      "return_pct": 5.665486502749828
+    },
+    "eth_minus_btc_return_pp": -0.8950148823684057,
+    "ethbtc": {
+      "close": 0.02994,
+      "high": 0.0303,
+      "low": 0.02956,
+      "open": 0.0302,
+      "return_pct": -0.8609271523178808
+    },
+    "hour_count": 24,
+    "last_hour_open_utc": "2026-12-09T23:00:00Z",
+    "session_status": "SETTLED_COMPLETE_24H"
+  },
+  "source_policy": "READ_EXISTING_GITHUB_OWNERS_ONLY_NO_NEW_MARKET_SOURCE_CALLS",
+  "trigger": "DAILY_SETTLED_TRANSITION_CHECK"
+}

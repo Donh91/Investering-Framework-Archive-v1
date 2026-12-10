@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/hourly-sequence-capture.yml",
+    ".github/workflows/rich-breadth-checkpoint.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/orchestration/framework_metronome_v1.py",
+    "scripts/orchestration/workflow_active_count_v1.py",
+    "tests/orchestration/test_framework_metronome_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": ".github",
+  "episode_id": "OE-2be9c4ba078d25e5",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "guards-exempt-only-three-pinned-2026-12-07",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(guards): age-bound permanently stuck never-started runs (metronome + Entry Signal handoff) GitHub left three dispatched runs (47899572581 Entry Signal Ledger, 47900189397 S1 tick brief, 47900190765 Framework Metronome) in its pre-queue \"requested\" state since 2026-12-07 19:12-19:21Z (API status queued, 0 jobs) and refuses to cancel (409) or delete (403) them (Bridge #212/7527633790). They held the \"already active\" guards for good: the metronome counted its own stuck run as ANOTHER_METRONOME_RUN_ACTIVE (loop dead) and the hourly Entry Signal handoff was skipped every hour. - framework_met",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/hourly-sequence-capture.yml": "bf377aa11419a994377971c245449663f916f545",
+    ".github/workflows/rich-breadth-checkpoint.yml": "a525a203dbee7d6e0c44ec153ea4e650589b5d2c",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "3c3f0f7f9b86866a6e8485c4add2b084daa1282b",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "6fd27128e57dfe1a069802f83e4d3974ad94c8ad",
+    "scripts/orchestration/framework_metronome_v1.py": "bbc96368d0eaa6f61c36de625144e8a50e887a65",
+    "scripts/orchestration/workflow_active_count_v1.py": "c93efc4d63932da6ba5981d7a75d37598e91db6b",
+    "tests/orchestration/test_framework_metronome_v1.py": "d029bb339b010b8d06aa0186c32236f8776ad689"
+  },
+  "source_commit_sha": "2be9c4ba078d25e540d4e8648645c0378be18f60",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-10T10:37:07Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(guards): exempt only the three pinned 2026-12-07 stuck runs (metronome loop + Entry Signal handoff) [OWNER_GATED] (#2486)"
+}

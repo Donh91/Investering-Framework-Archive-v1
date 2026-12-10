@@ -1,6 +1,7 @@
 """Tests for the framework metronome (pure decision + allowlists + loop safety)."""
 import datetime as dt
 import pathlib
+import re
 import unittest
 
 from scripts.orchestration import framework_metronome_v1 as M
@@ -651,6 +652,559 @@ class MetronomeTest(unittest.TestCase):
         self.assertNotIn("secrets.", wf)
         self.assertNotIn("framework-market-owner-writer", wf)  # never holds the data writer lock
         self.assertIn("timeout-minutes: 5", wf)
+
+
+
+# ---- 2026-12-07 incident: exact, pinned exemption of three permanently unstarted runs (Bridge #212, OQ-11, #2486) ----
+REPO_DOC = {"full_name": "Donh91/Investering-Framework-Archive-v1"}
+
+
+# Literal copy of the three runs as GET actions/runs/<id> returned them on 2026-12-08 and 2026-12-09 (independent of
+# the module, so the same tests also run against the pre-fix code; test_pins_match_the_observed_runs ties them).
+OBSERVED = {
+    47899572581: {"workflow": "entry-signal-ledger.yml", "workflow_id": 338639062,
+                  "head_sha": "876c345355cc87bdfd91253b7c86c831739d0c31", "created_at": "2026-12-07T19:12:43Z"},
+    47900189397: {"workflow": "s1-tick-brief.yml", "workflow_id": 422174605,
+                  "head_sha": "3e65e699a04fa029457f6aa6237d849ac7dc7e9d", "created_at": "2026-12-07T19:21:34Z"},
+    47900190765: {"workflow": "framework-metronome.yml", "workflow_id": 419036278,
+                  "head_sha": "3e65e699a04fa029457f6aa6237d849ac7dc7e9d", "created_at": "2026-12-07T19:21:35Z"},
+}
+
+
+def incident_row(rid):
+    """The run exactly as GET actions/runs/<rid> returned it on 2026-12-08 and 2026-12-09 (fields the guard reads)."""
+    pin = OBSERVED[rid]
+    return {"id": rid, "name": "x", "path": ".github/workflows/" + pin["workflow"], "workflow_id": pin["workflow_id"],
+            "event": "workflow_dispatch", "head_branch": "main", "head_sha": pin["head_sha"], "status": "queued",
+            "conclusion": None, "run_attempt": 1, "created_at": pin["created_at"], "updated_at": pin["created_at"],
+            "run_started_at": pin["created_at"], "repository": dict(REPO_DOC), "head_repository": dict(REPO_DOC)}
+
+
+ENTRY, BRIEF, SELF_STUCK = 47899572581, 47900189397, 47900190765
+ZERO_JOBS = {"total_count": 0, "jobs": []}
+ONE_JOB = {"total_count": 1, "jobs": [{"id": 9, "status": "queued", "run_attempt": 1}]}
+INCIDENT_NOW = dt.datetime(2026, 12, 9, 3, 25, tzinfo=UTC)
+
+
+class IncidentPredicateTest(unittest.TestCase):
+    """verify_incident_stuck is the ONE predicate: the metronome and both Entry Signal guards call it."""
+
+    def check(self, row, workflow, jobs=ZERO_JOBS, reread="same", now=INCIDENT_NOW):
+        def read_jobs(rid):
+            if isinstance(jobs, Exception):
+                raise jobs
+            return jobs
+
+        def read_run(rid):
+            if isinstance(reread, Exception):
+                raise reread
+            return dict(row) if reread == "same" else reread
+        return M.verify_incident_stuck(row, workflow, now, read_jobs, read_run)
+
+    def test_pins_match_the_observed_runs(self):
+        self.assertEqual(M.INCIDENT_STUCK_RUNS, OBSERVED)
+        self.assertEqual(M.INCIDENT_MIN_AGE, dt.timedelta(hours=6))
+
+    def test_each_real_incident_run_is_exempt_only_in_its_own_workflow(self):
+        for rid in (ENTRY, BRIEF, SELF_STUCK):
+            wf = OBSERVED[rid]["workflow"]
+            with self.subTest(rid=rid):
+                self.assertEqual(self.check(incident_row(rid), wf), (True, "EXEMPT"))
+                for other in {p["workflow"] for p in OBSERVED.values()} - {wf}:
+                    self.assertEqual(self.check(incident_row(rid), other), (False, "WORKFLOW_MISMATCH"))
+
+    def test_any_changed_pinned_field_keeps_the_run_blocking(self):
+        wf = "entry-signal-ledger.yml"
+        cases = {
+            "run_attempt": ((2, "1", True, None), "ATTEMPT_NOT_1"),
+            "status": (("waiting", "requested", "pending", "in_progress", "completed", None), "STATUS_NOT_QUEUED"),
+            "conclusion": (("cancelled", "success", ""), "CONCLUSION_NOT_NULL"),
+            "created_at": (("2026-12-07T19:12:44Z",), "TIMESTAMPS_NOT_INCIDENT"),
+            "run_started_at": (("2026-12-07T19:13:00Z", None), "TIMESTAMPS_NOT_INCIDENT"),
+            "updated_at": (("2026-12-09T01:00:00Z",), "TIMESTAMPS_NOT_INCIDENT"),
+            "path": ((".github/workflows/s1-tick-brief.yml", "dynamic/x"), "WORKFLOW_MISMATCH"),
+            "workflow_id": ((422174605, "338639062", None), "WORKFLOW_MISMATCH"),
+            "head_sha": (("0" * 40,), "TRIGGER_MISMATCH"),
+            "head_branch": (("claude/x", None), "TRIGGER_MISMATCH"),
+            "event": (("schedule", "push"), "TRIGGER_MISMATCH"),
+            "repository": (({"full_name": "someone/fork"}, None), "REPOSITORY_MISMATCH"),
+            "head_repository": (({"full_name": "someone/fork"},), "REPOSITORY_MISMATCH"),
+            "id": ((47899572582, "47899572581"), "NOT_PINNED"),
+        }
+        for field, (values, reason) in cases.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    row = dict(incident_row(ENTRY), **{field: value})
+                    self.assertEqual(self.check(row, wf), (False, reason))
+        for field in ("conclusion", "run_attempt", "run_started_at", "status"):
+            with self.subTest(missing=field):
+                row = {k: v for k, v in incident_row(ENTRY).items() if k != field}
+                self.assertFalse(self.check(row, wf)[0])
+        self.assertEqual(self.check("not a row", wf), (False, "ROW_UNREADABLE"))
+
+    def test_strictly_older_than_six_hours_at_the_decision_clock(self):
+        made = dt.datetime(2026, 12, 7, 19, 12, 43, tzinfo=UTC)
+        wf = "entry-signal-ledger.yml"
+        self.assertEqual(self.check(incident_row(ENTRY), wf, now=made + dt.timedelta(hours=6)),
+                         (False, "NOT_OLDER_THAN_6H"))
+        self.assertEqual(self.check(incident_row(ENTRY), wf, now=made + dt.timedelta(hours=6, seconds=1)),
+                         (True, "EXEMPT"))
+        self.assertEqual(self.check(incident_row(ENTRY), wf, now=None), (False, "NOT_OLDER_THAN_6H"))
+        self.assertEqual(self.check(incident_row(ENTRY), wf, now=dt.datetime(2026, 12, 9, 3, 25)),
+                         (False, "NOT_OLDER_THAN_6H"))   # naive clock: unreadable
+
+    def test_jobs_answer_must_be_complete_and_zero(self):
+        wf = "entry-signal-ledger.yml"
+        for jobs in (ONE_JOB, {"total_count": 0}, {"jobs": []}, {"total_count": False, "jobs": []},
+                     {"total_count": "0", "jobs": []}, {"total_count": 0.0, "jobs": []},
+                     {"total_count": 0, "jobs": [{"id": 1}]}, {"total_count": 0, "jobs": None}, [], None):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(self.check(incident_row(ENTRY), wf, jobs=jobs), (False, "JOBS_NOT_PROVEN_ZERO"))
+        self.assertEqual(self.check(incident_row(ENTRY), wf, jobs=TimeoutError("budget")),
+                         (False, "JOBS_UNREAD:TimeoutError"))
+
+    def test_reread_after_jobs_must_show_the_same_stuck_run(self):
+        wf = "entry-signal-ledger.yml"
+        row = incident_row(ENTRY)
+        for change, reason in (({"run_attempt": 2}, "REREAD_ATTEMPT_NOT_1"),
+                               ({"status": "in_progress"}, "REREAD_STATUS_NOT_QUEUED"),
+                               ({"updated_at": "2026-12-09T03:24:00Z"}, "REREAD_TIMESTAMPS_NOT_INCIDENT"),
+                               ({"conclusion": "cancelled"}, "REREAD_CONCLUSION_NOT_NULL")):
+            with self.subTest(change=change):
+                self.assertEqual(self.check(row, wf, reread=dict(row, **change)), (False, reason))
+        self.assertEqual(self.check(row, wf, reread=OSError("502")), (False, "RUN_REREAD_UNREAD:OSError"))
+        self.assertEqual(self.check(row, wf, reread=None), (False, "REREAD_ROW_UNREADABLE"))
+        # a field outside the pin that still changed between the two reads (e.g. a different name) is ambiguity
+        self.assertEqual(self.check(dict(row, path=row["path"]), wf, reread=dict(row)), (True, "EXEMPT"))
+
+    def test_no_age_rule_for_any_other_run(self):
+        ancient = {"id": 5, "status": "queued", "conclusion": None, "created_at": "2026-01-01T00:00:00Z",
+                   "run_started_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z", "run_attempt": 1}
+        self.assertTrue(M.any_active([ancient]))
+        self.assertEqual(M.incident_census([ancient], "SELF", M.SELF_WORKFLOW, INCIDENT_NOW,
+                                           lambda r: ZERO_JOBS, lambda r: ancient), (set(), []))
+        self.assertFalse(hasattr(M, "STUCK_UNSTARTED_AFTER"))
+
+
+class IncidentFakeGithub:
+    """The metronome's client surface, offline; jobs/run answers per run id. SHADOW by default, so the only dispatch
+    is the loop's own next tick (the loop rule under test); the S1 brief cases run ACTIVE."""
+
+    def __init__(self, runs=None, jobs=None, rerun=None, mode="SHADOW"):
+        self.runs_by_wf, self.jobs_by_id, self.rerun_by_id, self.mode_name = runs or {}, jobs or {}, rerun or {}, mode
+        self.calls, self.reads = [], []
+
+    def mode(self):
+        return {"mode": self.mode_name}
+
+    def environment(self):
+        return ENV_OK
+
+    def runs(self, wf):
+        return [dict(r) for r in self.runs_by_wf.get(wf, [])]
+
+    def jobs_document(self, rid, attempt):
+        self.reads.append(("jobs", rid, attempt))
+        answer = self.jobs_by_id.get(rid, ZERO_JOBS)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def run_document(self, rid):
+        self.reads.append(("run", rid))
+        answer = self.rerun_by_id.get(rid)
+        if answer is None:
+            return incident_row(rid)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def jobs(self, rid, attempt):
+        return []
+
+    def log(self, job_id):
+        return ""
+
+    def dispatch(self, wf, inputs):
+        self.calls.append(wf)
+
+
+class IncidentMetronomeRunTest(unittest.TestCase):
+    """run(): the incident runs free the SELF loop and the S1 brief, and nothing else."""
+
+    NOW = dt.datetime(2026, 12, 9, 3, 7, tzinfo=UTC)   # :07, S1BRIEF not yet due; :21 for the brief cases
+    BRIEF_NOW = dt.datetime(2026, 12, 9, 3, 21, tzinfo=UTC)
+
+    def tick(self, gh, now=None):
+        return M.run(gh, now or self.NOW, 99)
+
+    def test_known_self_hanger_lets_exactly_one_loop_continue(self):
+        gh = IncidentFakeGithub(runs={M.SELF_WORKFLOW: [run(self.NOW, "in_progress", rid=99), incident_row(SELF_STUCK)]})
+        p = self.tick(gh)
+        self.assertEqual((p["next_tick"], p["next_tick_reason"]), (True, "LOOP_CONTINUES"))
+        self.assertEqual(gh.calls.count(M.SELF_WORKFLOW), 1)
+        self.assertEqual(p["incident_stuck_runs"],
+                         ["INCIDENT_STUCK_RUN_EXEMPT run_id=47900190765 census=SELF workflow=framework-metronome.yml"])
+        self.assertEqual(gh.reads, [("jobs", SELF_STUCK, 1), ("run", SELF_STUCK)])   # jobs first, then the re-read
+        # next tick: the loop's own new queued run is a normal run and blocks a second loop
+        nxt = run(self.NOW + dt.timedelta(minutes=10), "queued", rid=100)
+        gh2 = IncidentFakeGithub(runs={M.SELF_WORKFLOW: [run(self.NOW, "in_progress", rid=101), nxt,
+                                                          incident_row(SELF_STUCK)]})
+        p2 = self.tick(gh2, self.NOW + dt.timedelta(minutes=11))
+        self.assertEqual((p2["next_tick"], p2["next_tick_reason"]), (False, "ANOTHER_METRONOME_RUN_ACTIVE"))
+        self.assertEqual(gh2.calls, [])
+
+    def test_known_brief_hanger_lets_exactly_one_brief_run(self):
+        gh = IncidentFakeGithub(runs={M.S1BRIEF["workflow"]: [incident_row(BRIEF)]}, mode="ACTIVE")
+        p = self.tick(gh, self.BRIEF_NOW)
+        self.assertEqual(p["targets"]["S1BRIEF"], "DUE")
+        self.assertEqual(gh.calls.count("s1-tick-brief.yml"), 1)
+        self.assertIn("INCIDENT_STUCK_RUN_EXEMPT run_id=47900189397 census=S1BRIEF workflow=s1-tick-brief.yml",
+                      p["incident_stuck_runs"])
+        # the brief it dispatched now serves the hour: no second brief
+        served = dict(run(self.BRIEF_NOW, "queued", rid=200), event="workflow_dispatch")
+        gh2 = IncidentFakeGithub(runs={M.S1BRIEF["workflow"]: [served, incident_row(BRIEF)]}, mode="ACTIVE")
+        p2 = self.tick(gh2, self.BRIEF_NOW + dt.timedelta(minutes=10))
+        self.assertEqual(p2["targets"]["S1BRIEF"], "TARGET_ACTIVE")
+        self.assertNotIn("s1-tick-brief.yml", gh2.calls)
+
+    def test_every_unproven_case_keeps_blocking(self):
+        mine = run(self.NOW, "in_progress", rid=99)
+        cases = {
+            "legit_retry": dict(runs={M.SELF_WORKFLOW: [mine, dict(incident_row(SELF_STUCK), run_attempt=2)]}),
+            "job_created": dict(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK)]}, jobs={SELF_STUCK: ONE_JOB}),
+            "waiting": dict(runs={M.SELF_WORKFLOW: [mine, dict(incident_row(SELF_STUCK), status="waiting")]}),
+            "jobs_error": dict(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK)]},
+                               jobs={SELF_STUCK: TimeoutError("READ_BUDGET_EXCEEDED")}),
+            "jobs_incomplete": dict(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK)]},
+                                    jobs={SELF_STUCK: {"total_count": 0}}),
+            "race_reread_attempt": dict(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK)]},
+                                        rerun={SELF_STUCK: dict(incident_row(SELF_STUCK), run_attempt=2)}),
+            "race_reread_started": dict(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK)]},
+                                        rerun={SELF_STUCK: dict(incident_row(SELF_STUCK), status="in_progress",
+                                                                run_started_at="2026-12-09T03:06:59Z")}),
+            # the Entry run is pinned to entry-signal-ledger.yml: in the metronome's own census it proves nothing
+            "wrong_workflow": dict(runs={M.SELF_WORKFLOW: [mine, dict(incident_row(ENTRY))]}),
+            "old_unpinned": dict(runs={M.SELF_WORKFLOW: [mine, dict(run(self.NOW - dt.timedelta(days=3), "queued", rid=7))]}),
+        }
+        for name, kw in cases.items():
+            with self.subTest(case=name):
+                gh = IncidentFakeGithub(**kw)
+                p = self.tick(gh)
+                self.assertEqual((p["next_tick"], p["next_tick_reason"]), (False, "ANOTHER_METRONOME_RUN_ACTIVE"))
+                self.assertEqual(gh.calls, [])
+        # S1 brief: an unproven hanger still holds TARGET_ACTIVE
+        gh = IncidentFakeGithub(runs={M.S1BRIEF["workflow"]: [incident_row(BRIEF)]}, jobs={BRIEF: ONE_JOB}, mode="ACTIVE")
+        self.assertEqual(self.tick(gh, self.BRIEF_NOW)["targets"]["S1BRIEF"], "TARGET_ACTIVE")
+
+    def test_hanger_never_frees_another_active_run_or_target(self):
+        mine = run(self.NOW, "in_progress", rid=99)
+        other = run(self.NOW - dt.timedelta(minutes=3), "queued", rid=100)
+        gh = IncidentFakeGithub(runs={M.SELF_WORKFLOW: [mine, incident_row(SELF_STUCK), other]})
+        self.assertEqual(self.tick(gh)["next_tick_reason"], "ANOTHER_METRONOME_RUN_ACTIVE")   # one loop, still
+        # a pinned id in a target census the metronome does not verify (HOURLY) is never exempt there
+        hourly = dict(incident_row(SELF_STUCK), path=".github/workflows/hourly-sequence-capture.yml")
+        gh = IncidentFakeGithub(runs={M.SELF_WORKFLOW: [mine], M.HOURLY["workflow"]: [hourly]})
+        p = self.tick(gh)
+        self.assertEqual(p["targets"]["HOURLY"], "TARGET_ACTIVE")
+        self.assertEqual([r for r in gh.reads], [])   # no verification reads outside SELF and S1BRIEF
+
+    def test_failed_census_read_never_verifies_or_exempts(self):
+        class Broken(IncidentFakeGithub):
+            def runs(self, wf):
+                if wf == M.SELF_WORKFLOW:
+                    raise TimeoutError("READ_BUDGET_EXCEEDED")
+                return super().runs(wf)
+        gh = Broken(runs={M.S1BRIEF["workflow"]: [incident_row(BRIEF)]})
+        p = self.tick(gh, self.BRIEF_NOW)
+        self.assertEqual(p["next_tick_reason"], "LOOP_SAFETY_READ_UNVERIFIED")
+        self.assertEqual(p["dispatch"], [])
+        self.assertEqual(gh.calls, [])
+
+    def test_client_allows_only_the_exact_run_reread_route(self):
+        gh = M.Github("t")
+        allowed = f"/repos/{M.REPO}/actions/runs/47900190765"
+        self.assertTrue(re.fullmatch(r"/repos/[^/]+/[^/]+/actions/runs/\d{1,20}", allowed))
+        for method, route in (("GET", allowed + "/logs"), ("GET", allowed + "/cancel"), ("POST", allowed + "/cancel"),
+                              ("POST", allowed + "/force-cancel"), ("DELETE", allowed), ("GET", allowed + "?x=1"),
+                              ("GET", f"/repos/Donh91/Investering-Framework-Vault/actions/runs/1")):
+            with self.subTest(method=method, route=route):
+                with self.assertRaises(ValueError):
+                    gh._req(method, route)
+
+
+# ---- the two real Entry Signal handoff guards, executed with bash against a fake `gh` (offline fixtures) ----
+GUARDS = {"hourly": ".github/workflows/hourly-sequence-capture.yml",
+          "rich_breadth": ".github/workflows/rich-breadth-checkpoint.yml"}
+FAKE_GH = r"""#!{python}
+import json, os, subprocess, sys
+fx = json.load(open(os.environ["FAKE_GH_FIXTURE"]))
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\n")
+if args[:2] == ["workflow", "run"]:
+    sys.exit(0)
+if args[:2] == ["run", "list"]:          # the pre-fix guards: gh's --json/--jq, emulated with the real jq
+    limit = int(args[args.index("--limit") + 1])
+    rows = [{{"status": r["status"], "createdAt": r["created_at"], "databaseId": r["id"]}}
+            for r in fx["api"]["RUNS"][0]["workflow_runs"][:limit]]
+    out = subprocess.run(["jq", "-c", args[args.index("--jq") + 1]], input=json.dumps(rows), capture_output=True, text=True)
+    sys.stdout.write(out.stdout); sys.stderr.write(out.stderr); sys.exit(out.returncode)
+if args and args[0] == "api":
+    endpoint = args[-1]
+    status = endpoint.split("status=")[1].split("&")[0] if "status=" in endpoint else None
+    key = (("RUNS:" + status if status else "RUNS") if "/actions/workflows/" in endpoint
+           else "JOBS:" + endpoint.split("/")[-4] if "/jobs" in endpoint else "RUN:" + endpoint.rsplit("/", 1)[-1])
+    if status and key not in fx["api"]:  # GitHub's status filter over the same runs, unless a case overrides it
+        page = fx["api"]["RUNS"][0]
+        rows = [r for r in page["workflow_runs"] if r.get("status") == status] if isinstance(page, dict) else []
+        fx["api"][key] = [page if not isinstance(page, dict) else {{"total_count": len(rows), "workflow_runs": rows}}]
+    state = os.environ["FAKE_GH_LOG"] + ".n." + key.replace(":", "_")
+    n = int(open(state).read()) if os.path.exists(state) else 0
+    open(state, "w").write(str(n + 1))
+    seq = fx["api"].get(key, ["ERROR"])
+    answer = seq[min(n, len(seq) - 1)]
+    if answer == "ERROR":
+        sys.stderr.write("HTTP 502: Bad Gateway\n"); sys.exit(1)
+    print(json.dumps(answer)); sys.exit(0)
+sys.exit(3)
+"""
+
+
+def guard_script(path):
+    """The guard text of the real workflow step: from the `active=$(` line to the end of that run block."""
+    lines = (ROOT / path).read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if "entry-signal-ledger.yml" in line and "active=$(" in line)
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    block = []
+    for line in lines[start:]:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        block.append(line[indent:])
+    return "set -euo pipefail\n" + "\n".join(block).rstrip() + "\n"
+
+
+def runs_page(*rows):
+    return {"total_count": len(rows), "workflow_runs": [dict(r) for r in rows]}
+
+
+class EntrySignalGuardShellTest(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        import tempfile
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.bin = pathlib.Path(cls.tmp.name) / "bin"
+        cls.bin.mkdir()
+        (cls.bin / "gh").write_text(FAKE_GH.format(python=sys.executable))
+        (cls.bin / "python3").symlink_to(sys.executable)
+        (cls.bin / "gh").chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def guard(self, name, api):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        work = pathlib.Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (work / "fx.json").write_text(json.dumps({"api": api}))
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", GH_TOKEN="offline-fixture",
+                   GITHUB_RUN_ID="123", FAKE_GH_FIXTURE=str(work / "fx.json"), FAKE_GH_LOG=str(work / "gh.log"))
+        out = subprocess.run(["bash", "-c", guard_script(GUARDS[name])], cwd=ROOT, env=env, capture_output=True,
+                             text=True, timeout=60)
+        calls = [json.loads(line) for line in (work / "gh.log").read_text().splitlines()] if (work / "gh.log").exists() else []
+        dispatched = [c for c in calls if c[:2] == ["workflow", "run"]]
+        return out, dispatched, calls
+
+    def assert_blocked(self, api, count=1):
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched, _ = self.guard(name, api)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(dispatched, [], out.stdout + out.stderr)
+                self.assertIn("ALREADY_ACTIVE count=%d" % count, out.stdout)
+
+    def assert_dispatched_once(self, api):
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched, _ = self.guard(name, api)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertEqual(dispatched, [["workflow", "run", "entry-signal-ledger.yml", "--ref", "main"]])
+                self.assertIn("DISPATCHED source_", out.stdout)
+
+    def test_both_guards_run_the_same_census_line(self):
+        hourly = (ROOT / GUARDS["hourly"]).read_text()
+        self.assertEqual(guard_script(GUARDS["hourly"]).splitlines()[1],
+                         "active=$(python3 scripts/orchestration/workflow_active_count_v1.py --workflow entry-signal-ledger.yml)")
+        self.assertEqual(guard_script(GUARDS["hourly"]).splitlines()[1], guard_script(GUARDS["rich_breadth"]).splitlines()[1])
+        # the hourly step is ONLY this guard (whole step executed), and both use set -euo pipefail
+        self.assertIn("        run: |\n          set -euo pipefail\n          active=$(python3 scripts/orchestration/"
+                      "workflow_active_count_v1.py --workflow entry-signal-ledger.yml)\n", hourly)
+        self.assertNotIn("gh run list --workflow entry-signal-ledger.yml", hourly)
+
+    def test_known_entry_hanger_lets_exactly_one_normal_run_through(self):
+        stuck = incident_row(ENTRY)
+        api = {"RUNS": [runs_page(stuck)], f"JOBS:{ENTRY}": [ZERO_JOBS], f"RUN:{ENTRY}": [stuck]}
+        self.assert_dispatched_once(api)
+        out, _, calls = self.guard("hourly", api)
+        self.assertIn("INCIDENT_STUCK_RUN_EXEMPT run_id=47899572581 census=GUARD workflow=entry-signal-ledger.yml", out.stderr)
+        # complete census first, then the jobs read for attempt 1, then the re-read of the exact run; nothing else
+        base = f"repos/{M.REPO}/actions/workflows/entry-signal-ledger.yml/runs"
+        self.assertEqual([c[-1] for c in calls if c[0] == "api"], [f"{base}?per_page=20"] + [
+            f"{base}?status={st}&per_page=100"
+            for st in ("queued", "in_progress", "waiting", "requested", "pending", "action_required")] + [
+            f"repos/{M.REPO}/actions/runs/{ENTRY}/attempts/1/jobs?per_page=30",
+            f"repos/{M.REPO}/actions/runs/{ENTRY}"])
+        # the next cycle: the run just dispatched is queued and blocks a second one
+        fresh = {"id": 48200000000, "status": "queued", "created_at": "2026-12-09T03:05:12Z", "conclusion": None}
+        self.assert_blocked({"RUNS": [runs_page(fresh, stuck)], f"JOBS:{ENTRY}": [ZERO_JOBS], f"RUN:{ENTRY}": [stuck]})
+
+    def test_normal_census_behaviour_is_unchanged(self):
+        done = {"id": 1, "status": "completed", "conclusion": "success", "created_at": "2026-12-09T02:05:00Z"}
+        self.assert_dispatched_once({"RUNS": [runs_page()]})
+        self.assert_dispatched_once({"RUNS": [runs_page(done)]})
+        for status in ("in_progress", "queued", "pending", "waiting", "requested", "action_required"):
+            with self.subTest(status=status):
+                self.assert_blocked({"RUNS": [runs_page(done, dict(done, id=2, status=status, conclusion=None))]})
+
+    def test_every_unproven_hanger_case_stays_blocked(self):
+        stuck = incident_row(ENTRY)
+        base = {"RUNS": [runs_page(stuck)], f"JOBS:{ENTRY}": [ZERO_JOBS], f"RUN:{ENTRY}": [stuck]}
+        old = {"id": 47000000001, "status": "queued", "conclusion": None, "run_attempt": 1,
+               "created_at": "2026-12-01T00:00:00Z", "run_started_at": "2026-12-01T00:00:00Z",
+               "updated_at": "2026-12-01T00:00:00Z"}
+        cases = {
+            "old_run_legit_retry": dict(base, RUNS=[runs_page(dict(stuck, run_attempt=2))]),
+            "job_already_created": dict(base, **{f"JOBS:{ENTRY}": [ONE_JOB]}),
+            "waiting": dict(base, RUNS=[runs_page(dict(stuck, status="waiting"))]),
+            "jobs_read_error": dict(base, **{f"JOBS:{ENTRY}": ["ERROR"]}),
+            "jobs_incomplete_no_jobs": dict(base, **{f"JOBS:{ENTRY}": [{"total_count": 0}]}),
+            "jobs_incomplete_no_count": dict(base, **{f"JOBS:{ENTRY}": [{"jobs": []}]}),
+            "wrong_workflow": dict(base, RUNS=[runs_page(dict(incident_row(BRIEF)))],
+                                   **{f"JOBS:{BRIEF}": [ZERO_JOBS], f"RUN:{BRIEF}": [incident_row(BRIEF)]}),
+            "race_attempt_changed": dict(base, **{f"RUN:{ENTRY}": [dict(stuck, run_attempt=2)]}),
+            "race_now_running": dict(base, **{f"RUN:{ENTRY}": [dict(stuck, status="in_progress",
+                                                                     run_started_at="2026-12-09T03:00:00Z")]}),
+            "reread_error": dict(base, **{f"RUN:{ENTRY}": ["ERROR"]}),
+            "old_unpinned_queued_run": {"RUNS": [runs_page(old)]},
+        }
+        for case, api in cases.items():
+            with self.subTest(case=case):
+                self.assert_blocked(api)
+
+    def test_active_run_older_than_the_newest_20_still_blocks(self):
+        # 1859 runs: the newest 20 are completed, an older run is still in progress (only the status census sees it)
+        newest = [{"id": 48300000000 - i, "status": "completed", "conclusion": "success",
+                   "created_at": "2026-12-09T02:%02d:00Z" % i} for i in range(20)]
+        older = {"id": 48000000000, "status": "in_progress", "conclusion": None, "created_at": "2026-12-08T09:00:00Z"}
+        self.assert_blocked({"RUNS": [{"total_count": 1859, "workflow_runs": newest}],
+                             "RUNS:in_progress": [{"total_count": 1, "workflow_runs": [older]}]})
+        # a status page that cannot hold all its runs is an incomplete census: the step stops, nothing dispatched
+        many = [dict(older, id=48000000000 + i, status="queued") for i in range(100)]
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched, _ = self.guard(name, {"RUNS": [{"total_count": 1859, "workflow_runs": newest}],
+                                                       "RUNS:queued": [{"total_count": 101, "workflow_runs": many}]})
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(dispatched, [])
+                self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
+
+    def test_unreadable_census_stops_the_step_before_any_dispatch(self):
+        good = incident_row(ENTRY)
+        for case, api in {"runs_http_error": {"RUNS": ["ERROR"]},
+                          "count_contradiction": {"RUNS": [{"total_count": 5, "workflow_runs": [good]}]},
+                          "row_without_created_at": {"RUNS": [runs_page({"id": 3, "status": "queued"})]},
+                          "row_without_status": {"RUNS": [runs_page({"id": 3, "created_at": "2026-12-09T00:00:00Z"})]},
+                          "not_a_page": {"RUNS": [[]]},
+                          "status_page_error": {"RUNS": [runs_page()], "RUNS:waiting": ["ERROR"]},
+                          "status_page_contradiction": {"RUNS": [runs_page()],
+                                                        "RUNS:pending": [{"total_count": 2, "workflow_runs": []}]}}.items():
+            for name in GUARDS:
+                with self.subTest(case=case, guard=name):
+                    out, dispatched, _ = self.guard(name, api)
+                    self.assertNotEqual(out.returncode, 0)
+                    self.assertEqual(dispatched, [])
+                    self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
+
+
+    def test_census_page_contradictions_are_unread_not_zero(self):
+        done = {"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-09T02:05:00Z"}
+        queued = {"id": 8, "status": "queued", "conclusion": None, "created_at": "2026-12-09T02:06:00Z"}
+        cases = {
+            # a status=queued page that returns a completed row: the filter answer contradicts itself
+            "filter_returns_completed_row": {"RUNS": [runs_page()], "RUNS:queued": [runs_page(done)]},
+            "filter_returns_other_status": {"RUNS": [runs_page()], "RUNS:waiting": [runs_page(queued)]},
+            "duplicate_id_within_newest_page": {"RUNS": [runs_page(done, dict(done))]},
+            "duplicate_id_within_status_page": {"RUNS": [runs_page()],
+                                                "RUNS:queued": [runs_page(queued, dict(queued))]},
+            "id_zero": {"RUNS": [runs_page(dict(done, id=0))]},
+            "negative_id": {"RUNS": [runs_page(dict(done, id=-4))]},
+        }
+        for case, api in cases.items():
+            for name in GUARDS:
+                with self.subTest(case=case, guard=name):
+                    out, dispatched, _ = self.guard(name, api)
+                    self.assertNotEqual(out.returncode, 0)
+                    self.assertEqual(dispatched, [])
+                    self.assertIn("WORKFLOW_ACTIVE_COUNT_UNREAD", out.stderr)
+
+    def test_census_page_controls_that_stay_valid(self):
+        done = {"id": 7, "status": "completed", "conclusion": "success", "created_at": "2026-12-09T02:05:00Z"}
+        approval = dict(done, id=9, conclusion="action_required")
+        running = {"id": 8, "status": "in_progress", "conclusion": None, "created_at": "2026-12-09T02:06:00Z"}
+        # GitHub's action_required filter matches the conclusion: a completed row there is not a contradiction
+        self.assert_dispatched_once({"RUNS": [runs_page(done)], "RUNS:action_required": [runs_page(approval)]})
+        # the same active run seen by the newest page AND its status page is one run, still blocking
+        self.assert_blocked({"RUNS": [runs_page(running, done)], "RUNS:in_progress": [runs_page(running)]})
+
+
+# ---- the shell callers: only a clean decimal count may decide (stub helper output, real bash branches) ----
+class EntrySignalGuardCountShapeTest(unittest.TestCase):
+
+    def run_with_helper_output(self, name, output, code=0):
+        import json
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        work = pathlib.Path(tempfile.mkdtemp())
+        (work / "python3").write_text("#!/bin/sh\nprintf '%%s' \"$FAKE_ACTIVE\"\nexit %d\n" % code)
+        (work / "python3").chmod(0o755)
+        (work / "gh").write_text(FAKE_GH.format(python=sys.executable))
+        (work / "gh").chmod(0o755)
+        (work / "fx.json").write_text(json.dumps({"api": {}}))
+        env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", GH_TOKEN="offline-fixture", GITHUB_RUN_ID="123",
+                   FAKE_ACTIVE=output, FAKE_GH_FIXTURE=str(work / "fx.json"), FAKE_GH_LOG=str(work / "gh.log"))
+        out = subprocess.run(["bash", "-c", guard_script(GUARDS[name])], cwd=ROOT, env=env, capture_output=True,
+                             text=True, timeout=60)
+        calls = [json.loads(line) for line in (work / "gh.log").read_text().splitlines()] if (work / "gh.log").exists() else []
+        return out, [c for c in calls if c[:2] == ["workflow", "run"]]
+
+    def test_malformed_count_stops_the_step_without_dispatch(self):
+        for output in ("", "abc", "1\n2", "-1", "01", "+1", "1 ", " 1", "0x1", "1.0", "\n"):
+            for name in GUARDS:
+                with self.subTest(output=output, guard=name):
+                    out, dispatched = self.run_with_helper_output(name, output)
+                    self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                    self.assertEqual(dispatched, [])
+                    self.assertIn("ENTRY_SIGNAL_ACTIVE_COUNT_INVALID", out.stderr)
+
+    def test_clean_counts_keep_their_branches(self):
+        for name in GUARDS:
+            with self.subTest(guard=name):
+                out, dispatched = self.run_with_helper_output(name, "0")
+                self.assertEqual((out.returncode, len(dispatched)), (0, 1), out.stderr)
+                for output in ("1", "3", "99999999999999999999999"):   # huge: nonzero without integer conversion
+                    out, dispatched = self.run_with_helper_output(name, output)
+                    self.assertEqual((out.returncode, dispatched), (0, []), out.stderr)
+                    self.assertIn("ALREADY_ACTIVE count=%s" % output, out.stdout)
+                out, dispatched = self.run_with_helper_output(name, "", code=2)   # helper failure: set -e stops
+                self.assertNotEqual(out.returncode, 0)
+                self.assertEqual(dispatched, [])
 
 
 if __name__ == "__main__":

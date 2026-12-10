@@ -172,5 +172,154 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertIn("PRO ANALYSIS, base", text)
 
 
+    def test_explicit_qualitative_midrange_without_fabricated_prices(self):
+        x = row()
+        x.update(qualitative_only=True, direction="CAUTIOUS_DOWN")
+        del x["cases"]
+        text = render_chat(ledger(), official(), official_pointer=pointer(), as_of_utc=AS_OF,
+                           analyst={"H8_14D": x})
+        self.assertIn("| H8_14D | IKKE UDSTEDT | PRO ANALYSIS, retning CAUTIOUS_DOWN (ingen pris udstedt) |", text)
+        self.assertIn("H8_14D: retning CAUTIOUS_DOWN; ingen prisestimat", text)
+        self.assertIn("Retest possible", text)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertNotIn("73.500", text)
+
+    def test_qualitative_longrange_preserves_method_and_authority_guards(self):
+        x = row("CONDITIONAL_MACRO_CYCLE")
+        x.update(qualitative_only=True, direction="UP", cases=None)
+        text = render_chat(ledger(), official("DEGRADED"), official_pointer=pointer("DEGRADED"),
+                           as_of_utc=AS_OF, analyst={"H1_3M": x})
+        self.assertIn("PRO ANALYSIS, retning UP (ingen pris udstedt)", text)
+        self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertNotIn("OFFICIAL UP", text)
+        self.assertNotIn("OFFICIAL MIXED", text)
+        for field, value, reason in (("method", "VOLATILITY_BASELINE_ONLY", "LONG_RANGE_EXTRAPOLATION"),
+                                     ("official_action", "BUY", "AUTHORITY"),
+                                     ("probability", 0.9, "AUTHORITY"),
+                                     ("assumptions", [], "ASSUMPTIONS_REQUIRED")):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, reason):
+                validate_analysis_overlay({"H1_3M": {**x, field: value}}, as_of_utc=AS_OF)
+
+    def test_qualitative_mode_must_be_explicit_and_price_free(self):
+        x = row()
+        for flag in (1, "true", None):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "QUALITATIVE_MODE_INVALID"):
+                validate_analysis_overlay({"H8_14D": {**x, "qualitative_only": flag}}, as_of_utc=AS_OF)
+        with self.assertRaisesRegex(ValueError, "QUALITATIVE_PRICE_CONFLICT"):
+            validate_analysis_overlay({"H8_14D": {**x, "qualitative_only": True}}, as_of_utc=AS_OF)
+        del x["cases"]
+        with self.assertRaisesRegex(ValueError, "ALL_THREE"):
+            validate_analysis_overlay({"H8_14D": x}, as_of_utc=AS_OF)
+
+    def test_no_edge_unavailable_and_not_issued_are_distinct(self):
+        x = official()
+        x["horizons"]["NEXT_2_3W"]["expected_direction"] = "NO_EDGE"
+        x["horizons"]["NEXT_5_7D"]["expected_direction"] = "UNAVAILABLE"
+        text = render_chat(ledger(), x, official_pointer=pointer(), as_of_utc=AS_OF)
+        self.assertIn("| H2_3W | OFFICIAL NO_EDGE |", text)
+        self.assertIn("| H5_7D | OFFICIAL UNAVAILABLE |", text)
+        self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        self.assertIn("| H2_3W | OFFICIAL NO_EDGE | WAIT |", text)
+
+    def test_numeric_overlay_direction_does_not_replace_official_signal(self):
+        x = row()
+        x["direction"] = "UP"
+        y = official()
+        y["horizons"]["NEXT_1_3D"]["expected_direction"] = "DOWN"
+        text = render_chat(ledger(), y, official_pointer=pointer(), as_of_utc=AS_OF,
+                           analyst={"H1_3D": x})
+        self.assertIn("| H1_3D | OFFICIAL DOWN | PRO ANALYSIS, base 73.500–78.500 USD; retning UP |", text)
+        self.assertIn("| H1_3D | OFFICIAL DOWN | WAIT |", text)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+
+    def test_stale_official_is_not_an_unissued_forecast(self):
+        text = render_chat(ledger(), official(), official_pointer=pointer(),
+                           as_of_utc="2026-11-07T18:00:00Z")
+        self.assertIn("| H1_3D | OFFICIAL KILDE UTILGÆNGELIG / FORÆLDET |", text)
+        self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        self.assertNotIn("OFFICIAL MIXED", text)
+        self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+
+
+    def test_qualitative_three_cases_render_without_price_or_action_authority(self):
+        x = row("CONDITIONAL_MACRO_CYCLE")
+        x.update(qualitative_only=True, cases=None, direction="NO_EDGE",
+                 qualitative_cases={"base": "Retest then stabilization",
+                                    "bull": "Broad recovery confirms",
+                                    "bear": "Contraction persists"})
+        result = validate_analysis_overlay({"H21_30D": x}, as_of_utc=AS_OF)
+        self.assertEqual(result["H21_30D"]["qualitative_cases"], x["qualitative_cases"])
+        text = render_chat(ledger(), official(), official_pointer=pointer(),
+                           as_of_utc=AS_OF, analyst={"H21_30D": x})
+        self.assertIn("base: Retest then stabilization", text)
+        self.assertIn("bull: Broad recovery confirms", text)
+        self.assertIn("bear: Contraction persists", text)
+        self.assertIn("ingen prisestimat", text)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertNotIn("73.500", text)
+
+    def test_qualitative_case_contract_rejects_partial_or_structured_authority(self):
+        x = row()
+        x.update(qualitative_only=True, cases=None)
+        cases = {"base": "Stabilization", "bull": "Recovery", "bear": "Contraction"}
+        for invalid in ({"base": "Stabilization"}, {**cases, "bear": " "},
+                        {**cases, "bull": {"probability": 0.9}},
+                        {**cases, "extra": "Unqualified"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "QUALITATIVE_CASES_INVALID"):
+                validate_analysis_overlay({"H8_14D": {**x, "qualitative_cases": invalid}}, as_of_utc=AS_OF)
+        with self.assertRaisesRegex(ValueError, "QUALITATIVE_CASES_REQUIRE_QUALITATIVE_MODE"):
+            validate_analysis_overlay({"H8_14D": {**row(), "qualitative_cases": cases}}, as_of_utc=AS_OF)
+
+    def test_tactical_table_includes_longer_analyst_direction_without_new_action(self):
+        x = row()
+        x.update(qualitative_only=True, cases=None, direction="CAUTIOUS_DOWN")
+        text = render_chat(ledger(), official(), official_pointer=pointer(),
+                           as_of_utc=AS_OF, analyst={"H8_14D": x})
+        tactical = text.split("## Mit taktiske Kompas")[1].split("## Aktivklasser")[0]
+        self.assertIn("| H8_14D | IKKE UDSTEDT; PRO ANALYSIS CAUTIOUS_DOWN | Ingen ny officiel handling |", tactical)
+        self.assertIn("| H15_21D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
+        self.assertIn("| H21_30D | IKKE UDSTEDT | Ingen ny officiel handling |", tactical)
+
+    def test_strategic_anchor_real_archive_readback_without_analyst_relabel(self):
+        import json
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        path = "04_MARKET_LEARNING/handlekompas/strategic/anchors/2026/12/07/SC-20261207-e6469007c24d.json"
+        anchor = json.loads((root / path).read_text(encoding="utf-8"))
+        p = {"contract": "STRATEGIC_COMPASS_LATEST_POINTER_v1",
+             "anchor_path": path, "anchor_id": anchor["anchor_id"],
+             "anchor_sha256": anchor["anchor_sha256"],
+             "issued_at_utc": anchor["issued_at_utc"],
+             "source_fingerprint": anchor["source_fingerprint"],
+             "source_binding_status": "VERIFIED",
+             "cn_expected_package_sha256": anchor["source_bindings"]["cycle_navigator"]["expected_package_sha256"],
+             "strategic_21_30d_direction": "NO_EDGE",
+             "cycle_4_8w_direction": "UNAVAILABLE"}
+        text = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                           strategic_anchor=anchor, strategic_pointer=p)
+        self.assertIn("STRATEGIC CONTEXT NO_EDGE", text)
+        self.assertIn("STRATEGIC CONTEXT UNAVAILABLE", text)
+        self.assertIn("base: No proven edge.", text)
+        self.assertIn("bull: Broad recovery confirms.", text)
+        self.assertIn("bear: Contraction persists.", text)
+        self.assertIn(anchor["issued_at_utc"], text)
+        self.assertIn(anchor["anchor_id"], text)
+        self.assertNotIn("PRO ANALYSIS, retning", text)
+        self.assertNotIn("50%", text)
+        self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+        self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        for bad in ({**p, "anchor_sha256": "0"*64},
+                    {**p, "source_fingerprint": "0"*64},
+                    {**p, "cn_expected_package_sha256": "0"*64},
+                    {**p, "source_binding_status": "UNAVAILABLE"}):
+            with self.subTest(bad=bad):
+                rejected = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                                       strategic_anchor=anchor, strategic_pointer=bad)
+                self.assertNotIn("Broad recovery confirms.", rejected)
+        for clock in ("2026-12-07T09:30:00Z", "2026-12-16T12:00:00Z"):
+            rejected = render_chat(ledger(), official(), as_of_utc=clock,
+                                   strategic_anchor=anchor, strategic_pointer=p)
+            self.assertNotIn("Broad recovery confirms.", rejected)
+
 if __name__ == "__main__":
     unittest.main()

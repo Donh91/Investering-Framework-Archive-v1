@@ -223,6 +223,15 @@ class ReproductionTests(unittest.TestCase):
         self.assertEqual(text, out.read_text(encoding="utf-8"))
         self.assertIn('"data_sha256": "' + wf.DATA_SHA256 + '"', text)
 
+    def test_committed_results_stay_reviewable_in_a_pull_request(self):
+        """GitHub's API returns no patch for the 3,065-line indented RESULTS.json, so S1's brief marks the PR
+        x11:no_patch (owner-gated) and every decision UNVERIFIED (#212/7580535335). One line per top-level key and per
+        cell keeps the same canonical, sorted-key JSON readable in a diff."""
+        text = (SCRIPT.parent / "RESULTS.json").read_text(encoding="utf-8")
+        self.assertLessEqual(text.count("\n"), 200)
+        self.assertEqual(json.loads(text), json.loads(wf.dumps(json.loads(text))))
+        self.assertEqual(text, wf.dumps(json.loads(text)))
+
 
 def write_tape(path, windows):
     """Write {window: {close_instant: (btc, eth)}} in the tape's column layout (timestamp_ms = kline open)."""

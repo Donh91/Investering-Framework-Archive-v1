@@ -484,7 +484,20 @@ def run(data=DATA):
 
 
 def dumps(result):
-    return json.dumps(result, sort_keys=True, indent=1, ensure_ascii=False) + "\n"
+    """Canonical RESULTS.json text: sorted keys, no wall-clock time, one line per top-level key and one per cell.
+    The same JSON as before; the indented 3,065-line form got no patch from GitHub's API, so a reviewer (and S1's
+    brief) could not read the diff."""
+    def one(value):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(", ", ": "))
+    lines = []
+    for key in sorted(result):
+        value = result[key]
+        if key == "cells" and isinstance(value, dict) and value:
+            cells = [f"  {one(name)}: {one(value[name])}" for name in sorted(value)]
+            lines.append(f" {one(key)}: {{\n" + ",\n".join(cells) + "\n }")
+        else:
+            lines.append(f" {one(key)}: {one(value)}")
+    return "{\n" + ",\n".join(lines) + "\n}\n"
 
 
 def main(argv=None):
