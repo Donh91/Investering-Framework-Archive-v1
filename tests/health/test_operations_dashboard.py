@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import importlib.util,json,subprocess,sys,tempfile,unittest
+import hashlib,importlib.util,json,subprocess,sys,tempfile,unittest
 from datetime import datetime,timezone
 from pathlib import Path
 MODULE_PATH=Path(__file__).parents[2]/'scripts'/'health'/'build_operations_dashboard.py';spec=importlib.util.spec_from_file_location('operations_dashboard',MODULE_PATH);module=importlib.util.module_from_spec(spec);assert spec and spec.loader;spec.loader.exec_module(module);UTC=timezone.utc
+HANDOFF_PATH=Path(__file__).parents[2]/'scripts'/'architecture'/'build_latest_handoff.py';handoff_spec=importlib.util.spec_from_file_location('latest_handoff',HANDOFF_PATH);handoff_module=importlib.util.module_from_spec(handoff_spec);assert handoff_spec and handoff_spec.loader;handoff_spec.loader.exec_module(handoff_module)
 
 class OperationsDashboardTests(unittest.TestCase):
     def write_json(self,root,rel,data):
@@ -270,8 +271,7 @@ class OperationsDashboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.base_repo(root)
             self.write_week(root,'W33')
-            semantic='ab'*32
-            newer=self.write_week(root,'W34',pointer=lambda v:{**v,'machine_package_sha256':semantic},package={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':'2026-08-17T08:00:00Z','status':'READY','package_sha256':semantic})
+            newer=self.semantic_week(root,'W34',self.sealed_package('W34'))
             self.assertEqual(self.refreshed_weekly_path(root),str(newer.relative_to(root)))
 
     def test_refresh_handoff_rejects_contract_invalid_newer_weekly_pointer(self):
@@ -310,6 +310,66 @@ class OperationsDashboardTests(unittest.TestCase):
             self.assertIsNone(self.refreshed_weekly_path(root))
             row=module.build_dashboard(root,datetime(2026,8,17,13,0,tzinfo=UTC))['systems']['weekly_output']
             self.assertNotEqual(row['status'],'GREEN')
+
+    def sealed_package(self, week, **extra):
+        """A package sealed like consumer_receipt.stamp_target: sha256 of the canonical body without
+        package_sha256. The final consumer_receipt stays inside the hashed payload."""
+        body={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':'2026-08-17T08:00:00Z','status':'READY','week':week,
+              'consumer_receipt':{'contract':'CONSUMER_RECEIPT_v1','consumer':'MASTER_MONDAY','status':'PASS'},**extra}
+        seal=hashlib.sha256((json.dumps(body,sort_keys=True,separators=(',',':'))+'\n').encode()).hexdigest()
+        return {**body,'package_sha256':seal}
+
+    def semantic_week(self, root, week, package):
+        return self.write_week(root,week,pointer=lambda v:{**v,'machine_package_sha256':package['package_sha256']},package=package)
+
+    def test_refresh_handoff_falls_back_when_semantic_seal_does_not_recompute(self):
+        # #2500 P1: a newer package whose body changed under an unchanged package_sha256 must not supersede.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            trusted=self.semantic_week(root,'W48',self.sealed_package('W48'))
+            tampered={**self.sealed_package('W49'),'status':'TAMPERED_AFTER_SEAL'}
+            newer=self.semantic_week(root,'W49',tampered)
+            self.assertEqual(self.refreshed_weekly_path(root),str(trusted.relative_to(root)))
+            pointer=json.loads(newer.read_text())
+            self.assertEqual(module.verified_weekly_target(root,pointer)[2],'TARGET_HASH_MISMATCH')
+
+    def test_refresh_handoff_promotes_newest_intact_sealed_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            self.semantic_week(root,'W48',self.sealed_package('W48'))
+            newer=self.semantic_week(root,'W49',self.sealed_package('W49'))
+            self.assertEqual(self.refreshed_weekly_path(root),str(newer.relative_to(root)))
+            self.assertEqual(module.verified_weekly_target(root,json.loads(newer.read_text()))[2],'MATCH')
+
+    def test_seal_covers_consumer_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            package=self.sealed_package('W49');package['consumer_receipt']={**package['consumer_receipt'],'status':'FAIL'}
+            pointer=json.loads(self.semantic_week(root,'W49',package).read_text())
+            self.assertFalse(handoff_module.trusted_weekly_pointer(root,pointer))
+            self.assertEqual(module.verified_weekly_target(root,pointer)[2],'TARGET_HASH_MISMATCH')
+
+    def test_selector_and_dashboard_accept_the_same_weekly_targets(self):
+        cases={
+            'byte_bound_legacy':(None,None,True),
+            'semantic_intact':('semantic',self.sealed_package('W40'),True),
+            'semantic_body_changed':('semantic',{**self.sealed_package('W41'),'status':'X'},False),
+            'semantic_wrong_contract':('semantic',{**self.sealed_package('W42'),'contract':'OTHER'},False),
+            'byte_bound_wrong_contract':(None,{'contract':'OTHER','created_at_utc':'2026-08-17T08:00:00Z'},False),
+            'declared_mismatch':(lambda v:{**v,'machine_package_sha256':'0'*64},None,False),
+        }
+        for name,(binding,package,expected) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                if binding=='semantic':
+                    path=self.semantic_week(root,'W50',package)
+                else:
+                    path=self.write_week(root,'W50',pointer=binding,package=package)
+                pointer=json.loads(path.read_text())
+                selector=handoff_module.trusted_weekly_pointer(root,pointer)
+                dashboard=module.verified_weekly_target(root,pointer)[2]=='MATCH'
+                self.assertEqual(selector,expected)
+                self.assertEqual(dashboard,expected)
     def test_incident_resolution_is_append_only_uncapped_and_dashboard_matches(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.base_repo(root)
