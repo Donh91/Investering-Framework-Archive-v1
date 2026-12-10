@@ -101,6 +101,7 @@ import os
 import re
 import subprocess
 from datetime import timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -139,12 +140,23 @@ VDR_AUTHORITY = {
 VDR_GIT_TIMEOUT_SECONDS = 120
 
 
-def vdr_classify(d30: float, vpct: float, r7: float) -> str:
-    if d30 <= VDR_HIGH_DRAWDOWN or (vpct >= VDR_HIGH_PERCENTILE and r7 <= VDR_HIGH_RETURN):
+def _vdr_exact(value: Any) -> Fraction:
+    """A number as the decimal it is written as: a float through its shortest repr, so 0.6 is 3/5 and -0.2 is -1/5."""
+    if isinstance(value, Fraction):
+        return value
+    return Fraction(repr(value)) if isinstance(value, float) else Fraction(value)
+
+
+def vdr_classify(d30: Any, vpct: Any, r7: Any) -> str:
+    """The VDR_v1 state. Every comparison is exact on the values and thresholds as written, so a price exactly on a
+    round threshold keeps the inclusive state (vdr_evaluate passes exact price ratios; Codex P2 on #2496)."""
+    d30, vpct, r7 = _vdr_exact(d30), _vdr_exact(vpct), _vdr_exact(r7)
+    if d30 <= _vdr_exact(VDR_HIGH_DRAWDOWN) or (vpct >= _vdr_exact(VDR_HIGH_PERCENTILE)
+                                                 and r7 <= _vdr_exact(VDR_HIGH_RETURN)):
         return "HIGH"
-    if d30 <= VDR_ELEVATED_DRAWDOWN or vpct >= VDR_ELEVATED_PERCENTILE:
+    if d30 <= _vdr_exact(VDR_ELEVATED_DRAWDOWN) or vpct >= _vdr_exact(VDR_ELEVATED_PERCENTILE):
         return "ELEVATED"
-    if d30 <= VDR_BUILDING_DRAWDOWN or vpct >= VDR_BUILDING_PERCENTILE:
+    if d30 <= _vdr_exact(VDR_BUILDING_DRAWDOWN) or vpct >= _vdr_exact(VDR_BUILDING_PERCENTILE):
         return "BUILDING"
     return "NORMAL"
 
@@ -204,9 +216,14 @@ def vdr_evaluate(closes: Mapping[datetime, Any], as_of: Any) -> dict[str, Any]:
         end = len(prices) - 24 * k
         samples.append(_vdr_sigma(prices[end - VDR_SIGMA_RETURNS - 1:end]))
     vpct = vdr_weak_percentile(samples)
+    # The state is classified on exact ratios of the closes as written; the rounded floats below are display only.
+    exact_close = _vdr_exact(close)
+    state = vdr_classify(exact_close / _vdr_exact(peak) - 1,
+                         Fraction(sum(value <= samples[0] for value in samples), len(samples)),
+                         exact_close / _vdr_exact(prices[-1 - VDR_RETURN_BARS]) - 1)
     return {
         "method": VDR_METHOD, "status": "EVALUATED", "reason": None,
-        "pullback_risk_state": vdr_classify(d30, vpct, r7),
+        "pullback_risk_state": state,
         "as_of_utc": _vdr_stamp(as_of), "last_bar_open_utc": _vdr_stamp(window[-1]),
         "inputs": {
             "btc_close": round(close, 2),
