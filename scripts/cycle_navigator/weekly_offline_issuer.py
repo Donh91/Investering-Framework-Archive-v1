@@ -310,6 +310,10 @@ def vdr_load_btc_closes(repo_root: Path, commit: str, first: datetime,
 def vdr_shadow(repo_root: Path, as_of: Any, knowledge_cutoff: Any, issued_at: Any, ref: str = "HEAD") -> dict[str, Any]:
     """The week's VDR_v1 shadow record: evaluated at ``as_of`` from the tape known at ``knowledge_cutoff``.
 
+    The clocks must be in order: bar window end <= knowledge cutoff <= issue, and the input commit is the last one at
+    or before the cutoff, so nothing evaluated can postdate the issue. A missing or naive issue clock, or a cutoff
+    after the issue, is UNAVAILABLE (NEXUS on #2496).
+
     Never raises. Never an official state: the issuer's protection is not read or changed here."""
     week = as_of.isocalendar() if _vdr_valid_as_of(as_of) else None
     clocks = {"bar_window_end_utc": _vdr_stamp(as_of) if _vdr_valid_as_of(as_of) else None,
@@ -328,6 +332,10 @@ def vdr_shadow(repo_root: Path, as_of: Any, knowledge_cutoff: Any, issued_at: An
         return finish(_vdr_unavailable(as_of, "KNOWLEDGE_CUTOFF_INVALID"))
     if knowledge_cutoff < as_of:
         return finish(_vdr_unavailable(as_of, "KNOWLEDGE_CUTOFF_BEFORE_WINDOW_END"))
+    if not _vdr_aware(issued_at):
+        return finish(_vdr_unavailable(as_of, "ISSUED_AT_INVALID"))
+    if knowledge_cutoff > issued_at:
+        return finish(_vdr_unavailable(as_of, "KNOWLEDGE_CUTOFF_AFTER_ISSUE"))
     found = vdr_input_commit(repo_root, knowledge_cutoff, ref)
     if found is None:
         return finish(_vdr_unavailable(as_of, "INPUT_COMMIT_UNAVAILABLE"))
@@ -363,27 +371,118 @@ VDR_READBACK_FILES = {
 }
 
 
+VDR_CLOCK_KEYS = ("bar_window_end_utc", "knowledge_cutoff_utc", "issued_at_utc", "input_commit",
+                  "input_commit_committed_at_utc")
+VDR_SOURCE_KEYS = ("asset", "tape", "input_commit", "first_bar_open_utc", "last_bar_open_utc", "hours", "rows_read",
+                   "rows_sha256")
+VDR_INPUT_KEYS = ("btc_close", "btc_max_close_30d", "drawdown_30d_pct", "return_7d_pct", "sigma_168h",
+                  "sigma_168h_percentile_90d", "sigma_168h_daily_samples")
+_VDR_STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?Z")
+
+
 def _vdr_canonical(record: Any) -> bytes:
-    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    """The one byte form of a record. A non-finite number raises ValueError: shadow JSON is strict and finite."""
+    return (json.dumps(record, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def _vdr_strict_json(data: bytes) -> Any:
+    """JSON with finite numbers only: NaN, Infinity and literals that overflow (1e999) raise ValueError."""
+    def finite(text: str) -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("NON_FINITE_NUMBER")
+        return value
+
+    def constant(text: str) -> Any:
+        raise ValueError("NON_FINITE_NUMBER")
+    return json.loads(data, parse_float=finite, parse_constant=constant)
+
+
+def _vdr_clock(value: Any) -> datetime | None:
+    """A clock exactly as ``_vdr_stamp`` writes it (UTC with Z), parsed; None for anything else."""
+    if not isinstance(value, str) or _VDR_STAMP_RE.fullmatch(value) is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError:
+        return None
+    return parsed if _vdr_stamp(parsed) == value else None
+
+
+def _vdr_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _vdr_number(value: Any) -> bool:
+    return _vdr_int(value) or (isinstance(value, float) and math.isfinite(value))
+
+
+def _vdr_clocks_typed(clocks: Any) -> bool:
+    """Exactly the five clock fields, each None or as this module writes it (a 40-hex commit, UTC Z stamps)."""
+    if not isinstance(clocks, dict) or set(clocks) != set(VDR_CLOCK_KEYS):
+        return False
+    commit = clocks["input_commit"]
+    return (all(clocks[key] is None or _vdr_clock(clocks[key]) is not None
+                for key in VDR_CLOCK_KEYS if key != "input_commit")
+            and (commit is None or (isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit) is not None)))
+
+
+def _vdr_evaluated_complete(record: dict, forecast_week: str) -> bool:
+    """An EVALUATED record carries every clock, in order (input commit <= knowledge cutoff <= issue, bar window end
+    <= knowledge cutoff), the window of its forecast week, the source bound to its input commit and window, every
+    input as a finite number and a VDR_v1 state (NEXUS REQUEST_CHANGES on #2496 86dee3a1)."""
+    clocks, source, inputs = record.get("clocks"), record.get("source"), record.get("inputs")
+    if not (_vdr_clocks_typed(clocks) and isinstance(source, dict) and isinstance(inputs, dict)):
+        return False
+    window_end, cutoff, issued, committed = (_vdr_clock(clocks[key]) for key in (
+        "bar_window_end_utc", "knowledge_cutoff_utc", "issued_at_utc", "input_commit_committed_at_utc"))
+    if (None in (window_end, cutoff, issued, committed) or clocks["input_commit"] is None
+            or not _vdr_valid_as_of(window_end) or not (committed <= cutoff <= issued and window_end <= cutoff)):
+        return False
+    year, week, _ = window_end.isocalendar()
+    first, last = window_end - VDR_WINDOW_BARS * VDR_HOUR, window_end - VDR_HOUR
+    if (forecast_week != "%04d-W%02d" % (year, week) or record.get("as_of_utc") != clocks["bar_window_end_utc"]
+            or record.get("last_bar_open_utc") != _vdr_stamp(last)
+            or record.get("pullback_risk_state") not in VDR_STATES or record.get("reason") is not None
+            or record.get("rule") != VDR_RULE):
+        return False
+    rows_sha256 = source.get("rows_sha256")
+    if (set(source) != set(VDR_SOURCE_KEYS) or source["asset"] != "BTC" or source["tape"] != VDR_TAPE_DIR
+            or source["input_commit"] != clocks["input_commit"]
+            or source["first_bar_open_utc"] != _vdr_stamp(first) or source["last_bar_open_utc"] != _vdr_stamp(last)
+            or not _vdr_int(source["hours"]) or source["hours"] != VDR_WINDOW_BARS
+            or not _vdr_int(source["rows_read"]) or source["rows_read"] < VDR_WINDOW_BARS
+            or not isinstance(rows_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", rows_sha256) is None):
+        return False
+    return (set(inputs) == set(VDR_INPUT_KEYS) and all(_vdr_number(inputs[key]) for key in VDR_INPUT_KEYS)
+            and inputs["btc_close"] > 0 and inputs["btc_max_close_30d"] > 0 and inputs["sigma_168h"] >= 0
+            and 0 <= inputs["sigma_168h_percentile_90d"] <= 1
+            and _vdr_int(inputs["sigma_168h_daily_samples"]) and inputs["sigma_168h_daily_samples"] == VDR_SIGMA_SAMPLES)
 
 
 def vdr_shadow_valid(data: Any, forecast_week: Any) -> bool:
-    """True only for the bytes this module writes for ``forecast_week``: the canonical JSON of a VDR shadow record of
-    that week, with an EVALUATED/UNAVAILABLE status and no official authority. Nothing else is ever bound."""
+    """True only for the bytes this module writes for ``forecast_week``: the canonical strict finite JSON of a VDR
+    shadow record of that week with typed clocks and no official authority, and either UNAVAILABLE with a reason
+    and no state, or EVALUATED and complete (``_vdr_evaluated_complete``). Nothing else is ever bound. The same
+    check runs when the shadow is issued (``vdr_shadow_persist``) and at its durable readback."""
     if not isinstance(data, bytes) or not isinstance(forecast_week, str):
         return False
     try:
-        record = json.loads(data)
+        record = _vdr_strict_json(data)
         canonical = _vdr_canonical(record)
     except (ValueError, TypeError, RecursionError):
         return False
     if not isinstance(record, dict):
         return False
-    authority = record.get("authority")
-    return (canonical == data and record.get("contract") == VDR_CONTRACT and record.get("mode") == VDR_MODE
+    authority, status, reason = record.get("authority"), record.get("status"), record.get("reason")
+    if not (canonical == data and record.get("contract") == VDR_CONTRACT and record.get("mode") == VDR_MODE
             and record.get("method") == VDR_METHOD and record.get("forecast_week") == forecast_week
-            and record.get("status") in VDR_SHADOW_STATUSES
-            and isinstance(authority, dict) and authority.get("official_output") is False)
+            and status in VDR_SHADOW_STATUSES and _vdr_clocks_typed(record.get("clocks"))
+            and isinstance(authority, dict) and authority.get("official_output") is False):
+        return False
+    if status == "UNAVAILABLE":
+        return record.get("pullback_risk_state") == "UNAVAILABLE" and isinstance(reason, str) and bool(reason)
+    return _vdr_evaluated_complete(record, forecast_week)
 
 
 def vdr_shadow_persist(path: Path, record: Mapping[str, Any]) -> dict[str, Any]:
