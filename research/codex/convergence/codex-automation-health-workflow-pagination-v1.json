@@ -1,0 +1,176 @@
+{
+  "assessed_at_utc": "2026-12-10T11:21:44Z",
+  "authority": "CLOSURE_GATE_ONLY_NO_MARKET_OR_PORTFOLIO_AUTHORITY",
+  "candidate_id": "codex-automation-health-workflow-pagination-v1",
+  "candidate_sha256": "0af1bf803670f08624c2fd5e833966796937f2fdf5c7d571c83be4246435ea27",
+  "contract": "MISSION_CONVERGENCE_RECEIPT_v1",
+  "coverage": [
+    {
+      "evidence": [
+        "PR #615 merged 2026-08-27T17:19:06Z as e2e990aa6a403274ef92b3c6d3dc8c3a68230ea0 by the owner account (GitHub API readback 2026-12-10).",
+        "Its only code change replaces the single `actions/workflows?per_page=100` call in live_workflows() with a loop over `per_page=100&page=N` that stops on the first page shorter than 100 (git diff e2e990aa^1 e2e990aa).",
+        "In production, both natural snapshots report registered_workflow_count 237 (no 100 ceiling) with api_error null, and LATEST_AUTOMATION_HEALTH.json (2026-12-10T06:21:10Z) holds zero WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE and zero NO_RUN_HISTORY findings."
+      ],
+      "source_ref": "objective",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_live_workflows_paginates_registry_and_preserves_page_two_history PASS: a mocked 112-workflow registry (100 + 12) is enumerated through exactly two registry calls (page=1, page=2) and len(live) == 112.",
+        "scripts/health/build_automation_health.py writes registered_workflow_count as len(live), so the count becomes 112 for that registry. pytest tests/health/test_automation_production_health.py on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10): 63 passed."
+      ],
+      "source_ref": "acceptance:positive:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_live_workflows_paginates_registry_and_preserves_page_two_history PASS: w112.yml, present only on page 2, receives its own run history (latest_run id 1120) instead of being missing."
+      ],
+      "source_ref": "acceptance:positive:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_live_workflows_paginates_registry_and_preserves_page_two_history PASS asserts failure_streak == 1 and latest_run for the page-2 workflow.",
+        "tests/health/test_automation_production_health.py::test_live_workflows_fetches_scheduled_history_separately_from_manual_runs PASS asserts latest_run, latest_scheduled_run and expected_success_streak through the same per-workflow history path.",
+        "lifecycle_state is read from the local workflow YAML by workflow_static(), so it does not depend on which registry page a workflow is on."
+      ],
+      "source_ref": "acceptance:positive:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "research/architecture_health/history/48370162586-attempt-1.json (run 48370162586, event schedule, success, generated 2026-12-09T18:09:43Z, head 40847389eefdf2dfd9060bd9c50b6a390bcb7b97, receipt_sha256 b7fb824fadd9445bc307ece1cf626bbf4bb0ec3b64aece277bb3b0b8bf15e932): registered_workflow_count 237, workflow_count 208, api_error null, red_count 0.",
+        "research/architecture_health/history/48486530178-attempt-1.json (run 48486530178, event schedule, success, generated 2026-12-10T06:21:10Z, head 56eb12f2a6676dccd4ab76ba53c7fa1dbc84ce2c, receipt_sha256 ac8a4a5ae5ecd3206a9586368f5603a4179a1ef0775f9ab96dbd87dbb36657ee): registered_workflow_count 237, workflow_count 208, api_error null, red_count 0."
+      ],
+      "source_ref": "acceptance:positive:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_genuinely_unregistered_workflow_remains_visible PASS: a workflow with no live registry entry is AMBER with WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE."
+      ],
+      "source_ref": "acceptance:negative:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_live_workflows_does_not_return_partial_registry_after_later_page_failure PASS: a URLError on page 2 propagates and no partial registry is returned."
+      ],
+      "source_ref": "acceptance:negative:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_live_workflows_stops_after_short_registry_page PASS: a 1-workflow page ends pagination after one registry call.",
+        "Deterministic local replay on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10) importing scripts/health/build_automation_health.py: a full page of 100 followed by an empty page 2 ends after exactly 2 registry calls with 100 workflows."
+      ],
+      "source_ref": "acceptance:negative:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "git diff e2e990aa^1 e2e990aa on scripts/health/build_automation_health.py is +11/-1 and touches only the registry pagination loop; classify() and every RED/AMBER rule are unchanged.",
+        "tests/health/test_automation_production_health.py::test_consecutive_failures_are_red, test_invalid_lifecycle_is_red, test_failed_manual_run_remains_visible_without_scheduled_history and test_stuck_manual_run_remains_visible_without_scheduled_history PASS. pytest tests/health/test_automation_production_health.py on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10): 63 passed."
+      ],
+      "source_ref": "acceptance:negative:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "GitHub PR #615 files (API readback 2026-12-10): scripts/health/build_automation_health.py (+11/-1) and tests/health/test_automation_production_health.py (+90/-0), both in the allowed scope; no workflow file changed.",
+        "The PR also adds the pipeline's own transition receipt under research/codex/transitions/, which every research-intake PR carries; it is governance evidence, not product code."
+      ],
+      "source_ref": "authority:allowed_change_scope",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "No file under market gates, model weights, canonical authority, portfolio logic or policy is touched (PR #615 file list).",
+        "No paid API: the change only pages the GitHub REST workflow registry. No workflow schedule changed. No workflow name is hardcoded: the loop is generic.",
+        "NO_RUN_HISTORY is still emitted: tests/health/test_automation_production_health.py::test_successful_manual_run_does_not_hide_missing_scheduled_history PASS.",
+        "Merged through a reviewed PR by the owner account, not by automation self-promotion."
+      ],
+      "source_ref": "authority:forbidden_changes",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "research/architecture_health/history/48370162586-attempt-1.json (run 48370162586, event schedule, success, generated 2026-12-09T18:09:43Z, head 40847389eefdf2dfd9060bd9c50b6a390bcb7b97, receipt_sha256 b7fb824fadd9445bc307ece1cf626bbf4bb0ec3b64aece277bb3b0b8bf15e932) and research/architecture_health/history/48486530178-attempt-1.json (run 48486530178, event schedule, success, generated 2026-12-10T06:21:10Z, head 56eb12f2a6676dccd4ab76ba53c7fa1dbc84ce2c, receipt_sha256 ac8a4a5ae5ecd3206a9586368f5603a4179a1ef0775f9ab96dbd87dbb36657ee) both carry registered_workflow_count 237 against 208 local workflows, api_error null and no WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE finding. Both heads are descendants of e2e990aa (git merge-base --is-ancestor).",
+        "These are the only two automation-production-health.yml runs created between 2026-12-09T12:00Z and 2026-12-10T12:00Z (GitHub API readback 2026-12-10), so they are consecutive.",
+        "research/codex/post_fix_verification/LATEST.json on main (commit a43f3f4cf86, remediation-maturation run 48487197422) records the candidate's machine predicates as PASS 2/2; it is blocked only by MISSION_CONVERGENCE_REQUIRED."
+      ],
+      "source_ref": "post_fix_gate",
+      "status": "SATISFIED"
+    }
+  ],
+  "gaps": [],
+  "merge_commit_sha": "e2e990aa6a403274ef92b3c6d3dc8c3a68230ea0",
+  "pr_number": 615,
+  "receipt_sha256": "cf754a29d8f89f75613fc7b6cd0999eed7eef3e926815e5083b132b864558186",
+  "requirements": [
+    {
+      "kind": "OBJECTIVE",
+      "source_ref": "objective",
+      "text": "Make Automation Production Health enumerate the complete GitHub Actions workflow registry instead of only the first 100 workflows, so workflows beyond page one are not falsely classified as WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE or NO_RUN_HISTORY and do not mature into spurious CODEX_READY tasks."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:1",
+      "text": "A mocked registry with 112 workflows is fully enumerated across GitHub API pages and registered_workflow_count becomes 112."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:2",
+      "text": "A workflow appearing only on page 2 receives its real live metadata and is not assigned WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE solely because of pagination."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:3",
+      "text": "Per-workflow run-history retrieval continues to preserve failure_streak, success_streak, latest run and lifecycle semantics for page-2 workflows."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:4",
+      "text": "Fresh production health no longer shows an artificial 100-workflow registration ceiling."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:1",
+      "text": "A genuinely missing local workflow still receives WORKFLOW_NOT_REGISTERED_OR_API_UNAVAILABLE."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:2",
+      "text": "GitHub API failure on a later page must not silently report a partial registry as complete or fabricate GREEN state."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:3",
+      "text": "Pagination must terminate deterministically on an empty or short page and must not loop indefinitely."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:4",
+      "text": "The repair must not weaken RED classifications for real failed, stale, unsafe or unregistered workflows."
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:allowed_change_scope",
+      "text": "scripts/health/build_automation_health.py | tests/health/test_automation_production_health.py | tests/health/directly related pagination fixtures | .github/workflows/automation-production-health.yml | .github/workflows/automation-production-health-gate.yml"
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:forbidden_changes",
+      "text": "market gates | model weights | canonical authority | portfolio logic | API budget | new policy semantics | workflow schedules unrelated to health observation | automatic merge or self-promotion | suppressing genuine NO_RUN_HISTORY | hardcoding workflow names to avoid pagination"
+    },
+    {
+      "kind": "POST_FIX_GATE",
+      "source_ref": "post_fix_gate",
+      "text": "TWO_CONSECUTIVE_AUTOMATION_HEALTH_RUNS_WITH_COMPLETE_REGISTRY_COUNT_AND_NO_PAGE_TRUNCATION_FALSE_POSITIVES"
+    }
+  ],
+  "signature": "1763b3d77bcf2dca5b37",
+  "status": "CONVERGED",
+  "task_contract_sha256": "5662d4679a741a06025216a29bbaeae3320a82a6554f5930ebafa59a743ab883"
+}
