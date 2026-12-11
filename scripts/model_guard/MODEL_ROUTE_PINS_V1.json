@@ -1,0 +1,27 @@
+{
+  "contract": "MODEL_ROUTE_PINS_V1",
+  "status": "ADVISORY_GUARD_CONFIG",
+  "authority": "Pre-POST model route guard configuration only. Default mode is OFF (env MODEL_ROUTE_GUARD_MODE unset). WARN logs to stderr only. ENFORCE requires an explicit owner decision (Bridge OQ-20261208-06). Grants no budget, routing, qualification or write authority and never edits receipts.",
+  "max_verification_age_days": 90,
+  "max_verification_age_basis": "registry model_refresh.verified_at_utc_date, or a Sol MAX policy row verified_utc_date",
+  "sources": {
+    "task_registry": "research/api_agent/API_TASK_REGISTRY_v1.json",
+    "routing_policy": "research/api_agent/CAPABILITY_ROUTING_POLICY_v1.json",
+    "sol_max_policy": "research/api_agent/coordination/SOL_MAX_SHARED_MODEL_POLICY_V1.json",
+    "price_table_source": "scripts/api_agent/api_gateway.py"
+  },
+  "sol_max_policy_sites": [
+    "scripts/api_agent/api_gateway.py",
+    "scripts/api_agent/recoverable_responses_v1.py"
+  ],
+  "pin_reasons": ["FROZEN_EXPERIMENT", "SCIENTIFIC_SERIES", "OWNER_MANUAL", "HISTORICAL_READBACK"],
+  "pins": [
+    {
+      "site": "scripts/api_agent/pdlt_gateway.py",
+      "model": "gpt-5.6-terra",
+      "reason": "FROZEN_EXPERIMENT",
+      "review_by_utc": "2027-03-08",
+      "note": "PDLT v1.1 frozen forward forecaster (research/experiments/pdlt_v1_1/PDLT_CONFIG_v1_1.json forward_model). Changing the model mid-series breaks the experiment. The owner may delete this pin; the guard then reports UNQUALIFIED_ROUTE."
+    }
+  ]
+}
