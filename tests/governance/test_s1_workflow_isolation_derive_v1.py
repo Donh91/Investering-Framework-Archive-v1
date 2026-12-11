@@ -376,6 +376,37 @@ class CommentPrecisionTest(TreeCase):
             with self.subTest(run):
                 self.assertEqual(derivation.uncommented_run(run), want)
 
+    def test_text_the_scanner_cannot_follow_is_kept_whole(self):
+        """NEXUS #212/7622751171: a step this scanner cannot read to the end keeps every line. Actions evaluates
+        ${{ }} before the shell runs, so a template can change what a later line is; a heredoc delimiter that is not
+        read to a token boundary, or one it cannot parse, may hide the real end of the body; ANSI-C quoting escapes a
+        quote. Only space and tab indent a comment: bash reads any other leading character as part of a word."""
+        kept_whole = [
+            "# ${{ inputs.note }}\n# scripts/plain/report.py\npython scripts/build/build.py",
+            "echo \"${{ github.event.inputs.x }}\n# scripts/plain/report.py\"",
+            "cat <<EOF-1 > f\nEOF\n# scripts/plain/report.py\nEOF-1",
+            "cat <<\\EOF\n# scripts/plain/report.py\nEOF",
+            "cat <<E\"OF\"\n# scripts/plain/report.py\nEOF",
+            "cat << \"$X\"\n# scripts/plain/report.py\n$X",
+            "echo $'a\\'\n# scripts/plain/report.py\n'",
+        ]
+        for run in kept_whole:
+            with self.subTest(run=run):
+                self.assertEqual(derivation.uncommented_run(run), run)
+                self.assertIn(self.REPORT, self.derive_with(self.writer(run))["writer_job_executed_paths"])
+        for prefix in (" ", "\v", "\f", "　"):
+            with self.subTest(prefix=repr(prefix)):
+                run = f"{prefix}# scripts/plain/report.py\npython scripts/build/build.py"
+                self.assertEqual(derivation.uncommented_run(run), run)
+        with self.subTest("a recognised heredoc at a token boundary still lets later comments go"):
+            self.assertEqual(derivation.uncommented_run("cat <<EOF>f\n#kept\nEOF\n#gone"), "cat <<EOF>f\n#kept\nEOF")
+            self.assertEqual(derivation.uncommented_run("cat <<'EOF' | sort\n#kept\nEOF\n#gone"),
+                             "cat <<'EOF' | sort\n#kept\nEOF")
+        with self.subTest("the original trigger comment still goes"):
+            self.assertEqual(derivation.uncommented_run(
+                "# sets sys.path to tests/learning and breaks imports from scripts/.\npython -m unittest x"),
+                "python -m unittest x")
+
 
 class CliTest(TreeCase):
     def run_cli(self, *args):
