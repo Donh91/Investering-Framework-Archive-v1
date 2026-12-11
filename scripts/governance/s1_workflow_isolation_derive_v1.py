@@ -22,6 +22,9 @@ They are no longer enumerated in 00_FMOS/S1_WORKFLOW_ISOLATION_V1.json; that fil
 - the closure follows Python imports, sys.path edits, literal repository paths in code, literal dynamic loads and the
   steps of local composite actions (uses: ./path); a reusable workflow call is not followed, it is listed in
   action_refs;
+- a full-line comment of a bash or sh run step never executes, so a path it names is no seed (uncommented_run). A
+  heredoc body, a line inside an open quote or after a line continuation, an inline comment and a step of any other
+  shell are read whole;
 - NOT covered: build tools that hide the command (a Makefile target, an npm script), code fetched at run time, and data
   files that code opens by a computed name.
 
@@ -77,6 +80,84 @@ PATH_LIST_KEYS = ("secret_job_executed_paths", "writer_job_executed_paths", "sec
 
 class DerivationError(ValueError):
     """The tree cannot be derived. The caller must treat every path as OWNER_GATED (never as an empty closure)."""
+
+
+# ---------------------------------------------------------------- comments in run steps
+COMMENT_SHELLS = frozenset({"bash", "sh"})
+HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+
+
+def uncommented_run(run: str) -> str:
+    """A bash run script without its full-line comments: a line whose first non-blank character is '#', outside a
+    heredoc body and an open quote, and not after a line continuation. Every other line is kept verbatim, inline
+    comments included. Anything this scanner does not follow keeps text, it never drops it."""
+    out, quote, heredocs, cont = [], None, [], False
+    for line in run.split("\n"):
+        if heredocs:
+            out.append(line)
+            dash, word = heredocs[0]
+            if (line.lstrip("\t") if dash else line) == word:
+                heredocs.pop(0)
+            continue
+        if quote is None and not cont and line.lstrip().startswith("#"):
+            continue
+        out.append(line)
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if quote == "'":
+                if c == "'":
+                    quote = None
+            elif quote == '"':
+                if c == "\\":
+                    i += 1
+                elif c == '"':
+                    quote = None
+            elif c == "\\":
+                i += 1
+            elif c in "'\"":
+                quote = c
+            elif c == "#" and (i == 0 or line[i - 1] in " \t;|&("):
+                break                                       # an inline comment: nothing after it opens anything
+            elif line.startswith("<<<", i):
+                i += 2                                      # a here-string, not a heredoc
+            elif line.startswith("<<", i):
+                m = HEREDOC.match(line, i)
+                if m:
+                    heredocs.append((m.group(1) == "-", m.group(3)))
+                    i = m.end() - 1
+            i += 1
+        escaped = len(line) - len(line.rstrip("\\"))
+        cont = quote is None and escaped % 2 == 1
+    return "\n".join(out)
+
+
+def _shell_name(shell) -> str | None:
+    words = str(shell).split()
+    return words[0].rsplit("/", 1)[-1] if words else None
+
+
+def comments_are_inert(step, job) -> bool:
+    """A full-line '#' comment of this step never executes: the step's shell, the job's default shell and the
+    workflow's default shell (carried on the job as s1_workflow_defaults by derive) are each absent, bash or sh."""
+    shells = [step.get("shell")]
+    for defaults in (job.get("defaults"), job.get("s1_workflow_defaults")):
+        if defaults is None:
+            continue
+        if not isinstance(defaults, dict) or not isinstance(defaults.get("run", {}), dict):
+            return False
+        shells.append((defaults.get("run") or {}).get("shell"))
+    return all(s is None or _shell_name(s) in COMMENT_SHELLS for s in shells)
+
+
+def seed_text(steps, job) -> str:
+    """The text of a job's steps that names what it runs: each run script whose comments are inert, uncommented."""
+    clean = []
+    for step in steps:
+        if isinstance(step, dict) and isinstance(step.get("run"), str) and comments_are_inert(step, job):
+            step = {**step, "run": uncommented_run(step["run"])}
+        clean.append(step)
+    return json.dumps(clean, default=str).replace("\\n", "\n")
 
 
 # ---------------------------------------------------------------- pure functions of a parsed workflow
@@ -362,7 +443,7 @@ class Tree:
         """Files a job executes: the v2 closure (imports, sys.path edits, literal paths) over the job's steps and the
         steps of its local composite actions, plus literal dynamic loads.
         Returns (code paths, files with an unresolved dynamic edge)."""
-        closure = set(self.job_executed_paths({"steps": self.expanded_steps(job)}))
+        closure = set(self.job_executed_paths({**job, "steps": self.expanded_steps(job)}))
         unresolved = set()
         frontier = set(closure)
         seen = set()
@@ -381,9 +462,8 @@ class Tree:
 
     def named_files(self, job):
         """Non-code file paths that a job's steps name, from the workflow text alone (existence is not checked)."""
-        step_text = json.dumps(self.expanded_steps(job), default=str).replace("\\n", "\n")
         found = set()
-        for token in sp._TOKEN.findall(step_text):
+        for token in sp._TOKEN.findall(seed_text(self.expanded_steps(job), job)):
             token = token.rstrip(".")
             token = token[2:] if token.startswith("./") else token
             if ("/" in token and token.endswith(CONFIG_SUFFIXES) and not token.startswith(("/", "-", ".github/"))
@@ -470,8 +550,7 @@ class Tree:
         return self._imports[rel]
 
     def job_executed_paths(self, job):
-        text = json.dumps(job.get("steps") or [], default=str).replace("\\n", "\n")
-        closure = self.job_seed(text)
+        closure = self.job_seed(seed_text(job.get("steps") or [], job))
         frontier = set(closure)
         while frontier:
             new = set()
@@ -491,6 +570,8 @@ class Tree:
             for jid, job in (doc.get("jobs") or {}).items():
                 key = f"{name}:{jid}"
                 secret, write, token = receives_secret(doc, job), write_scoped(doc, job), names_token(job)
+                # the workflow's default shell decides whether a run step's comments are inert (seed_text)
+                view = job if doc.get("defaults") is None else {**job, "s1_workflow_defaults": doc.get("defaults")}
                 if job.get("uses"):
                     action_refs.add(str(job["uses"]))      # a reusable workflow call: frozen, its jobs are not followed
                 for step in job.get("steps") or []:
@@ -498,18 +579,18 @@ class Tree:
                         action_refs.add(str(step["uses"]))
                 if secret:
                     secret_jobs.append(key)
-                    executed |= self.job_executed_paths(job)
-                    closure, unknown = self.full_closure(job)
+                    executed |= self.job_executed_paths(view)
+                    closure, unknown = self.full_closure(view)
                     executed |= closure
-                    config_paths |= self.named_files(job)
+                    config_paths |= self.named_files(view)
                     unresolved |= unknown
                     if can_run_on_pr(doc, job):
                         secret_on_pr.append(key)
                 elif write or token:
                     (writer_jobs if write else token_ref_jobs).append(key)
-                    closure, unknown = self.full_closure(job)
+                    closure, unknown = self.full_closure(view)
                     writer_paths |= closure
-                    writer_config |= self.named_files(job)
+                    writer_config |= self.named_files(view)
                     writer_unresolved |= unknown
                 if (secret or write or token) and self.step_text_is_unknown(job):
                     unknown_step_jobs.append(key)
