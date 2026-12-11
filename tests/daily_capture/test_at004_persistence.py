@@ -88,9 +88,15 @@ class PersistenceTests(unittest.TestCase):
                 self.assertTrue(list((root/'superseded').glob('*.json')))
                 later=dict(good,run_id='later',detection_time_utc='2026-09-01T14:00:00Z')
                 sr.write_outputs(root,later); self.assertEqual(json.loads(dated.read_text()),later)
-                for stamp in ('garbage','2026-09-01T16:00:00','2026-09-01T11:00:00Z'):
-                    sr.write_outputs(root,dict(good,detection_time_utc=stamp))
+                for index, stamp in enumerate(('garbage','2026-09-01T16:00:00','2026-09-01T11:00:00Z')):
+                    # Quality/clock precedence compares distinct attempts. A completed
+                    # run identity may not be reused to publish changed evidence.
+                    sr.write_outputs(root,dict(good,run_id=f'rejected-{index}',detection_time_utc=stamp))
                     self.assertEqual(json.loads(dated.read_text()),later)
+                before = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+                with self.assertRaisesRegex(ValueError, 'conflicting completed owner run identity'):
+                    sr.write_outputs(root,dict(good,detection_time_utc='2026-09-01T11:00:00Z'))
+                self.assertEqual(before, {p: p.read_bytes() for p in root.rglob('*') if p.is_file()})
 
     def test_static_adapter_persists_only_final_candidate(self):
         from unittest.mock import patch

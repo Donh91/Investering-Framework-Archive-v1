@@ -3,10 +3,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
@@ -600,11 +601,511 @@ def prospective_intake_for_verified_event(event: dict, result: dict) -> dict | N
     }
 
 
+def _publication_digest(value: bytes | None) -> str | None:
+    return None if value is None else hashlib.sha256(value).hexdigest()
+
+
+def _publication_json(value: dict) -> bytes:
+    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _publication_read(path: Path) -> bytes | None:
+    return path.read_bytes() if path.exists() else None
+
+
+def _publication_replace(path: Path, content: bytes) -> None:
+    """Atomic replacement and readback under the existing single-writer slot."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name("." + path.name + ".owner-tmp")
+    try:
+        with temporary.open("wb") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temporary, path)
+        if hasattr(os, "O_DIRECTORY"):
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        if path.read_bytes() != content:
+            raise OSError("owner publication readback mismatch: " + path.name)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _publication_rows(content: bytes | None) -> list[dict]:
+    if not content:
+        return []
+    if not content.endswith(b"\n"):
+        raise ValueError("owner JSONL incomplete final row")
+    rows = []
+    for line in content.splitlines():
+        row = json.loads(line)
+        if not isinstance(row, dict):
+            raise ValueError("owner JSONL non-object row")
+        rows.append(row)
+    return rows
+
+
+def _publication_append(rows: list[dict]) -> bytes:
+    return "".join(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+                   for row in rows).encode("utf-8")
+
+
+NEWSFT_INTAKE_PATH = "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+NEWSFT_FORWARD_ROOT = "04_MARKET_LEARNING/external_research/news_intelligence/forward_rows"
+NEWSFT_CONTRACT_PATH = "04_MARKET_LEARNING/external_research/news_intelligence/NEWS_INTELLIGENCE_FORWARD_TEST_v1.md"
+NEWSFT_ABSTENTION_KIND = "OWNER_ABSTENTION_NO_ATTESTED_PRE_OUTCOME_FREEZE"
+NEWSFT_BASELINE_KEYS = ("B0_HEADLINE_POLARITY", "B1_VERIFIED_FACT_IMMEDIATE_REACTION", "B2_NEWS_EVIDENCE_CARD")
+NEWSFT_IDENTITY_KEYS = ("event_id", "event_family_id", "source_run_id", "primary_source_sha256",
+                        "first_local_evidence_usable_utc")
+
+
+def _newsft_clock(value: str) -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z", value):
+        raise ValueError("invalid NEWSFT UTC clock")
+    return datetime.fromisoformat(value[:-1] + "+00:00")
+
+
+def _newsft_utc(value: datetime) -> str:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise ValueError("NEWSFT clock requires timezone")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _newsft_earliest_possible_outcome(row: dict) -> datetime:
+    # Conservative abstention boundary only. It is not a new freeze SLA,
+    # an inferred T0, or proof that any market outcome has been inspected.
+    if row.get("horizons_after_frozen_T0") != ["T+4H", "T+24H", "T+3D", "T+7D"]:
+        raise ValueError("unsupported NEWSFT intake horizons")
+    return _newsft_clock(row["first_local_evidence_usable_utc"]) + timedelta(hours=4)
+
+
+def plan_newsft_abstentions(local_raw: bytes, main_raw: bytes | None,
+                           terminal_families: set[str], frozen_families: set[str] | None,
+                           as_of: datetime, main_sha: str) -> list[dict]:
+    """Plan negative-only dispositions from an exact, complete native census.
+
+    This pure planner does not authenticate its inputs. Only the original
+    owner reconciler may invoke it with current native main readback. A
+    supplied clock, proposal, or local Git commit never admits a forecast.
+    """
+    if (not isinstance(local_raw, bytes) or not isinstance(main_raw, bytes)
+            or not local_raw.startswith(main_raw)
+            or not isinstance(frozen_families, set)
+            or not isinstance(terminal_families, set)
+            or not isinstance(main_sha, str) or not re.fullmatch(r"[a-f0-9]{40}", main_sha)):
+        raise ValueError("NEWSFT native intake/census unverified")
+    _publication_rows(local_raw)
+    recorded = _newsft_utc(as_of)
+    as_of = _newsft_clock(recorded)
+    source_rows = _publication_rows(main_raw)
+    blob = hashlib.sha1(b"blob " + str(len(main_raw)).encode("ascii") + b"\x00" + main_raw).hexdigest()
+    rows, seen = [], set()
+    for index, row in enumerate(source_rows, 1):
+        family = row.get("event_family_id")
+        if (row.get("contract") != "NEWS_INTELLIGENCE_PROSPECTIVE_INTAKE_v1"
+                or row.get("authority") != AUTHORITY
+                or row.get("admitted_to_N50") is not False
+                or row.get("outcome_scoring_authorized") is not False
+                or any(not isinstance(row.get(k), str) or not row[k] for k in NEWSFT_IDENTITY_KEYS)
+                or not re.fullmatch(r"[a-f0-9]{64}", row["primary_source_sha256"])
+                or any(key not in row or row[key] is not None for key in NEWSFT_BASELINE_KEYS)
+                or family in seen):
+            raise ValueError("invalid or duplicate NEWSFT intake")
+        seen.add(family)
+        if family in terminal_families or family in frozen_families:
+            continue
+        due = _newsft_earliest_possible_outcome(row)
+        if as_of < due:
+            continue
+        rows.append({
+            **{key: row[key] for key in NEWSFT_IDENTITY_KEYS},
+            "contract": "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1",
+            "authority": AUTHORITY,
+            "original_intake_path": NEWSFT_INTAKE_PATH,
+            "original_intake_git_blob_sha": blob,
+            "original_intake_line": index,
+            "adjudication_reference": NEWSFT_CONTRACT_PATH,
+            "adjudication_kind": NEWSFT_ABSTENTION_KIND,
+            "census_main_sha": main_sha,
+            "recorded_utc": recorded,
+            "earliest_possible_outcome_utc": _newsft_utc(due),
+            "status": "ABSTAINED",
+            "reason": "No matching frozen card in verified native main census; earliest possible outcome window elapsed. No T0 or timely review inferred.",
+            "outcome_retrieval_performed": False,
+            "outcome_scoring_authorized": False,
+            "admitted_to_N50": False,
+            "official_compass_effect": False,
+            "market_or_portfolio_effect": False,
+        })
+    return rows
+
+
+def _newsft_automatic_receipt_valid(record: dict, source: dict) -> bool:
+    try:
+        return (record.get("adjudication_kind") == NEWSFT_ABSTENTION_KIND
+                and record.get("adjudication_reference") == NEWSFT_CONTRACT_PATH
+                and record.get("status") == "ABSTAINED"
+                and isinstance(record.get("census_main_sha"), str)
+                and re.fullmatch(r"[a-f0-9]{40}", record["census_main_sha"]) is not None
+                and _newsft_clock(record["earliest_possible_outcome_utc"]) ==
+                    _newsft_earliest_possible_outcome(source)
+                and _newsft_clock(record["recorded_utc"]) >=
+                    _newsft_earliest_possible_outcome(source))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _newsft_native_census(repo_root: Path) -> tuple[str, bytes, set[str], bytes]:
+    """Untimed native main custody only, not pre-outcome scientific admission."""
+    from scripts.experiments.source_git_anchor import AcceptedMainSource, _git
+
+    anchor = AcceptedMainSource(repo_root)
+    head = anchor._main()
+    main_raw = _git(repo_root, "show", f"{head}:{NEWSFT_INTAKE_PATH}")
+    terminal_path = str(Path(NEWSFT_INTAKE_PATH).with_name("NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    terminal_entry = _git(repo_root, "--literal-pathspecs", "ls-tree", "-z", head, "--", terminal_path)
+    if terminal_entry:
+        if not re.fullmatch(rb"100(?:644|755) blob [a-f0-9]{40}\t" +
+                            re.escape(terminal_path.encode("ascii")) + rb"\x00", terminal_entry):
+            raise ValueError("invalid native NEWSFT terminal registry")
+        main_terminal = _git(repo_root, "show", f"{head}:{terminal_path}")
+        _publication_rows(main_terminal)
+    else:
+        main_terminal = b""
+    entries = _git(repo_root, "--literal-pathspecs", "ls-tree", "-r", "-z", head,
+                   "--", NEWSFT_FORWARD_ROOT).split(b"\x00")
+    remote_paths, families = set(), set()
+    for entry in entries:
+        if not entry:
+            continue
+        match = re.fullmatch(rb"100(?:644|755) blob [a-f0-9]{40}\t([A-Za-z0-9_./-]+\.json)", entry)
+        if match is None:
+            raise ValueError("unrecognized NEWSFT forward registry entry")
+        name = match.group(1).decode("ascii")
+        if not name.startswith(NEWSFT_FORWARD_ROOT + "/") or ".." in Path(name).parts:
+            raise ValueError("invalid NEWSFT forward registry path")
+        if name in remote_paths:
+            raise ValueError("duplicate NEWSFT forward registry path")
+        remote_paths.add(name)
+        raw = _git(repo_root, "show", f"{head}:{name}")
+        local = repo_root / name
+        if local.is_symlink() or local.resolve() != local or not local.is_file() or local.read_bytes() != raw:
+            raise ValueError("NEWSFT forward registry local/main mismatch")
+        row = json.loads(raw)
+        if not isinstance(row, dict) or row.get("contract") != "NEWS_EVIDENCE_CARD_v1":
+            raise ValueError("unrecognized NEWSFT card")
+        if (name == NEWSFT_FORWARD_ROOT + "/2026/10/NEWSFT-20261007-001.json"
+                and row.get("row_id") == "NEWSFT-20261007-001"):
+            continue  # Historical independent scope #2491, not a new intake.
+        event = row.get("event")
+        family = row.get("event_family_id") or (event.get("event_family_id") if isinstance(event, dict) else None)
+        if not isinstance(family, str) or not family or family in families:
+            raise ValueError("unbound or duplicate NEWSFT forward card")
+        families.add(family)
+    registry = repo_root / NEWSFT_FORWARD_ROOT
+    if registry.is_symlink() or registry.resolve() != registry or not registry.is_dir():
+        raise ValueError("NEWSFT forward registry unavailable")
+    local_paths = {path.relative_to(repo_root).as_posix() for path in registry.rglob("*")
+                   if path.is_file() or path.is_symlink()}
+    if not remote_paths or local_paths != remote_paths:
+        raise ValueError("NEWSFT forward census incomplete")
+    return head, main_raw, families, main_terminal
+
+
+def reconcile_newsft_abstentions(repo_root: Path, root: Path) -> dict:
+    """Original-owner opt-in reconciliation; no outcome fetch or admission."""
+    repo_root, root = repo_root.resolve(), root.resolve()
+    if root != (repo_root / NEWSFT_INTAKE_PATH).parent:
+        raise ValueError("NEWSFT canonical owner root required")
+    if (root / "OWNER_WRITE_INTENT.json").exists():
+        raise ValueError("NEWSFT owner transaction pending")
+    head, main_raw, families, main_terminal = _newsft_native_census(repo_root)
+    intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+    terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+    local_raw, prior = _publication_read(intake), _publication_read(terminal)
+    if not (prior or b"").startswith(main_terminal):
+        raise ValueError("NEWSFT terminal history missing or changed relative to main")
+    terminal_families = validate_newsft_terminal_receipts(root)
+    if terminal_families & families:
+        raise ValueError("NEWSFT terminal/frozen conflict")
+    rows = plan_newsft_abstentions(local_raw, main_raw, terminal_families, families,
+                                  datetime.now(timezone.utc), head)
+    if rows:
+        after = (prior or b"") + _publication_append(rows)
+        validate_newsft_terminal_receipts(root, terminal_bytes=after)
+        # Recheck native main and local forward cards immediately before local
+        # publication. This is not a remote compare-and-swap or timed proof;
+        # final publication still requires the existing single-writer gate.
+        if _newsft_native_census(repo_root) != (head, main_raw, families, main_terminal):
+            raise ValueError("NEWSFT census changed during reconciliation")
+        if (_publication_read(intake) != local_raw or _publication_read(terminal) != prior
+                or (root / "OWNER_WRITE_INTENT.json").exists()):
+            raise ValueError("NEWSFT reconciliation input changed")
+        _publication_replace(terminal, after)
+        validate_newsft_terminal_receipts(root)
+    return {"contract": "NEWSFT_OWNER_RECONCILIATION_v1", "authority": AUTHORITY,
+            "status": "LOCAL_ABSTENTION_READBACK" if rows else "NO_NEW_ABSTENTION",
+            "census_main_sha": head, "terminal_rows_appended": len(rows),
+            "new_frozen_cards": 0, "new_scored_outcomes": 0, "new_N50_admissions": 0,
+            "freeze_authority": "BLOCKED_PENDING_INDEPENDENT_TIMED_ATTESTATION",
+            "github_main_publication_verified": False}
+
+
+def validate_newsft_terminal_receipts(root: Path, *, terminal_bytes: bytes | None = None) -> set[str]:
+    """Read immutable missed/abstained dispositions, never authorize scoring."""
+    records = _publication_rows(terminal_bytes if terminal_bytes is not None else
+                                _publication_read(root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"))
+    if not records:
+        return set()
+    raw = _publication_read(root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl")
+    intake = _publication_rows(raw)
+    lines = (raw or b"").splitlines(keepends=True)
+    # Verify an original Git blob as an exact append-only prefix, even after
+    # later candidates have been appended. Cache only the requested digests.
+    needed = {r.get("original_intake_git_blob_sha") for r in records}
+    if any(not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha) for sha in needed):
+        raise ValueError("invalid terminal intake blob identity")
+    prefixes = {}
+    offset = 0
+    for index, line in enumerate(lines, 1):
+        offset += len(line)
+        if needed <= prefixes.keys():
+            break
+        prefix = raw[:offset]
+        digest = hashlib.sha1(b"blob " + str(offset).encode("ascii") + b"\x00" + prefix).hexdigest()
+        if digest in needed:
+            prefixes[digest] = index
+    families = set()
+    identities = ("event_id", "event_family_id", "source_run_id", "primary_source_sha256",
+                  "first_local_evidence_usable_utc")
+    forbidden = ("outcome_retrieval_performed", "outcome_scoring_authorized", "admitted_to_N50",
+                 "official_compass_effect", "market_or_portfolio_effect")
+    baseline_keys = ("B0_HEADLINE_POLARITY", "B1_VERIFIED_FACT_IMMEDIATE_REACTION", "B2_NEWS_EVIDENCE_CARD")
+    for record in records:
+        line = record.get("original_intake_line")
+        bound = prefixes.get(record["original_intake_git_blob_sha"], 0)
+        if (record.get("contract") != "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1"
+                or record.get("authority") != AUTHORITY
+                or record.get("status") not in {"MISSED_NO_TIMELY_FREEZE", "ABSTAINED"}
+                or record.get("original_intake_path") !=
+                "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+                or type(line) is not int or not 1 <= line <= bound
+                or any(record.get(key) is not False for key in forbidden)):
+            raise ValueError("invalid NEWSFT terminal receipt")
+        source = intake[line - 1]
+        if "adjudication_kind" in record:
+            if not _newsft_automatic_receipt_valid(record, source):
+                raise ValueError("invalid NEWSFT automated abstention receipt")
+        elif (not isinstance(record.get("adjudication_reference"), str)
+              or not re.fullmatch(r"https://github\.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-[0-9]+",
+                                  record["adjudication_reference"])):
+            raise ValueError("invalid NEWSFT owner adjudication reference")
+        family = record.get("event_family_id")
+        if (not isinstance(family, str) or not family or family in families
+                or any(not record.get(key) or record[key] != source.get(key) for key in identities)
+                or source.get("contract") != "NEWS_INTELLIGENCE_PROSPECTIVE_INTAKE_v1"
+                or source.get("admitted_to_N50") is not False
+                or source.get("outcome_scoring_authorized") is not False
+                or any(key not in source or source[key] is not None for key in baseline_keys)):
+            raise ValueError("conflicting NEWSFT terminal receipt")
+        try:
+            recorded = datetime.fromisoformat(record["recorded_utc"].replace("Z", "+00:00"))
+            usable = datetime.fromisoformat(record["first_local_evidence_usable_utc"].replace("Z", "+00:00"))
+            if recorded.tzinfo is None or usable.tzinfo is None or recorded < usable:
+                raise ValueError("terminal clock before evidence")
+        except (KeyError, AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("invalid NEWSFT terminal clock") from exc
+        families.add(family)
+    return families
+
+
+def _publication_plan_entry(root: Path, path: Path, content: bytes, append: bool = False) -> dict:
+    before = _publication_read(path)
+    after = (before or b"") + content if append else content
+    return {
+        "path": path.relative_to(root).as_posix(),
+        "before_sha256": _publication_digest(before),
+        "after_sha256": _publication_digest(after),
+        "operation": "APPEND" if append else "REPLACE",
+        "content_utf8": content.decode("utf-8"),
+    }
+
+
+def _publication_receipt_path(root: Path, run_id: str) -> Path:
+    return root / "write_receipts" / (hashlib.sha256(run_id.encode("utf-8")).hexdigest() + ".json")
+
+
+def _publication_date_path(root: Path, date_utc: str) -> Path:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date_utc):
+        raise ValueError("invalid owner observation date")
+    datetime.strptime(date_utc, "%Y-%m-%d")
+    return root / date_utc[:4] / date_utc[5:7] / (date_utc + ".json")
+
+
+def _publication_complete(root: Path, intent_path: Path, intent: dict) -> None:
+    """Resume only the original, hash-bound publication; never regenerate intake."""
+    digest = intent.get("intent_sha256")
+    body = {key: value for key, value in intent.items() if key != "intent_sha256"}
+    if (intent.get("contract") != "SITUATION_ROOM_OWNER_WRITE_INTENT_v1"
+            or digest != _publication_digest(_publication_json(body))):
+        raise ValueError("invalid owner write intent")
+    run_id = intent["run_id"]
+    dated = _publication_date_path(root, intent["observation_date_utc"])
+    allowed = {
+        dated.relative_to(root).as_posix(),
+        "LATEST.json", "EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl",
+    }
+    entries = intent["entries"]
+    paths = [entry["path"] for entry in entries]
+    if (not paths or len(paths) != len(set(paths))
+            or set(paths) - allowed
+            or not {dated.relative_to(root).as_posix(), "LATEST.json", "EVENT_LEDGER.jsonl"} <= set(paths)
+            or paths[-1] != "LATEST.json"):
+        raise ValueError("invalid owner write intent paths")
+    planned = []
+    # Preflight every target before mutating any of them. A different writer or
+    # corrupt/partial external file is a conflict, not permission to overwrite.
+    for entry in entries:
+        target = root / entry["path"]
+        current = _publication_read(target)
+        current_digest = _publication_digest(current)
+        if current_digest == entry["after_sha256"]:
+            planned.append((target, None, entry["after_sha256"]))
+            continue
+        if current_digest != entry["before_sha256"]:
+            raise ValueError("owner publication conflict: " + entry["path"])
+        content = entry["content_utf8"].encode("utf-8")
+        if entry["operation"] == "APPEND":
+            content = (current or b"") + content
+        elif entry["operation"] != "REPLACE":
+            raise ValueError("invalid owner write intent operation")
+        if _publication_digest(content) != entry["after_sha256"]:
+            raise ValueError("owner write intent content mismatch")
+        planned.append((target, content, entry["after_sha256"]))
+    # Reject conflicting terminal receipts before changing any target.
+    receipt = {
+        "contract": "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1",
+        "authority": AUTHORITY,
+        "run_id": run_id,
+        "observation_date_utc": intent["observation_date_utc"],
+        "original_detection_time_utc": intent["original_detection_time_utc"],
+        "result_sha256": intent["result_sha256"],
+        "intent_sha256": digest,
+        "published_sha256": {entry["path"]: entry["after_sha256"] for entry in entries},
+        "status": "COMMITTED_LOCAL_READBACK",
+        "github_main_publication_verified": False,
+    }
+    receipt_path = _publication_receipt_path(root, run_id)
+    receipt["receipt_sha256"] = _publication_digest(_publication_json(receipt))
+    receipt_bytes = _publication_json(receipt)
+    existing_receipt = _publication_read(receipt_path)
+    if existing_receipt is not None and existing_receipt != receipt_bytes:
+        raise ValueError("conflicting owner publication receipt")
+    for target, content, expected in planned:
+        if content is not None:
+            _publication_replace(target, content)
+        if _publication_digest(_publication_read(target)) != expected:
+            raise OSError("owner publication readback mismatch: " + target.name)
+    if existing_receipt is None:
+        _publication_replace(receipt_path, receipt_bytes)
+    if _publication_read(receipt_path) != receipt_bytes:
+        raise OSError("owner publication receipt readback mismatch")
+    intent_path.unlink()
+
+
+def _publication_prefix_matches(content: bytes | None, expected: str) -> bool:
+    """A completed append-only ledger may grow, but its original bytes must survive."""
+    if content is None:
+        return False
+    _publication_rows(content)
+    digest = hashlib.sha256()
+    if digest.hexdigest() == expected:
+        return True
+    for line in content.splitlines(keepends=True):
+        digest.update(line)
+        if digest.hexdigest() == expected:
+            return True
+    return False
+
+
+def _verify_completed_publication(root, dated, previous, receipt, run_id, result_digest):
+    published = receipt.get("published_sha256")
+    date_key = dated.relative_to(root).as_posix()
+    required = {date_key, "LATEST.json", "EVENT_LEDGER.jsonl"}
+    if (not isinstance(published, dict) or not required <= set(published)
+            or set(published) - (required | {"NEWSFT_PROSPECTIVE_INTAKE.jsonl"})
+            or any(not isinstance(v, str) or not re.fullmatch(r"[a-f0-9]{64}", v) for v in published.values())
+            or published[date_key] != result_digest):
+        raise ValueError("completed owner publication binding invalid")
+    if previous.get("run_id") == run_id and _publication_digest(_publication_read(dated)) != result_digest:
+        raise ValueError("completed owner dated record mismatch")
+    latest_raw = _publication_read(root / "LATEST.json")
+    latest = json.loads(latest_raw) if latest_raw is not None else None
+    if not isinstance(latest, dict) or not isinstance(latest.get("run_id"), str):
+        raise ValueError("completed owner latest pointer missing or invalid")
+    if latest["run_id"] == run_id and _publication_digest(latest_raw) != published["LATEST.json"]:
+        raise ValueError("completed owner latest pointer mismatch")
+    for key in ("EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl"):
+        if key in published and not _publication_prefix_matches(_publication_read(root / key), published[key]):
+            raise ValueError("completed owner append-only history mismatch: " + key)
+
+
 def write_outputs(root: Path, result: dict) -> dict:
+    terminal_families = validate_newsft_terminal_receipts(root)
     date_utc = result["observation_date_utc"]
-    year, month, _ = date_utc.split("-")
-    dated = root / year / month / f"{date_utc}.json"
-    dated.parent.mkdir(parents=True, exist_ok=True)
+    dated = _publication_date_path(root, date_utc)
+    run_id = result["run_id"]
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("owner result missing run identity")
+    result_bytes = _publication_json(result)
+    result_digest = _publication_digest(result_bytes)
+    intent_path = root / "OWNER_WRITE_INTENT.json"
+
+    # A pending transaction is the sole authority to repair a partial write.
+    # A later invocation may finish that exact intent but cannot refresh its
+    # evidence clock or create an intake from a legacy retained ledger row.
+    if intent_path.exists():
+        pending = json.loads(intent_path.read_bytes())
+        if pending.get("run_id") == run_id and pending.get("result_sha256") != result_digest:
+            raise ValueError("same owner run identity with different evidence")
+        _publication_complete(root, intent_path, pending)
+        if pending.get("run_id") == run_id:
+            return {
+                "status": "WROTE_INCOMING_RECORD",
+                "authoritative_run_id": run_id,
+                "authoritative_static_owner": is_static_dated_owner(result),
+            }
+
+    completed = _publication_receipt_path(root, run_id)
+    if completed.exists():
+        receipt = json.loads(completed.read_bytes())
+        receipt_body = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+        if (receipt.get("contract") != "SITUATION_ROOM_OWNER_WRITE_RECEIPT_v1"
+                or receipt.get("authority") != AUTHORITY
+                or receipt.get("run_id") != run_id or receipt.get("result_sha256") != result_digest
+                or receipt.get("observation_date_utc") != date_utc
+                or receipt.get("original_detection_time_utc") != result["detection_time_utc"]
+                or receipt.get("status") != "COMMITTED_LOCAL_READBACK"
+                or receipt.get("github_main_publication_verified") is not False
+                or receipt.get("receipt_sha256") != _publication_digest(_publication_json(receipt_body))):
+            raise ValueError("conflicting completed owner run identity")
+        if not dated.exists():
+            raise ValueError("completed owner run missing dated record")
+        previous = json.loads(dated.read_bytes())
+        if not isinstance(previous, dict):
+            raise ValueError("completed owner dated record invalid")
+        _verify_completed_publication(root, dated, previous, receipt, run_id, result_digest)
+        return {
+            "status": "RETAINED_PRIOR_RECORD",
+            "authoritative_run_id": previous.get("run_id"),
+            "rejected_run_id": run_id,
+            "authoritative_static_owner": is_static_dated_owner(previous),
+        }
+
     if dated.exists():
         previous = json.loads(dated.read_text())
         if retain_dated_record(previous, result):
@@ -613,82 +1114,70 @@ def write_outputs(root: Path, result: dict) -> dict:
             return {
                 "status": "RETAINED_PRIOR_RECORD",
                 "authoritative_run_id": previous.get("run_id"),
-                "rejected_run_id": result.get("run_id"),
+                "rejected_run_id": run_id,
                 "authoritative_static_owner": is_static_dated_owner(previous),
-            }  # Neither pointer nor event ledger may consume the rejected attempt.
+            }
         if previous != result:
             record_displaced(root, previous, result)
-    dated.write_text(json.dumps(result, sort_keys=True, indent=2) + "\n")
-    root.mkdir(parents=True, exist_ok=True)
+
     latest = {
         "contract": "SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1",
         "authority": AUTHORITY,
         "observation_date_utc": date_utc,
         "daily_result": result["daily_result"],
         "run_status": result["run_status"],
-        "run_id": result["run_id"],
+        "run_id": run_id,
         "path": dated.as_posix(),
         "shared_row_tournament_eligible": False,
     }
-    (root / "LATEST.json").write_text(json.dumps(latest, sort_keys=True, indent=2) + "\n")
-
     ledger = root / "EVENT_LEDGER.jsonl"
-    existing: set[str] = set()
-    if ledger.exists():
-        for line in ledger.read_text().splitlines():
-            try:
-                row = json.loads(line)
-                if row.get("event_id"):
-                    existing.add(str(row["event_id"]))
-            except json.JSONDecodeError:
-                continue
-    # One intake per truly NEW verified event family, never backfilled from
-    # previously persisted events. The owner daily writer already owns the
-    # append-only ledger, so no new scheduler, model, writer or engine is made.
-    family_seen: set[str] = set()
-    if ledger.exists():
-        for line in ledger.read_text(encoding="utf-8").splitlines():
-            try:
-                historical = json.loads(line)
-                if historical.get("event_id") in existing and historical.get("event_family_id"):
-                    family_seen.add(historical["event_family_id"])
-            except json.JSONDecodeError:
-                continue
     intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
-    intake_families: set[str] = set()
-    if intake.exists():
-        for line in intake.read_text(encoding="utf-8").splitlines():
-            try:
-                seen_row = json.loads(line)
-                if seen_row.get("event_family_id"):
-                    intake_families.add(seen_row["event_family_id"])
-            except json.JSONDecodeError:
-                continue
-    intake_rows = []
-    with ledger.open("a", encoding="utf-8") as fh:
-        for event in result["events"]:
-            if event["event_id"] in existing:
-                continue
-            candidate = prospective_intake_for_verified_event(event, result)
-            # A previous occurrence of this family is NOT a fresh opportunity.
-            if candidate and event["event_family_id"] not in family_seen and event["event_family_id"] not in intake_families:
-                intake_rows.append(candidate)
-                intake_families.add(event["event_family_id"])
-            row = dict(event)
-            row["ledger_recorded_at_utc"] = result["detection_time_utc"]
-            row["shared_row_tournament_eligible"] = False
-            fh.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
-            existing.add(event["event_id"])
-            if event.get("event_family_id"):
-                family_seen.add(event["event_family_id"])
-    if intake_rows:
-        with intake.open("a", encoding="utf-8") as fh:
-            for candidate in intake_rows:
-                fh.write(json.dumps(candidate, sort_keys=True, separators=(",", ":")) + "\n")
+    history = _publication_rows(_publication_read(ledger))
+    old_intake = _publication_rows(_publication_read(intake))
+    existing = {str(row["event_id"]) for row in history if row.get("event_id")}
+    family_seen = {row["event_family_id"] for row in history if row.get("event_family_id")}
+    intake_families = {row["event_family_id"] for row in old_intake if row.get("event_family_id")} | terminal_families
+    ledger_rows, intake_rows = [], []
+    for event in result["events"]:
+        if event["event_id"] in existing:
+            continue
+        candidate = prospective_intake_for_verified_event(event, result)
+        if (candidate and event["event_family_id"] not in family_seen
+                and event["event_family_id"] not in intake_families):
+            intake_rows.append(candidate)
+            intake_families.add(event["event_family_id"])
+        row = dict(event)
+        row["ledger_recorded_at_utc"] = result["detection_time_utc"]
+        row["shared_row_tournament_eligible"] = False
+        ledger_rows.append(row)
+        existing.add(event["event_id"])
+        if event.get("event_family_id"):
+            family_seen.add(event["event_family_id"])
 
+    # Freeze the append decisions BEFORE touching any target. The plan stores
+    # only new JSONL rows, not a quadratic copy of historical ledgers.
+    entries = [
+        _publication_plan_entry(root, dated, result_bytes),
+        _publication_plan_entry(root, ledger, _publication_append(ledger_rows), append=True),
+    ]
+    if intake_rows:
+        entries.append(_publication_plan_entry(root, intake, _publication_append(intake_rows), append=True))
+    entries.append(_publication_plan_entry(root, root / "LATEST.json", _publication_json(latest)))
+    intent = {
+        "contract": "SITUATION_ROOM_OWNER_WRITE_INTENT_v1",
+        "authority": AUTHORITY,
+        "run_id": run_id,
+        "observation_date_utc": date_utc,
+        "original_detection_time_utc": result["detection_time_utc"],
+        "result_sha256": result_digest,
+        "entries": entries,
+    }
+    intent["intent_sha256"] = _publication_digest(_publication_json(intent))
+    _publication_replace(intent_path, _publication_json(intent))
+    _publication_complete(root, intent_path, intent)
     return {
         "status": "WROTE_INCOMING_RECORD",
-        "authoritative_run_id": result.get("run_id"),
+        "authoritative_run_id": run_id,
         "authoritative_static_owner": is_static_dated_owner(result),
     }
 
@@ -698,7 +1187,12 @@ def main() -> None:
     parser.add_argument("--output-root", type=Path, default=Path("03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room"))
     parser.add_argument("--date-utc", default=datetime.now(timezone.utc).date().isoformat())
     parser.add_argument("--timeout", type=int, default=15)
+    parser.add_argument("--reconcile-newsft", action="store_true",
+                        help="Opt-in original-owner negative-only reconciliation; no discovery or outcome retrieval")
     args = parser.parse_args()
+    if args.reconcile_newsft:
+        print(json.dumps(reconcile_newsft_abstentions(Path.cwd(), args.output_root), sort_keys=True))
+        return
     result = run(args.output_root, args.date_utc, timeout=args.timeout)
     write_outputs(args.output_root, result)
     print(json.dumps({"run_id": result["run_id"], "daily_result": result["daily_result"], "run_status": result["run_status"]}, sort_keys=True))
