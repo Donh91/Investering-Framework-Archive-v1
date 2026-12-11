@@ -85,12 +85,17 @@ class DerivationError(ValueError):
 # ---------------------------------------------------------------- comments in run steps
 COMMENT_SHELLS = frozenset({"bash", "sh"})
 HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+HEREDOC_END = frozenset(" \t;|&<>)")                  # what may follow a delimiter this scanner reads in full
 
 
 def uncommented_run(run: str) -> str:
-    """A bash run script without its full-line comments: a line whose first non-blank character is '#', outside a
-    heredoc body and an open quote, and not after a line continuation. Every other line is kept verbatim, inline
-    comments included. Anything this scanner does not follow keeps text, it never drops it."""
+    """A bash run script without its full-line comments: a line whose first character after spaces and tabs is '#',
+    outside a heredoc body and an open quote, and not after a line continuation. Every other line is kept verbatim,
+    inline comments included. A step this scanner cannot read to the end is returned whole (NEXUS #212/7622751171):
+    an Actions template (${{ }} is expanded before the shell runs), ANSI-C quoting ($'...') and a heredoc whose
+    delimiter is not read up to a token boundary. Anything it does not follow keeps text, it never drops it."""
+    if "${{" in run or "$'" in run:
+        return run
     out, quote, heredocs, cont = [], None, [], False
     for line in run.split("\n"):
         if heredocs:
@@ -99,7 +104,7 @@ def uncommented_run(run: str) -> str:
             if (line.lstrip("\t") if dash else line) == word:
                 heredocs.pop(0)
             continue
-        if quote is None and not cont and line.lstrip().startswith("#"):
+        if quote is None and not cont and line.lstrip(" \t").startswith("#"):
             continue
         out.append(line)
         i, n = 0, len(line)
@@ -123,9 +128,10 @@ def uncommented_run(run: str) -> str:
                 i += 2                                      # a here-string, not a heredoc
             elif line.startswith("<<", i):
                 m = HEREDOC.match(line, i)
-                if m:
-                    heredocs.append((m.group(1) == "-", m.group(3)))
-                    i = m.end() - 1
+                if not m or (m.end() < n and line[m.end()] not in HEREDOC_END):
+                    return run                              # a delimiter this scanner cannot read: keep the step whole
+                heredocs.append((m.group(1) == "-", m.group(3)))
+                i = m.end() - 1
             i += 1
         escaped = len(line) - len(line.rstrip("\\"))
         cont = quote is None and escaped % 2 == 1
