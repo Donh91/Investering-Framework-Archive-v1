@@ -19,7 +19,14 @@
                      credential, no redirect followed, no retry, strict JSON, and
                      a hard per-instance read budget (1..60). A read past the
                      budget is ORACLE_CUSTODY_API_BUDGET_EXHAUSTED, without a read.
-  CountedCustody     the authenticated_custody callable with an explicit tally:
+                     Within one instance (one invocation) a run or attempt-jobs
+                     readback that is finished and successful is kept, as raw
+                     bytes up to MAX_COMPLETED_METADATA_BYTES, and served again as
+                     a fresh parse without a read: the invocation verifies every
+                     target against the state of that first readback, and a
+                     rerun started after it is seen by the next invocation.
+                     Receipt listings and comment bodies are always read again.
+  CountedCustody    the authenticated_custody callable with an explicit tally:
                      verified, no receipt yet, deferred (budget), errors by code,
                      reads. A runner prints summary(); nothing is truncated or
                      reported as an empty success.
@@ -56,6 +63,8 @@ USER_AGENT = "CN-original-outcome-writer"
 TIMEOUT_SECONDS = 8
 RESPONSE_LIMIT = 4_000_000
 MAX_READS = 60
+# One invocation; bound retained raw bytes independently of the read budget.
+MAX_COMPLETED_METADATA_BYTES = 4_000_000
 VCS_TIMEOUT_SECONDS = 5
 TRACKING_REF = "refs/remotes/origin/main"
 BUDGET_EXHAUSTED = "ORACLE_CUSTODY_API_BUDGET_EXHAUSTED"
@@ -181,9 +190,26 @@ class CustodyReadApi:
         self.reads = 0
         self.refused_over_budget = 0
         self.failures = 0
+        self._completed_metadata: dict[str, bytes] = {}
+        self._completed_metadata_bytes = 0
 
     def url(self, path: str) -> str:
         return self._root + path
+
+    @staticmethod
+    def _is_completed_metadata(path: str, value: Any) -> bool:
+        # Receipt listings and exact comment bodies are always fresh. Only
+        # transport metadata shared by targets in this invocation is eligible.
+        if not isinstance(value, dict):
+            return False
+        if custody._API_PATHS[2].fullmatch(path):
+            return value.get("status") == "completed" and value.get("conclusion") == "success"
+        if custody._API_PATHS[3].fullmatch(path):
+            jobs = value.get("jobs")
+            return bool(isinstance(jobs, list) and jobs and all(
+                isinstance(job, dict) and job.get("status") == "completed"
+                and isinstance(job.get("conclusion"), str) for job in jobs))
+        return False
 
     def get_json(self, path: str) -> Any:
         bad = "ORACLE_CUSTODY_API_PATH_INVALID"
@@ -191,20 +217,29 @@ class CustodyReadApi:
         if custody._API_PATHS[0].fullmatch(path):
             page = self._listing.fullmatch(path)
             _require(page is not None and int(page[1]) <= self._max_pages, bad)
+        invalid = "ORACLE_CUSTODY_API_RESPONSE_INVALID"
+        cached = self._completed_metadata.get(path)
+        if cached is not None:
+            # Fresh parsed copy; no target can mutate another target's evidence.
+            return custody._strict_json(cached, invalid, invalid)
         if self.reads >= self.max_reads:
             self.refused_over_budget += 1
             raise custody.CustodyError(BUDGET_EXHAUSTED)
         url = self.url(path)
         request = urllib.request.Request(url, method="GET", headers={"Accept": "application/vnd.github+json",
                                                                       "User-Agent": USER_AGENT})
-        invalid = "ORACLE_CUSTODY_API_RESPONSE_INVALID"
         self.reads += 1
         try:
             with self._opener.open(request, timeout=TIMEOUT_SECONDS) as response:
                 _require(getattr(response, "status", None) == 200 and response.geturl() == url, invalid)
                 raw = response.read(RESPONSE_LIMIT + 1)
             _require(isinstance(raw, bytes) and 0 < len(raw) <= RESPONSE_LIMIT, invalid)
-            return custody._strict_json(raw, invalid, invalid)
+            value = custody._strict_json(raw, invalid, invalid)
+            if (self._is_completed_metadata(path, value)
+                    and self._completed_metadata_bytes + len(raw) <= MAX_COMPLETED_METADATA_BYTES):
+                self._completed_metadata[path] = raw
+                self._completed_metadata_bytes += len(raw)
+            return value
         except custody.CustodyError:
             self.failures += 1
             raise

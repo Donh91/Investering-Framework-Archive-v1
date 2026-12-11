@@ -322,6 +322,8 @@ class ApiTests(syn.ChainCase):
                  "actions/runs/3/attempts/1/jobs?per_page=100": {"jobs": [{"status": "in_progress",
                                                                            "conclusion": None}]},
                  "actions/runs/4/attempts/1/jobs?per_page=100": {"jobs": []},
+                 "actions/runs/9/attempts/1/jobs?per_page=100": {"jobs": [{"status": "completed",
+                                                                           "conclusion": None}]},
                  "issues/comments/5": {"status": "completed", "conclusion": "success"}}
         for path, answer in cases.items():
             self.opener.answers[api.url(path)] = answer
