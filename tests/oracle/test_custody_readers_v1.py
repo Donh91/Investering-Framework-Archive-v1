@@ -279,6 +279,69 @@ class ApiTests(syn.ChainCase):
         self.opener = FakeOpener(answers)
         return readers.CustodyReadApi(max_reads=max_reads, opener=self.opener)
 
+    def test_twelve_due_targets_reuse_only_shared_completed_run_metadata(self):
+        api = self.api(max_reads=60)
+        index = "issues/722/comments?per_page=100&page=1"
+        publisher = "issues/comments/2001"
+        shared = {
+            "actions/runs/811": {"status": "completed", "conclusion": "success"},
+            "actions/runs/811/attempts/1/jobs?per_page=100": {
+                "jobs": [{"status": "completed", "conclusion": "success"}]},
+            "actions/runs/822": {"status": "completed", "conclusion": "success"},
+        }
+        paths = {**shared, index: [], publisher: {"body": "synthetic"}}
+        paths.update({f"issues/comments/{1100 + i}": {"body": "synthetic"}
+                      for i in range(12)})
+        self.opener.answers.update({api.url(k): v for k, v in paths.items()})
+        for i in range(12):
+            for path in (index, f"issues/comments/{1100 + i}",
+                         "actions/runs/811", "actions/runs/811/attempts/1/jobs?per_page=100",
+                         publisher, "actions/runs/822"):
+                self.assertEqual(api.get_json(path), paths[path])
+        self.assertEqual((api.reads, api.refused_over_budget), (39, 0))
+        urls = [r["url"] for r in self.opener.requests]
+        self.assertEqual((urls.count(api.url(index)), urls.count(api.url(publisher))), (12, 12))
+
+    def test_one_invocation_reads_a_run_as_of_its_first_completed_readback(self):
+        # Same-invocation semantics (R8): a rerun that starts after the first completed readback is seen by the
+        # next invocation, which re-reads everything; this one stays on the state it already verified against.
+        api = self.api(max_reads=60)
+        run = "actions/runs/811"
+        done = {"status": "completed", "conclusion": "success", "run_attempt": 1}
+        self.opener.answers[api.url(run)] = done
+        self.assertEqual(api.get_json(run), done)
+        self.opener.answers[api.url(run)] = {"status": "queued", "conclusion": None, "run_attempt": 2}
+        self.assertEqual((api.get_json(run), api.reads), (done, 1))
+        nxt = readers.CustodyReadApi(max_reads=60, opener=self.opener)
+        self.assertEqual(nxt.get_json(run)["run_attempt"], 2)
+
+    def test_only_finished_successful_metadata_is_kept_and_never_shared_by_reference(self):
+        api = self.api(max_reads=60)
+        cases = {"actions/runs/1": {"status": "in_progress", "conclusion": None},
+                 "actions/runs/2": {"status": "completed", "conclusion": "failure"},
+                 "actions/runs/3/attempts/1/jobs?per_page=100": {"jobs": [{"status": "in_progress",
+                                                                           "conclusion": None}]},
+                 "actions/runs/4/attempts/1/jobs?per_page=100": {"jobs": []},
+                 "issues/comments/5": {"status": "completed", "conclusion": "success"}}
+        for path, answer in cases.items():
+            self.opener.answers[api.url(path)] = answer
+            api.get_json(path)
+            api.get_json(path)
+        self.assertEqual(api.reads, 2 * len(cases))
+        self.opener.answers[api.url("actions/runs/6")] = {"status": "completed", "conclusion": "success"}
+        api.get_json("actions/runs/6")["status"] = "tampered"
+        self.assertEqual((api.get_json("actions/runs/6")["status"], api.reads), ("completed", 2 * len(cases) + 1))
+
+    def test_retained_metadata_is_bounded_in_bytes(self):
+        api = self.api(max_reads=60)
+        for n in (7, 8):
+            self.opener.answers[api.url(f"actions/runs/{n}")] = {"status": "completed", "conclusion": "success"}
+        one = len(json.dumps({"status": "completed", "conclusion": "success"}).encode())
+        with mock.patch.object(readers, "MAX_COMPLETED_METADATA_BYTES", one):
+            for path in ("actions/runs/7", "actions/runs/8", "actions/runs/7", "actions/runs/8"):
+                api.get_json(path)
+        self.assertEqual(api.reads, 3)                                 # 7 kept, 8 over the bound, read again
+
     def test_exact_get_without_credentials_and_strict_json(self):
         api = self.api()
         url = api.url("actions/runs/5")
@@ -447,7 +510,14 @@ class ConsumerCustodyTests(RepoCase):
                                             "reads": 6, "max_reads": 20, "refused_over_budget": 0})
         again = self.settle(custody)
         self.assertEqual((again["status"], again["storage_status"]), ("MATURED", "DUPLICATE_NOOP"))
-        self.assertEqual(custody.counts()["reads"], 12)          # nothing is cached across targets or calls
+        self.assertEqual(custody.counts()["reads"], 9)
+        reread = [r["url"] for r in self.opener.requests[6:]]
+        self.assertEqual(sorted(reread), sorted(custody.api.url(p) for p in self.routes
+                         if p.startswith("issues/")))  # fresh listing and exact comment bodies
+        next_run = self.custody()
+        fresh = self.settle(next_run)
+        self.assertEqual((fresh["status"], fresh["storage_status"]), ("MATURED", "DUPLICATE_NOOP"))
+        self.assertEqual(next_run.counts()["reads"], 6)  # no cache across invocations
 
     def test_an_exhausted_budget_defers_each_target_explicitly(self):
         custody = self.custody(max_reads=3)
