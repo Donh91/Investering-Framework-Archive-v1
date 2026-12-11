@@ -11,7 +11,7 @@ LIST_X4_WORD = "va" "ult"
 WRITER_LINE = "gi" "t pu" "sh origin main"
 NAMED_CLASS = "HIGH" "_IMPACT"
 
-POLICY = {"governance_prefixes": ["scripts/governance/", ".github/"], "governance_exact_paths": [], "required_job_executed_paths": []}
+POLICY = {"governance_prefixes": ["scripts/governance/", ".github/"], "governance_exact_paths": []}
 NO_ISOLATION_EDGES = {"owner_gated": [], "high_floor": []}
 
 
