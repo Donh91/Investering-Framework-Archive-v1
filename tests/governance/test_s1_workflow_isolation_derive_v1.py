@@ -362,6 +362,15 @@ class CommentPrecisionTest(TreeCase):
             d = self.derive_with(self.writer("cat <<< x\n# scripts/plain/report.py"))
             self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
 
+    def test_codex_p1_a_secret_job_keeps_a_path_inside_a_nested_substitution(self):
+        """Codex #2505 P1: the path inside "$(printf '%s' "...")" is data that can reach runpy.run_path, so the
+        secret-run exclusion (AGENTS.md section 0.2e, exclusion 3) must still list it as OWNER_GATED."""
+        run = "python -c \"import runpy; runpy.run_path('$(printf '%s' \"\n# scripts/plain/report.py\n\" | tr -d '# \\n')')\""
+        d = self.derive_with({"runs-on": "ubuntu-latest", "permissions": READ_ONLY,
+                              "steps": [{"run": run, "env": SECRET_ENV}]})
+        self.assertIn(self.REPORT, d["secret_job_executed_paths"])
+        self.assertEqual(derivation.lane_classification([self.REPORT], [d]), {"owner_gated": [self.REPORT], "high_floor": []})
+
     def test_uncommented_run(self):
         cases = {
             "# a\npython x.py\n  # b\n": "python x.py\n",
@@ -382,6 +391,13 @@ class CommentPrecisionTest(TreeCase):
         read to a token boundary, or one it cannot parse, may hide the real end of the body; ANSI-C quoting escapes a
         quote. Only space and tab indent a comment: bash reads any other leading character as part of a word."""
         kept_whole = [
+            # Codex #2505 P1 (discussion_r4892601613): a quote inside $( ), ` ` or ${ } within a double-quoted string
+            # opens a new context; it does not close the outer string
+            "python -c \"import runpy; runpy.run_path('$(printf '%s' \"\n# scripts/plain/report.py\n\" | tr -d '# \\n')')\"",
+            "echo \"$(printf '%s' \"\n# scripts/plain/report.py\n\")\"",
+            "echo \"`printf '%s' \"\n# scripts/plain/report.py\n\"`\"",
+            "echo \"${X:-\"\n# scripts/plain/report.py\n\"}\"",
+            "echo \"${X:-$(printf a)}\n# scripts/plain/report.py\n\"",
             "# ${{ inputs.note }}\n# scripts/plain/report.py\npython scripts/build/build.py",
             "echo \"${{ github.event.inputs.x }}\n# scripts/plain/report.py\"",
             "cat <<EOF-1 > f\nEOF\n# scripts/plain/report.py\nEOF-1",
@@ -402,6 +418,10 @@ class CommentPrecisionTest(TreeCase):
             self.assertEqual(derivation.uncommented_run("cat <<EOF>f\n#kept\nEOF\n#gone"), "cat <<EOF>f\n#kept\nEOF")
             self.assertEqual(derivation.uncommented_run("cat <<'EOF' | sort\n#kept\nEOF\n#gone"),
                              "cat <<'EOF' | sort\n#kept\nEOF")
+        with self.subTest("the original trigger comment still goes after the substitution guard"):
+            self.assertEqual(derivation.uncommented_run(
+                "# breaks imports from scripts/.\necho \"plain $HOME text\"\npython x.py"),
+                "echo \"plain $HOME text\"\npython x.py")
         with self.subTest("the original trigger comment still goes"):
             self.assertEqual(derivation.uncommented_run(
                 "# sets sys.path to tests/learning and breaks imports from scripts/.\npython -m unittest x"),
