@@ -291,6 +291,92 @@ class NeverExecutesTheTreeTest(TreeCase):
         self.assertEqual(list(marker.iterdir()), [])
 
 
+class CommentPrecisionTest(TreeCase):
+    """A full-line comment of a bash run step never executes, so a path it names is no seed. On main a writer job's
+    comment ("... breaks imports from scripts/.") named the whole scripts/ tree, which made every new script HIGH."""
+    REPORT = "scripts/plain/report.py"
+
+    def derive_with(self, job, on=("schedule",), workflow_defaults=None):
+        files = base_files()
+        doc = yaml.safe_load(files[".github/workflows/w.yml"])
+        doc["jobs"]["extra"] = job
+        if workflow_defaults is not None:
+            doc["defaults"] = workflow_defaults
+        files[".github/workflows/w.yml"] = yaml.safe_dump(doc, sort_keys=False)
+        return derivation.derive(self.tree(files))
+
+    @staticmethod
+    def writer(run, **step):
+        return {"runs-on": "ubuntu-latest", "permissions": {"contents": "write"}, "steps": [{"run": run, **step}]}
+
+    def test_a_comment_line_naming_a_directory_seeds_nothing(self):
+        d = self.derive_with(self.writer(
+            "# direct script mode breaks imports from scripts/.\n  # old config: config/build/legacy.json\n"
+            "python scripts/build/build.py"))
+        self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py"])
+        self.assertEqual(d["writer_job_named_files"], ["config/build/targets.json"])
+
+    def test_a_comment_line_in_a_secret_job_seeds_nothing(self):
+        d = self.derive_with({"runs-on": "ubuntu-latest", "permissions": READ_ONLY,
+                              "steps": [{"run": "# helpers live under scripts/plain\npython -m pytest tests/pub -q",
+                                         "env": SECRET_ENV}]})
+        self.assertNotIn(self.REPORT, d["secret_job_executed_paths"])
+        self.assertEqual(derivation.lane_classification([self.REPORT], [d]), {"owner_gated": [], "high_floor": []})
+
+    def test_a_comment_in_a_composite_action_seeds_nothing(self):
+        files = base_files()
+        doc = yaml.safe_load(files[".github/workflows/w.yml"])
+        doc["jobs"]["extra"] = {"runs-on": "ubuntu-latest", "permissions": {"contents": "write"},
+                                "steps": [{"uses": "./.github/actions/act"}]}
+        files[".github/workflows/w.yml"] = yaml.safe_dump(doc, sort_keys=False)
+        files[".github/actions/act/action.yml"] = yaml.safe_dump({"name": "a", "runs": {"using": "composite", "steps": [
+            {"run": "# was scripts/plain\npython scripts/build/build.py", "shell": "bash"}]}})
+        d = derivation.derive(self.tree(files))
+        self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
+
+    def test_text_that_may_execute_or_be_read_still_seeds(self):
+        """Fail closed: only a full-line comment outside quotes and heredoc bodies, not after a line continuation,
+        in a bash or sh step under no other default shell, is dropped."""
+        kept = {
+            "heredoc body": self.writer("python - <<'PY'\n# scripts/plain/report.py\nPY"),
+            "indented heredoc body": self.writer("cat <<-EOF > list.txt\n\t# scripts/plain/report.py\n\tEOF"),
+            "open double quote": self.writer('python -c "\n# scripts/plain/report.py\nprint(1)"'),
+            "open single quote": self.writer("echo '\n# scripts/plain/report.py\n' > list.txt"),
+            "line continuation": self.writer("python scripts/build/build.py \\\n# scripts/plain/report.py"),
+            "inline comment": self.writer("python scripts/build/build.py  # and scripts/plain/report.py"),
+            "python shell": self.writer("# scripts/plain/report.py\nprint(1)", shell="python"),
+            "cmd shell": self.writer("# scripts/plain/report.py", shell="cmd"),
+            "job default shell": {**self.writer("# scripts/plain/report.py"), "defaults": {"run": {"shell": "cmd"}}},
+            "malformed job defaults": {**self.writer("# scripts/plain/report.py"), "defaults": "cmd"},
+        }
+        for label, job in kept.items():
+            with self.subTest(label):
+                self.assertIn(self.REPORT, self.derive_with(job)["writer_job_executed_paths"])
+        with self.subTest("workflow default shell"):
+            d = self.derive_with(self.writer("# scripts/plain/report.py"), workflow_defaults={"run": {"shell": "cmd"}})
+            self.assertIn(self.REPORT, d["writer_job_executed_paths"])
+        with self.subTest("after a heredoc closes, a comment line is inert again"):
+            d = self.derive_with(self.writer("python - <<'PY'\nprint(1)\nPY\n# scripts/plain/report.py"))
+            self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
+        with self.subTest("a here-string is not a heredoc"):
+            d = self.derive_with(self.writer("cat <<< x\n# scripts/plain/report.py"))
+            self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
+
+    def test_uncommented_run(self):
+        cases = {
+            "# a\npython x.py\n  # b\n": "python x.py\n",
+            "echo ${#arr}\n#x": "echo ${#arr}",
+            "echo a#b\n#x": "echo a#b",
+            "cat <<EOF\n#kept\n EOF\n#kept too\nEOF\n#gone": "cat <<EOF\n#kept\n EOF\n#kept too\nEOF",
+            "cat <<-'E'\n#kept\n\tE\n#gone": "cat <<-'E'\n#kept\n\tE",
+            "echo \"it's\" # it's\n#gone": "echo \"it's\" # it's",
+            "echo \"a\\\"\n#kept\"": "echo \"a\\\"\n#kept\"",
+        }
+        for run, want in cases.items():
+            with self.subTest(run):
+                self.assertEqual(derivation.uncommented_run(run), want)
+
+
 class CliTest(TreeCase):
     def run_cli(self, *args):
         scratch = Path(tempfile.mkdtemp(prefix="s1iso_cwd_"))
