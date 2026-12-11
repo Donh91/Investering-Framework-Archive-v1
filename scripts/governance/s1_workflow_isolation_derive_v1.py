@@ -92,8 +92,10 @@ def uncommented_run(run: str) -> str:
     """A bash run script without its full-line comments: a line whose first character after spaces and tabs is '#',
     outside a heredoc body and an open quote, and not after a line continuation. Every other line is kept verbatim,
     inline comments included. A step this scanner cannot read to the end is returned whole (NEXUS #212/7622751171):
-    an Actions template (${{ }} is expanded before the shell runs), ANSI-C quoting ($'...') and a heredoc whose
-    delimiter is not read up to a token boundary. Anything it does not follow keeps text, it never drops it."""
+    an Actions template (${{ }} is expanded before the shell runs), ANSI-C quoting ($'...'), a heredoc whose
+    delimiter is not read up to a token boundary, and inside a double-quoted string a command substitution ($( ) or
+    backquotes) or a parameter expansion ${ } that does not close on its line without quotes or substitutions in it
+    (Codex #2505 P1: those open a new quoting context). Anything it does not follow keeps text, it never drops it."""
     if "${{" in run or "$'" in run:
         return run
     out, quote, heredocs, cont = [], None, [], False
@@ -118,6 +120,13 @@ def uncommented_run(run: str) -> str:
                     i += 1
                 elif c == '"':
                     quote = None
+                elif c == "`" or line.startswith("$(", i):
+                    return run                              # a substitution opens a new quoting context (Codex P1)
+                elif line.startswith("${", i):
+                    end = line.find("}", i + 2)
+                    if end < 0 or any(x in line[i + 2:end] for x in "\"'`$\\"):
+                        return run                          # a parameter expansion this scanner cannot read in full
+                    i = end
             elif c == "\\":
                 i += 1
             elif c in "'\"":

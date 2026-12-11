@@ -398,6 +398,7 @@ class CommentPrecisionTest(TreeCase):
             "echo \"`printf '%s' \"\n# scripts/plain/report.py\n\"`\"",
             "echo \"${X:-\"\n# scripts/plain/report.py\n\"}\"",
             "echo \"${X:-$(printf a)}\n# scripts/plain/report.py\n\"",
+            "echo \"${X:-\"}\"}\n# scripts/plain/report.py\n\"",  # bash ends this ${ } at the second brace
             "# ${{ inputs.note }}\n# scripts/plain/report.py\npython scripts/build/build.py",
             "echo \"${{ github.event.inputs.x }}\n# scripts/plain/report.py\"",
             "cat <<EOF-1 > f\nEOF\n# scripts/plain/report.py\nEOF-1",
