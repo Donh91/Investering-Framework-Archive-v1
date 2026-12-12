@@ -148,7 +148,9 @@ class ConflictRouterMetrics(unittest.TestCase):
         runs = [run(f"2026/12/08/0{i}0000", ROUTER_BUDGET, {**DIRECTOR_PASS, "status": status})
                 for i, status in enumerate(statuses)]
         runs.append(run("2026/12/08/100000", ROUTER_BUDGET, {k: v for k, v in DIRECTOR_PASS.items() if k != "status"}))
-        self.assertEqual(self._metrics(*runs), expected(daily_conflicts_detected=10, director_evidence_missing=10))
+        # every run also carries a budget marker, which without valid Director evidence is contradictory
+        self.assertEqual(self._metrics(*runs), expected(daily_conflicts_detected=10, director_evidence_missing=10,
+                                                        daily_conflict_review_evidence_conflicts=10))
 
     def test_every_documented_attempted_director_status_is_eligible(self):
         got = self._metrics(*(

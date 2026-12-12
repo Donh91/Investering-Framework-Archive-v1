@@ -428,8 +428,8 @@ def _conflict_router_metrics(
       - completed / failed: a same-stamp DAILY_CONFLICT_REVIEW receipt exists (PASS or not)
       - skipped_budget_guard: no receipt and the router says review_status SKIPPED_BUDGET_GUARD
       - unaccounted: neither, so the absence of a review is not explained by the evidence
-    Contradictory evidence (a review receipt or budget marker on a not-eligible run, or both a receipt and a budget marker)
-    is counted in evidence_conflicts as well.
+    Contradictory evidence (a review receipt or budget marker on a run without Director evidence or on a not-eligible run,
+    or both a receipt and a budget marker) is counted in evidence_conflicts as well.
     """
     counts = dict.fromkeys(CONFLICT_METRIC_KEYS, 0)
     for path in sorted(touched):
@@ -460,6 +460,8 @@ def _conflict_router_metrics(
         budget_skip = router.get("review_status") == "SKIPPED_BUDGET_GUARD"
         if director is None:
             counts["daily_conflict_reviews_director_evidence_missing"] += 1
+            if review is not None or budget_skip:
+                counts["daily_conflict_review_evidence_conflicts"] += 1
             continue
         if director["status"] in DIRECTOR_SKIP_STATUSES:
             counts["daily_conflict_reviews_not_eligible"] += 1
