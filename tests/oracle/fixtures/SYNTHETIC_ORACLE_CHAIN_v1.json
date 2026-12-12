@@ -1,0 +1,46 @@
+{
+  "fixture": "SYNTHETIC_TEST_ONLY_NOT_PRODUCTION",
+  "contract": "ORACLE_SYNTHETIC_CHAIN_FIXTURE_v1",
+  "purpose": "One synthetic ORACLE chain for offline tests: issuer publication run, binding, settlement run, custody receipt, settlement. No value here is a real run, comment, price, admission or settlement.",
+  "never_written_under": [
+    "research/framework_memory/settlement_evidence/oracle",
+    "research/framework_memory/settlement_raw/oracle",
+    "04_MARKET_LEARNING/handlekompas/strategic/outcomes"
+  ],
+  "week": "2026-W51",
+  "issuer_publication": {
+    "comment_id": 7600000101,
+    "pages_run_id": 48400000101,
+    "site_checkout_sha": "5ee0d1a75ee0d1a75ee0d1a75ee0d1a75ee0d1a7",
+    "pages_run_event": "workflow_dispatch",
+    "pages_run_started_after_issue_seconds": 60,
+    "cdn_checked_after_issue_seconds": 180,
+    "comment_posted_after_check_seconds": 2,
+    "pages_run_ended_after_post_seconds": 5
+  },
+  "settlement_run": {
+    "run_id": 48500000101,
+    "run_attempt": 1,
+    "job": "mature",
+    "job_id": 147900000101,
+    "event": "schedule",
+    "head_sha": "c0ffee11c0ffee11c0ffee11c0ffee11c0ffee11",
+    "snapshot_commit_sha": "5a7c0de15a7c0de15a7c0de15a7c0de15a7c0de1",
+    "run_started_at": "2026-12-28T11:27:10Z",
+    "job_started_at": "2026-12-28T11:28:00Z",
+    "producer_step": ["2026-12-28T11:29:00Z", "2026-12-28T11:29:40Z"],
+    "commit_step": ["2026-12-28T11:31:00Z", "2026-12-28T11:32:09Z"],
+    "receipt_step": ["2026-12-28T11:32:10Z", "2026-12-28T11:32:20Z"],
+    "job_completed_at": "2026-12-28T11:33:05Z",
+    "run_updated_at": "2026-12-28T11:33:05Z"
+  },
+  "settlement_receipt": {
+    "comment_id": 7700000102,
+    "posted_at": "2026-12-28T11:32:15Z"
+  },
+  "observations": {
+    "BTCUSDT": {"close": "125.5", "retrieved_at_utc": "2026-12-28T11:29:30Z"},
+    "ETHUSDT": {"close": "10.75", "retrieved_at_utc": "2026-12-28T11:29:31Z"}
+  },
+  "settle_as_of_utc": "2026-12-28T12:27:30Z"
+}
