@@ -102,36 +102,30 @@ def uncommented_run(run: str) -> str:
     return "\n".join([line for line in lines[:k] if not line.lstrip(" \t").startswith("#")] + lines[k:])
 
 
-SHELL_OPTION = re.compile(r"--[a-z][a-z-]*|-[abd-z]+")      # long options, short clusters without -c (a command)
+# Restrict comment omission to exact, documented built-in invocations on the verified hosted Linux class.
+# A runner or shell we cannot classify keeps every line as evidence.
+COMMENT_HOSTS = frozenset({"ubuntu-latest", "ubuntu-22.04", "ubuntu-24.04"})
+COMMENT_INVOCATIONS = frozenset({
+    ("bash",), ("sh",), ("bash", "-e", "{0}"), ("sh", "-e", "{0}"),
+    ("bash", "--noprofile", "--norc", "-eo", "pipefail", "{0}"),
+})
 
 
 def _shell_name(shell) -> str | None:
-    """bash or sh when the shell runs the step file as a bash/sh script: the bare name or the documented template form
-    (the name, option words, {0} last); None for anything else, such as a -c command that may not run the file."""
-    words = str(shell).split()
-    name = words[0].rsplit("/", 1)[-1] if words else None
-    if name not in COMMENT_SHELLS:
+    if not isinstance(shell, str):
         return None
-    rest = words[1:]
-    if rest and rest[-1] != "{0}":
-        return None
-    i = 0
-    while i < len(rest) - 1:
-        if not SHELL_OPTION.fullmatch(rest[i]):
-            return None
-        if rest[i].startswith("-") and not rest[i].startswith("--") and rest[i].endswith("o"):
-            i += 1                                          # set -o <name>, e.g. -eo pipefail
-            if i >= len(rest) - 1 or not re.fullmatch(r"[a-z]+", rest[i]):
-                return None
-        i += 1
-    return name
+    words = tuple(shell.split())
+    return words[0] if words in COMMENT_INVOCATIONS else None
 
 
 def comments_are_inert(step, job) -> bool:
     """A full-line '#' comment of this step never executes: the step's shell, the job's default shell and the
     workflow's default shell (carried on the job as s1_workflow_defaults by derive) are each absent, bash or sh.
-    Never for a job that receives a secret (derive marks it s1_secret_job): its original text is derived whole."""
-    if job.get("s1_secret_job"):
+    Only on a known hosted Ubuntu runner without a container. Secret jobs always retain the original text."""
+    if job.get("s1_secret_job") or "container" in job:
+        return False
+    runner = job.get("runs-on")
+    if not isinstance(runner, str) or runner not in COMMENT_HOSTS:
         return False
     shells = [step.get("shell")]
     for defaults in (job.get("defaults"), job.get("s1_workflow_defaults")):
