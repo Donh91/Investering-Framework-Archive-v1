@@ -95,8 +95,19 @@ class PinnedGitHubSnapshot:
     def open(cls, repository: str, resolve_ref: RefResolver, reader: Reader) -> "PinnedGitHubSnapshot":
         return cls(repository, resolve_ref(), reader, resolution_count=1)
 
-    def read_json(self, path: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    def read_json(self, path: str, *, expected_custody: Mapping[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
         safe_path = _safe_repo_path(path, "github_path")
+        if expected_custody is not None:
+            if not isinstance(expected_custody, Mapping):
+                raise IntegrityError("GITHUB_CUSTODY_BINDING_INVALID", "binding_object_required")
+            expected_blob = expected_custody.get("git_blob_sha")
+            expected_raw = expected_custody.get("raw_response_sha256")
+            if (expected_custody.get("repository") != self.repository
+                    or expected_custody.get("exact_commit_sha") != self.commit_sha
+                    or expected_custody.get("exact_path") != safe_path
+                    or not isinstance(expected_blob, str) or not SHA1_RE.fullmatch(expected_blob)
+                    or not isinstance(expected_raw, str) or not SHA256_RE.fullmatch(expected_raw)):
+                raise IntegrityError("GITHUB_CUSTODY_BINDING_INVALID", "expected_identity_mismatch")
         try:
             source = self._reader(safe_path, self.commit_sha)
         except IntegrityError:
@@ -112,6 +123,14 @@ class PinnedGitHubSnapshot:
             )
         if source.path != safe_path:
             raise IntegrityError("GITHUB_POINTER_CONFLICT", f"reader_path_mismatch:{safe_path}:{source.path}")
+        if expected_custody is not None:
+            raw = source.raw
+            if not isinstance(raw, bytes):
+                raise IntegrityError("GITHUB_CUSTODY_BINDING_INVALID", "raw_bytes_required")
+            actual_blob = hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
+            if (source.git_blob_sha != expected_blob or actual_blob != expected_blob
+                    or sha256_bytes(raw) != expected_raw):
+                raise IntegrityError("GITHUB_CUSTODY_BINDING_INVALID", "blob_or_raw_digest_mismatch")
         try:
             value = json.loads(source.raw)
         except Exception as exc:
