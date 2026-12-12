@@ -113,7 +113,22 @@ class ConflictRouterMetrics(unittest.TestCase):
             run("2026/12/08/100000", ROUTER_CONFLICT, {"task": "DAILY_DIRECTOR_SHADOW", "status": "PASS"}),
             run("2026/12/08/110000", ROUTER_CONFLICT, "{not json"),
         )
-        self.assertEqual(got, expected(daily_conflicts_detected=4, director_evidence_missing=4))
+        # the first run carries a budget marker without Director evidence: unproven and contradictory (see below)
+        self.assertEqual(got, expected(daily_conflicts_detected=4, director_evidence_missing=4,
+                                       daily_conflict_review_evidence_conflicts=1))
+
+    def test_missing_director_evidence_keeps_contradictory_review_and_budget_evidence(self):
+        # NEXUS #212/7647356341: a review receipt or a budget marker exists only on the eligible path, so either one at a
+        # stamp without Director evidence contradicts that missing evidence. It stays unproven (never eligible) and is
+        # counted as contradictory, as on the other branches. A bare missing receipt is not a contradiction.
+        got = self._metrics(
+            run("2026/12/08/080000", ROUTER_CONFLICT, review=REVIEW_PASS),
+            run("2026/12/08/090000", ROUTER_BUDGET),
+            run("2026/12/08/100000", ROUTER_CONFLICT, review=REVIEW_FAIL),
+            run("2026/12/08/110000", ROUTER_CONFLICT),
+        )
+        self.assertEqual(got, expected(daily_conflicts_detected=4, director_evidence_missing=4,
+                                       daily_conflict_review_evidence_conflicts=3))
 
     def test_mismatched_review_receipt_does_not_count_as_a_review(self):
         got = self._metrics(run("2026/12/08/080000", ROUTER_CONFLICT, DIRECTOR_PASS, receipt("DAILY_DIRECTOR_SHADOW", "PASS")))
