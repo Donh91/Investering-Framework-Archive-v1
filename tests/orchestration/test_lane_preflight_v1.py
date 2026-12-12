@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from scripts.orchestration import lane_preflight_v1 as P
 
@@ -11,6 +14,9 @@ LIST_X4_WORD = "va" "ult"
 WRITER_LINE = "gi" "t pu" "sh origin main"
 NAMED_CLASS = "HIGH" "_IMPACT"
 
+# The unit tests replay this checkout's own rules in process. The tool itself never does: it loads main's rules in an
+# isolated child (IsolatedRulesTests below).
+RULES = P.load_rules(P.ROOT / "scripts" / "governance")
 POLICY = {"governance_prefixes": ["scripts/governance/", ".github/"], "governance_exact_paths": []}
 NO_ISOLATION_EDGES = {"owner_gated": [], "high_floor": []}
 
@@ -34,6 +40,66 @@ def run_for(outputs):
 
     run.calls = calls
     return run
+
+
+BASE, HEAD, MOVED, TREE = "a" * 40, "b" * 40, "d" * 40, "c" * 40
+MAIN_DIR, HEAD_DIR = Path("/nonexistent/main-root"), Path("/nonexistent/head-root")
+NOTE_NAMES, NOTE_PATCH = "A\0docs/lane_note_v1.md\0", "@@ -0,0 +1 @@\n+A note."
+
+
+def git_stub(refs=None, at=None, dirty=(), names=NOTE_NAMES):
+    """A stand-in for git in main(): `refs` maps a ref to the answers of its successive resolutions, `at` maps a tree to
+    the answers of successive `rev-parse HEAD` calls there (the last answer repeats), `dirty` names the trees whose
+    status is not clean. Every call is recorded with its tree."""
+    refs = {key: list(value) for key, value in (refs or {"origin/main": [BASE], "HEAD": [HEAD]}).items()}
+    at = {str(key): list(value) for key, value in (at or {MAIN_DIR: [BASE], HEAD_DIR: [HEAD]}).items()}
+    calls = []
+
+    def answer(seq):
+        value = seq.pop(0) if len(seq) > 1 else seq[0]
+        if isinstance(value, Exception):
+            raise value
+        return value + "\n"
+
+    def run(args, cwd=None):
+        calls.append((list(args), str(cwd)))
+        if args == ["rev-parse", "HEAD"]:
+            return answer(at[str(cwd)])
+        if args[:2] == ["rev-parse", "--verify"]:
+            if args[2].endswith(":scripts/governance"):
+                return TREE + "\n"
+            return answer(refs[args[2][: -len("^{commit}")]])
+        if args[0] == "status":
+            return " M x.py\n" if str(cwd) in {str(d) for d in dirty} else ""
+        if args[0] == "diff":
+            value = names if "--name-status" in args else NOTE_PATCH
+            if isinstance(value, Exception):
+                raise value
+            return value
+        raise AssertionError(f"unexpected git call {args}")
+
+    run.calls = calls
+    return run
+
+
+def lane_shaped_eval(seen=None):
+    """A stand-in for the isolated child: records the request and answers LANE_SHAPED."""
+    def rules_eval(request):
+        if seen is not None:
+            seen.append(request)
+        return {"schema": P.SCHEMA, "verdict": "LANE_SHAPED", "risk": "LOW", "floor": "LOW", "files": len(request["files"]),
+                "gates": [], "docs_only": True, "isolation": "DERIVED"}
+    return rules_eval
+
+
+def run_main(argv, run, rules_eval=None):
+    import contextlib
+    import io
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = P.main(argv, run=run, root=HEAD_DIR, rules_eval=rules_eval or lane_shaped_eval())
+    return code, out.getvalue()
 
 
 class ParseTests(unittest.TestCase):
@@ -71,7 +137,7 @@ class ParseTests(unittest.TestCase):
 
 class EvaluateTests(unittest.TestCase):
     def evaluate(self, files, title="Add a helper", body="", filters=(), isolation=NO_ISOLATION_EDGES):
-        return P.evaluate(files, title, body, POLICY, False, list(filters), isolation)
+        return P.evaluate(RULES, files, title, body, POLICY, False, list(filters), isolation)
 
     def test_a_plain_helper_and_its_test_are_lane_shaped(self):
         result = self.evaluate([added("scripts/orchestration/helper_v1.py", "def double(x):", "    return 2 * x"),
@@ -106,7 +172,7 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn("C2:push_trigger:orchestration-push.yml", result["gates"])
 
     def test_unreadable_push_filters_fail_closed(self):
-        result = P.evaluate([added("scripts/orchestration/helper_v1.py", "x = 1")], "Add a helper", "", POLICY, False, None,
+        result = P.evaluate(RULES, [added("scripts/orchestration/helper_v1.py", "x = 1")], "Add a helper", "", POLICY, False, None,
                             NO_ISOLATION_EDGES)
         self.assertEqual(result["verdict"], "NOT_LANE_SHAPED")
         self.assertTrue(any(g.startswith("C2:push_trigger:") for g in result["gates"]), result["gates"])
@@ -131,62 +197,217 @@ class EvaluateTests(unittest.TestCase):
         def derive(root):
             if str(root) == "broken":
                 raise ValueError("unreadable tree")
-            return {key: [] for key in P.I.PATH_LIST_KEYS} | {P.I.OWNER_GATED_KEYS[0]: edges[str(root)]}
+            return {key: [] for key in RULES.I.PATH_LIST_KEYS} | {RULES.I.OWNER_GATED_KEYS[0]: edges[str(root)]}
 
         files = [added("scripts/orchestration/one.py", "x = 1"), added("scripts/orchestration/two.py", "y = 2")]
-        self.assertEqual(P.isolation_of(files, ["a", "b"], derive)["owner_gated"],
+        self.assertEqual(P.isolation_of(RULES, files, ["a", "b"], derive)["owner_gated"],
                          ["scripts/orchestration/one.py", "scripts/orchestration/two.py"])
-        self.assertIsNone(P.isolation_of(files, ["a", "broken"], derive))
+        self.assertIsNone(P.isolation_of(RULES, files, ["a", "broken"], derive))
 
 
 class MainTests(unittest.TestCase):
+    ARGS = ["--json", "--title", "Add a lane note", "--main-root", str(MAIN_DIR)]
+
     def test_an_unreadable_diff_reports_exit_code_2_and_no_verdict(self):
-        run = run_for({"names": P.Unreadable("git diff failed")})
-        self.assertEqual(P.main(["--base", "origin/main"], run=run), 2)
+        seen = []
+        code, out = run_main(self.ARGS, git_stub(names=P.Unreadable("git diff failed")), lane_shaped_eval(seen))
+        self.assertEqual((code, seen), (2, []))
+        self.assertIn("UNREADABLE", out)
 
     def test_an_empty_diff_is_unreadable_not_lane_shaped(self):
-        self.assertEqual(P.main(["--base", "origin/main"], run=run_for({"names": ""})), 2)
+        self.assertEqual(run_main(self.ARGS, git_stub(names=""))[0], 2)
 
-    def test_the_json_result_names_the_exact_base_and_head(self):
-        import contextlib
-        import io
+    def test_the_json_result_names_the_shas_resolved_before_any_read(self):
+        code, out = run_main(self.ARGS, git_stub())
+        result = json.loads(out)
+        self.assertEqual((code, result["verdict"], result["base"], result["head"], result["rules_tree"]),
+                         (0, "LANE_SHAPED", BASE, HEAD, TREE))
 
-        run = run_for({"names": "A\0docs/lane_note_v1.md\0", "patch:docs/lane_note_v1.md": "@@ -0,0 +1 @@\n+A note.",
-                       "rev-parse": "0123456789abcdef0123456789abcdef01234567\n"})
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = P.main(["--json", "--title", "Add a lane note"], run=run)
-        result = json.loads(out.getvalue())
-        self.assertIn(code, (0, 1))
-        self.assertEqual((result["schema"], result["base"], result["head"]),
-                         ("S1_LANE_PREFLIGHT_v1", "0123456789abcdef0123456789abcdef01234567", "0123456789abcdef0123456789abcdef01234567"))
-        self.assertEqual(code, 0 if result["verdict"] == "LANE_SHAPED" else 1)
+    def test_without_a_main_checkout_there_is_no_verdict(self):
+        run = git_stub()
+        self.assertEqual(run_main(["--json"], run)[0], 2)
 
-    def test_main_root_supplies_the_rules_and_joins_the_isolation_derivation(self):
-        import contextlib
-        import io
-        import tempfile
-        from pathlib import Path
-        from unittest import mock
+    def test_refs_are_resolved_once_and_every_read_uses_the_resolved_shas(self):
+        # moving ref: a second resolution would answer MOVED. The tool resolves each ref once, before any other read,
+        # and reads only by SHA after that.
+        run = git_stub(refs={"origin/main": [BASE, MOVED], "HEAD": [HEAD, MOVED]})
+        code, out = run_main(self.ARGS, run)
+        self.assertEqual((code, json.loads(out)["base"], json.loads(out)["head"]), (0, BASE, HEAD))
+        resolutions = [(k, args[2]) for k, (args, _) in enumerate(run.calls)
+                       if args[:2] == ["rev-parse", "--verify"] and not args[2].endswith(":scripts/governance")]
+        self.assertEqual(resolutions, [(0, "origin/main^{commit}"), (1, "HEAD^{commit}")])
+        diffs = [args for args, _ in run.calls if args[0] == "diff"]
+        self.assertTrue(diffs and all(f"{BASE}...{HEAD}" in args for args in diffs), diffs)
 
+    def test_a_head_argument_other_than_the_head_checkout_is_refused(self):
+        # distinct non-HEAD argument: --head names a commit the checkout on disk is not at
+        seen = []
+        run = git_stub(refs={"origin/main": [BASE], "feature": [MOVED]})
+        code, out = run_main(self.ARGS + ["--head", "feature"], run, lane_shaped_eval(seen))
+        self.assertEqual((code, seen), (2, []))
+        self.assertIn("UNREADABLE", out)
+
+    def test_a_main_checkout_not_at_the_base_is_refused(self):
+        seen = []
+        run = git_stub(at={MAIN_DIR: [MOVED], HEAD_DIR: [HEAD]})
+        self.assertEqual((run_main(self.ARGS, run, lane_shaped_eval(seen))[0], seen), (2, []))
+
+    def test_a_dirty_checkout_is_refused(self):
+        for tree in (HEAD_DIR, MAIN_DIR):
+            with self.subTest(tree=str(tree)):
+                seen = []
+                run = git_stub(dirty=[tree])
+                self.assertEqual((run_main(self.ARGS, run, lane_shaped_eval(seen))[0], seen), (2, []))
+
+    def test_a_checkout_that_moves_during_the_read_is_refused(self):
+        for tree in (HEAD_DIR, MAIN_DIR):
+            with self.subTest(tree=str(tree)):
+                at = {MAIN_DIR: [BASE], HEAD_DIR: [HEAD]}
+                at[tree] = [at[tree][0], MOVED]
+                code, out = run_main(self.ARGS, git_stub(at=at))
+                self.assertEqual(code, 2)
+                self.assertIn("UNREADABLE", out)
+
+    def test_an_option_shaped_ref_is_refused_before_git_reads_it(self):
+        run = git_stub()
+        self.assertEqual(run_main(self.ARGS + ["--base=--output=/tmp/x"], run)[0], 2)
+        self.assertEqual(run.calls, [])
+
+    def test_the_child_receives_both_trees_and_the_files(self):
+        seen = []
+        run_main(self.ARGS, git_stub(), lane_shaped_eval(seen))
+        self.assertEqual((seen[0]["main_root"], seen[0]["head_root"], [f["filename"] for f in seen[0]["files"]]),
+                         (str(MAIN_DIR), str(HEAD_DIR), ["docs/lane_note_v1.md"]))
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                           *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+FAKE_DECISION = '''{prelude}MERGE_RISKS = ("LOW", "MEDIUM")
+
+
+def entry_facts(pr, files, complete, push_filters):
+    return {{"x": ["{marker}"], "diff_x": [], "push": [], "risk": "LOW", "direction": False, "hold_labels": [],
+            "docs_only": True}}
+
+
+def risk_max(a, b):
+    return b
+'''
+FAKE_BRIEF = '''import s1_decision_v1 as decision_v1
+
+POLICY_FILE = "policy.json"
+ISOLATION_FILE = "isolation.json"
+
+
+def path_exclusions(files, complete, policy, live, isolation):
+    return ["x3:trees:" + "+".join(isolation["trees"])], "LOW"
+
+
+def read_push_filters(root):
+    return []
+'''
+FAKE_DERIVE = '''from pathlib import Path
+
+
+def derive(root):
+    return (Path(root) / "TREE").read_text(encoding="utf-8").strip()
+
+
+def lane_classification(paths, derivations):
+    return {"owner_gated": [], "high_floor": [], "trees": list(derivations)}
+'''
+
+
+class IsolatedRulesTests(unittest.TestCase):
+    """End to end, with real git and the real child process: main's rules run, the head's never do."""
+
+    def write(self, root, files):
+        for rel, text in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text, encoding="utf-8")
+
+    def make_repo(self, tmp, main_files, head_files):
+        repo, main_dir = tmp / "repo", tmp / "main"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        self.write(repo, main_files)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "main")
+        base = git(repo, "rev-parse", "HEAD")
+        self.write(repo, head_files)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "head")
+        head = git(repo, "rev-parse", "HEAD")
+        git(repo, "worktree", "add", "-q", "--detach", str(main_dir), base)
+        return repo, main_dir, base, head
+
+    def test_main_rules_judge_both_trees_and_candidate_rules_never_run(self):
         with tempfile.TemporaryDirectory() as tmp:
-            main_root = Path(tmp)
-            for rel, doc in ((P.B.POLICY_FILE, POLICY), (P.B.ISOLATION_FILE, {"gate_isolation": "LIVE"})):
-                (main_root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (main_root / rel).write_text(json.dumps(doc), encoding="utf-8")
-            (main_root / ".github" / "workflows").mkdir(parents=True)
-            run = run_for({"names": "A\0docs/lane_note_v1.md\0", "patch:docs/lane_note_v1.md": "@@ -0,0 +1 @@\n+A note.",
-                           "rev-parse": "0123456789abcdef0123456789abcdef01234567\n"})
-            seen = {}
+            tmp = Path(tmp)
+            sentinel = tmp / "CANDIDATE_RULES_RAN"
+            rules = "scripts/governance/"
+            main_files = {rules + "s1_decision_v1.py": FAKE_DECISION.format(prelude="", marker="rules_from_main"),
+                          rules + "s1_tick_brief_v1.py": FAKE_BRIEF, rules + "s1_workflow_isolation_derive_v1.py": FAKE_DERIVE,
+                          "policy.json": "{}", "isolation.json": "{}", "TREE": "main"}
+            candidate = FAKE_DECISION.format(prelude=f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\n\n",
+                                             marker="rules_from_head")
+            repo, main_dir, base, head = self.make_repo(tmp, main_files, {rules + "s1_decision_v1.py": candidate,
+                                                                          "TREE": "head", "docs/note.md": "A note.\n"})
+            import contextlib
+            import io
 
-            def isolation_of(files, roots):
-                seen["roots"] = [Path(r) for r in roots]
-                return NO_ISOLATION_EDGES
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = P.main(["--json", "--base", base, "--head", head, "--main-root", str(main_dir)], root=repo)
+            result = json.loads(out.getvalue())
+            self.assertEqual(code, 1, out.getvalue())
+            self.assertIn("C2:judgment:rules_from_main", result["gates"])
+            self.assertNotIn("C2:judgment:rules_from_head", result["gates"])
+            self.assertIn("C2:owner_gated:x3:trees:main+head", result["gates"])
+            self.assertEqual((result["base"], result["head"], result["rules_tree"]),
+                             (base, head, git(repo, "rev-parse", base + ":scripts/governance")))
+            self.assertFalse(sentinel.exists(), "the head's governance code ran")
+            # control: the sentinel is live. Fed the head tree as its rules, the child does run the candidate code.
+            evaluated = P.evaluate_isolated({"main_root": str(repo), "head_root": str(main_dir), "files": [],
+                                             "title": "", "body": ""})
+            self.assertIn("C2:judgment:rules_from_head", evaluated["gates"])
+            self.assertTrue(sentinel.exists())
 
-            with mock.patch.object(P, "isolation_of", isolation_of), contextlib.redirect_stdout(io.StringIO()) as out:
-                code = P.main(["--json", "--title", "Add a lane note", "--main-root", tmp], run=run)
-        self.assertEqual(seen["roots"], [main_root, P.ROOT])
-        self.assertEqual((code, json.loads(out.getvalue())["verdict"]), (0, "LANE_SHAPED"))
+    def test_same_rules_in_both_trees_give_the_in_process_result(self):
+        # same-version parity: with the real rules on both sides, the isolated child answers what the rules answer in
+        # process on the same trees and files.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            governance = P.ROOT / "scripts" / "governance"
+            main_files = {f"scripts/governance/{p.name}": p.read_text(encoding="utf-8") for p in sorted(governance.glob("*.py"))}
+            for rel in (RULES.B.POLICY_FILE, RULES.B.ISOLATION_FILE):
+                main_files[rel] = (P.ROOT / rel).read_text(encoding="utf-8")
+            main_files[".github/workflows/check.yml"] = ("on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n"
+                                                         "    steps:\n      - run: python3 scripts/orchestration/helper_v1.py\n")
+            main_files["scripts/orchestration/helper_v1.py"] = "print(1)\n"
+            repo, main_dir, base, head = self.make_repo(tmp, main_files, {"docs/lane_note_v1.md": "A note.\n",
+                                                                          "scripts/orchestration/helper_v1.py": "print(2)\n"})
+            import contextlib
+            import io
+
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = P.main(["--json", "--title", "Add a lane note", "--base", base, "--head", head,
+                               "--main-root", str(main_dir)], root=repo)
+            child = json.loads(out.getvalue())
+            files = P.file_objects(base, head, P._run, repo)
+            policy = json.loads((main_dir / RULES.B.POLICY_FILE).read_text(encoding="utf-8"))
+            live = json.loads((main_dir / RULES.B.ISOLATION_FILE).read_text(encoding="utf-8")).get("gate_isolation") == "LIVE"
+            in_process = P.evaluate(RULES, files, "Add a lane note", "", policy, live, RULES.B.read_push_filters(main_dir),
+                                    P.isolation_of(RULES, files, [main_dir, repo]))
+            for key in ("base", "head", "rules_tree"):
+                child.pop(key)
+            self.assertEqual(child, in_process)
+            self.assertEqual(code, 0 if in_process["verdict"] == "LANE_SHAPED" else 1)
+            self.assertEqual(in_process["isolation"], "DERIVED")
 
 
 if __name__ == "__main__":
