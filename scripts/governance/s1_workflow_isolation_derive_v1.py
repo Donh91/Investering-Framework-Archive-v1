@@ -22,9 +22,11 @@ They are no longer enumerated in 00_FMOS/S1_WORKFLOW_ISOLATION_V1.json; that fil
 - the closure follows Python imports, sys.path edits, literal repository paths in code, literal dynamic loads and the
   steps of local composite actions (uses: ./path); a reusable workflow call is not followed, it is listed in
   action_refs;
-- a full-line comment of a bash or sh run step never executes, so a path it names is no seed (uncommented_run). A
-  heredoc body, a line inside an open quote or after a line continuation, an inline comment and a step of any other
-  shell are read whole;
+- a full-line comment of a bash or sh run step of a NON-SECRET privileged job never executes, so a path it names
+  does not raise the writer floor (uncommented_run). A job that receives a secret is always derived from its original,
+  unfiltered text (NEXUS #212/7646146101). A heredoc body, a line inside an open quote or after a line continuation,
+  an inline comment, a step of any other shell and a step whose shell structure the scanner cannot follow are read
+  whole;
 - NOT covered: build tools that hide the command (a Makefile target, an npm script), code fetched at run time, and data
   files that code opens by a computed name.
 
@@ -95,7 +97,9 @@ def uncommented_run(run: str) -> str:
     an Actions template (${{ }} is expanded before the shell runs), ANSI-C quoting ($'...'), a heredoc whose
     delimiter is not read up to a token boundary, and inside a double-quoted string a command substitution ($( ) or
     backquotes) or a parameter expansion ${ } that does not close on its line without quotes or substitutions in it
-    (Codex #2505 P1: those open a new quoting context). Anything it does not follow keeps text, it never drops it."""
+    (Codex #2505 P1: those open a new quoting context), a heredoc declared on a line that continues (a trailing
+    backslash or an open quote moves its body later), and a '#' after an escaped separator (Codex #2505 round 2).
+    Anything it does not follow keeps text, it never drops it."""
     if "${{" in run or "$'" in run:
         return run
     out, quote, heredocs, cont = [], None, [], False
@@ -109,7 +113,7 @@ def uncommented_run(run: str) -> str:
         if quote is None and not cont and line.lstrip(" \t").startswith("#"):
             continue
         out.append(line)
-        i, n = 0, len(line)
+        i, n, esc_at = 0, len(line), -1
         while i < n:
             c = line[i]
             if quote == "'":
@@ -128,10 +132,13 @@ def uncommented_run(run: str) -> str:
                         return run                          # a parameter expansion this scanner cannot read in full
                     i = end
             elif c == "\\":
+                esc_at = i + 1
                 i += 1
             elif c in "'\"":
                 quote = c
             elif c == "#" and (i == 0 or line[i - 1] in " \t;|&("):
+                if i - 1 == esc_at:
+                    return run                              # an escaped separator: '#' is inside a word (Codex r2)
                 break                                       # an inline comment: nothing after it opens anything
             elif line.startswith("<<<", i):
                 i += 2                                      # a here-string, not a heredoc
@@ -144,6 +151,8 @@ def uncommented_run(run: str) -> str:
             i += 1
         escaped = len(line) - len(line.rstrip("\\"))
         cont = quote is None and escaped % 2 == 1
+        if heredocs and (cont or quote is not None):
+            return run          # the command line goes on, so its heredoc body starts later than here (Codex r2)
     return "\n".join(out)
 
 
@@ -154,7 +163,10 @@ def _shell_name(shell) -> str | None:
 
 def comments_are_inert(step, job) -> bool:
     """A full-line '#' comment of this step never executes: the step's shell, the job's default shell and the
-    workflow's default shell (carried on the job as s1_workflow_defaults by derive) are each absent, bash or sh."""
+    workflow's default shell (carried on the job as s1_workflow_defaults by derive) are each absent, bash or sh.
+    Never for a job that receives a secret (derive marks it s1_secret_job): its original text is derived whole."""
+    if job.get("s1_secret_job"):
+        return False
     shells = [step.get("shell")]
     for defaults in (job.get("defaults"), job.get("s1_workflow_defaults")):
         if defaults is None:
@@ -593,6 +605,7 @@ class Tree:
                     if step.get("uses"):
                         action_refs.add(str(step["uses"]))
                 if secret:
+                    view = {**view, "s1_secret_job": True}      # no comment filtering: unfiltered text, fail closed
                     secret_jobs.append(key)
                     executed |= self.job_executed_paths(view)
                     closure, unknown = self.full_closure(view)

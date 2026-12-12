@@ -430,6 +430,8 @@ class CommentPrecisionTest(TreeCase):
             "cat <<E\"OF\"\n# scripts/plain/report.py\nEOF",
             "cat << \"$X\"\n# scripts/plain/report.py\n$X",
             "echo $'a\\'\n# scripts/plain/report.py\n'",
+            # Codex #2505 round 2: a quote still open when the heredoc line ends also moves the body later
+            "cat <<EOF 'x\nEOF\nx'\n# scripts/plain/report.py\nEOF",
         ]
         for run in kept_whole:
             with self.subTest(run=run):
