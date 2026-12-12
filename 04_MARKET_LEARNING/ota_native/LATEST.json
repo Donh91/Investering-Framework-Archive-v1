@@ -8,13 +8,13 @@
     "threshold_change": false
   },
   "classification_counts": {
-    "CONTEXT_ONLY": 0,
-    "EVIDENTIAL": 1,
+    "CONTEXT_ONLY": 1,
+    "EVIDENTIAL": 2,
     "NEW_INFORMATION": 1
   },
   "classified_deltas": [
     {
-      "claim": "New settled session 2026-12-04",
+      "claim": "New settled session 2026-12-10",
       "classification": "NEW_INFORMATION",
       "id": "D-SETTLE"
     },
@@ -22,68 +22,80 @@
       "claim": "ETHBTC settled evidence advanced.",
       "classification": "EVIDENTIAL",
       "id": "D-ETHBTC"
+    },
+    {
+      "claim": "ETHBTC settled close reclaimed the existing registered 0.0300 reference.",
+      "classification": "EVIDENTIAL",
+      "id": "D-GATE-RECLAIM"
+    },
+    {
+      "claim": "Settled BTC/ETH relative-leadership sequence changed.",
+      "classification": "CONTEXT_ONLY",
+      "id": "D-LEADERSHIP"
     }
   ],
   "contract": "NATIVE_OTA_READBACK_v1",
   "early_trigger": {
     "adaptive_rotation_attention": false,
     "note": "Adaptive cadence is attention-only and does not create a rule or force a native OTA report.",
-    "reasons": [],
-    "triggered": false
+    "reasons": [
+      "ETHBTC_SETTLED_RECLAIM_REGISTERED_0_0300"
+    ],
+    "triggered": true
   },
   "eth_leadership": {
     "classification": "DESCRIPTIVE_RELATIVE_LEADERSHIP_ONLY",
     "consecutive_btc_led_settled": 0,
-    "in_progress_leader": "ETH",
-    "in_progress_relative_pp": 1.149996349556559,
+    "in_progress_leader": "BTC",
+    "in_progress_relative_pp": -0.11062366117114975,
     "in_progress_semantics": "IN_PROGRESS_CONTEXT_ONLY",
-    "latest_settled_relative_pp": 1.521988181570011,
-    "settled_eth_led_last_4": 3,
-    "settled_eth_led_last_6": 4,
+    "latest_settled_relative_pp": 2.93906922185071,
+    "settled_eth_led_last_4": 1,
+    "settled_eth_led_last_6": 1,
     "settled_sessions_last_4": 4,
     "settled_sessions_last_6": 6
   },
   "ethbtc_gate": {
-    "consecutive_settled_closes_at_or_above": 2,
+    "consecutive_settled_closes_at_or_above": 1,
     "in_progress": {
-      "close_margin_pct": 4.899999999999993,
-      "date_utc": "2026-12-05",
-      "hour_count": 2,
-      "latest_close": 0.03147,
-      "low": 0.03103,
-      "low_margin_pct": 3.4333333333333327,
+      "close_margin_pct": 2.866666666666662,
+      "date_utc": "2026-12-11",
+      "hour_count": 17,
+      "latest_close": 0.03086,
+      "low": 0.03075,
+      "low_margin_pct": 2.5000000000000133,
       "semantics": "IN_PROGRESS_NEVER_SETTLED_EVIDENCE"
     },
     "last7_close_margin_monotonic_compression": false,
-    "last7_close_margin_slope_pp_per_session": 1.8904761904761902,
+    "last7_close_margin_slope_pp_per_session": -0.367857142857142,
     "last7_low_margin_monotonic_compression": false,
-    "last7_low_margin_slope_pp_per_session": 0.9035714285714266,
+    "last7_low_margin_slope_pp_per_session": -0.17619047619047504,
     "last7_settled_close_margin_pct": [
-      -7.499999999999996,
-      -8.033333333333326,
-      -6.833333333333336,
-      -7.099999999999995,
-      -6.866666666666665,
-      1.8000000000000016,
-      3.600000000000003
+      3.600000000000003,
+      2.9333333333333433,
+      2.8000000000000025,
+      1.4000000000000012,
+      0.6666666666666821,
+      -0.19999999999998908,
+      2.966666666666673
     ],
     "last7_settled_low_margin_pct": [
-      -7.833333333333325,
-      -8.333333333333325,
-      -8.199999999999996,
-      -7.833333333333325,
-      -7.399999999999995,
-      -7.433333333333336,
-      -0.2666666666666706
+      -0.2666666666666706,
+      0.13333333333334085,
+      2.200000000000002,
+      1.2666666666666826,
+      0.2666666666666595,
+      -1.4666666666666606,
+      -0.19999999999998908
     ],
-    "latest_settled_close": 0.03108,
-    "latest_settled_close_margin_pct": 3.600000000000003,
-    "latest_settled_date_utc": "2026-12-04",
-    "latest_settled_low": 0.02992,
-    "latest_settled_low_margin_pct": -0.2666666666666706,
+    "latest_settled_close": 0.03089,
+    "latest_settled_close_margin_pct": 2.966666666666673,
+    "latest_settled_date_utc": "2026-12-10",
+    "latest_settled_low": 0.02994,
+    "latest_settled_low_margin_pct": -0.19999999999998908,
     "registered_level_read_only": 0.03,
     "settled_close_crossed_below_on_latest": false,
-    "settled_close_reclaimed_on_latest": false,
+    "settled_close_reclaimed_on_latest": true,
     "threshold_authority": "READ_ONLY_EXISTING_REGISTERED_LEVEL"
   },
   "gap_accounting": {
@@ -91,7 +103,7 @@
     "ota_context_gaps": [],
     "rule": "If a native owner artifact exists, absence from an external/legacy OTA context is OTA_CONTEXT_GAP, not FRAMEWORK_DATA_GAP."
   },
-  "generated_at_utc": "2026-12-05T03:07:44Z",
+  "generated_at_utc": "2026-12-11T17:11:17Z",
   "governance": {
     "canonical_state_change": false,
     "do_not_force_finding": true,
@@ -102,30 +114,30 @@
   },
   "in_progress_session": {
     "btc": {
-      "close": 43370.26,
-      "high": 45937.5,
-      "low": 43060.15,
-      "open": 45500.0,
-      "return_pct": -4.680747252747253
+      "close": 46743.4,
+      "high": 47441.16,
+      "low": 45649.23,
+      "open": 46921.02,
+      "return_pct": -0.37855102041685074
     },
-    "date_utc": "2026-12-05",
+    "date_utc": "2026-12-11",
     "eth": {
-      "close": 1364.49,
-      "high": 1429.44,
-      "low": 1357.64,
-      "open": 1414.43,
-      "return_pct": -3.5307509031906936
+      "close": 1442.29,
+      "high": 1467.44,
+      "low": 1411.77,
+      "open": 1449.38,
+      "return_pct": -0.4891746815880005
     },
-    "eth_minus_btc_return_pp": 1.149996349556559,
+    "eth_minus_btc_return_pp": -0.11062366117114975,
     "ethbtc": {
-      "close": 0.03147,
-      "high": 0.03172,
-      "low": 0.03103,
-      "open": 0.03108,
-      "return_pct": 1.2548262548262468
+      "close": 0.03086,
+      "high": 0.03122,
+      "low": 0.03075,
+      "open": 0.03089,
+      "return_pct": -0.09711880867595557
     },
-    "hour_count": 2,
-    "last_hour_open_utc": "2026-12-05T01:00:00Z",
+    "hour_count": 17,
+    "last_hour_open_utc": "2026-12-11T16:00:00Z",
     "session_status": "IN_PROGRESS_INCOMPLETE"
   },
   "legacy_claude_ota": {
@@ -135,28 +147,28 @@
     "path": "04_MARKET_LEARNING/claude_ota/LATEST_CLAUDE_OTA_STATUS_v1.json",
     "status": "LEGACY_CONTEXT_ONLY"
   },
-  "mode": "FULL_FIXED_OR_MANUAL",
+  "mode": "TRIGGER_ONLY",
   "owner_readback": {
     "adaptive_cadence": {
       "authority": "OPERATIONAL_SAMPLING_ONLY_NON_BINDING",
       "boost_active": false,
       "boost_reasons": [],
       "ethbtc_live": null,
-      "generated_at_utc": "2026-12-04T19:44:12.122517+00:00",
-      "latest_top100_proxy_advance_ratio": 0.27,
+      "generated_at_utc": "2026-12-11T09:44:23.728019+00:00",
+      "latest_top100_proxy_advance_ratio": 0.18,
       "path": "03_DAILY_CAPTURE_LOGS/cadence/LATEST.json",
       "registered_ethbtc_level_read_only": 0.03,
       "status": "PASS"
     },
     "breadth": {
-      "advance_ratio": 0.21,
-      "advancers": 21,
-      "decliners": 78,
+      "advance_ratio": 0.24,
+      "advancers": 24,
+      "decliners": 75,
       "evidence_role": "PROXY_ONLY_DESCRIPTIVE_ZERO_EXECUTION_WEIGHT",
       "flat": 1,
-      "membership_hash": "bfaca746e45afff525344f20f1f91cf58f7c894ba33f2f89429790647ef7ccea",
-      "outperforming_btc_count": 60,
-      "outperforming_eth_count": 51,
+      "membership_hash": "cbc2a3ea52f6800eb63c83bacc3223a08c88d9a25ffa3619570bb593995b9588",
+      "outperforming_btc_count": 63,
+      "outperforming_eth_count": 42,
       "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
       "status": "PASS"
     },
@@ -165,14 +177,14 @@
       "contract": "FARSIDE_ETF_OWNER_SNAPSHOT_v4",
       "latest_final": {
         "BTC": {
-          "date": "2026-12-03",
-          "reported_total": -295.2,
+          "date": "2026-12-09",
+          "reported_total": 177.1,
           "session_final": true,
           "total_parity": true
         },
         "ETH": {
-          "date": "2026-12-03",
-          "reported_total": -54.1,
+          "date": "2026-12-09",
+          "reported_total": 6.1,
           "session_final": true,
           "total_parity": true
         }
@@ -218,7 +230,7 @@
       "daily_result": "UNKNOWN_DUE_TO_SOURCE_FAILURE",
       "l4_bridge_status": "PARTIAL_NATIVE_DISCOVERY_CONTEXT_NOT_FULL_L4_ATTRIBUTION_OWNER",
       "l4_evidence_rule": "NO_L4_EVIDENCE_ROW_FROM_UNVERIFIED_DISCOVERY_OR_RETROSPECTIVE_TAGGING",
-      "observation_date_utc": "2026-12-04",
+      "observation_date_utc": "2026-12-11",
       "owner_contract": "SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1",
       "path": "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/LATEST.json",
       "run_status": "DEGRADED",
@@ -235,36 +247,36 @@
     "orderbook_delta_over_60m_allowed": false,
     "settled_definition": "EXACTLY_24_UNIQUE_UTC_HOURLY_ROWS_00_THROUGH_23"
   },
-  "report_hash_sha256": "010db0962f06240ea4db19a4ed36882487f3f490125e23db1775eec40d77dbf8",
+  "report_hash_sha256": "59716dc7a47f0bba8476225d5652f1db13f4e590804586158a4cc7bced329d55",
   "schema_version": 1,
   "settled_session": {
     "btc": {
-      "close": 45500.0,
-      "high": 53637.54,
-      "low": 42000.0,
-      "open": 52853.16,
-      "return_pct": -13.91243210434343
+      "close": 46920.25,
+      "high": 50434.99,
+      "low": 46693.0,
+      "open": 50431.94,
+      "return_pct": -6.963226082518348
     },
-    "date_utc": "2026-12-04",
+    "date_utc": "2026-12-10",
     "eth": {
-      "close": 1414.43,
-      "high": 1627.41,
-      "low": 1300.0,
-      "open": 1614.47,
-      "return_pct": -12.39044392277342
+      "close": 1449.36,
+      "high": 1510.62,
+      "low": 1437.11,
+      "open": 1510.13,
+      "return_pct": -4.024156860667638
     },
-    "eth_minus_btc_return_pp": 1.521988181570011,
+    "eth_minus_btc_return_pp": 2.93906922185071,
     "ethbtc": {
-      "close": 0.03108,
-      "high": 0.03213,
-      "low": 0.02992,
-      "open": 0.03054,
-      "return_pct": 1.7681728880157177
+      "close": 0.03089,
+      "high": 0.03106,
+      "low": 0.02994,
+      "open": 0.02995,
+      "return_pct": 3.1385642737896458
     },
     "hour_count": 24,
-    "last_hour_open_utc": "2026-12-04T23:00:00Z",
+    "last_hour_open_utc": "2026-12-10T23:00:00Z",
     "session_status": "SETTLED_COMPLETE_24H"
   },
   "source_policy": "READ_EXISTING_GITHUB_OWNERS_ONLY_NO_NEW_MARKET_SOURCE_CALLS",
-  "trigger": "FIXED_WEEKLY_FRIDAY"
+  "trigger": "DAILY_SETTLED_TRANSITION_CHECK"
 }

@@ -4,7 +4,7 @@
   "canonical_effect": false,
   "contract": "RESEARCH_DECISION_IMPACT_VOI_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "c9790fb1fa34276e829686c44b102ee54ea599b99cb04f0cfcfb770078eeff74",
+  "evidence_fingerprint": "4842c1895123799412dcc81efa0803d599f2dcfc277203256e2d70b9e7857346",
   "external_provider_calls_authorized": false,
   "paid_data_authorized": false,
   "portfolio_execution": false,
@@ -70,6 +70,21 @@
       "target": ""
     },
     {
+      "action": "CONTINUE_OBSERVING",
+      "canonical_effect": false,
+      "decision_surface": "CALIBRATION_QUALITY",
+      "deep_research_authorized": false,
+      "evidence_fingerprint": "070009b6f23eb93092a89ed9646c29c72494584cd6f1043549f5ebad94740e28",
+      "impact_tier": "LOW",
+      "novelty_verdict": null,
+      "paid_data_authorized": false,
+      "paid_review_only": false,
+      "portfolio_execution": false,
+      "reason": "No evidence-backed escalation or surviving AI research hypothesis justified a new bounded research item.",
+      "source": "MONTHLY_COUNCIL",
+      "target": "MONTHLY_AI_LEARNING_COUNCIL"
+    },
+    {
       "action": "DECLARE_NOT_TESTABLE",
       "canonical_effect": false,
       "decision_surface": "DATA_INTEGRITY",
@@ -83,21 +98,6 @@
       "reason": "terminal/closeout source state has no independent decision upside unless linked to a current high-value blocker",
       "source": "SOURCE_RECOVERY",
       "target": "00_ARCHIVE_CONTROL/research_runtime/CFGI_MARKET_PROVIDER_TERMINAL_RECEIPT.json"
-    },
-    {
-      "action": "RESEARCH_NEW_HYPOTHESIS",
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "deep_research_authorized": false,
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_EXACT",
-      "paid_data_authorized": false,
-      "paid_review_only": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
-      "source": "MONTHLY_COUNCIL",
-      "target": "MLC-HYP-b48f43cde9781341"
     },
     {
       "action": "INVESTIGATE_DIVERGENCE",

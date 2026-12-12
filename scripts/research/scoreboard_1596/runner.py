@@ -161,7 +161,8 @@ def run_interval(registration: Mapping[str, Any], inputs: Mapping[str, Any], now
             "parameters": {"alpha": p["alpha"], "tie_epsilon": p["tie_epsilon"], "min_rows": p["min_rows"]}}
 
 
-def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], now: datetime, *,
+                    vdr_verdict: Any = None) -> dict[str, Any]:
     inputs = normalize_inputs(inputs)
     p = probability_family.params(registration)
     bars = _bars(inputs.get("bars") or [], now)
@@ -177,19 +178,50 @@ def run_probability(registration: Mapping[str, Any], inputs: Mapping[str, Any], 
         outcome = probability_family.barrier_outcome(row.get("start_price"), schema.parse_utc(row.get("forecast_clock_utc")),
                                                      bars, p["horizon_hours"], p["level_pct"], now, p["grace"])
         rows.append({**row, "outcome": outcome})
-    scored, excluded = probability_family.score_rows(rows, p, now)
+    keys: dict = {}
+    scored, excluded = probability_family.score_rows(rows, p, now, keys=keys)
+    pair_keys = probability_family.week_pair_keys(scored, keys)
     comparators = list(p["comparators"])
     weeks = probability_family.week_table(scored, comparators, p["min_rows"], p["tie_epsilon"])
     decision = verdict.decide_looks(weeks, registration, now, method_changed=inputs.get("method_changed") is True)
-    kill = probability_family.renewal_kill(weeks, p, vdr_weeks=inputs.get("vdr_weeks"))
+    if p["kill_kind"] == probability_family.CONSTANT_STATE_SHARE:
+        kill = {"constant_state_kill": probability_family.constant_state_kill(weeks, p["kill_rule"]),
+                "subject_weeks": probability_family.subject_weeks(weeks, pair_keys)}
+    else:
+        # The VDR_v1 second comparator comes only from a verdict passed by code (vdr_verdict), read at this
+        # evaluation time; a raw inputs map is refused (declared identity is not proof of origin). No caller
+        # passes one yet: the WO-CN2-04 loader must first prove the verdict's first main commit and custody.
+        vdr_weeks = None if vdr_verdict is None else probability_family.vdr_weeks_from_verdict(vdr_verdict, as_of=now)
+        renewal = probability_family.renewal_kill(weeks, p, vdr_weeks=vdr_weeks, pair_keys=pair_keys)
+        if vdr_verdict is not None and not vdr_weeks:
+            renewal = {**renewal, "vdr_pairing": {"status": "UNPAIRED", "reason": "VDR_VERDICT_REJECTED"}}
+        elif vdr_verdict is None and "vdr_weeks" in inputs:
+            renewal = {**renewal, "vdr_pairing": {"status": "DISABLED", "reason": "RAW_VDR_MAP_REFUSED"}}
+        kill = {"renewal_kill": renewal}
     public_weeks = [{k: v for k, v in w.items() if k != "mean_brier"} for w in weeks]
-    return {**decision, "renewal_kill": kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}
+    return {**decision, **kill, "weeks": public_weeks, "rows": scored, "excluded": excluded}
 
 
 def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registration_sha256: str,
-        lock_commit_utc: datetime | None) -> dict[str, Any]:
+        lock_commit_utc: datetime | None, vdr_verdict: Any = None) -> dict[str, Any]:
+    """One verdict. ``vdr_verdict`` (code only, never from the inputs or the CLI) is the RISK_VDR_v1 verdict
+    for RISK_STATE_BRIER_v1's renewal kill; see run_probability.
+
+    A supplied verdict is evidence the result depends on, so the record binds it as ``vdr_verdict_sha256``
+    (sha256 of its canonical bytes) next to ``inputs_sha256``, and the comparator reads exactly those bytes
+    parsed back, never the caller's object: one digest always means one result. A verdict with no canonical
+    JSON form gets ``None`` and pairs nothing (CLIMATOLOGY). Without a verdict the record is unchanged."""
     inputs = normalize_inputs(inputs)
     doc = _base(registration if isinstance(registration, Mapping) else {}, registration_sha256, now, inputs)
+    if vdr_verdict is not None:
+        try:
+            canonical = schema.canonical_bytes(vdr_verdict)
+        except (TypeError, ValueError, RecursionError):
+            doc["vdr_verdict_sha256"] = None
+            vdr_verdict = {}  # not reproducible, so never a comparator: vdr_weeks_from_verdict rejects it
+        else:
+            doc["vdr_verdict_sha256"] = schema.sha256_bytes(canonical)
+            vdr_verdict = json.loads(canonical)  # score what was hashed (a tuple becomes the list it is written as)
     errors = schema.validate_registration(registration, lock_commit_utc=lock_commit_utc)
     if errors:
         return {**doc, "verdict": schema.INVALID_REGISTRATION, "errors": errors}
@@ -197,7 +229,7 @@ def run(registration: Any, inputs: Mapping[str, Any], now: datetime, *, registra
     if family == "F-INT":
         detail = run_interval(registration, inputs, now)
     elif family == "F-PRB":
-        detail = run_probability(registration, inputs, now)
+        detail = run_probability(registration, inputs, now, vdr_verdict=vdr_verdict)
     elif registration["metric"].get("name") == "EVENT_GATE":
         detail = event_family.evaluate_p1_gate(registration, inputs, now)
     elif registration["metric"].get("name") == "EVENT_KILL":

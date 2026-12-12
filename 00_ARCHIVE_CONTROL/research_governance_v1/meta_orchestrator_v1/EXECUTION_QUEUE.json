@@ -57,21 +57,6 @@
     {
       "canonical_effect": false,
       "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
-      "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_EXACT",
-      "orchestrator_action": "SUPPRESS_DUPLICATE_RESEARCH",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_EXACT)",
-      "source": "MONTHLY_COUNCIL",
-      "specialist_action": "RESEARCH_NEW_HYPOTHESIS",
-      "target": "MLC-HYP-b48f43cde9781341"
-    },
-    {
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
       "evidence_fingerprint": "",
       "execution_mode": "AUTO_LOCAL_RESEARCH",
       "impact_tier": "BLOCKED",
@@ -128,6 +113,21 @@
       "source": "CYCLE_NAVIGATOR",
       "specialist_action": "CONTINUE_CALIBRATION",
       "target": ""
+    },
+    {
+      "canonical_effect": false,
+      "decision_surface": "CALIBRATION_QUALITY",
+      "evidence_fingerprint": "070009b6f23eb93092a89ed9646c29c72494584cd6f1043549f5ebad94740e28",
+      "execution_mode": "AUTO_OBSERVE",
+      "impact_tier": "LOW",
+      "novelty_verdict": null,
+      "orchestrator_action": "WAIT_FOR_EVIDENCE",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "No evidence-backed escalation or surviving AI research hypothesis justified a new bounded research item.",
+      "source": "MONTHLY_COUNCIL",
+      "specialist_action": "CONTINUE_OBSERVING",
+      "target": "MONTHLY_AI_LEARNING_COUNCIL"
     },
     {
       "canonical_effect": false,

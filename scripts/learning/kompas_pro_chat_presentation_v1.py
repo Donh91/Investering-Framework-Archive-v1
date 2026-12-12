@@ -97,13 +97,31 @@ def validate_analysis_overlay(analyst: Mapping[str, Any], *, as_of_utc: str) -> 
         falsifier = row.get("falsifier")
         if not isinstance(falsifier, str) or len(falsifier.strip()) < 10:
             raise ValueError("ANALYST_FALSIFIER_REQUIRED")
+        qualitative = row.get("qualitative_only", False)
+        if type(qualitative) is not bool:
+            raise ValueError("QUALITATIVE_MODE_INVALID")
         cases = row.get("cases")
-        if not isinstance(cases, Mapping) or set(cases) != {"base", "bull", "bear"}:
-            raise ValueError("ALL_THREE_CONDITIONAL_CASES_REQUIRED")
-        valid_cases = {name: _validate_case(case) for name, case in cases.items()}
+        qualitative_cases = row.get("qualitative_cases")
+        if "qualitative_cases" in row:
+            if not qualitative:
+                raise ValueError("QUALITATIVE_CASES_REQUIRE_QUALITATIVE_MODE")
+            if (not isinstance(qualitative_cases, Mapping)
+                or set(qualitative_cases) != {"base", "bull", "bear"}
+                or any(not isinstance(v, str) or not v.strip() for v in qualitative_cases.values())):
+                raise ValueError("QUALITATIVE_CASES_INVALID")
+        if qualitative:
+            if cases is not None:
+                raise ValueError("QUALITATIVE_PRICE_CONFLICT")
+            valid_cases = None
+        else:
+            if not isinstance(cases, Mapping) or set(cases) != {"base", "bull", "bear"}:
+                raise ValueError("ALL_THREE_CONDITIONAL_CASES_REQUIRED")
+            valid_cases = {name: _validate_case(case) for name, case in cases.items()}
         result[horizon_id] = {
             "classification": "PRO_ANALYSIS_NONBINDING_UNCALIBRATED",
             "direction": direction, "quote": row["quote"], "cases": valid_cases,
+            **({"qualitative_only": True} if qualitative else {}),
+            **({"qualitative_cases": dict(qualitative_cases)} if qualitative_cases is not None else {}),
             "assessed_at_utc": row["assessed_at_utc"],
             "source_observed_at_utc": row["source_observed_at_utc"],
             "source_refs": list(evidence), "method": method,
@@ -150,9 +168,84 @@ def _price_range(pair: tuple[float, float], quote: str) -> str:
     return f"{low:,.0f}–{high:,.0f} {quote}".replace(",", ".")
 
 
+def _strategic_context(pointer: Any, anchor: Any, now: datetime) -> dict[str, Any]:
+    """Project the existing weekly anchor as source context, never admission.
+
+    Caller must authenticate canonical pointer, artifact and CN source custody.
+    Matching identities and VERIFIED labels are necessary, not proof by themselves.
+    Preserve the original issue clock; never turn scenario weights into odds,
+    clone a month-ahead thesis into a 14-day forecast or grant action authority.
+    """
+    if not isinstance(pointer, Mapping) or not isinstance(anchor, Mapping):
+        return {}
+    if (pointer.get("contract") != "STRATEGIC_COMPASS_LATEST_POINTER_v1"
+            or anchor.get("contract") != "STRATEGIC_COMPASS_ANCHOR_v1"
+            or pointer.get("source_binding_status") != "VERIFIED"
+            or anchor.get("source_binding_status") != "VERIFIED"):
+        return {}
+    for key in ("anchor_id", "anchor_sha256", "source_fingerprint", "issued_at_utc"):
+        if not isinstance(anchor.get(key), str) or not anchor[key] or pointer.get(key) != anchor[key]:
+            return {}
+    if not all(SHA256.fullmatch(anchor[key]) for key in ("anchor_sha256", "source_fingerprint")):
+        return {}
+    if not re.fullmatch(r"SC-20[0-9]{6}-[0-9a-f]{12}", anchor["anchor_id"]):
+        return {}
+    expected_path = ("04_MARKET_LEARNING/handlekompas/strategic/anchors/"
+                     + anchor["anchor_id"][3:7] + "/" + anchor["anchor_id"][7:9] + "/"
+                     + anchor["anchor_id"][9:11] + "/" + anchor["anchor_id"] + ".json")
+    if pointer.get("anchor_path") != expected_path:
+        return {}
+    bindings = anchor.get("source_bindings")
+    cn = bindings.get("cycle_navigator") if isinstance(bindings, Mapping) else None
+    if not isinstance(cn, Mapping):
+        return {}
+    cn_sha = cn.get("expected_package_sha256")
+    if (not isinstance(cn_sha, str) or not SHA256.fullmatch(cn_sha)
+            or cn.get("sha256") != cn_sha or pointer.get("cn_expected_package_sha256") != cn_sha):
+        return {}
+    authority = anchor.get("authority")
+    if (not isinstance(authority, Mapping)
+            or authority.get("classification") != "OFFICIAL_NAVIGATION_OUTPUT"
+            or any(authority.get(k) is not False for k in ("forecast_rewrite", "market_threshold_change",
+                    "model_weight_change", "portfolio_execution", "source_override"))):
+        return {}
+    try:
+        age = (now - _parse_utc(anchor["issued_at_utc"])).total_seconds()
+    except ValueError:
+        return {}
+    if not 0 <= age <= 8 * 86400:
+        return {}
+    month, cycle = anchor.get("strategic_21_30d"), anchor.get("cycle_4_8w")
+    result: dict[str, Any] = {}
+    if isinstance(month, Mapping):
+        direction = month.get("btc_direction")
+        if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
+                and pointer.get("strategic_21_30d_direction") == month.get("direction")
+                and month.get("scenario_semantics") == "UNCALIBRATED_SCENARIO_WEIGHT_NOT_PROBABILITY"
+                and month.get("derived_from_2_3w") is False
+                and month.get("source_owner") == "CYCLE_NAVIGATOR_DECISION_PROJECTION"):
+            cases = month.get("scenarios")
+            if (isinstance(cases, list) and len(cases) == 3
+                    and all(isinstance(c, Mapping) and isinstance(c.get("label"), str)
+                            and isinstance(c.get("thesis"), str) and c["thesis"].strip() for c in cases)
+                    and {c["label"] for c in cases} == {"BASE", "BULL", "BEAR"}):
+                result["H21_30D"] = {"direction": direction,
+                                    "cases": {c["label"].lower(): c["thesis"] for c in cases}}
+    if isinstance(cycle, Mapping):
+        direction = cycle.get("direction")
+        if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
+                and pointer.get("cycle_4_8w_direction") == direction
+                and cycle.get("source_owner") == "CYCLE_NAVIGATOR"
+                and cycle.get("parallel_engine") is False):
+            result["H4_8W"] = {"direction": direction}
+    return result
+
+
 def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
                 official_pointer: Mapping[str, Any] | None = None,
                 as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                strategic_pointer: Mapping[str, Any] | None = None,
+                strategic_anchor: Mapping[str, Any] | None = None,
                 interpretation: str = "Ingen uafhængig prognose konkluderet.") -> str:
     """Make a source-aware, text-only chat view; the caller verifies real custody."""
     now = _parse_utc(as_of_utc)
@@ -162,6 +255,7 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         raise ValueError("OFFICIAL_SOURCE_OBJECT_REQUIRED")
     rows = validate_analysis_overlay(analyst or {}, as_of_utc=as_of_utc)
     official_ok = _official_current(official, official_pointer, now)
+    strategic = _strategic_context(strategic_pointer, strategic_anchor, now)
     raw = official.get("market_reference") or {}
     btc_spot = raw.get("btc_usdt")
     try:
@@ -187,16 +281,27 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         if official_ok and field:
             raw_h = (official.get("horizons") or {}).get(field) or {}
             direction = raw_h.get("expected_direction")
-            if direction in ("UP", "DOWN", "MIXED", "SIDEWAYS", "LEAN_BULLISH", "LEAN_BEARISH"):
+            if direction in ("UP", "DOWN", "MIXED", "SIDEWAYS", "LEAN_BULLISH", "LEAN_BEARISH", "NO_EDGE", "UNAVAILABLE"):
                 signal = f"OBSERVATION {direction}" if hid == "H0_12H" else f"OFFICIAL {direction}"
+        elif field:
+            signal = "OFFICIAL KILDE UTILGÆNGELIG / FORÆLDET"
+        context = strategic.get(hid)
+        if context:
+            signal = f"STRATEGIC CONTEXT {context['direction']}"
         r = rows.get(hid)
-        price = f"PRO ANALYSIS, base {_price_range(r['cases']['base'], r['quote'])}" if r else "Ikke udstedt / ingen selvstændig analyse"
+        price = "Ikke udstedt / ingen selvstændig analyse"
+        if r:
+            if r.get("qualitative_only") is True:
+                price = f"PRO ANALYSIS, retning {r['direction']} (ingen pris udstedt)"
+            else:
+                price = f"PRO ANALYSIS, base {_price_range(r['cases']['base'], r['quote'])}; retning {r['direction']}"
         if hid == "NOW":
             price = f"Observation: {spot_str}"
         hdr.append(f"| {name} | {signal} | {price} |")
-        if hid in ("H0_12H", "H1_3D", "H5_7D", "H2_3W", "H4_8W"):
+        if hid in ("H0_12H", "H1_3D", "H5_7D", "H8_14D", "H15_21D", "H2_3W", "H21_30D", "H4_8W"):
             posture = ((official.get("horizons") or {}).get(field) or {}).get("action_posture") if official_ok and field else None
-            tactical.append((name, signal, posture if posture in ("HOLD", "WAIT", "PREPARE") else "Ingen ny officiel handling"))
+            tactical_signal = f"{signal}; PRO ANALYSIS {r['direction']}" if r and not field else signal
+            tactical.append((name, tactical_signal, posture if posture in ("HOLD", "WAIT", "PREPARE") else "Ingen ny officiel handling"))
     hdr.extend(["", "## Mit taktiske Kompas", "| Tid | Retning | Handling |", "|---|---|---|"])
     hdr.extend(f"| {name} | {signal} | {posture} |" for name, signal, posture in tactical)
     hdr.extend(["", "## Aktivklasser", "| Aktiv | Status | Handling |", "|---|---|---|"])
@@ -217,13 +322,30 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     sell = (official.get("sell_assessment") or {}).get("state", "UNAVAILABLE") if official_ok else "UNAVAILABLE"
     hdr.extend(["", f"**Pullback Radar:** {ordinal} ({risk or 'ukendt'}), evidenskvalitet {quality}.",
                 f"**SELL/Swing/Re-entry:** SELL {sell}, ingen automatisk porteføljehandling eller implicit genkøb."])
+    if strategic:
+        hdr.extend(["", "**Strategic Compass, eksisterende ugentlig kildekontekst (ikke ny prognose):**",
+                    f"Anker {strategic_anchor['anchor_id']} · udstedt {strategic_anchor['issued_at_utc']}. Ingen ny handlingsautoritet eller prisudstedelse."])
+        for hid in ("H21_30D", "H4_8W"):
+            context = strategic.get(hid)
+            if not context:
+                continue
+            line = f"- {hid}: {context['direction']}"
+            if "cases" in context:
+                line += "; " + "; ".join(f"{case}: {_inline(context['cases'][case])}" for case in ("base", "bull", "bear"))
+            hdr.append(line)
     if rows:
-        hdr.extend(["", "**PRO ANALYSIS, betingede scenarier (ikke officielle prognoser):**"])
+        hdr.extend(["", "**PRO ANALYSIS, retninger og betingede scenarier (ikke officielle prognoser):**"])
         for hid in HORIZON_IDS:
             r = rows.get(hid)
             if not r:
                 continue
-            hdr.append(f"- {hid}: bear {_price_range(r['cases']['bear'], r['quote'])}, base {_price_range(r['cases']['base'], r['quote'])}, bull {_price_range(r['cases']['bull'], r['quote'])}. {r['method']}. Ugyldiggøres hvis: {_inline(r['falsifier'])}. Kilder: {', '.join(_inline(ref) for ref in r['source_refs'])}. Kildeobserveret {r['source_observed_at_utc']}; analyseret {r['assessed_at_utc']}.")
+            if r.get("qualitative_only") is True:
+                scenario = f"retning {r['direction']}; ingen prisestimat"
+                if "qualitative_cases" in r:
+                    scenario += "; " + "; ".join(f"{case}: {_inline(r['qualitative_cases'][case])}" for case in ("base", "bull", "bear"))
+            else:
+                scenario = f"bear {_price_range(r['cases']['bear'], r['quote'])}, base {_price_range(r['cases']['base'], r['quote'])}, bull {_price_range(r['cases']['bull'], r['quote'])}; retning {r['direction']}"
+            hdr.append(f"- {hid}: {scenario}. {r['method']}. Antagelser: {'; '.join(_inline(a) for a in r['assumptions'])}. Ugyldiggøres hvis: {_inline(r['falsifier'])}. Kilder: {', '.join(_inline(ref) for ref in r['source_refs'])}. Kildeobserveret {r['source_observed_at_utc']}; analyseret {r['assessed_at_utc']}.")
     if not isinstance(interpretation, str) or not interpretation.strip():
         raise ValueError("ANALYST_INTERPRETATION_REQUIRED")
     hdr.extend(["", "## 🧠 MIN FORTOLKNING · NÆSTE 1–3 DAGE", _inline(interpretation.strip())])
