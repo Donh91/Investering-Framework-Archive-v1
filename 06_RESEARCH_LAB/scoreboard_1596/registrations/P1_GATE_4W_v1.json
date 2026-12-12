@@ -1,0 +1,226 @@
+{
+  "alpha": null,
+  "arrival_rule": {
+    "early_resolution": "a confirmation or barrier touch observed in data committed at or before the cutoff counts as soon as it is committed; it is final",
+    "family_application": "P1 confirmation window: it closes at firing bar_open + 13 h (the close of the 12th window bar). The firing is PENDING until window close + grace_hours unless already confirmed; window bars first committed after that cutoff are ignored, and an hour still missing then makes the firing UNTESTABLE (counted UNCONFIRMED). Decision-ledger rows of a week first committed after week end + grace_hours are ignored. A P1 receipt is never ignored: a receipt first committed after its week end + grace_hours, an unparseable P1 receipt, a P1 receipt excluded for missing provenance, and a ledger row whose p1_fired is true or that cites a P1 receipt_id without a matching admitted receipt are all G4 integrity violations in P1_GATE_4W_v1 (missing evidence is failed evidence); in P1_KILL_8W_v1 such a ledger row without its receipt counts as one UNCONFIRMED firing at that bar.",
+    "grace_hours": 6,
+    "justification": "the hourly tape and the decision ledger normally reach main 10-25 minutes after a bar closes; 6 h tolerates six missed or delayed hourly refresh runs while a verdict lags the data by at most 6 h",
+    "principle": "an outcome window (a P1 confirmation window, an asset-day, a Brier horizon or a scored week) is PENDING until its close plus grace_hours (the cutoff). Data first committed to main after the cutoff is ignored for that window, so a late or backfilled bar never changes a verdict after the fact. Only after the cutoff may a still-missing hour make a row UNTESTABLE (and, where a rule says so, count as unconfirmed).",
+    "week_rule": "a week is scored only after its end (the next Monday 00:00Z) plus grace_hours; a week holding a PENDING row is not scored"
+  },
+  "authority": {
+    "automatic_promotion": false,
+    "dispatch": false,
+    "official_forecast": false,
+    "paid_call": false,
+    "research_only": true,
+    "trading": false,
+    "verdict_is_record_not_action": true
+  },
+  "change_rule": "Never edited after lock. A change is a new id; scored weeks are never re-registered or re-scored and thresholds are never retuned on the same weeks.",
+  "comparators": [
+    {
+      "definition": "a decision-ledger row whose heat_state is HOT_DOWNSIDE_REASSESSMENT while the previous ledger row (ordered by evaluated_at_utc) is not; the first row of the ledger has no predecessor and is never an entry",
+      "id": "LIVE_HEAT_GATE"
+    }
+  ],
+  "contract": "SCOREBOARD_1596_REGISTRATION_v1",
+  "decision_rule": {
+    "FAIL": "G2, G3 or G4 fails; FAIL may be declared before the window completes only on firings and weeks whose status is final under arrival_rule (confirmed, or past their cutoff), never on data that has not yet arrived",
+    "G1_evidence": "a week is valid under week_validity; fewer than 4 valid weeks within the 8 calendar weeks gives INSUFFICIENT_EVIDENCE",
+    "G2_max_unconfirmed_per_week": 2,
+    "G2_selectivity": "in EVERY valid week of the window, the number of UNCONFIRMED P1 firings is at most 2",
+    "G3_lead": "over the firings of the window's valid weeks: if there are at least 3 joint firings, FAIL when the share of short leads is >= 0.80; with fewer than 3 joint firings G3 is NOT_EVALUABLE, does not block and carries over to P1_KILL_8W_v1",
+    "G3_max_short_lead_share": 0.8,
+    "G3_min_joint_firings": 3,
+    "G3_share_bound": "FAIL when short/joint >= 0.80",
+    "G4_authority_flags": [
+      "user_notification",
+      "paid_call",
+      "compass_dispatch",
+      "official_compass_change",
+      "published_state_change",
+      "portfolio_execution"
+    ],
+    "G4_integrity": [
+      "0 authority flags true in every receipt and every ledger row of the window: user_notification, paid_call, compass_dispatch, official_compass_change, published_state_change, portfolio_execution",
+      "0 duplicate receipts per (bar_open_utc, cause) and 0 re-arm violations",
+      "every receipt's bar row was first committed to main at or before the receipt's evaluated_at_utc",
+      "the 3-December replay fixture test passes on main (an attestation input to the scorer)"
+    ],
+    "G4_missing_evidence": "missing evidence is failed evidence: a P1 receipt excluded for missing provenance, an unparseable P1 receipt or clock (including a naive timestamp), a P1 receipt first committed after its week end + grace_hours, and a ledger row with p1_fired true or a P1 receipt_id that has no matching admitted receipt are each a G4 violation",
+    "G4_scope": "every week of the window, including invalid weeks",
+    "INSUFFICIENT_EVIDENCE": "fewer than 4 valid weeks within the 8 calendar weeks",
+    "PASS": "G1 and G2 and G4 hold, and G3 passes or is NOT_EVALUABLE",
+    "RUNNING": "otherwise",
+    "on_FAIL": "see on_fail (owner 2026-12-03 D3): the paid renewal still goes canonical, fallback-only, triggers {HOT_DOWNSIDE, SUNDAY_FALLBACK}; P1 is retired as a trigger and stays a shadow record only; never retuned on the same weeks (P1' needs a new registration and 4 new weeks)",
+    "on_INSUFFICIENT_EVIDENCE": "the renewal stays in shadow until 4 valid weeks exist; at the 8-week cap it goes canonical fallback-only, reason GATE_PENDING shown meanwhile",
+    "on_PASS": "PASS makes the paid renewal with triggers {HOT_DOWNSIDE, P1, SUNDAY_FALLBACK} ELIGIBLE for adjudication; it is never an automatic switch. The switch needs a retrospective adjudication by DOT (ChatGPT chief of staff) and the supervisor, the owner informed (promotion_rule), and then the governed CN-05 change (WO-CN2-09) merged with the owner present."
+  },
+  "family": "F-EVT",
+  "first_week": "2026-W50",
+  "gate_kind": "SAFETY_GATE_NOT_EDGE_CLAIM",
+  "id": "P1_GATE_4W_v1",
+  "kill_rule": "see P1_KILL_8W_v1 (non-blocking, runs alongside)",
+  "late_lock_rule": "If the first main commit holding this exact blob is at or after lock_deadline_utc, the registration is INVALID_REGISTRATION for first_week; a later lock needs a new id whose first_week is the ISO week after that commit.",
+  "lock_deadline_utc": "2026-12-07T00:00:00Z",
+  "lock_effective": "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB",
+  "lock_time_rule": "locked_at_utc is null by design. The lock time is the committer time of the first commit on main whose tree holds this exact blob (lock_effective); it cannot be known inside the hashed body before that commit exists. The scorer reads it from git and checks it against lock_deadline_utc (late_lock_rule).",
+  "locked_at_utc": null,
+  "looks": [
+    {
+      "earliest_utc": "2027-01-04T00:00:00Z",
+      "final": true,
+      "look": "G4_VERDICT",
+      "valid_weeks": 4
+    }
+  ],
+  "max_weeks": 8,
+  "metric": {
+    "confirmation": {
+      "asset": "BTC",
+      "confirmed_if": "any of those bars has close <= firing close * 0.985",
+      "factor": 0.985,
+      "missing_hour_rule": "UNTESTABLE when an hour in the window is missing and no observed bar confirms; for every gate and kill check UNTESTABLE counts as UNCONFIRMED",
+      "pending_rule": "a firing that is not yet confirmed is PENDING until its window close (bar_open + 13 h) plus arrival_rule.grace_hours; a week holding a PENDING firing cannot be scored yet",
+      "window": "the 12 hourly bars opening at firing bar_open + 1 h through + 12 h",
+      "window_hours": 12
+    },
+    "joint": {
+      "comparator": "LIVE_HEAT_GATE",
+      "episode": "a P1 firing and a live heat entry are joint when their times are within 24 h of each other (either order)",
+      "lead": "live heat entry evaluated_at_utc minus P1 receipt evaluated_at_utc; a negative lead counts as short",
+      "live_heat_entry": "a decision-ledger row whose heat_state is HOT_DOWNSIDE_REASSESSMENT while the previous ledger row (ordered by evaluated_at_utc) is not; the first row of the ledger has no predecessor and is never an entry",
+      "pairing": "each P1 firing pairs with the EARLIEST live heat entry within +-24 h of it",
+      "short_lead": "lead < 30 minutes",
+      "short_lead_minutes": 30
+    },
+    "name": "EVENT_GATE",
+    "per_firing": "confirmation (P1_CONFIRMATION), delivery delay = evaluated_at_utc - bar close, joint lead against the live heat gate",
+    "per_week": "firings, unconfirmed firings, joint firings, lead distribution, ledger coverage (bars evaluated out of 168)"
+  },
+  "notes": [
+    "STRICTER CHOICE: an outcome window with a missing hour and no observed confirmation is UNTESTABLE and counts as UNCONFIRMED for G2.",
+    "STRICTER CHOICE: each P1 firing pairs with the EARLIEST live heat entry within +-24 h, so a heat entry that came first gives a negative (short) lead.",
+    "STRICTER CHOICE: G4 is checked over every week of the window, including invalid weeks, and an absent replay attestation or an absent bar commit time fails G4 (unproven integrity is failed integrity).",
+    "STRICTER CHOICE: re-arm violations (a second firing in one excursion) are counted with duplicate receipts under G4.",
+    "RESOLVED: 'every row has status EVALUATED' cannot hold literally once the ledger keeps more than one row per bar (WO-CN2-01 P2-2 fix): later rows of an already evaluated bar read BAR_ALREADY_EVALUATED. G1 therefore counts a bar as evaluated when some row for it is EVALUATED, and any row with a missing or unknown shadow status (a shadow crash) invalidates the week.",
+    "RESOLVED: bars are the shadow's own bar (shadow_p1.bar_open_utc), not the live market_observation_open_utc, because the gate is about the P1 shadow evaluating each bar.",
+    "BUDGET (owner D4): the weekly slot is the 1-paid-call-per-ISO-week limit of the CN paid risk renewal (CN-05) only; Master Monday is outside the CN paid budget."
+  ],
+  "on_fail": {
+    "action": "the verdict is a record; the trigger-set change is the governed WO-CN2-09 change, nothing is dispatched automatically",
+    "p1": "retired as a trigger; it stays a shadow record only and is never retuned on the same weeks",
+    "paid_renewal": "still goes canonical, fallback-only",
+    "paid_renewal_triggers": [
+      "HOT_DOWNSIDE",
+      "SUNDAY_FALLBACK"
+    ],
+    "source": "owner 2026-12-03 D3"
+  },
+  "paid_budget_rule": {
+    "outside_the_cn_paid_budget": [
+      "Master Monday"
+    ],
+    "rule": "at most 1 paid call per ISO week, and the limit applies to the CN paid risk renewal (CN-05) only",
+    "source": "owner 2026-12-03 D4"
+  },
+  "point_in_time_rule": "A row (forecast, outcome bar, receipt or ledger row) whose first main commit is later than the evaluation time is excluded. Every output row cites its source commit and sha256.",
+  "prereg_sha256": "b5c70b88e9fa7070e184503b4579244a247fbda3c5e2513873ab95ee1cf61cbc",
+  "promotion_rule": {
+    "adjudication": {
+      "adjudicated_by": [
+        "DOT (ChatGPT chief of staff)",
+        "supervisor"
+      ],
+      "kind": "RETROSPECTIVE_BACKWARD_LOOKING_ANALYSIS",
+      "owner": "informed"
+    },
+    "evidence_rule": "shadow evidence counts only when the shared scorer (scripts/research/scoreboard_1596) scores it from committed rows under a locked registration; hand counts, chat claims and unscored shadow output never support a promotion or an adjudication",
+    "non_e1_upgrade_calibration": {
+      "minor_min_valid_scored_weeks": 2,
+      "never_on_weeks": 1,
+      "official_output_change_min_valid_scored_weeks": 4,
+      "rule": "any upgrade outside E1 (a new or changed method, trigger, model or source) needs a minimum calibration window of valid scored weeks before adjudication, then the same retrospective adjudication; never on 1 week"
+    },
+    "principle": "a new winner never takes over on one week",
+    "promotion_allowed": false,
+    "promotion_allowed_meaning": "no automatic promotion; a verdict is a record, never a switch",
+    "source": "owner 2026-12-03 D2 amendment",
+    "this_registration": {
+      "automatic_promotion": false,
+      "when": "P1 enters the paid renewal's trigger set only through the G4_VERDICT look (4 valid scored weeks); never on one week"
+    }
+  },
+  "question": "Is the P1 shadow cause safe to add to the paid risk renewal's trigger set (it must not burn the weekly slot on noise)?",
+  "source": {
+    "owner_decision": "OWNER-DECISION-MAX-G4-CN-MANDATE-20261203 (its own items: 4 completed ISO weeks, every week scored, no fail-open; full CN mandate). Its item numbers are not the D1-D4 below.",
+    "owner_decisions_d1_d4": "owner 2026-12-03 on spec section 5: D1 YES (deterministic VDR is the canonical floor), D2 YES with a binding amendment (promotion_rule), D3 YES (on G4 FAIL the paid renewal goes canonical fallback-only and P1 is retired as a trigger), D4 YES (the 1-paid-call-per-ISO-week limit is the CN paid risk renewal's only)",
+    "owner_issue": 1596,
+    "spec_artifact_id": "CN-CRITICAL-REDESIGN-20261203",
+    "spec_bridge_commit": "fbbc8a678ea7178819dd539afb9258e4ca0d29a0",
+    "spec_sections": [
+      "3",
+      "3.1",
+      "4.4",
+      "5 WO-CN2-01"
+    ],
+    "spec_sha256": "1892eb4a1aab9cbd43187131119c96333d5ece06a800b959178ae9d4ace4b3ea",
+    "supersedes": [
+      "KOM-01 (whole)",
+      "registration halves of KOM-08 and CN-03"
+    ]
+  },
+  "status": "LOCKED_PREREGISTRATION",
+  "subject": {
+    "cause": "PRICE_ONLY_PRIOR24H_PEAK_5PCT",
+    "evidence": {
+      "decision_ledger": "04_MARKET_LEARNING/handlekompas/event_refresh/shadow_p1/decisions/<Y>/<M>/<Y-M-D>.jsonl (contract COMPASS_EVENT_REFRESH_DECISION_LEDGER_ROW_v1, deduplicated by (bar_open, cause) from WO-CN2-01)",
+      "hourly_tape": "03_DAILY_CAPTURE_LOGS/hourly/<Y>/<M>/<Y-M-D>.csv, spot_status PASS, timestamp_utc is the bar OPEN",
+      "receipts": "04_MARKET_LEARNING/handlekompas/event_refresh/shadow_p1/receipts/<Y>/<M>/<D>/<HHMM>Z_<cause>.json (contract COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1)"
+    },
+    "firing": {
+      "below_line_rule": "drawdown_from_prior24h_peak_pct <= threshold_pct (M6 Lane C: first hourly close >=5% below the running peak of the prior 24 completed closes)",
+      "cause": "PRICE_ONLY_PRIOR24H_PEAK_5PCT",
+      "dedupe": "one firing per (bar_open_utc, cause); any second receipt for the same key is a duplicate",
+      "firing_time": "receipt evaluated_at_utc (delivery time)",
+      "rearm": "after a counted firing, the cause re-arms only on a later EVALUATED ledger row whose shadow p1_status is USABLE and whose drawdown is above the line; missing or unknown never re-arms. A firing without re-arm is a re-arm violation, counted with duplicates.",
+      "receipt_kind": "WOULD_TRIGGER",
+      "threshold_pct": -5.0,
+      "week_of_firing": "ISO week (UTC) of the receipt bar_open_utc"
+    },
+    "id": "P1_SHADOW"
+  },
+  "untestable_rule": "A missing hour makes the row UNTESTABLE, never a pass. Missing data never re-arms, never confirms and never counts as quiet. Two rows for one key (asset-day, day or receipt key) make every row of that key UNTESTABLE (reason DUPLICATE_ROW) for interval and probability rows; duplicate receipts are G4 violations.",
+  "week_validity": {
+    "bar_evaluated": "at least one decision-ledger row whose shadow_p1.status is EVALUATED and whose shadow_p1.bar_open_utc is that bar",
+    "bars_per_week": 168,
+    "max_consecutive_unevaluated_bars": 6,
+    "min_bars_evaluated": 152,
+    "row_point_in_time": "only rows and receipts whose first main commit is at or before the evaluation time are read",
+    "row_status_rule": "every ledger row in the week must carry a known shadow status: EVALUATED, BAR_ALREADY_EVALUATED, HOURLY_SOURCE_STALE or HOURLY_TAPE_INCOMPLETE. A row with a missing or other shadow status (a shadow crash) makes the week invalid: no fail-open."
+  },
+  "window": {
+    "calendar_cap_weeks": [
+      "2026-W50",
+      "2026-W51",
+      "2026-W52",
+      "2026-W53",
+      "2027-W01",
+      "2027-W02",
+      "2027-W03",
+      "2027-W04"
+    ],
+    "max_calendar_weeks": 8,
+    "nominal_verdict_utc": "2027-01-04T00:00:00Z",
+    "nominal_weeks": [
+      "2026-W50",
+      "2026-W51",
+      "2026-W52",
+      "2026-W53"
+    ],
+    "required_valid_weeks": 4,
+    "rule": "the first 4 VALID completed ISO weeks (UTC) starting with first_week; an invalid week extends the window by one week",
+    "w49_excluded": "P1 went live at the 2026-12-03 15:00Z bar; W49 does not count"
+  }
+}

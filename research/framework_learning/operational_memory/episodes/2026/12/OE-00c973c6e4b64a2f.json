@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/remediation/build_remediation_maturation.py",
+    "tests/remediation/test_remediation_maturation.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-00c973c6e4b64a2f",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* remediation: route monthly API cost guard blocks as API_BUDGET_HOLD build_remediation_maturation routed on the finding name only, so a fail-closed monthly API cost guard block (adaptive-evidence-gap.yml runs 46106937888 and 46219886847, failing step \"Enforce bounded evidence-gap and global API budgets\", `status BLOCKED` then `monthly_api_cost_guard_blocked`) became two CODEX_READY code tasks (LATEST_RUN_FAILED + REPEATED_CONSECUTIVE_FAILURES for the same run). - When the failing step of the latest run's failed job log ends on the monthly guard marker, LATEST_RUN_FAILED/REPEATED map to one AP",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/remediation/build_remediation_maturation.py": "5f3e5a6eda4996dfcfc393e39175a8938b771166",
+    "tests/remediation/test_remediation_maturation.py": "f048592cbe36933ca44a98615e262fe3b04280eb"
+  },
+  "source_commit_sha": "00c973c6e4b64a2f293ae6b3732d300d3dcc60d3",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T09:17:27+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "remediation: route monthly API cost guard blocks as API_BUDGET_HOLD, dedupe same-run failures (#2409)"
+}

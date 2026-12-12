@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 import math
 from typing import Any
 
@@ -19,6 +21,13 @@ HORIZONS = {"12h": (12, -1.5), "24h": (24, -2.5), "72h": (72, -4.0)}
 RANK = {"NORMAL": 0, "BUILDING": 1, "ELEVATED": 2, "HIGH": 3, "CONFIRMED": 4}
 TRUST_GAP_HOURS = 24
 EXPIRY_HOURS = 72
+# STORMWATCH SW1 (2026-12-02). A human-facing ACTION band laid over the
+# canonical ordinal risk state; it is not a sixth risk state, a probability
+# or a sell rule. It spans ELEVATED to HIGH and ends before CONFIRMED.
+PROTECT_REVIEW_CONTRACT = "PULLBACK_PROTECT_REVIEW_ACTION_BAND_SHADOW_v1"
+PROTECT_BAND_FLOOR = RANK["ELEVATED"]
+PROTECT_BAND_ALWAYS = RANK["HIGH"]
+PROTECT_BAND_END = RANK["CONFIRMED"]
 
 
 def iso(t: datetime) -> str:
@@ -181,6 +190,208 @@ def reference_clock_valid(f: dict, issued: datetime) -> bool:
     return True
 
 
+def protect_review_band_state(risk: str, price_context: dict) -> tuple[str, list[str], list[str]]:
+    """Band state for ONE source-qualified issuance, from at-issue facts only.
+
+    HIGH is inside the band on the canonical state alone. ELEVATED enters it
+    only with the existing M6 price-only proxy (5% below the prior 24h peak,
+    collector clock not later than issuance). No new threshold is introduced,
+    and a price drop below ELEVATED never creates the band.
+    """
+    rank = RANK[risk]
+    worsening = price_context.get("price_only_5pct_drawdown_context")
+    reasons, contrary = [], []
+    if worsening is True:
+        reasons.append("PRICE_ONLY_PRIOR24H_PEAK_DRAWDOWN_AT_OR_BEYOND_5PCT")
+    elif worsening is False:
+        contrary.append("PRICE_NOT_WORSENING")
+    else:
+        contrary.append("PRICE_CONTEXT_UNKNOWN")
+    if rank >= PROTECT_BAND_END:
+        # Downside is already confirmed: late exit / wait-for-reclaim is the
+        # Protection Tracker's re-entry lane, never a fresh review or a buy.
+        return "PAST_BAND_CONFIRMED", reasons, contrary
+    if rank < PROTECT_BAND_FLOOR:
+        return "NOT_IN_BAND", reasons, contrary
+    if rank >= PROTECT_BAND_ALWAYS:
+        return "PROTECT_REVIEW", ["CANONICAL_RISK_HIGH"] + reasons, contrary
+    reasons = ["CANONICAL_RISK_ELEVATED"] + reasons
+    if worsening is True:
+        return "PROTECT_REVIEW", reasons, contrary
+    if worsening is False:
+        return "IN_BAND_WATCH", reasons, contrary
+    return "ABSTAIN_EVIDENCE_GAP", reasons, contrary
+
+
+def protect_review_action_band(admitted: list[dict], market: dict, asof: datetime) -> dict[str, Any]:
+    """Frozen shadow/paper PROTECT REVIEW decisions for manual review only.
+
+    `admitted` holds the issuances that already passed the evaluator's source
+    admission, in at-issue order. A decision uses the freeze and collector-
+    clocked closes known at issuance; later market data can only fill in the
+    ex-post outcome block, never the decision or its id. The id belongs to one
+    issuance and is stable across reports; which issuance opens a 72h review
+    episode depends on the rows a report covers, so a rolling-window report
+    labels its grouping as its own. The canonical pullback_risk_state is read,
+    never written.
+    """
+    counts = Counter()
+    decisions = []
+    repeats = escalations = episodes = 0
+    episode_at = None
+    episode_peak = -1
+    slots = {}
+    for row in admitted:
+        issued, risk, f = row["issued"], row["risk"], row["freeze"]
+        context = price_only_24h_context(issued, market)
+        state, reasons, contrary = protect_review_band_state(risk, context)
+        counts[state] += 1
+        slots.setdefault(int(issued.timestamp()) // (12 * 3600), {
+            "issued": issued, "state": state,
+            "price_only_alert": context.get("price_only_5pct_drawdown_context") is True,
+        })
+        if state != "PROTECT_REVIEW":
+            continue
+        tracker = f.get("protection_tracker") or {}
+        sell = f.get("sell_assessment")
+        sell_state = str(sell.get("state") or "UNAVAILABLE") if isinstance(sell, dict) else "UNAVAILABLE"
+        basis = f.get("cn_protection_state_basis")
+        basis = basis if isinstance(basis, str) and basis else "UNSTATED"
+        if basis == "INHERITED_FROM_PRIOR_ISSUE":
+            contrary = contrary + ["CANONICAL_STATE_INHERITED_NOT_REEVALUATED"]
+        if sell_state == "UNAVAILABLE":
+            contrary = contrary + ["NO_GOVERNED_SELL_OWNER_BOUND"]
+        contrary = contrary + ["PROVIDER_FIRST_KNOWN_NOT_VERIFIED"]
+        reentry = tracker.get("reentry_state")
+        # Hashed inputs come from THIS issuance alone: its freeze and the
+        # closes collected by its clock. Nothing here depends on earlier rows,
+        # so the id is the same in every report that contains the issuance.
+        frozen = {
+            "contract": PROTECT_REVIEW_CONTRACT,
+            "source_path": row["path"], "source_sha256": row["sha256"],
+            "issued_at_utc": iso(issued),
+            "canonical_risk_state": risk,
+            "canonical_state_basis": basis,
+            "action_band": state,
+            "reasons": reasons, "contrary_evidence": contrary,
+            "review_window_hours": EXPIRY_HOURS,
+            "protection_owner_reentry_state": reentry if isinstance(reentry, str) else None,
+            "sell_owner_state": sell_state,
+            "price_only_prior24h": context,
+        }
+        digest = hashlib.sha256(json.dumps(
+            frozen, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+        decision_id = "PRV-" + digest[:16]
+        open_episode = (episode_at is not None and
+                        timedelta(0) <= issued - episode_at < timedelta(hours=EXPIRY_HOURS))
+        if open_episode and RANK[risk] <= episode_peak:
+            # One correlated shock is one review. A repeat neither re-arms the
+            # reassessment clock nor earns a second outcome.
+            repeats += 1
+            decisions[-1]["repeats_in_this_report"].append(
+                {"decision_id": decision_id, "issued_at_utc": iso(issued)})
+            continue
+        if open_episode:
+            # A new severity peak (ELEVATED to HIGH) inside an open review is
+            # shown as its own correlated row; it does not move the clock.
+            role = "ESCALATION_WITHIN_OPEN_REVIEW_CORRELATED"
+            escalations += 1
+        else:
+            role = "OPENS_REVIEW_EPISODE"
+            episode_at, episode_peak = issued, -1
+            episodes += 1
+        episode_peak = max(episode_peak, RANK[risk])
+        decisions.append({
+            "decision_id": decision_id, "decision_inputs_sha256": digest,
+            **frozen,
+            # Grouping fields below are relative to the rows in THIS report: a
+            # rolling window that starts later can group the same issuances
+            # differently. The full-history output is the reference grouping.
+            "episode_role_in_this_report": role,
+            "episode_opened_at_utc": iso(episode_at),
+            "reassess_by_utc": iso(episode_at + timedelta(hours=EXPIRY_HOURS)),
+            "canonical_transition_class_in_this_report": row["transition"],
+            "repeats_in_this_report": [],
+            "stand_down": "REVIEW_WINDOW_EXPIRY_ONLY_A_CANONICAL_DOWNGRADE_DOES_NOT_REARM",
+            "manual_review_only": True, "frozen_shadow_paper_only": True,
+            "sell_authority": False, "portfolio_action": False,
+            "reduction_size_or_price_target": None,
+            "outcomes": {name: evaluate_path(issued, asof, market, hours, barrier)
+                         for name, (hours, barrier) in HORIZONS.items()},
+        })
+    # Fixed-slot census on the SAME admitted rows: what the band flagged, what
+    # an always-HOLD reader saw, and the simple baselines. Overlapping slots
+    # are not independent events; these are counts, never a rate or an edge.
+    census = {}
+    for name, (hours, barrier) in HORIZONS.items():
+        tally = Counter()
+        for slot in slots.values():
+            outcome = evaluate_path(slot["issued"], asof, market, hours, barrier)
+            if outcome["maturity"] == "PENDING":
+                tally["pending"] += 1
+                continue
+            if outcome["maturity"] != "MATURED_EXPOST_ONLY":
+                tally["unknown"] += 1
+                continue
+            down = outcome["hit_within_window"] is True
+            review = slot["state"] == "PROTECT_REVIEW"
+            tally["matured"] += 1
+            tally["down"] += down
+            tally["review"] += review
+            tally["review_hit"] += review and down
+            tally["price_alert"] += slot["price_only_alert"]
+            tally["price_hit"] += slot["price_only_alert"] and down
+        census[name] = {
+            "matured_n": tally["matured"], "pending_n": tally["pending"],
+            "unknown_n": tally["unknown"],
+            "observed_downside_n": tally["down"],
+            "protect_review_n": tally["review"],
+            "protect_review_hit_n": tally["review_hit"],
+            "protect_review_false_alarm_n": tally["review"] - tally["review_hit"],
+            "missed_downside_n": tally["down"] - tally["review_hit"],
+            "always_hold_missed_downside_n": tally["down"],
+            "always_protect_false_alarm_n": tally["matured"] - tally["down"],
+            "price_only_alert_n": tally["price_alert"],
+            "price_only_hit_n": tally["price_hit"],
+            "price_only_false_alarm_n": tally["price_alert"] - tally["price_hit"],
+            "price_only_missed_downside_n": tally["down"] - tally["price_hit"],
+            "skill_or_edge": None,
+        }
+    return {
+        "contract": PROTECT_REVIEW_CONTRACT,
+        "status": "FROZEN_SHADOW_PAPER_ONLY_MANUAL_REVIEW_NOT_ALERTING",
+        "band_definition": {
+            "spans": "ELEVATED_TO_HIGH_BEFORE_CONFIRMED",
+            "high": "IN_BAND_ON_CANONICAL_STATE",
+            "elevated": "IN_BAND_ONLY_WITH_M6_PRICE_ONLY_5PCT_PRIOR24H_PEAK_PROXY",
+            "confirmed": "PAST_BAND_REENTRY_LANE_OF_PROTECTION_TRACKER",
+            "review_window_hours": EXPIRY_HOURS,
+            "new_threshold_introduced": False,
+        },
+        "band_state_counts": dict(sorted(counts.items())),
+        "review_episodes_n": episodes,
+        "escalation_within_open_review_n": escalations,
+        "repeat_within_open_review_n": repeats,
+        "decision_id_scope": "AT_ISSUE_INPUTS_OF_ONE_ISSUANCE_STABLE_ACROSS_REPORTS",
+        "episode_grouping_scope": "RELATIVE_TO_THE_ROWS_IN_THIS_REPORT_FULL_HISTORY_IS_REFERENCE",
+        "decisions": decisions,
+        "slot_census": {
+            "selection": "FIRST_ADMITTED_ISSUANCE_PER_FIXED_UTC_12H_SLOT",
+            "slots_n": len(slots),
+            "horizons": census,
+            "overlapping_horizons_not_independent": True,
+            "matched_controls_or_equal_alert_budget": False,
+        },
+        "canonical_risk_state_changed": False,
+        "sell_owner_bound": False,
+        "executable_fill_or_cost_model": None,
+        "calibrated_probability": None, "economically_executable_edge": None,
+        "first_known_publication_verified": False,
+        "prospective_holdout_completed": False,
+        "trade_permission": "NONE",
+    }
+
+
 def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any]:
     """No new warning without a real fresh state transition. No aging credit."""
     previous = None
@@ -193,6 +404,8 @@ def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any
     rows = []
     # Descriptive source-qualified no-warning snapshots, NOT matched controls.
     no_warning_candidates = []
+    # Every source-qualified issuance, for the shadow PROTECT REVIEW band.
+    admitted = []
     for e in sorted(freezes, key=lambda x: (x["issued"], x["path"])):
         f = e["data"]
         issued = e["issued"]
@@ -202,7 +415,10 @@ def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any
         risk = str(tracker.get("pullback_risk_state") or "UNAVAILABLE")
         good = (risk in RANK and tracker.get("data_quality") == "OK" and
                 tracker.get("contract") == "COMPASS_PROTECTION_TRACKER_v1" and
-                f.get("contract") == "OFFICIAL_DAILY_COMPASS_v1")
+                f.get("contract") == "OFFICIAL_DAILY_COMPASS_v1" and
+                # Same admission rule as the M6 owner (eligible_freezes): a
+                # freeze the producer itself marked DEGRADED is not evidence.
+                f.get("data_status") == "OK")
         if not good or not reference_clock_valid(f, issued):
             counts["SOURCE_UNAVAILABLE_OR_UNQUALIFIED" if not good else
                    "INVALID_REFERENCE_CLOCK_OR_PRICE"] += 1
@@ -241,6 +457,8 @@ def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any
                 episode_peak = max(episode_peak, RANK[risk])
         previous = (issued, risk)
         counts[status] += 1
+        admitted.append({"issued": issued, "path": e["path"], "sha256": e["sha256"],
+                         "risk": risk, "transition": status, "freeze": f})
         if status == "NO_WARNING" and risk in {"NORMAL", "BUILDING"}:
             no_warning_candidates.append({
                 "issued": issued, "path": e["path"], "sha256": e["sha256"], "risk": risk,
@@ -371,6 +589,7 @@ def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any
         "horizons": horizon_summary, "alerts": rows,
         "no_warning_snapshot_controls": no_warning_snapshot_controls,
         "same_issuance_price_only_context": baseline_context,
+        "protect_review_action_band_shadow": protect_review_action_band(admitted, market, asof),
         "repeated_elevated_count_is_not_warning_success": True,
         "expired_alert_cannot_be_credited_from_later_drop": True,
         "false_negative_recall_unknown_without_matched_no_alert_grid": True,

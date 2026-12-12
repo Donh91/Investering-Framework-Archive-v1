@@ -192,8 +192,12 @@ class NativePrivacyScanStep(unittest.TestCase):
     def test_scanner_pattern_is_not_weakened(self):
         # The release renamed its own term instead of weakening the scanner (PR #2200 review).
         rule = dict(step.scanner.KNOWN_SECRET_OR_RESTRICTED_DESIGN)["EXPLICIT_PRIVATE_DESIGN"]
-        for variant in (MARKER, MARKER.lower(), "OWNER" + "-" + "ONLY", "owner" + " " + "only"):
+        # v3: the marker TOKEN still matches in every form a token takes; narrative prose no longer does
+        # (tests/governance/test_s1_diff_scan_marker_precision_v3.py holds the full positive and negative matrix).
+        for variant in (MARKER, MARKER.lower(), "OWNER" + "-" + "ONLY", "OWNER" + " " + "ONLY"):
             self.assertTrue(rule.search(f"x {variant} y"), variant)
+        self.assertTrue(rule.search("## " + "Owner" + " " + "only"))
+        self.assertIsNone(rule.search("the owner" + " " + "only approves this"))
 
     def test_lane_still_requires_no_restricted_content(self):
         loop = (ROOT / "00_FMOS" / "S1" / "ACTION_LOOP.md").read_text(encoding="utf-8")
@@ -249,6 +253,68 @@ class NativePrivacyScanStep(unittest.TestCase):
         code, out, _ = fx.cli(repo=clone)
         self.assertEqual((code, out["result"]), (0, "NO_RESTRICTED_CONTENT"), out)
         self.assertEqual(out["merge_base_parent_sha"], fx.base)
+
+    def test_deeply_diverged_pr_recovers_original_base_not_merge_output(self):
+        def advance_main(f):
+            for i in range(80):
+                git(f.repo, "commit", "--allow-empty", "-q", "-m", f"main data tick {i}")
+            f.write("docs/main-only.md", "Independent main data.\n")
+        fx = Fixture(self.tmp, clean_change, main_changes=advance_main)
+        original_base = git(fx.repo, "merge-base", fx.base, fx.head)
+        clone = self._shallow(fx)
+        git(clone, "config", "protocol.file.allow", "always")
+        code, out, _ = fx.cli(repo=clone)
+        self.assertEqual((code, out["result"]), (0, "NO_RESTRICTED_CONTENT"), out)
+        self.assertEqual(out["original_pr_merge_base_sha"], original_base)
+        self.assertNotEqual(original_base, fx.base)
+        self.assertEqual(out["files_count"], 2)
+
+    def test_merge_base_deepening_exhaustion_is_bounded_and_closed(self):
+        class FakeGit:
+            def __init__(self, success_at=None, shallow=True):
+                self.fetches = []
+                self.success_at = success_at
+                self.shallow = shallow
+            def run(self, *args, check=True):
+                if args[0] == "merge-base":
+                    if self.success_at is not None and len(self.fetches) >= self.success_at:
+                        return b"a" * 40 + b"\n"
+                    return None
+                if args[0] == "rev-parse":
+                    return b"true\n" if self.shallow else b"false\n"
+                if args[0] == "fetch":
+                    self.fetches.append(args)
+                    return None  # fetch failure must not fabricate an ancestor
+                raise AssertionError(args)
+        merge = "b" * 40
+        for success_at, expected in ((1, [64]), (2, [64, 256]),
+                                     (3, [64, 256, 1024]), (None, [64, 256, 1024])):
+            with self.subTest(success_at=success_at):
+                fake = FakeGit(success_at)
+                result = step.original_pr_base(fake, "c" * 40, "d" * 40, merge)
+                self.assertEqual(result, "a" * 40 if success_at is not None else None)
+                self.assertEqual(fake.fetches, [
+                    ("fetch", "--no-tags", f"--deepen={n}", "origin", merge)
+                    for n in expected
+                ])
+        full = FakeGit(shallow=False)
+        self.assertIsNone(step.original_pr_base(full, "c" * 40, "d" * 40, merge))
+        self.assertEqual(full.fetches, [])
+
+    def test_unrecoverable_original_base_is_unknown_end_to_end(self):
+        def advance_main(f):
+            for i in range(80):
+                git(f.repo, "commit", "--allow-empty", "-q", "-m", f"main data tick {i}")
+            f.write("docs/main-only.md", "Independent main data.\n")
+        fx = Fixture(self.tmp, clean_change, main_changes=advance_main)
+        clone = Path(self.tmp) / "runner"
+        git(self.tmp, "clone", "-q", "--depth=2", "--no-tags", fx.repo.as_uri(), str(clone))
+        git(clone, "remote", "remove", "origin")  # every bounded deepen now fails
+        code, out, _ = fx.cli(repo=clone)
+        self.assertEqual((code, out["result"]), (1, "UNKNOWN"), out)
+        self.assertEqual(out["wrapper_reasons"], ["ORIGINAL_PR_MERGE_BASE_UNAVAILABLE"])
+        self.assertIsNone(out["original_pr_merge_base_sha"])
+        self.assertNotIn("scanner_result", out)
 
     def test_missing_base_fails_closed(self):
         fx = Fixture(self.tmp, clean_change)
@@ -368,17 +434,22 @@ class GateWorkflowWiring(unittest.TestCase):
         # PR-controlled step of the gate job can run before it, overwrite the scanner or print a forged line.
         jobs_at = self.lines.index("jobs:")
         job_ids = [l.strip()[:-1] for l in self.lines[jobs_at + 1:] if re.fullmatch(r"  [A-Za-z0-9_-]+:", l)]
-        self.assertEqual(job_ids, ["privacy-scan", "gate"])
+        # Fix 4 (S1_SITE_PUBLIC_READBACK_V1): a third job, site-public-build, runs the PR-controlled Pages build and
+        # hands its output over as an artifact. The privacy job still runs no PR-controlled step: it only downloads
+        # that artifact (bytes) before the one scan step, and it runs whatever the build job's outcome was.
+        self.assertEqual(job_ids, ["privacy-scan", "gate", "site-public-build"])
         at, block = self._step_block()
         start, end = self.lines.index("  privacy-scan:"), self.lines.index("  gate:")
         self.assertTrue(start < at < end)
         job = self.lines[start:end]
         self.assertEqual([l.strip() for l in job if l.startswith("      - ")],
                          ["- uses: actions/checkout@v4", "- uses: actions/setup-python@v5",
+                          "- uses: actions/download-artifact@v4",
                           f"- name: {STEP_NAME}"], "nothing else may run in the privacy-scan job")
         self.assertEqual([l for l in job if l.strip().startswith("run:")],
                          ["        run: python -I scripts/governance/s1_native_privacy_scan_step_v1.py"])
-        self.assertIn("    if: github.event_name == 'pull_request'", job)
+        self.assertIn("    needs: site-public-build", job)
+        self.assertIn("    if: always() && github.event_name == 'pull_request'", job)
         self.assertNotIn("s1_native_privacy_scan_step_v1", "\n".join(self.lines[end:]), "the gate job must not run the scan")
         self.assertIn("        run: python -I scripts/governance/s1_native_privacy_scan_step_v1.py", block)
         self.assertIn("        if: github.event_name == 'pull_request'", block)

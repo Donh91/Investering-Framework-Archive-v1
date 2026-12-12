@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/codex/completions/codex-research-prospective-p0-validity-repair-v1.json",
+    "research/codex/convergence/codex-research-prospective-p0-validity-repair-v1.json",
+    "research/codex/direct_merges/codex-research-hourly-okx-oi-unit-v1.json",
+    "research/codex/direct_merges/codex-research-s1-grok187-shadow-path-safety-v1.json",
+    "research/codex/direct_merges/codex-research-s1-native-receiver-ack-proof-v1.json"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "research",
+  "episode_id": "OE-020734e67fc0b1eb",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "remediation-register-three-merged-repairs-519-via-existing",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Data-only reconciliation through the existing receipt paths (no code change): - direct_merges/ for codex-research-hourly-okx-oi-unit-v1 (PR #2298), codex-research-s1-grok187-shadow-path-safety-v1 (PR #2410) and codex-research-s1-native-receiver-ack-proof-v1 (PR #1885). Each is DIRECT_NON_CODEX_REPAIR with OBSERVABILITY_ONLY authority, so the controller moves them CODEX_READY -> POST_FIX_OBSERVATION, never RESOLVED. - convergence/ + completions/ for codex-research-prospective-p0-validity-repair-v1 (PR #519), built with mission_convergence.py build and write_codex_research_completion_receipt.py,",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/codex/completions/codex-research-prospective-p0-validity-repair-v1.json": "4ec13f42911cee0c3ff13d1b2cde86aa94b30f04",
+    "research/codex/convergence/codex-research-prospective-p0-validity-repair-v1.json": "2a799abdebb0a97ad6b3c0fdbb18213c338e90f3",
+    "research/codex/direct_merges/codex-research-hourly-okx-oi-unit-v1.json": "ad9a7e1aa85d850264931fb6ec871790619a14a3",
+    "research/codex/direct_merges/codex-research-s1-grok187-shadow-path-safety-v1.json": "79358a5492f26a68a45a9e11d82c2bfd74f6446d",
+    "research/codex/direct_merges/codex-research-s1-native-receiver-ack-proof-v1.json": "a00a049ca5c30479c3c8a7f910818ceb0e75b646"
+  },
+  "source_commit_sha": "020734e67fc0b1ebe987c30f5341cf035a9085cc",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-08T14:11:34Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "remediation: register three merged repairs and resolve #519 via existing receipts (#2473)"
+}

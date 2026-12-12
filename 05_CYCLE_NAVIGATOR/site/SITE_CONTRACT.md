@@ -202,6 +202,36 @@ Build output directory:
 The production website remains plain HTML, CSS and browser JavaScript so the presentation is portable and is not coupled to one hosting vendor.
 
 
+## One canonical public site (owner decision 2026-12-02)
+
+Owner decision: "`/` is the official site, and the rest are retired." The public Pages bundle has one version. The parallel versions `/vnext/` ("Premium Preview"), `/next/` (staged pilot, unified preview and nested Graph B entry), `/legacy/` (classic shell) and the `kompas-pro-test` pages are no longer public destinations.
+
+What is published:
+
+- `/` is the promoted unified root. It links to no prior version and carries no "Preview" label.
+- Each of the eight retired HTML documents is a small static redirect stub to `/`: an instant meta refresh, a canonical link, a plain link, `noindex`, Danish text with one English line. Old links from X posts never return 404. The stub has no script and no external asset, and its target is relative, so it also works behind another host prefix.
+- `/next/assets/` stays byte-identical at the same URL. The official root loads its compiled JS and CSS from there (Vite base `/Investering-Framework-Archive-v1/next/`), and so does the Navigator One mirror that embeds the root.
+- Every other file of a retired version (the `/vnext/` modules and styles, the `kompas-pro-test/alternativer` assets and its synthetic fixture) is removed from the bundle. Root-level files, `data/`, `graph-history/` and `research-w45/` are unchanged.
+
+How it is done: `premium-v2/promote-root.mjs` promotes the root and then calls `premium-v2/retire-versions.mjs`. Both workflows that run this command (the Pages job and the PR product gate) therefore audit the same final bundle in `next-browser.test.mjs --root`, which now asserts the stubs, the absence of any link or label for a retired version, and the root's compiled assets. No workflow file changed for the retirement. `tests/verify-pages-parity.mjs` checks the exact stub bytes on the CDN after each deployment.
+
+Rollback and fail-safe:
+
+- `/legacy/` and `/vnext/` were never an automatic fallback. They were prior shells kept reachable as pages; the deploy fail-safe is, and remains, that every gate runs before the upload, so a failing run leaves the previous deployment live.
+- `build-public.mjs`, `stage-next.mjs` and all source directories (`vnext-live/`, `kompas-pro-test/`, the classic root files, `premium-v2/`) are unchanged. The prior shells are still built and tested on every run before the retirement step: the classic shell and Premium 1.0 shell by the mobile browser gate and the final-shell checks, the kompas-pro-test candidates by their own tests, the staged pilot by the PR gate's browser run without `--root`. They are simply not uploaded.
+- Rollback is a revert of the retirement change. The next Pages run then publishes the prior pages again from the same, still-tested build.
+- Navigator One's pinned build runs `build-public.mjs` only and is unaffected.
+
+Alternatives rejected:
+
+1. Delete the retired sources and build steps. Irreversible, breaks the two unchanged gate workflows and Navigator One's pinned build (which requires `legacy/index.html` from `build-public.mjs` and imports `vnext-live/` modules), and removes the tested revert target.
+2. Re-plumb the Vite base so the root's assets move out of `/next/`. Changes every compiled asset URL, the artifact verifier and the browser gates for no visible gain; the root must keep working byte-for-byte.
+3. A separate retirement step in the Pages workflow. Needs a governed workflow edit, and the PR product gate (not in scope) would no longer audit the bundle that is deployed.
+4. Keep the retired pages as honest "this version is retired" pages without a redirect. Leaves a dead end for old links; the stub says the same in text for any client that does not follow the redirect.
+5. Keep an untracked copy of the retired pages next to `dist` for browser tests. The S1 site readback fails a build that writes outside the publish root.
+
+Known residue, deliberately left: about thirty root-level classic assets (`app.js`, `public-product.js` and similar) are still served but no page loads them. Removing them means editing the three workflows that assert them. The stub does not carry a URL fragment over (`/vnext/#compass` lands on `/`).
+
 ## PATH daily-journey revision (2026-10-08)
 
 This section supersedes earlier PATH layout requirements where they conflict. Source authority and frozen scoring contracts remain unchanged.
@@ -285,3 +315,44 @@ private source ingestion is authorized.
 Forecast science and calibration remain #1516; SITE release and live page
 verification remain #1578; Supervisor oversight remains #1156.
 A PR or preview is not proof of a successful production release.
+
+
+## Root page content honesty rules (2026-12-02, CN site part 2)
+
+These rules apply to the official root page `/` and to the public `data/latest.json`.
+They add no market authority, no scoring and no new data source.
+
+1. **Pullback radar renewal.** The pullback assessment comes from the weekly issue. The
+   API-free weekly issuer (`scripts/cycle_navigator/weekly_offline_issuer.py`) carries the
+   previous assessment forward and cannot renew it. The page measures the age of a carried
+   assessment from the origin issue's own date (`kompas-truth-banner.mjs`,
+   `INHERITED_RISK_MAX_AGE_DAYS = 14`, whole UTC days). Below 14 days (one carried weekly
+   issue) it reads "previous stage, not renewed". From 14 days on, when the second weekly
+   renewal is due, it MUST lead with "not updated since <date>" and may show the old stage
+   only as dated history. A missing or malformed origin stays unavailable.
+2. **Cycle phase.** The only phase field with a contract is the weekly issue's
+   `market_cycle_context.current_phase`; the weekly issuer publishes `UNAVAILABLE`. The
+   ten-step route does not read that field. It is owned by the PATH runtime
+   (`vnext-live/premium-experience.mjs` `pathModel` and `vnext-live/official-path.mjs`
+   `officialPathView`), which marks a step only when it admits a frozen weekly reference
+   (today: the weekly `market_state` names a BTC-led week and the BTC rotation row records
+   leadership, joined to a fresh, aligned Compass). Section 02 of the cycle tab follows only
+   that runtime state (`premium-v2/cycle-phase-section.mjs`): the full route when the runtime
+   reports a reference, otherwise one line. The line MUST say only what is true: no source
+   issues a phase yet, or the page cannot confirm a weekly reference. It MUST NOT promise
+   that stating a `current_phase` brings the steps back, and the section's own code MUST NOT
+   derive, name or guess a phase. Wiring `current_phase` into the route is a separate
+   product change that must update this rule and the pinned copy together.
+3. **Retired public pointers.** `range_score` and `prospective_range` stay as keys in
+   `data/latest.json` because consumers still read them, but a superseded pointer is a
+   tombstone: `pointer_status: RETIRED_SUPERSEDED`, no stale score or week at the top level,
+   no repository path, and `superseded_by.read_from` names the field to read instead
+   (`public-pointer-status.mjs`). Values are published only with `pointer_status: CURRENT`.
+   `tests/cn-v2-real-public-adapter.test.mjs` checks this on the built
+   `dist/data/latest.json` (`publicPointerViolations`) in the Pages job and the public
+   contract gate.
+4. **Completed weeks strip.** The Results tab may show up to eight completed weeks from
+   `history-scoreboard.json` (`premium-v2/proof/history-strip.mjs`): one scoring era only,
+   published scores unchanged, never the current week, no average or other aggregate, and
+   no held/missed class per week. The strip is hidden whenever the scoreboard is missing,
+   malformed or disagrees with `public_series.latest_completed_score`.

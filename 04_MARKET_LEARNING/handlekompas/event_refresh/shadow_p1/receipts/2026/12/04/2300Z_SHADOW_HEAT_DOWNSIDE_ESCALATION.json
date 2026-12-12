@@ -1,0 +1,173 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2026-12-05T00:00:00Z",
+  "bar_open_utc": "2026-12-04T23:00:00Z",
+  "cause_code": "SHADOW_HEAT_DOWNSIDE_ESCALATION",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2026-12-05T00:19:57Z",
+  "heat": {
+    "crossed_legs": [
+      "btc_24h_tape",
+      "eth_24h_tape",
+      "median_24h"
+    ],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-04T23:00:00Z",
+        "close": 45500.0,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T23:00:00Z",
+        "reference_close": 52853.16,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -13.912432
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-04T23:00:00Z",
+        "close": 1414.43,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T23:00:00Z",
+        "reference_close": 1614.46,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -12.389901
+      },
+      "median_24h": {
+        "age_seconds": 1268.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": true,
+        "max_age_seconds": 3900,
+        "source_observed_at_utc": "2026-12-04T23:58:49Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "0a6252d5e96fbaebc948cf875ae33f69db49ca8e59655f1d4dea8b07a518e5a9",
+        "status": "USABLE",
+        "threshold_pct": -4.0,
+        "value_pct": -12.280505
+      }
+    },
+    "reason": "USABLE_LEG_CROSSED",
+    "state": "HOT_DOWNSIDE_REASSESSMENT"
+  },
+  "heat_already_hot_because": [
+    "SHADOW_LEG_ALREADY_FIRED:btc_24h_tape",
+    "SHADOW_LEG_ALREADY_FIRED:eth_24h_tape"
+  ],
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "ESCALATION",
+  "live_comparator": {
+    "cause_codes": [
+      "OFFICIAL_SOURCE_REFRESH_DUE",
+      "MARKET_STATE_CHANGED",
+      "MARKET_HEAT_ENTERED"
+    ],
+    "dispatch": true,
+    "heat_inputs": {
+      "btc_return_24h_pct": -14.53753,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": -12.48714,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -12.280505
+    },
+    "heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "prior_heat_state": "NORMAL",
+    "reason": "MATERIAL_REASSESSMENT_REQUIRED"
+  },
+  "p1": {
+    "armed_before": false,
+    "asset": "BTC",
+    "bar_close_utc": "2026-12-05T00:00:00Z",
+    "bar_open_utc": "2026-12-04T23:00:00Z",
+    "below_line": true,
+    "close": 45500.0,
+    "drawdown_from_prior24h_peak_pct": -13.955802,
+    "fired": false,
+    "prior24h_peak_bar_open_utc": "2026-12-04T00:00:00Z",
+    "prior24h_peak_close": 52879.8,
+    "status": "USABLE",
+    "threshold_pct": -5.0
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-30dfcc820c8d4930",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-04T23:00:00Z",
+        "close": 45500.0,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T23:00:00Z",
+        "reference_close": 52853.16,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -13.912432
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-04T23:00:00Z",
+        "close": 1414.43,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-03T23:00:00Z",
+        "reference_close": 1614.46,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -12.389901
+      },
+      "median_24h": {
+        "age_seconds": 1268.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": true,
+        "max_age_seconds": 3900,
+        "source_observed_at_utc": "2026-12-04T23:58:49Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "0a6252d5e96fbaebc948cf875ae33f69db49ca8e59655f1d4dea8b07a518e5a9",
+        "status": "USABLE",
+        "threshold_pct": -4.0,
+        "value_pct": -12.280505
+      }
+    },
+    "legs_fired": [
+      "median_24h"
+    ],
+    "source": {
+      "breadth_binding": {
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "sha256": "0a6252d5e96fbaebc948cf875ae33f69db49ca8e59655f1d4dea8b07a518e5a9"
+      },
+      "hourly_retrieved_at_utc": "2026-12-05T00:09:43Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20261205T000943Z_e95a0b5bda54",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/05/000943_HOURLY_SEQUENCE_20261205T000943Z_e95a0b5bda54.json",
+      "hourly_window_end_utc": "2026-12-05T00:00:00Z",
+      "source_commit": "2f0ab19fdd0d7204256d2829625d0164580b36b6",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-03.csv",
+          "sha256": "94880f9d988a967e4895578dad8ab4805568a57aeccb687e417cd602003afd0f"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv",
+          "sha256": "ac876b2fbe832aaf999ccf6789a4e99943b9745d5461f429a0e134f034b510d8"
+        }
+      ]
+    }
+  }
+}

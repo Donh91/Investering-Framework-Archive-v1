@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_native_privacy_scan_step_v1.py",
+    "tests/governance/test_s1_native_privacy_scan_step_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-3657f8f7ed7881b7",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* Bound shallow PR ancestry recovery across 64 256 1024 commits * Test real >64 shallow ancestry and bounded exhaustion * test(s1): prove unrecoverable original PR merge base fails closed Apply exact detached-review test hunk from Bridge #212/7411727142; test-only, no production or pin changes. S1-Authored-By: 6ae5fd466b48819187abc224ec0f1c5f",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "3ecaadd913abbcf30377a7bc8294dc739ba58f63",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "b4ab5375a956bbf0e475c99c07e5eb4e8e0fde56",
+    "scripts/governance/s1_native_privacy_scan_step_v1.py": "71c0fd39db12e404a6423134b2932e9760007dd7",
+    "tests/governance/test_s1_native_privacy_scan_step_v1.py": "ae77a919b9c3b8a8975dc2389d7db06e08cbc802"
+  },
+  "source_commit_sha": "3657f8f7ed7881b7b9c1d671df9995e1654b18ed",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-04T18:05:08+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "Draft: bound native privacy scan PR ancestry recovery (#2358)"
+}

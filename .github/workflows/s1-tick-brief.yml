@@ -1,0 +1,144 @@
+name: S1 tick brief
+
+# S1_TICK_BRIEF_V1: GitHub prepares the S1 tick (00_FMOS/S1/TICK.md). Evidence only, never authority.
+# ONE build an hour. The job token's 1,000 API requests an hour are shared by every workflow of this repository, and a
+# build is capped at 300 calls (a build that hits the cap publishes an INCOMPLETE brief).
+# due:     read-only token. A workflow_run or push event is only a freshness fallback for a MISSED cron event (a
+#          push to main still happens when GitHub fires no scheduled workflow): it builds only when the published
+#          brief is older than 55 minutes AND this workflow had no cron run in the last 50 minutes and no build in
+#          the last 60. One or two API calls per event as a rule, five at most. No data of the triggering run or
+#          push is ever used.
+# build:   read-only token. Reads GitHub natively and parses PR heads as data; it never runs PR code. It also decides:
+#          S1_DECISION_V1 (scripts/governance/s1_decision_v1.py, pure functions) is the ONE next action of the lane.
+# publish: issues:write only. Writes the one brief issue (label s1-tick-brief): the decision block, then the brief.
+# The executor (AGENTS.md section 0.2i) is NOT a job of this workflow (fix round 6, F2): .github/workflows/s1-executor.yml
+# starts only after a run of this workflow has COMPLETED with success, so this run's conclusion (TICK.md T2, and the
+# next build's C1b anchor) never depends on it. No job here executes anything.
+# WO-C8P: only the build step receives the owner-provisioned read-only protection proof token.
+
+on:
+  schedule:
+    - cron: '18 * * * *'
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['Hourly Sequence Capture', 'Native Market Recovery', 'Entry Signal Ledger', 'Native Handlekompas']
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+# Fix round 7 (R6-SH1): ONE serialized writer. The WHOLE run (due, build, publish) is one critical section of the group
+# s1-tick-brief, cancel-in-progress false: a build reads the published brief and its own publish writes the next one
+# before any other run of this workflow (a rerun included) starts, so no publish can interleave with another build's
+# read. GitHub keeps at most one pending run: a newer event replaces a pending older one before it starts (never a
+# running one); a run that was waiting re-checks due, and recent_build() ignores a run cancelled that way. The write
+# token stays in the publish job only. publish() is the second fence: an exact compare-and-swap on the predecessor
+# tuple and the brief generation.
+concurrency:
+  group: s1-tick-brief
+  cancel-in-progress: false
+
+jobs:
+  due:
+    if: >-
+      github.ref == 'refs/heads/main' && github.repository == 'Donh91/Investering-Framework-Archive-v1' &&
+      (github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Coalescing (fix round 7): the workflow-level group above; a job-level group here would deadlock inside it.
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0 (= the v4 tag, read 2026-11-27)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/governance
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0 (= the v5 tag, read 2026-11-27)
+        with:
+          python-version: '3.12'
+      - name: Is a new brief due
+        id: due
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -e
+          due="$(python scripts/governance/s1_tick_brief_v1.py due)"
+          echo "due=$due" >> "$GITHUB_OUTPUT"
+  build:
+    needs: due
+    if: github.ref == 'refs/heads/main' && needs.due.outputs.due == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      issues: read
+    outputs:
+      brief: ${{ steps.build.outputs.brief }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0 (= the v4 tag, read 2026-11-27)
+        with:
+          ref: ${{ github.sha }}
+          path: main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0 (= the v5 tag, read 2026-11-27)
+        with:
+          python-version: '3.12'
+      - name: Install the YAML parser (one wheel, pinned by hash)
+        run: |
+          printf '%s\n' 'PyYAML==6.0.3 --hash=sha256:ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc' > "$RUNNER_TEMP/requirements.txt"
+          python -m pip install --disable-pip-version-check --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - name: Build the brief from native reads
+        id: build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          S1_PROTECTION_READ_TOKEN: ${{ hashFiles('main/scripts/governance/s1_protection_read_v1.py') != '' && secrets.S1_PROTECTION_READ_TOKEN || '' }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -e
+          # asked again AFTER the wait in the concurrency group: the build that ran meanwhile wrote a new brief
+          again="$(python main/scripts/governance/s1_tick_brief_v1.py due)"
+          if [ "$again" != "true" ]; then exit 0; fi
+          python main/scripts/governance/s1_tick_brief_v1.py build "$GITHUB_WORKSPACE/main" "$RUNNER_TEMP/head" "$RUNNER_TEMP/brief.md"
+          echo "brief=$(base64 -w0 "$RUNNER_TEMP/brief.md")" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.brief != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0 (= the v4 tag, read 2026-11-27)
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/governance
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0 (= the v5 tag, read 2026-11-27)
+        with:
+          python-version: '3.12'
+      - name: Publish the brief issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BRIEF_B64: ${{ needs.build.outputs.brief }}
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          printf '%s' "$BRIEF_B64" | base64 -d > "$RUNNER_TEMP/brief.md"
+          python scripts/governance/s1_tick_brief_v1.py publish "$RUNNER_TEMP/brief.md"

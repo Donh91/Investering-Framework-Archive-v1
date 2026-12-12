@@ -24,7 +24,7 @@ const offset = (monday,dayNumber) => ymd(new Date(monday.valueOf()+(dayNumber-1)
 function dateUtc(value) {
   if (typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)) return null;
   const n=Date.parse(value);
-  return Number.isFinite(n)?n:null;
+  return Number.isFinite(n)&&new Date(n).toISOString().slice(0,19)===value.slice(0,19)?n:null;
 }
 const compactDay = (ymdValue, lang) => {
   const locale = lang==='en'?'en-GB':'da-DK';

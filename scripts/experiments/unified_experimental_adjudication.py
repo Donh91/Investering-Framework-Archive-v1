@@ -96,11 +96,19 @@ def build(lifecycle: dict[str, Any], admissions: dict[str, Any], shadow: dict[st
         },
         "candidate_actions": actions,
         "escalation_queue": escalations,
-        "shadow_registry_snapshot": {"week": shadow.get("week") if isinstance(shadow, dict) else None, "summary": shadow.get("summary") if isinstance(shadow, dict) else None},
+        "shadow_registry_snapshot": {"week": shadow.get("week") if isinstance(shadow, dict) else None, "generated_at_utc": shadow.get("generated_at_utc") if isinstance(shadow, dict) else None, "expected_week": _iso_week(generated_at), "current": bool(isinstance(shadow, dict) and shadow.get("week") is not None and shadow.get("week") == _iso_week(generated_at)), "summary": shadow.get("summary") if isinstance(shadow, dict) else None},
         "shared_row_tournament_snapshot": {"status": tournament.get("status") if isinstance(tournament, dict) else None, "relevance_state": tournament.get("relevance_state") if isinstance(tournament, dict) else None},
         "decision_rule": "Qualification and lifecycle escalation are separate. Supportive outcomes trigger incremental-value and adversarial review, not automatic promotion. Negative outcomes trigger failure/retirement review, not age-based deletion.",
         "method_reference": "06_RESEARCH_LAB/protocols/README.md",
     }
+
+
+def _iso_week(stamp):
+    try:
+        y, w, _ = datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).isocalendar()
+    except ValueError:
+        return None
+    return f"{y}-W{w:02d}"
 
 
 def main() -> int:

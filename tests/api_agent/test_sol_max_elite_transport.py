@@ -1,5 +1,6 @@
 """No-network tests for generic owner-bounded Sol MAX submit/GET semantics."""
 import copy
+from datetime import date
 import json
 import tempfile
 import unittest
@@ -82,6 +83,19 @@ class FakeHTTP:
 
 
 class EliteTransportTests(unittest.TestCase):
+    def setUp(self):
+        # Clock-independent tests (2026-12-05): the runtime pricing guard is unchanged.
+        # Tests pin the recheck deadline into the future; the stale-price branch is
+        # tested explicitly by patching the deadline into the past.
+        pricing_clock = patch.object(m, "PRICING_RECHECK_AFTER", date(2099, 12, 31))
+        pricing_clock.start()
+        self.addCleanup(pricing_clock.stop)
+
+    def test_stale_pricing_refuses_cost_ceiling(self):
+        with patch.object(m, "PRICING_RECHECK_AFTER", date(2020, 1, 1)):
+            with self.assertRaisesRegex(ValueError, "ELITE_PRICING_STALE"):
+                m.expected_max_cost()
+
     def test_manifest_and_public_file_sha_are_bound(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

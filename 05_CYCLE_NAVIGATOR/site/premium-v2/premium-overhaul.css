@@ -2099,3 +2099,8 @@
 @media(prefers-reduced-motion:reduce){
  .premium-next #official-path-view .path-source-summary-chevron{transition:none}
 }
+
+/* R10: no repeated unavailable stages or empty altseason card. */
+.premium-next #official-path-view[data-cycle-ladder-state="UNAVAILABLE"] .path-legend,
+.premium-next #official-path-view[data-cycle-ladder-state="UNAVAILABLE"] #premium-path-explainer,
+.premium-next #official-path-view[data-cycle-altseason-state="UNAVAILABLE"] .path-alt-milestone{display:none!important}

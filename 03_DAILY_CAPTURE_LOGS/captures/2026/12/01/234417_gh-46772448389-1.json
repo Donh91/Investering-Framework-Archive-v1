@@ -1,0 +1,923 @@
+{
+  "anchor_core_passed": 3,
+  "anchor_core_planned": 3,
+  "authority": "SHADOW_OBSERVATION_ONLY",
+  "c5_vix_context": {
+    "as_of_utc": "2026-12-01T23:44:17Z",
+    "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+    "capture_run_id": "gh-46772448389-1",
+    "context_sha256": "da0cba295aa354b91f99d05b3e733c31429a499cba5689059a870a920fe776f7",
+    "pit_method": "NATIVE_CAPTURE",
+    "ratio_change_3_sessions": -0.065,
+    "scoring_allowed": false,
+    "session_date": "2026-11-30",
+    "source_class": "FRED_CBOE_TERM_STRUCTURE",
+    "source_sha256": "95e0f35af078a358ded07f83b4d6ccd212af402ded42acf86db78503383514fc",
+    "status": "AVAILABLE",
+    "term_structure_class": "CONTANGO",
+    "vix_3m_ratio": 0.97
+  },
+  "canonical_data_ping": false,
+  "capture_lane": "LIVE_POINT_IN_TIME_ANCHOR",
+  "captured_at_utc": "2026-12-01T23:44:17Z",
+  "context_owners_passed": 2,
+  "contract": "DAILY_LIVE_ANCHOR_INDEX_v3",
+  "core_owners_passed": 3,
+  "core_owners_planned": 3,
+  "execution_plan": {
+    "contract": "DAILY_LIVE_ANCHOR_EXECUTION_PLAN_v2",
+    "expected_owner_statuses": {
+      "binance_microstructure": "PASS",
+      "binance_spot": "DISABLED",
+      "cfgi_sentiment": "PASS",
+      "fred_macro": "PASS",
+      "okx_swap": "PASS",
+      "top100_breadth": "PASS"
+    },
+    "frozen_before_owner_execution": true,
+    "intent_basis": "WORKFLOW_TRIGGER_AND_SLOW_MACRO_DECISION_ONLY",
+    "outcome_independent": true,
+    "plan_sha256": "b29e93599df36eecfc9d23c44c7f879e44ebfcc5f66ee6a5f9e5d93b3e04b913",
+    "planned_at_utc": "2026-12-01T23:44:07Z",
+    "run_id": "gh-46772448389-1",
+    "schedule_id": "13 6 * * *",
+    "slow_macro_planned": true,
+    "slow_macro_reason": "NORMAL_DAILY_SLOW_LANE",
+    "trigger": "schedule"
+  },
+  "forward_fill": false,
+  "framework_state_change": false,
+  "hourly_sequence_lane": "03_DAILY_CAPTURE_LOGS/hourly",
+  "hourly_sequence_owned_fields": [
+    "BTCUSDT_1H_OHLCV",
+    "ETHUSDT_1H_OHLCV",
+    "ETHBTC_1H_OHLC",
+    "BTC_ETH_QUOTE_VOLUME_1H",
+    "BTC_ETH_TRADE_COUNT_1H",
+    "BTC_ETH_TAKER_BUY_SHARE_1H",
+    "BTC_OPEN_INTEREST_1H",
+    "ETH_OPEN_INTEREST_1H",
+    "BTC_LONG_SHORT_1H",
+    "ETH_LONG_SHORT_1H",
+    "FUNDING_EVENTS"
+  ],
+  "interpolation": false,
+  "market_metrics": {
+    "breadth": {
+      "advancers": 38,
+      "authority": {
+        "binding": false,
+        "canonical_acceptance": false,
+        "portfolio_action": false,
+        "state_change": false
+      },
+      "constituent_count": 100,
+      "decliners": 61,
+      "evidence_semantics": {
+        "availability": "AVAILABLE",
+        "canonical_broad_alt_breadth": "UNCONFIRMED",
+        "canonical_compatible": false,
+        "canonical_large_cap_breadth": "UNCONFIRMED",
+        "evidence_role": "PROXY_ONLY",
+        "owner_evidence": "OWNER_EVIDENCE",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "substitution_policy": "NO_HIDDEN_SUBSTITUTION"
+      },
+      "flat": 1,
+      "membership_hash": "a9cc7c61327921614b155282594cdc546ee794e30417b021ba1920164e385065",
+      "observation": {
+        "cutoff_utc": "2026-12-01T23:44:14.576578Z",
+        "retrieval_timestamp_utc": "2026-12-01T23:44:14.576578Z",
+        "window_semantics": "SOURCE_REPORTED_ROLLING_24H_AT_RETRIEVAL"
+      },
+      "retrieval_timestamp": "2026-12-01T23:44:14.576578Z",
+      "universe": {
+        "constituent_count": 100,
+        "explicit_exclusions": [
+          "STABLECOINS",
+          "MISSING_REQUIRED_VALUE"
+        ],
+        "identifier": "COINGECKO_MARKET_CAP_TOP100_FILTERED_EX_STABLECOINS_v1",
+        "membership_hash": "a9cc7c61327921614b155282594cdc546ee794e30417b021ba1920164e385065",
+        "membership_semantics": "POINT_IN_TIME_FILTERED_MEMBERSHIP_AT_RETRIEVAL",
+        "ranking_metric": "market_cap_usd",
+        "ranking_source": "COINGECKO_MARKET_CAP",
+        "raw_rank_depth": 150,
+        "stablecoin_exclusion_taxonomy": {
+          "basis": "CASE_NORMALIZED_EXACT_SYMBOL_MATCH",
+          "exact_symbol_count": 56,
+          "exact_symbols": [
+            "ALUSD",
+            "BIDR",
+            "BUSD",
+            "CEUR",
+            "CRVUSD",
+            "CUSD",
+            "DAI",
+            "DJED",
+            "DOLA",
+            "EURC",
+            "EURS",
+            "EURT",
+            "FDUSD",
+            "FEI",
+            "FRAX",
+            "GHO",
+            "GUSD",
+            "HUSD",
+            "IDRT",
+            "LUSD",
+            "MAI",
+            "MIM",
+            "MUSD",
+            "OUSD",
+            "PAX",
+            "PYUSD",
+            "RLUSD",
+            "SUSD",
+            "TOR",
+            "TUSD",
+            "USC",
+            "USD0",
+            "USD1",
+            "USDA",
+            "USDB",
+            "USDC",
+            "USDD",
+            "USDE",
+            "USDG",
+            "USDJ",
+            "USDK",
+            "USDL",
+            "USDN",
+            "USDP",
+            "USDR",
+            "USDS",
+            "USDT",
+            "USDX",
+            "USK",
+            "USN",
+            "UST",
+            "USTC",
+            "USX",
+            "VAI",
+            "XIDR",
+            "XSGD"
+          ],
+          "exact_symbols_sha256": "f896b84f343e893d24f2b8beb437347b86a5336457399cfb28205d774e31de63",
+          "identifier": "CMC_FROZEN_BREADTH_V2_EXACT_STABLE_SYMBOLS",
+          "limitations": [
+            "CoinGecko markets payload has no validated stablecoin tags; no category call is added.",
+            "Ambiguous tokenized treasuries, commodity proxies and wrapped/LST assets are not inferred as stablecoins.",
+            "Exact-symbol taxonomy can require a reviewed version update when stablecoin symbols change."
+          ],
+          "live_source_tags_available": false,
+          "validated_source": {
+            "blob_sha": "4010dc34628b98aad80bf3b6771dc94dae37cd37",
+            "commit": "7f338cfbac1da29682fea9bb5772e47fb4af421a",
+            "path": "scripts/fetch_cmc_frozen_breadth_v2.py",
+            "repository": "Donh91/Eksperimenter-framework-"
+          },
+          "version": "2026-07-12"
+        },
+        "version": "TOP100_FILTERED_STABLE_EXCLUSION_RICH_BREADTH_v1_2"
+      }
+    },
+    "derivatives": {
+      "BTC-USDT-SWAP": {
+        "funding": {
+          "funding_rate": 7.95896492361e-05,
+          "funding_time": 1796169600000,
+          "next_funding_rate": 7.95896492361e-05
+        },
+        "mark_price": {
+          "mark_price": 59532.0,
+          "timestamp": 1796168653639
+        },
+        "open_interest": {
+          "open_interest_ccy": 33011.620400000145,
+          "open_interest_contracts": 3301162.040000015,
+          "timestamp": 1796168653393
+        }
+      },
+      "ETH-USDT-SWAP": {
+        "funding": {
+          "funding_rate": 5.66504010232e-05,
+          "funding_time": 1796169600000,
+          "next_funding_rate": 5.66504010232e-05
+        },
+        "mark_price": {
+          "mark_price": 1660.28,
+          "timestamp": 1796168654347
+        },
+        "open_interest": {
+          "open_interest_ccy": 673018.5080000017,
+          "open_interest_contracts": 6730185.080000016,
+          "timestamp": 1796168654052
+        }
+      }
+    },
+    "macro": {
+      "DGS10": {
+        "date": "2026-11-30",
+        "freshness_seconds": 171848,
+        "retrieval_timestamp": "2026-12-01T23:44:08.109335Z",
+        "source_timestamp": "2026-11-30T00:00:00Z",
+        "stale_after_seconds": 604800,
+        "status": "PASS",
+        "value": 4.93
+      },
+      "DGS2": {
+        "date": "2026-11-30",
+        "freshness_seconds": 171848,
+        "retrieval_timestamp": "2026-12-01T23:44:08.109335Z",
+        "source_timestamp": "2026-11-30T00:00:00Z",
+        "stale_after_seconds": 604800,
+        "status": "PASS",
+        "value": 4.74
+      },
+      "DTWEXBGS": {
+        "date": "2026-11-27",
+        "freshness_seconds": 431048,
+        "retrieval_timestamp": "2026-12-01T23:44:08.109335Z",
+        "source_timestamp": "2026-11-27T00:00:00Z",
+        "stale_after_seconds": 864000,
+        "status": "PASS",
+        "value": 123.9881
+      }
+    },
+    "microstructure": {
+      "retrieval_timestamp": "2026-12-01T23:44:09.800218Z",
+      "source": "BINANCE_SPOT_MARKET_DATA_ONLY",
+      "symbols": {
+        "BTCUSDT": {
+          "depth20_quote_notional_imbalance": 0.7811270774157848,
+          "first_trade_time": "2026-12-01T23:42:19.274000Z",
+          "last_trade_time": "2026-12-01T23:44:10.805000Z",
+          "midpoint": 59550.015,
+          "spread_bps": 0.001679260701237659,
+          "taker_quote_imbalance": -0.24646773732717048,
+          "trade_count": 1000,
+          "vwap": 59574.166804145076
+        },
+        "ETHUSDT": {
+          "depth20_quote_notional_imbalance": 0.8805846680919254,
+          "first_trade_time": "2026-12-01T23:41:39.113000Z",
+          "last_trade_time": "2026-12-01T23:44:12.263000Z",
+          "midpoint": 1660.915,
+          "spread_bps": 0.060207777038505314,
+          "taker_quote_imbalance": -0.40987054197399786,
+          "trade_count": 1000,
+          "vwap": 1661.7314097069616
+        }
+      }
+    },
+    "rotation_context": {
+      "blockchaincenter_altcoin_season": {
+        "authority": {
+          "binding": false,
+          "can_create_outcome_rows": false,
+          "canonical_acceptance": false,
+          "portfolio_action": false,
+          "shadow_context_only": true,
+          "shared_row_tournament_eligible": false,
+          "state_change": false
+        },
+        "contract": "BLOCKCHAINCENTER_ALTCOIN_SEASON_SHADOW_CONTEXT_v1",
+        "failure_state": null,
+        "horizons": {
+          "30": {
+            "alt_constituent_count": 49,
+            "benchmark_return_decimal": -0.20330986218468,
+            "median_alt_minus_btc_return_decimal": 0.004642243817,
+            "median_alt_return_decimal": -0.198667618368,
+            "membership_hash": "cf348defe39fcdaed310c98645aaafdf40f1d0b58a9c4c07d2886f025c66109b",
+            "outperforming_btc_count": 25,
+            "outperforming_btc_share": 0.510204081633,
+            "published_score": 51,
+            "recomputed_score": 51,
+            "score_reconciliation": "PASS_EXACT",
+            "source_state": "BETWEEN_PUBLISHED_THRESHOLDS"
+          },
+          "365": {
+            "alt_constituent_count": 49,
+            "benchmark_return_decimal": -0.25572733849575,
+            "median_alt_minus_btc_return_decimal": -0.092339290649,
+            "median_alt_return_decimal": -0.348066629145,
+            "membership_hash": "6dd9db551941fa93e9a06d04cdec9ff986bfdfdd1e9a93c16d6f78c787ab020a",
+            "outperforming_btc_count": 19,
+            "outperforming_btc_share": 0.387755102041,
+            "published_score": 39,
+            "recomputed_score": 39,
+            "score_reconciliation": "PASS_EXACT",
+            "source_state": "BETWEEN_PUBLISHED_THRESHOLDS"
+          },
+          "90": {
+            "alt_constituent_count": 49,
+            "benchmark_return_decimal": -0.16715639242024,
+            "median_alt_minus_btc_return_decimal": 0.005119355383,
+            "median_alt_return_decimal": -0.162037037037,
+            "membership_hash": "cf348defe39fcdaed310c98645aaafdf40f1d0b58a9c4c07d2886f025c66109b",
+            "outperforming_btc_count": 26,
+            "outperforming_btc_share": 0.530612244898,
+            "published_score": 53,
+            "recomputed_score": 53,
+            "score_reconciliation": "PASS_EXACT",
+            "source_state": "BETWEEN_PUBLISHED_THRESHOLDS"
+          }
+        },
+        "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+        "observation_date_utc": "2026-12-01",
+        "retrieved_at_utc": "2026-12-01T23:44:14.576578Z",
+        "source_raw_sha256": "b75e7ea449e52df7910de42469c264488610e45010583a4b57869d2b97b07544",
+        "status": "PASS"
+      },
+      "coinmarketcap_altcoin_season": {
+        "authority": {
+          "binding": false,
+          "can_create_outcome_rows": false,
+          "canonical_acceptance": false,
+          "portfolio_action": false,
+          "shadow_context_only": true,
+          "shared_row_tournament_eligible": false,
+          "state_change": false
+        },
+        "component_reconciliation": "NOT_AVAILABLE_FROM_CAPTURED_PAGE",
+        "contract": "COINMARKETCAP_ALTCOIN_SEASON_SHADOW_CROSSCHECK_v1",
+        "evidence_grade": "PUBLISHED_LABEL_ONLY",
+        "failure_state": null,
+        "horizon_days": 90,
+        "methodology_fingerprint_sha256": "63651be2bc0cbdd65d11d203e646bdd3d9130955a8a7a2559d13cbe1daed4e58",
+        "observation_date_utc": "2026-12-01",
+        "published_score": 59,
+        "retrieved_at_utc": "2026-12-01T23:44:14.576578Z",
+        "source_build_id": "qOju5ZLfydBxiridyKFVH",
+        "source_raw_sha256": "0c2a029931ea3426c0624b65a0df9195b020ef5f1c8302f0d735f9a8909f67b6",
+        "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+        "status": "PASS"
+      },
+      "method_dispersion": {
+        "authority": "LOWER_GRADE_SHADOW_CONTEXT_ONLY",
+        "measure": "CMC_TOP100_MINUS_BLOCKCHAINCENTER_TOP50_90D_SCORE",
+        "value": 6
+      }
+    },
+    "sentiment": {
+      "cfgi": {
+        "retrieved_at_utc": "2026-12-01T23:44:16Z",
+        "symbols": {
+          "BTC": {
+            "classification": "Neutral",
+            "owner_status": "PASS",
+            "price": 59681.328125,
+            "score": 40.5,
+            "stale": false,
+            "timestamp": "2026-12-01T23:37:52Z"
+          },
+          "ETH": {
+            "classification": "Neutral",
+            "owner_status": "PASS",
+            "price": 1664.5,
+            "score": 40.5,
+            "stale": false,
+            "timestamp": "2026-12-01T23:37:52Z"
+          },
+          "MARKET": {
+            "classification": "Neutral",
+            "owner_status": "PASS",
+            "price": 0,
+            "score": 45,
+            "stale": false,
+            "timestamp": "2026-12-01T23:37:52Z"
+          }
+        },
+        "timeframe": "4h"
+      }
+    },
+    "spot_legacy": {}
+  },
+  "owners": [
+    {
+      "collector_exit_code": 0,
+      "file_count": 13,
+      "files": [
+        {
+          "bytes": 2590,
+          "path": "fred-owner-output/artifact_manifest.json",
+          "sha256": "8c84b8c65e22685e1cf211dea974f1ad0019bd95e0063515a363523f21dc1ee7",
+          "summary": {
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078"
+          }
+        },
+        {
+          "bytes": 3632278,
+          "path": "fred-owner-output/latest_data_ping_handoff.json",
+          "sha256": "a3fa97ab852a9ef7025ace6c819b444a5d8474b578ce2124ed7befba6b65b0d4"
+        },
+        {
+          "bytes": 4177,
+          "path": "fred-owner-output/latest_terminal_state.json",
+          "sha256": "9c2a2f49936dfcc69a2c75e900c98feae7c0dce2d90ebc2430b9e9a0ebc6ffe0",
+          "summary": {
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078",
+            "status": "SHADOW_CANDIDATE_ONLY"
+          }
+        },
+        {
+          "bytes": 529915,
+          "path": "fred-owner-output/raw/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__fred.csv",
+          "sha256": "95e0f35af078a358ded07f83b4d6ccd212af402ded42acf86db78503383514fc"
+        },
+        {
+          "bytes": 269579,
+          "path": "fred-owner-output/raw/source_payloads/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__DGS10.csv",
+          "sha256": "681e41feda6cadac0ac5f7bcb4897fc8387efd9bf0cb5b411dae30bdc4a4a42d"
+        },
+        {
+          "bytes": 209752,
+          "path": "fred-owner-output/raw/source_payloads/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__DGS2.csv",
+          "sha256": "028a088b57fe5da24a6f6aae392aab41411038049cc3d3c5199b0e72cf966588"
+        },
+        {
+          "bytes": 105313,
+          "path": "fred-owner-output/raw/source_payloads/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__DTWEXBGS.csv",
+          "sha256": "429e12b4f6b27214324945245225d2bcb877ee31fddc03a33ad6026b9c72c5bf"
+        },
+        {
+          "bytes": 162156,
+          "path": "fred-owner-output/raw/source_payloads/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__VIXCLS.csv",
+          "sha256": "3315f610221db198310847071c6f8c58b5c7cab2362bb39e92400da6373606d2"
+        },
+        {
+          "bytes": 83357,
+          "path": "fred-owner-output/raw/source_payloads/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__VXVCLS.csv",
+          "sha256": "04ba8d125536eaa3eb4be7f2cd9a305c4da784648bb0424edbd919e64206c30f"
+        },
+        {
+          "bytes": 3628771,
+          "path": "fred-owner-output/receipts/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__receipt.json",
+          "sha256": "282257f33d5f1decda230700fdc8cfc20b0eea088b722035d2745a193b92d192",
+          "summary": {
+            "retrieval_timestamp": "2026-12-01T23:44:08.109335Z",
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078",
+            "status": "PASS"
+          }
+        },
+        {
+          "bytes": 3635358,
+          "path": "fred-owner-output/snapshots/DT_FRED_MULTI_20261201T234408Z_95e0f35af078__snapshot.json",
+          "sha256": "e423cdf82a39b8ece0d378073a1c5f6df82d97a480c30344afd80e11c89a2814",
+          "summary": {
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078",
+            "snapshot_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078_SNAPSHOT",
+            "status": "PASS"
+          }
+        },
+        {
+          "bytes": 3795,
+          "path": "fred-owner-output/source_health.json",
+          "sha256": "4385cdbc359618452fbdc4d54abdc6443fc486173f47342de38d253a4530bd8a",
+          "summary": {
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078",
+            "status": "PASS"
+          }
+        },
+        {
+          "bytes": 1624,
+          "path": "fred-owner-output/source_payload_lineage.json",
+          "sha256": "8529f20a80af70c0b740b32d3c5cc4c2d90de84e51906c436cd357f419688121",
+          "summary": {
+            "run_id": "DT_FRED_MULTI_20261201T234408Z_95e0f35af078"
+          }
+        }
+      ],
+      "owner_class": "DAILY_CONTEXT",
+      "owner_id": "fred_macro",
+      "status": "PASS",
+      "total_bytes": 12268665
+    },
+    {
+      "collector_exit_code": 78,
+      "file_count": 0,
+      "files": [],
+      "owner_class": "SEQUENCE_OWNED",
+      "owner_id": "binance_spot",
+      "status": "DISABLED",
+      "total_bytes": 0
+    },
+    {
+      "collector_exit_code": 0,
+      "file_count": 7,
+      "files": [
+        {
+          "bytes": 1232,
+          "path": "binance-spot-microstructure-output/artifact_manifest.json",
+          "sha256": "ff0e2f219e979e0e1abd81e88090a2d41d8cba8254f1a292c2b91b1db50157ce",
+          "summary": {
+            "run_id": "T4_MICRO_20261201T234409_c2c8e295e938"
+          }
+        },
+        {
+          "bytes": 4159,
+          "path": "binance-spot-microstructure-output/owner_snapshot.json",
+          "sha256": "cdf2a44a3f10475c4a08fc09c5759919da60559edf35d2d3dda1a07042bbd867",
+          "summary": {
+            "retrieval_timestamp": "2026-12-01T23:44:09.800218Z",
+            "run_id": "T4_MICRO_20261201T234409_c2c8e295e938",
+            "source": "BINANCE_SPOT_MARKET_DATA_ONLY",
+            "symbols": [
+              "BTCUSDT",
+              "ETHUSDT"
+            ]
+          }
+        },
+        {
+          "bytes": 121355,
+          "path": "binance-spot-microstructure-output/raw/BTCUSDT_aggTrades.json",
+          "sha256": "db13ebbd4f0af1e142bfcda154a0aede87f581281d8c74643c1d5c254c98eea5"
+        },
+        {
+          "bytes": 6447,
+          "path": "binance-spot-microstructure-output/raw/BTCUSDT_depth.json",
+          "sha256": "843b98c19deff2c333583b499abe3d6991e19254fe3f1c57fd40e246ac1d4174"
+        },
+        {
+          "bytes": 120610,
+          "path": "binance-spot-microstructure-output/raw/ETHUSDT_aggTrades.json",
+          "sha256": "a32874ec86b812a609ba30424f51fe5c80c1e39040635c07a9d6db2dd1e6e219"
+        },
+        {
+          "bytes": 6302,
+          "path": "binance-spot-microstructure-output/raw/ETHUSDT_depth.json",
+          "sha256": "fbe67e5c748f88103d627d651e4297e886dd80fc576047dd7a8a3be0e44d7ece"
+        },
+        {
+          "bytes": 1590,
+          "path": "binance-spot-microstructure-output/receipt.json",
+          "sha256": "7d040153cfab4064983411ef5bcc5dc2649e5cc4e01bfbd7d089d0e11cd3a10a",
+          "summary": {
+            "run_id": "T4_MICRO_20261201T234409_c2c8e295e938",
+            "status": "PASS"
+          }
+        }
+      ],
+      "owner_class": "ANCHOR_CORE",
+      "owner_id": "binance_microstructure",
+      "status": "PASS",
+      "total_bytes": 261695
+    },
+    {
+      "collector_exit_code": 0,
+      "file_count": 9,
+      "files": [
+        {
+          "bytes": 1424,
+          "path": "okx-swap-owner-output/artifact_manifest.json",
+          "sha256": "0147004a1fc7e804926782340b7bc88aad7f7bb2df9e6b92d8976f311919c4a7",
+          "summary": {
+            "run_id": "DT_OKX_SWAP_20261201T234413_4ddab7c64eb8"
+          }
+        },
+        {
+          "bytes": 1686,
+          "path": "okx-swap-owner-output/owner_snapshot.json",
+          "sha256": "258a57db7c3a009711570c8395b03253ca77f8f837fb31301622228a6d7230af",
+          "summary": {
+            "retrieval_timestamp": "2026-12-01T23:44:13.025034Z",
+            "rows": [
+              {
+                "funding_rate": 7.95896492361e-05,
+                "funding_time": 1796169600000,
+                "instrument": "BTC-USDT-SWAP",
+                "metric": "funding",
+                "next_funding_rate": 7.95896492361e-05,
+                "venue": "OKX"
+              },
+              {
+                "instrument": "BTC-USDT-SWAP",
+                "metric": "open_interest",
+                "open_interest_ccy": 33011.620400000145,
+                "open_interest_contracts": 3301162.040000015,
+                "timestamp": 1796168653393,
+                "venue": "OKX"
+              },
+              {
+                "instrument": "BTC-USDT-SWAP",
+                "mark_price": 59532.0,
+                "metric": "mark_price",
+                "timestamp": 1796168653639,
+                "venue": "OKX"
+              },
+              {
+                "funding_rate": 5.66504010232e-05,
+                "funding_time": 1796169600000,
+                "instrument": "ETH-USDT-SWAP",
+                "metric": "funding",
+                "next_funding_rate": 5.66504010232e-05,
+                "venue": "OKX"
+              },
+              {
+                "instrument": "ETH-USDT-SWAP",
+                "metric": "open_interest",
+                "open_interest_ccy": 673018.5080000017,
+                "open_interest_contracts": 6730185.080000016,
+                "timestamp": 1796168654052,
+                "venue": "OKX"
+              },
+              {
+                "instrument": "ETH-USDT-SWAP",
+                "mark_price": 1660.28,
+                "metric": "mark_price",
+                "timestamp": 1796168654347,
+                "venue": "OKX"
+              }
+            ],
+            "run_id": "DT_OKX_SWAP_20261201T234413_4ddab7c64eb8",
+            "venue": "OKX"
+          }
+        },
+        {
+          "bytes": 524,
+          "path": "okx-swap-owner-output/raw/BTC-USDT-SWAP_funding.json",
+          "sha256": "ed08224e352897428d599b646da74034e54b358d10a1b10246aa0b6ad1807cd3"
+        },
+        {
+          "bytes": 113,
+          "path": "okx-swap-owner-output/raw/BTC-USDT-SWAP_mark_price.json",
+          "sha256": "5819ec6f1a60503e5cf128cd90dd5c1475d09f9c3330414f44baaa1c8d5fd575"
+        },
+        {
+          "bytes": 187,
+          "path": "okx-swap-owner-output/raw/BTC-USDT-SWAP_open_interest.json",
+          "sha256": "1472fbcbec765befa9b233c24e80529ba0bc0977e3a17c56164bec1318a9e2a6"
+        },
+        {
+          "bytes": 522,
+          "path": "okx-swap-owner-output/raw/ETH-USDT-SWAP_funding.json",
+          "sha256": "8b0242c1cb47d105d72d6432dabea6c8684a6ca333a842076294adbcc05a5596"
+        },
+        {
+          "bytes": 115,
+          "path": "okx-swap-owner-output/raw/ETH-USDT-SWAP_mark_price.json",
+          "sha256": "8b10c3dd32f1b3269905e7fc6936ffe7b1a2ea25c145ac362921bfb8d8d9b13a"
+        },
+        {
+          "bytes": 189,
+          "path": "okx-swap-owner-output/raw/ETH-USDT-SWAP_open_interest.json",
+          "sha256": "2072903a45aeba4ea1f74075cd5b9ff88dcbae987732e05d22362648daebfe50"
+        },
+        {
+          "bytes": 1686,
+          "path": "okx-swap-owner-output/receipt.json",
+          "sha256": "cc97624e94a4c9d52a6899017c1d97d5c436d2e4b1c651383c018a85590463f7",
+          "summary": {
+            "run_id": "DT_OKX_SWAP_20261201T234413_4ddab7c64eb8",
+            "status": "PASS"
+          }
+        }
+      ],
+      "owner_class": "ANCHOR_CORE",
+      "owner_id": "okx_swap",
+      "status": "PASS",
+      "total_bytes": 6446
+    },
+    {
+      "collector_exit_code": 0,
+      "file_count": 8,
+      "files": [
+        {
+          "bytes": 1276,
+          "path": "top100-breadth-owner-output/artifact_manifest.json",
+          "sha256": "251358810aa3b3be09e7f6c06dac97c75571dc5f4cb2d18d0773695c0de43bd4",
+          "summary": {
+            "run_id": "DT_TOP100_20261201T234414_a9cc7c613279"
+          }
+        },
+        {
+          "bytes": 72186,
+          "path": "top100-breadth-owner-output/owner_snapshot.json",
+          "sha256": "e29f05f79b32f3fec677eaa56d31d1ad261cfc7f18d08b5c97b86e597b38cd74",
+          "summary": {
+            "retrieval_timestamp": "2026-12-01T23:44:14.576578Z",
+            "run_id": "DT_TOP100_20261201T234414_a9cc7c613279",
+            "source": "COINGECKO_MARKET_CAP"
+          }
+        },
+        {
+          "bytes": 31230,
+          "path": "top100-breadth-owner-output/raw_blockchaincenter_altcoin_season.html.gz",
+          "sha256": "4b68b25fe934c24e3013a3fd1f416710337402c43cd444c05754721f25c9b1c3"
+        },
+        {
+          "bytes": 81475,
+          "path": "top100-breadth-owner-output/raw_coinmarketcap_altcoin_season.html.gz",
+          "sha256": "9073dc8188a4da9bf87dfb197007063ea875e9dfe152e11c06d1119e4b995c5e"
+        },
+        {
+          "bytes": 149420,
+          "path": "top100-breadth-owner-output/raw_source_payload.json",
+          "sha256": "ea104688d4090496a5b6adc9eda1e040b2cedf6b61fe33bb60d055c32ac72e12"
+        },
+        {
+          "bytes": 2171,
+          "path": "top100-breadth-owner-output/receipt.json",
+          "sha256": "2d56d1530f646f4458cc7af2693c8eeb0bb96523e325028e4d240ebc8a6840a0",
+          "summary": {
+            "constituent_count": 100,
+            "membership_hash": "a9cc7c61327921614b155282594cdc546ee794e30417b021ba1920164e385065",
+            "run_id": "DT_TOP100_20261201T234414_a9cc7c613279",
+            "status": "PASS"
+          }
+        },
+        {
+          "bytes": 22297,
+          "path": "top100-breadth-owner-output/rotation_context_snapshot.json",
+          "sha256": "ddc054f8bdfe99fe4a4a6f18d9ba5d21d519753c5b0e80b5f9793582187a802a",
+          "summary": {
+            "retrieved_at_utc": "2026-12-01T23:44:14.576578Z",
+            "source": {
+              "parser_contract": "NEXTJS_FLIGHT_ALTCOIN_DENSE_SERIES_v2",
+              "provider": "BlockchainCenter",
+              "raw_bytes": 118019,
+              "raw_sha256": "b75e7ea449e52df7910de42469c264488610e45010583a4b57869d2b97b07544",
+              "transport": "PUBLIC_HTML_NEXTJS_FLIGHT_PAYLOAD",
+              "url": "https://www.blockchaincenter.net/altcoin-season-index/"
+            },
+            "status": "PASS"
+          }
+        },
+        {
+          "bytes": 1967,
+          "path": "top100-breadth-owner-output/rotation_method_crosscheck_snapshot.json",
+          "sha256": "551060190a00d875ae15bfc5d20394d051ebccee02910557c45560087ab50981",
+          "summary": {
+            "retrieved_at_utc": "2026-12-01T23:44:14.576578Z",
+            "source": {
+              "parser_contract": "NEXT_DATA_CMC_ALTCOIN_INDEX_v1",
+              "provider": "CoinMarketCap",
+              "raw_bytes": 370825,
+              "raw_sha256": "0c2a029931ea3426c0624b65a0df9195b020ef5f1c8302f0d735f9a8909f67b6",
+              "source_build_id": "qOju5ZLfydBxiridyKFVH",
+              "transport": "PUBLIC_HTML_NEXT_DATA_PAYLOAD",
+              "url": "https://coinmarketcap.com/charts/altcoin-season-index/"
+            },
+            "status": "PASS"
+          }
+        }
+      ],
+      "owner_class": "ANCHOR_CORE",
+      "owner_id": "top100_breadth",
+      "status": "PASS",
+      "total_bytes": 362022
+    },
+    {
+      "collector_exit_code": 0,
+      "file_count": 2,
+      "files": [
+        {
+          "bytes": 1900,
+          "path": "cfgi-owner-output/owner_snapshot.json",
+          "sha256": "837ece1269c015009472a0b29d3ecce6c3ad77f278be3db9e90c1ecbff697ff6",
+          "summary": {
+            "fields": [
+              "score",
+              "volatility",
+              "volume",
+              "impulse",
+              "technical",
+              "social",
+              "dominance",
+              "trends",
+              "whales",
+              "orders"
+            ],
+            "retrieved_at_utc": "2026-12-01T23:44:16Z",
+            "rows": [
+              {
+                "age_seconds": 384,
+                "asset_class": "index",
+                "classification": "Neutral",
+                "components": {
+                  "dominance": 64,
+                  "impulse": 25.5,
+                  "orders": 77,
+                  "social": 60,
+                  "technical": 31.5,
+                  "trends": 41,
+                  "volatility": 29,
+                  "volume": 21,
+                  "whales": 51.5
+                },
+                "image": null,
+                "latest": true,
+                "market_cap": 2076146373067,
+                "name": "Crypto Market Index",
+                "owner_status": "PASS",
+                "price": 0,
+                "score": 45,
+                "stale": false,
+                "symbol": "MARKET",
+                "timestamp": "2026-12-01T23:37:52Z"
+              },
+              {
+                "age_seconds": 384,
+                "asset_class": "crypto",
+                "classification": "Neutral",
+                "components": {
+                  "dominance": 71,
+                  "impulse": 21,
+                  "orders": 81.5,
+                  "social": 61,
+                  "technical": 27.5,
+                  "trends": 42.5,
+                  "volatility": 25,
+                  "volume": 16.5,
+                  "whales": 50.5
+                },
+                "image": "https://cfgi.io/iconos/BTC.png",
+                "latest": true,
+                "market_cap": 1201110465226,
+                "name": "Bitcoin",
+                "owner_status": "PASS",
+                "price": 59681.328125,
+                "score": 40.5,
+                "stale": false,
+                "symbol": "BTC",
+                "timestamp": "2026-12-01T23:37:52Z"
+              },
+              {
+                "age_seconds": 384,
+                "asset_class": "crypto",
+                "classification": "Neutral",
+                "components": {
+                  "dominance": 26,
+                  "impulse": 25,
+                  "orders": 89.5,
+                  "social": 74,
+                  "technical": 24.5,
+                  "trends": 37,
+                  "volatility": 28.5,
+                  "volume": 18,
+                  "whales": 39.5
+                },
+                "image": "https://cfgi.io/iconos/ETH.png",
+                "latest": true,
+                "market_cap": 203199554270,
+                "name": "Ethereum",
+                "owner_status": "PASS",
+                "price": 1664.5,
+                "score": 40.5,
+                "stale": false,
+                "symbol": "ETH",
+                "timestamp": "2026-12-01T23:37:52Z"
+              }
+            ],
+            "source": "CFGI_V3",
+            "symbols": [
+              "MARKET",
+              "BTC",
+              "ETH"
+            ],
+            "timeframe": "4h"
+          }
+        },
+        {
+          "bytes": 552,
+          "path": "cfgi-owner-output/receipt.json",
+          "sha256": "b729d7a7283e0073cfd23b57c4dab98d43a1e063fa449f92d826ba48987132cc",
+          "summary": {
+            "fields": [
+              "score",
+              "volatility",
+              "volume",
+              "impulse",
+              "technical",
+              "social",
+              "dominance",
+              "trends",
+              "whales",
+              "orders"
+            ],
+            "retrieved_at_utc": "2026-12-01T23:44:16Z",
+            "row_count": 3,
+            "status": "PASS",
+            "timeframe": "4h"
+          }
+        }
+      ],
+      "owner_class": "DAILY_CONTEXT",
+      "owner_id": "cfgi_sentiment",
+      "status": "PASS",
+      "total_bytes": 2452
+    }
+  ],
+  "owners_active_planned": 5,
+  "owners_disabled": 1,
+  "owners_passed": 5,
+  "owners_planned": 6,
+  "portfolio_action": false,
+  "run_id": "gh-46772448389-1",
+  "status": "COMPLETE",
+  "trigger": "schedule",
+  "weekly_calibration_eligible": true
+}

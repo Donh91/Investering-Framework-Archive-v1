@@ -1,9 +1,12 @@
-"""Presentation contracts for prospective daily paths; no scoring/action authority."""
+"""Presentation contracts for prospective daily paths and the carried protection-state origin; no scoring/action authority."""
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Mapping
 
 
@@ -243,3 +246,255 @@ def validate_daily_range_plan(value: Any, freeze: Mapping[str, Any], year: int, 
             if any(not isinstance(point.get(key), str) or len(point[key].strip()) < 8 for key in ("why", "invalidate_if")):
                 raise ValueError("daily_range_explanation_missing")
     return value
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Origin of the carried CN protection (risk) state. Label-only (#1516 G06/K11, CN repair item 1, risk-clock truth).
+# Shared by the weekly offline issuer and the daily Compass (native_handlekompas). It lives in this module, which
+# both already import, so the import closure of the required gate jobs gains no new file (the S1 manifest's
+# required_job_executed_paths stays equal to its derivation).
+#
+# The weekly offline issuer copies the prior issue's protection state forward and never re-evaluates it. This
+# section answers one descriptive question for both the issuer and the daily Compass: which weekly issue last
+# EVALUATED the risk state that an issue carries, when, and how many issues carried it since.
+#
+# Rules:
+# - A package carries its state when its protection says ``state_basis: INHERITED_FROM_PRIOR_ISSUE``, or, for the
+#   immutable packages that predate that field (W46/W47), when its issuer method is the offline method.
+# - The walk goes issue by issue through each package's IMMEDIATE predecessor, read only through its hash-binding
+#   delivery pointer. It never jumps along a declared ``inherited_from_issue_number``: W48/W49 declare 35 while the
+#   true origin is 33, and a jump would skip carried issues.
+# - An unprovable chain is UNRESOLVED with a reason; it is never guessed.
+# - Nothing here changes a band, a price, a path, a forecast number, a risk state or an action. Inherited risk is
+#   never relabelled as fresh.
+# ---------------------------------------------------------------------------------------------------------
+OFFLINE_ISSUER_METHOD = "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"
+INHERITED_BASIS = "INHERITED_FROM_PRIOR_ISSUE"
+DECISION_PROJECTION_CONTRACT = "CYCLE_NAVIGATOR_DECISION_PROJECTION_v1"
+DELIVERY_POINTER_CONTRACT = "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+INHERITANCE_WALK_MAX_WEEKS = 12
+RISK_STATE_KEYS = ("pullback_risk_state", "pullback_class", "distribution_risk")
+
+# Renewal of the weekly risk assessment. RENEWED is reserved for a valid weekly risk renewal (repair item 5,
+# not built); the offline issuer has no risk assessor, so it can only ever say NOT_RENEWED.
+RENEWAL_STATUSES = ("RENEWED", "NOT_RENEWED")
+RENEWAL_REASONS = ("NO_WEEKLY_RISK_ASSESSOR", "SLOT_UNUSED", "BUDGET_BLOCKED", "LEDGER_UNREADABLE", "UNKNOWN")
+
+_WEEK_DIR = re.compile(r"^05_CYCLE_NAVIGATOR/weekly/(\d{4})/W(\d{2})$")
+
+
+def _nested(value: Any, *keys: str) -> Any:
+    for key in keys:
+        if not isinstance(value, Mapping):
+            return None
+        value = value.get(key)
+    return value
+
+
+def utc_stamp(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def parse_utc(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def iso_week_start(iso_year: Any, iso_week: Any) -> datetime | None:
+    if type(iso_year) is not int or type(iso_week) is not int:
+        return None
+    try:
+        monday = datetime.fromisocalendar(iso_year, iso_week, 1)
+    except (ValueError, TypeError):
+        return None
+    return monday.replace(tzinfo=timezone.utc)
+
+
+def issue_time(package: Mapping[str, Any]) -> datetime | None:
+    """The issue's own publication clock (``generated_unix``)."""
+    generated = package.get("generated_unix") if isinstance(package, Mapping) else None
+    if isinstance(generated, bool) or not isinstance(generated, (int, float)):
+        return None
+    generated = float(generated)
+    if not math.isfinite(generated) or generated <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(generated, timezone.utc)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def issuer_method(package: Mapping[str, Any] | None) -> str:
+    """K10 (2026-11-19): which issuer produced the weekly CN. W46/W47 predate the explicit field and state the
+    method only in their readable text; those immutable packages are classified from that text, never rewritten."""
+    if not isinstance(package, Mapping):
+        return "UNAVAILABLE"
+    explicit = package.get("issuer_method")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    text = package.get("readable_markdown")
+    if isinstance(text, str) and ("Method: " + OFFLINE_ISSUER_METHOD) in text:
+        return OFFLINE_ISSUER_METHOD
+    return "UNSTATED"
+
+
+def protection_state_basis(package: Mapping[str, Any] | None, *, require_projection_contract: bool = True) -> str:
+    """K11: an offline-issued protection state is carried forward, not re-evaluated.
+
+    The Compass reads only a contract-bound decision projection (``require_projection_contract``). The issuer
+    reads the prior package it was handed, whatever its projection contract field says.
+    """
+    if not isinstance(package, Mapping):
+        return "UNAVAILABLE"
+    projection = package.get("decision_projection")
+    if not isinstance(projection, Mapping) or (
+            require_projection_contract and str(projection.get("contract") or "") != DECISION_PROJECTION_CONTRACT):
+        projection = {}
+    protection = projection.get("protection")
+    basis = protection.get("state_basis") if isinstance(protection, Mapping) else None
+    if isinstance(basis, str) and basis:
+        return basis
+    return INHERITED_BASIS if issuer_method(package) == OFFLINE_ISSUER_METHOD else "UNSTATED"
+
+
+def protection_inherited(package: Mapping[str, Any] | None, *, require_projection_contract: bool = True) -> bool:
+    return protection_state_basis(package, require_projection_contract=require_projection_contract) == INHERITED_BASIS
+
+
+def _same_protection_state(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    a = _nested(left, "decision_projection", "protection")
+    b = _nested(right, "decision_projection", "protection")
+    return bool(isinstance(a, Mapping) and isinstance(b, Mapping) and all(
+        isinstance(a.get(key), str) and a.get(key) == b.get(key) for key in RISK_STATE_KEYS))
+
+
+def read_bound_weekly_issue(repo_root: Path, week_start: datetime) -> tuple[Mapping[str, Any], str, str] | None:
+    """One weekly machine package, accepted only through its own hash-binding delivery pointer."""
+    iso = week_start.isocalendar()
+    week_dir = Path(f"05_CYCLE_NAVIGATOR/weekly/{iso[0]:04d}/W{iso[1]:02d}")
+    try:
+        pointer = json.loads((repo_root / week_dir / "CYCLE_NAVIGATOR_DELIVERY_POINTER.json").read_text())
+        raw = (repo_root / week_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").read_bytes()
+        package = json.loads(raw)
+    except (OSError, ValueError):
+        return None
+    sha = hashlib.sha256(raw).hexdigest()
+    if (not isinstance(pointer, Mapping) or not isinstance(package, Mapping)
+            or pointer.get("contract") != DELIVERY_POINTER_CONTRACT
+            or pointer.get("week_dir") != week_dir.as_posix()
+            or pointer.get("machine_package_sha256") != sha
+            or pointer.get("issue_number") != package.get("issue_number")):
+        return None
+    return package, sha, f"{iso[0]:04d}-W{iso[1]:02d}"
+
+
+def _unresolved(reason: str, chain: list[int]) -> dict[str, Any]:
+    return {"status": "UNRESOLVED", "reason": reason, "chain_issue_numbers": chain}
+
+
+def walk_protection_origin(
+    package: Mapping[str, Any] | None,
+    *,
+    iso_year: Any,
+    iso_week: Any,
+    package_sha256: Any,
+    repo_root: Path,
+    require_projection_contract: bool = True,
+) -> dict[str, Any]:
+    """The last weekly issue that EVALUATED the protection state ``package`` (forecast week iso_year/iso_week)
+    carries. ``chain_issue_numbers`` starts at ``package`` and lists every issue down to the origin, and
+    ``issues_carried`` counts the issues that carried the state (the chain without its origin)."""
+    if not isinstance(package, Mapping):
+        return _unresolved("CN_UNAVAILABLE", [])
+    cursor = iso_week_start(iso_year, iso_week)
+    issue_number = package.get("issue_number")
+    if cursor is None or type(issue_number) is not int or issue_number <= 0:
+        return _unresolved("CN_WEEK_OR_ISSUE_UNAVAILABLE", [])
+    sha = package_sha256
+    week = f"{iso_year:04d}-W{iso_week:02d}"
+    chain = [issue_number]
+    weeks_left = INHERITANCE_WALK_MAX_WEEKS
+    while protection_inherited(package, require_projection_contract=require_projection_contract):
+        current = package.get("issue_number")
+        # The immediate predecessor, never the declared origin: a declared origin can skip carried issues.
+        prior = package.get("previous_issue_number")
+        if prior is None:
+            prior = _nested(package, "decision_projection", "protection", "inherited_from_issue_number")
+        if type(prior) is not int or type(current) is not int or not 0 < prior < current:
+            return _unresolved("PRIOR_ISSUE_NUMBER_INVALID", chain)
+        found = None
+        while weeks_left > 0 and found is None:
+            weeks_left -= 1
+            cursor = cursor - timedelta(days=7)
+            candidate = read_bound_weekly_issue(repo_root, cursor)
+            if candidate is not None and candidate[0].get("issue_number") == prior:
+                found = candidate
+        if found is None:
+            return _unresolved("PRIOR_ISSUE_NOT_FOUND_HASH_BOUND", chain)
+        earlier = issue_time(found[0])
+        later = issue_time(package)
+        if earlier is None or later is None or earlier >= later or not _same_protection_state(package, found[0]):
+            return _unresolved("PRIOR_ISSUE_STATE_OR_CLOCK_MISMATCH", chain)
+        package, sha, week = found
+        chain.append(prior)
+    issued = issue_time(package)
+    if issued is None:
+        return _unresolved("ORIGIN_ISSUE_CLOCK_UNAVAILABLE", chain)
+    return {
+        "status": "RESOLVED",
+        "issue_number": package.get("issue_number"),
+        "public_issue_number": package.get("public_issue_number"),
+        "forecast_week": week,
+        "evaluated_at_utc": utc_stamp(issued),
+        "machine_package_sha256": sha,
+        "issuer_method": issuer_method(package),
+        "chain_issue_numbers": chain,
+        "issues_carried": len(chain) - 1,
+    }
+
+
+def origin_for_week_dir(repo_root: Path, week_dir: Any, expected_issue_number: Any) -> dict[str, Any]:
+    """Origin of the state carried by the hash-bound issue in ``week_dir`` (the issuer's prior issue).
+
+    The issuer is handed the prior package as data; the walk starts again from the hash-bound bytes on disk so
+    the origin it reports is the same one the daily Compass reports."""
+    match = _WEEK_DIR.match(week_dir) if isinstance(week_dir, str) else None
+    if match is None:
+        return _unresolved("PRIOR_WEEK_DIR_INVALID", [])
+    iso_year, iso_week = int(match.group(1)), int(match.group(2))
+    start = iso_week_start(iso_year, iso_week)
+    found = read_bound_weekly_issue(repo_root, start) if start is not None else None
+    if found is None or type(expected_issue_number) is not int or found[0].get("issue_number") != expected_issue_number:
+        return _unresolved("PRIOR_ISSUE_NOT_HASH_BOUND", [])
+    package, sha, _ = found
+    return walk_protection_origin(package, iso_year=iso_year, iso_week=iso_week, package_sha256=sha,
+                                  repo_root=repo_root)
+
+
+def risk_age_days(evaluated_at_utc: Any, as_of: datetime | None) -> int | None:
+    """Whole days since the risk state was last evaluated, at ``as_of``. Unknown or future clocks give None."""
+    evaluated = parse_utc(evaluated_at_utc)
+    if evaluated is None or not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+        return None
+    elapsed = as_of.astimezone(timezone.utc) - evaluated
+    if elapsed < timedelta(0):
+        return None
+    return elapsed // timedelta(days=1)
+
+
+def renewal_reason(package: Mapping[str, Any] | None) -> str:
+    """Why a carried state was not renewed. A reason the issue states itself wins when it is a known code; an
+    offline-issued state has no weekly risk assessor; anything else is UNKNOWN."""
+    stated = _nested(package, "decision_projection", "protection", "renewal", "reason")
+    if isinstance(stated, str) and stated in RENEWAL_REASONS:
+        return stated
+    if issuer_method(package) == OFFLINE_ISSUER_METHOD:
+        return "NO_WEEKLY_RISK_ASSESSOR"
+    return "UNKNOWN"

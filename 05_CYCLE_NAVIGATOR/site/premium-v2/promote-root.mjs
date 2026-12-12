@@ -1,14 +1,22 @@
 /** Owner-approved release of the already staged Graph B artifact to /.
- * Keep /next/ immutable and retain the prior homepage at /vnext/.
+ * One canonical site (owner decision 2026-12-02): the promoted root links to
+ * no prior version, and the command below then retires /vnext/, /next/,
+ * /legacy/ and the kompas-pro-test pages from the bundle (retire-versions.mjs).
+ * The compiled assets in /next/assets/ stay immutable: the root loads them.
  */
 import {readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {snapshotCanonicalTree} from './stage-next.mjs';
+import {retireParallelVersions} from './retire-versions.mjs';
 
 const dist=resolve(dirname(fileURLToPath(import.meta.url)),'../dist');
 const sha=b=>createHash('sha256').update(b).digest('hex');
+// The staged preview entries link back to the official site. On the official
+// site itself that link has no target: it is removed, never re-pointed at a
+// retired version. Exact text from premium-root.mjs, on a line of its own.
+const previewHomeLink='<a href="../" class="premium-entry-canonical" data-premium-nav="official">Officiel side ↗</a>\n';
 function replaceOnce(input,from,to){
  const first=input.indexOf(from);
  if(first<0||input.indexOf(from,first+from.length)>=0)throw Error('ROOT_PROMOTION_SOURCE_MISMATCH:'+from);
@@ -45,6 +53,14 @@ function rebaseSourceLinks(html){
  return html;
 }
 
+// The official root is the only public version: no anchor may lead to a
+// retired one. /next/assets/ is the root's own compiled JS and CSS.
+function assertNoPriorVersionLink(html){
+ if(html.includes('class="premium-entry-canonical"')||html.includes('data-premium-nav="official"')||
+    /\s(?:href|src)="[^"]*(?:vnext|legacy|kompas-pro-test)\//.test(html)||
+    /\shref="[^"]*\/next\/(?!assets\/)/.test(html))
+  throw Error('ROOT_PROMOTION_LINKS_RETIRED_VERSION');
+}
 export function promoteHtml(input){
  if(!input.includes('id="variant-panel"')||!input.includes('id="official-product-pilot"')||
     !input.includes('id="proof-explorer"')||!input.includes('id="official-pilot-path"')||
@@ -58,11 +74,11 @@ export function promoteHtml(input){
   ['CYCLE NAVIGATOR / NEXT','CYCLE NAVIGATOR / OFFICIEL'],
   ['PREMIUM v2.1 · IKKE OFFICIEL FORSIDE','CYCLE NAVIGATOR · OFFICIEL'],
   ['Forhåndsvisning · Kildebaseret, uden demonstrationskurser.','Kildebaseret · Oprindelige intervaller og observerede kurser.'],
-  ['href="../" class="premium-entry-canonical"','href="./vnext/" class="premium-entry-canonical"'],
-  ['>Officiel side ↗</a>','>Forrige version ↗</a>'],
+  [previewHomeLink,''],
   // Source-link validation/rebasing is handled below.
  ])html=replaceOnce(html,from,to);
  html=rebaseSourceLinks(html);
+ assertNoPriorVersionLink(html);
  if(/noindex|PREMIUM v2\.1 · IKKE OFFICIEL|Math\.sin\s*\(/.test(html))
   throw Error('ROOT_PROMOTION_PREVIEW_OR_SYNTHETIC_SOURCE');
  if(!html.includes('/Investering-Framework-Archive-v1/next/assets/'))
@@ -106,12 +122,11 @@ export function promoteUnifiedHtml(input){
   ['PREMIUM v2.1 · IKKE OFFICIEL FORSIDE','CYCLE NAVIGATOR · OFFICIEL'],
   ['Forhåndsvisning · Kildebaseret, uden demonstrationskurser.',
    'Kildebaseret · Oprindelige intervaller og observerede kurser.'],
-  ['href="../" class="premium-entry-canonical"',
-   'href="./vnext/" class="premium-entry-canonical"'],
-  ['>Officiel side ↗</a>','>Forrige version ↗</a>'],
+  [previewHomeLink,''],
   // Source-link validation/rebasing is handled below.
  ])html=replaceOnce(html,from,to);
  html=rebaseSourceLinks(html);
+ assertNoPriorVersionLink(html);
  if(/noindex|IKKE OFFICIEL FORSIDE|Math\.sin\s*\(/.test(html))
   throw Error('UNIFIED_PROMOTION_PREVIEW_OR_SYNTHETIC_SOURCE');
  if(!html.includes('/Investering-Framework-Archive-v1/next/assets/'))
@@ -141,10 +156,13 @@ export async function promoteRoot(root=dist){
  return {stage:'OWNER_APPROVED_ROOT',previous_root_sha256:before['index.html'],
   promoted_root_sha256:sha(promoted),next_sha256:sha(next),
   source_entry:'next/unified.html',single_compass:'compass-pro',approved_graph:'graph-b',
-  unchanged_non_root_assets:Object.keys(before).length-1,prior_version:'/vnext/',
+  unchanged_non_root_assets:Object.keys(before).length-1,prior_version:'RETIRED_NOT_LINKED',
   protected_data:['data/latest.json','data/compass.json','data/publication-lineage.json']};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- promoteRoot().then(x=>console.log(JSON.stringify(x,null,2)))
+ // Promotion first, then retirement of every parallel version. A failure of
+ // either exits non-zero before the root browser gate and the Pages upload.
+ promoteRoot().then(async promoted=>({...promoted,retirement:await retireParallelVersions()}))
+  .then(x=>console.log(JSON.stringify(x,null,2)))
   .catch(e=>{console.error(e);process.exitCode=1});
 }

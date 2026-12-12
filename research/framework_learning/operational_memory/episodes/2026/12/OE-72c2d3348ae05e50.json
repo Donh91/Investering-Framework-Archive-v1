@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/BOOTSTRAP.txt",
+    "00_FMOS/S1/README.md",
+    "tests/governance/test_s1_brief_verdict_v1.py",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py",
+    "tests/governance/test_s1_runtime_contract_v1.py",
+    "tests/governance/test_s1_trajectory_replay_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-72c2d3348ae05e50",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(s1): BOOTSTRAP v10.1 budget: no decisions listings before T1, step 5 after a passed brief only, execution truth, guaranteed heartbeat [OWNER_GATED, owner paste] Since v10 (#2425, squash 611ae516) every S1 run ended S1_STEP T1 fail read_not_completed -> BRIEF_INCOMPLETE(T1:read_not_completed) and posted no S1_HEARTBEAT_v1 (none since 2026-11-30T10:42Z). v10 step 3 listed the parent directory of every decisions_blobs path (00_FMOS ~52 KB, S1_DECISIONS ~4 KB, scripts/s1_decisions ~6 KB): ~120 KB before T1 against ~58 KB in v9. BOOTSTRAP.txt only (task text): step 3 lists no other directory;",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/BOOTSTRAP.txt": "69d23d9b8351fe950f5e8030e83edaad5bd72101",
+    "00_FMOS/S1/README.md": "05ea20666d8153e9baf062f96c4367069f9717e4",
+    "tests/governance/test_s1_brief_verdict_v1.py": "02068a0bd04c7a0425bd9f20afc7ffc6a025ef1f",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py": "4524ef47b6502ea5946ce06d2170085460ba1e5f",
+    "tests/governance/test_s1_runtime_contract_v1.py": "87455715b307425e9d1bdc3af7517866b596d11d",
+    "tests/governance/test_s1_trajectory_replay_v1.py": "a231a3e7a48bb0d1ffff90f2678864c4902fef9f"
+  },
+  "source_commit_sha": "72c2d3348ae05e50828da95e1593e662fe2c5092",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-01T11:53:26+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1 BOOTSTRAP v10.1: no decisions listings before T1, step 5 only after a passed brief, execution truth, guaranteed heartbeat (OWNER_GATED, owner paste, no contract change) (#2427)"
+}

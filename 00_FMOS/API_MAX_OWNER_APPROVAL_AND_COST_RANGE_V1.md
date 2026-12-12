@@ -1,5 +1,19 @@
 # API MAX, enkel ejergodkendelse og sikkert usikkerhedsinterval · v1
 
+**Owner decision 2026-11-28 (M1):** only `weekly-api-calibration-shadow.yml` and `shadow-admission-ai-decider.yml` use the superseding November USD46 selector; all other November USD42 callers remain unchanged. Both return to USD40 at 2026-12-01 00:00 UTC. Existing global USD100, reserves and single-request USD3 are unchanged; the weekly lane cap is specified below. No extra paid requests authorized.
+
+## Midlertidig caller-grænse, ejerbeslutning 28. november 2026
+
+Kun for UTC-måneden 2026-11 hæves eksisterende workflow-callers med
+`--hard-stop-usd 40` til 42 USD. Fra reset 2026-12-01 00:00 UTC
+anvendes automatisk 40 USD igen, medmindre ejeren særskilt beslutter andet.
+Den kontoomfattende owner hard stop er fortsat 100 USD, normalt mål 50 USD,
+global reserve 4 USD, eksisterende lane-caps (SHADOW_COMPASS_V2 8 USD)
+og generisk enkeltkaldsgrænse 3 USD. Ingen eksisterende 30/50/100-callers,
+strengere reserver eller andre betalingsgates ændres.
+
+Kilde: [Shadow Compass v2 run 46042639884](https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/46042639884): lane PASS, global guard BLOCKED ved eksponering 36.043742 USD og resterende 3.956258 USD. Ved samme eksponering giver 42 USD resterende 5.956258 USD. Dette er en beregning, ikke et produktions-PASS eller ny betalingsautoritet.
+
 ## Aktuel eksplicit ejerbeslutning, 13. november 2026
 
 **OVERRIDER KUN BELØBENE for det samlede API-månedsbudget i de
@@ -51,7 +65,7 @@ Et modelnavn er ikke et privilegium. Når eksempelvis `gpt-6.2-sol` findes hos u
 ```bash
 python scripts/api_agent/check_monthly_cost_guard.py \
   --receipt-root research/api_agent/outputs \
-  --hard-stop-usd 40 --reserve-usd 4 \
+  --hard-stop-usd "$(if [ "$(date -u +%Y-%m)" = 2026-11 ]; then printf 42; else printf 40; fi)" --reserve-usd 4 \
   --task SENIOR_REPAIR_AUDIT --model gpt-6.1-sol --effort max \
   --owner-work-id S1-MAX-APPROVED-20261106 \
   --input-token-upper 300000 --output-token-upper 45000
@@ -77,3 +91,14 @@ Den eksisterende **ejergodkendte og reviewede** caller skal eksplicit bruge `--h
 Budget-koden og `API_INTELLIGENCE_POLICY_v2.json` kan testes uafhængigt. Den konkrete eksisterende Sol-dispatch og fem-missionspakke har fortsat gamle 30/12-parametre, gammel single-use lås og betalings-/recovery-gates. **Denne budgetreparation ændrer ikke automatisk disse callers eller gør dem releaseklare**. Efter review skal en særskilt original rute-gennemgang dokumentere det samme tal, hvor det er bindende, og en kilde-bound engangs-claim skal være bevist på aktuel main før betalt launch.
 
 **Ingen blankocheck på fremtidige modeller:** De behøver ikke ny budgetlogik, men et verificeret model/pris/rolle-snapshot og en konkret owner-autentificeret original mission. Kontrollens negative test skal afvise `gpt-6.2-sol` indtil dette er gjort.
+
+## 2026-11-28 owner decision for the W49 weekly calibration
+
+During November 2026 UTC, the existing weekly calibration workflow selects a
+USD 5.50 weekly lane cap and a USD 46 monthly caller hard stop. At December 1
+UTC these automatically return to USD 2.50 and USD 40. The lane reserve stays
+USD 0.20, the monthly reserve USD 4, and the account and single-call limits
+USD 100 and USD 3. The independent Shadow admission November selector is USD 46, returning to
+USD 40 on December 1 UTC; its lane cap and reserve remain unchanged. The
+shared monthly reserve applies to both callers, so admission remains conditional
+on actual exposure and concurrent reservations. The existing weekly slot may attempt at most one paid call.

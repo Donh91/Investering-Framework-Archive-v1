@@ -1,0 +1,38 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/daily_capture/build_capture_index.py",
+    "scripts/daily_capture/c5_context.py",
+    "tests/daily_capture/test_c5_context.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-61dfe6e96886504b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* feat(C5): derive non-scoring VIX term structure and realized liquidation context * fix(C5): reject absent liquidation shards and receipt deficits * Bind VIX term structure to the latest four known consecutive NYSE sessions * Verify conflicting original OKX shard rows before deduplication * Isolate optional C5 FRED adapter failures from the live capture index",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/daily_capture/build_capture_index.py": "62211ec8d4ed21ffe9ff351f2c2db8ddcecdb5d0",
+    "scripts/daily_capture/c5_context.py": "82419a120855d7e0c5f2105cbaa60ad346bd2709",
+    "tests/daily_capture/test_c5_context.py": "2dbb919250d4a4eee51d8e036dda9be8dab316ac"
+  },
+  "source_commit_sha": "61dfe6e96886504bb24dd38fbc7389721fa666e6",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-29T00:06:51+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "C5 PR-B: PIT-bound FRED and realized OKX derived context adapters (#2395)"
+}

@@ -2,7 +2,7 @@
   "contract": "ENTRY_SIGNAL_STATE_v1",
   "criteria": {
     "eth_outperforms_btc_24h": false,
-    "ethbtc_above_registered_0_0300": false,
+    "ethbtc_above_registered_0_0300": true,
     "top100_proxy_breadth_ge_50pct": true
   },
   "definition_version": "ENTRY_SIGNAL_DEFINITION_v1_2_CANONICAL_PROMOTION_GUARD",
@@ -28,12 +28,12 @@
     "independent_rotation_confirmation_reason": "PROXY_OR_CANONICAL_COMPATIBILITY_UNCONFIRMED",
     "relative_breadth": {
       "constituent_count": 100,
-      "equal_weight_mean_return_24h_pct": 1.837284,
-      "median_return_24h_pct": 1.228215,
-      "outperforming_btc_count": 59,
-      "outperforming_btc_share": 0.59,
-      "outperforming_eth_count": 61,
-      "outperforming_eth_share": 0.61
+      "equal_weight_mean_return_24h_pct": 1.794688,
+      "median_return_24h_pct": 1.6895,
+      "outperforming_btc_count": 9,
+      "outperforming_btc_share": 0.09,
+      "outperforming_eth_count": 19,
+      "outperforming_eth_share": 0.19
     },
     "rolling_window_confirmation_policy": "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by themselves, independent confirmation.",
     "sensor_relationship_owner": "01_CORE_FRAMEWORK/governance/2026-07-22__sensor-relationship-and-incremental-value-standard__canonical.md",
@@ -48,5 +48,5 @@
     "status": "FORWARD_ONLY_NOT_PROMOTION_READY"
   },
   "state": "WAIT",
-  "updated_at_utc": "2026-11-17T14:18:40.754909+00:00"
+  "updated_at_utc": "2026-12-12T16:21:40.761802+00:00"
 }

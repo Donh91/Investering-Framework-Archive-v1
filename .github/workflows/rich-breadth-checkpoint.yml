@@ -136,8 +136,12 @@ jobs:
             echo "BREADTH_RECOVERY_NOOP no recoverable breadth blocker cleared by this checkpoint"
             exit 0
           fi
-          active=$(gh run list --workflow entry-signal-ledger.yml --limit 20 --json status --jq '[.[] | select(.status=="queued" or .status=="in_progress" or .status=="pending")] | length')
-          if [ "$active" -gt 0 ]; then
+          active=$(python3 scripts/orchestration/workflow_active_count_v1.py --workflow entry-signal-ledger.yml)
+          if [[ ! "$active" =~ ^(0|[1-9][0-9]*)$ ]]; then
+            echo "ENTRY_SIGNAL_ACTIVE_COUNT_INVALID" >&2
+            exit 2
+          fi
+          if [ "$active" != "0" ]; then
             echo "BREADTH_RECOVERY_ALREADY_ACTIVE count=$active"
             exit 0
           fi

@@ -1,8 +1,12 @@
+import './c5-public-readback.test.mjs';
+import {projectC5Context} from '../vnext-live/monday-public-bridge.mjs';
+import {bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation} from '../cycle-participation.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {resolve,relative} from 'node:path';
+import {hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthReadback} from '../kompas-truth-banner.mjs';
 const source=await readFile(new URL('../build-public.mjs',import.meta.url),'utf8');
 const premium=await readFile(new URL('../market-compass-premium.js',import.meta.url),'utf8');
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -38,7 +42,7 @@ function fixture(){
  const forecastPath='04_MARKET_LEARNING/handlekompas/shadow_v2/forecasts/f.json';
  const forecast={contract:'SHADOW_COMPASS_V2_FORECAST_v1',forecast_id:'f',issued_at_utc:now,source_fingerprint:'fp',authority:{automatic_promotion:false},source_bindings:{auto_market_state:{packet_path:autoPath,packet_sha256:auto.hash,packet_generated_at_utc:now},cycle_navigator:{iso_year:2026,iso_week:41,issue_number:29,machine_package_sha256:wp.machine_package_sha256}},model_output:{horizons:{'12h':{direction:'UP'}}}};
  const installForecast=()=>{const f=signed(forecast,'forecast_sha256');files.set(resolve(root,forecastPath),f.raw);pointers.set('shadow',{contract:'SHADOW_COMPASS_V2_LATEST_POINTER_v1',forecast_path:forecastPath,forecast_sha256:f.hash,forecast_id:'f',source_fingerprint:'fp'});};installForecast();
- const context={resolve,relative,createHash,Date,repoRoot:root,COMPASS_POINTER_PATH:'public',INTERNAL_COMPASS_POINTER_PATH:'official',AUTO_MARKET_STATE_POINTER_PATH:'auto',NATIVE_COMPASS_POINTER_PATH:'native',SHADOW_COMPASS_V2_POINTER_PATH:'shadow',STRATEGIC_COMPASS_POINTER_PATH:'strategic',MASTER_MONDAY_HANDOFF_PATH:'handoff',readJson:async p=>pointers.get(p),readFile:async(p,encoding)=>{if(!files.has(p))throw Error('missing');return encoding?files.get(p):Buffer.from(files.get(p));}};
+ const context={projectC5Context,resolve,relative,createHash,Date,bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation,hourlyFloorReadback,inheritedProtectionOrigin,kompasTruthReadback,repoRoot:root,COMPASS_POINTER_PATH:'public',INTERNAL_COMPASS_POINTER_PATH:'official',AUTO_MARKET_STATE_POINTER_PATH:'auto',NATIVE_COMPASS_POINTER_PATH:'native',SHADOW_COMPASS_V2_POINTER_PATH:'shadow',STRATEGIC_COMPASS_POINTER_PATH:'strategic',MASTER_MONDAY_HANDOFF_PATH:'handoff',readJson:async p=>pointers.get(p),readFile:async(p,encoding)=>{if(!files.has(p))throw Error('missing');return encoding?files.get(p):Buffer.from(files.get(p));}};
  vm.createContext(context);vm.runInContext(source.slice(source.indexOf('function verifiedRelative'),source.indexOf('\nasync function buildCompassEventSnapshot'))+';globalThis.run=buildFullStackReadback;globalThis.digest=verifiedRawDigest;',context);
  return {root,files,pointers,forecast,installForecast,autoPath,officialPath,projectionPath,weeklyPath,weeklyPointer:wp,context,run:()=>context.run({compass_id:'c',issued_at_utc:now,data_status:'OK',action_now:'HOLD'},wp,{issue_number:29})};
 }
@@ -97,7 +101,7 @@ for(const mode of ['missing','tampered','wrong-issue','valid']){
  if(mode==='valid')f.files.set(path,oldRaw);
  if(mode==='tampered')f.files.set(path,JSON.stringify({issue_number:28,changed:true}));
  if(mode==='wrong-issue'){f.files.set(path,JSON.stringify({issue_number:27}));f.forecast.source_bindings.cycle_navigator.machine_package_sha256=hash(f.files.get(path));}
- f.installForecast();result=await f.run();assert.equal(result.shadow.status,mode==='valid'?'STALE_RESEARCH':'UNVERIFIED');
+ f.installForecast();result=await f.run();assert.equal(result.shadow.status,mode==='valid'?'FRESH_RESEARCH':'UNVERIFIED');
  assert.equal(result.shadow.horizons['12h']?.direction,mode==='valid'?'UP':undefined);
 }
 // The original public bytes must be independently bound to the same Official
@@ -133,7 +137,30 @@ for(const mode of ['missing-pointer','missing-file','wrong-public-digest','wrong
  if(mode==='wrong-source-status')internal.data_status='DEGRADED';
  result=await f.run();
  assert.equal(result.source_status.official,'DEGRADED','Public projection binding: '+mode);
+ assert.equal(result.truth_banner,null,'Truth banner with unbound public projection: '+mode);
  assert.notEqual(result.shadow.status,'ALIGNED_RESEARCH','No validated shadow source when public pointer mismatched: '+mode);
+}
+// The site-only floor line must fail closed when either input's bytes drift.
+for(const mode of ['valid','tampered-forecast-freeze','tampered-auto-packet']){
+ const f=fixture();
+ const closed='2026-10-10T11:00:00Z',available='2026-10-10T11:15:00Z';
+ const auto=signed({contract:'AUTO_MARKET_STATE_PACKET_v1',packet_generated_at_utc:available,
+  normalized_state:{live_market:{observation_open_utc:'2026-10-10T10:00:00Z',
+   observation_semantics:'COMPLETED_1H_CANDLE_CLOSE_VALUE_ON_CANDLE_OPEN_LABEL',btc_usdt:59000}},
+  source_health:{hourly_market:{status:'PASS',classification:'GITHUB_POINTER_TARGET_CHAIN_VALID',
+   freshness:{status:'PASS',source_observation_freshness:{status:'PASS',timestamp:closed,max_age_seconds:10800}}}}},
+  'packet_sha256');
+ f.pointers.set('auto',{packet_path:f.autoPath,packet_generated_at_utc:available,packet_sha256:auto.hash});
+ f.files.set(resolve(f.root,f.autoPath),mode==='tampered-auto-packet'?auto.raw.replace('59000','58000'):auto.raw);
+ const freeze=JSON.stringify({btc_range_low:60000,price_quote:{BTC:'USDT'},daily_price_path:{
+  contract:'CN_FROZEN_DAILY_PRICE_PATH_v1',forecast_week:'2026-W41',BTC:{points:
+    Array.from({length:7},(_,i)=>({day:i+1,low:59000}))}}});
+ const freezePath=resolve(f.root,f.weeklyPointer.week_dir,'CYCLE_NAVIGATOR_FORECAST_FREEZE.json');
+ f.weeklyPointer.forecast_freeze_sha256=hash(freeze);
+ f.files.set(freezePath,mode==='tampered-forecast-freeze'?freeze.replace('60000','70000'):freeze);
+ const seen=await f.context.run(null,f.weeklyPointer,{issue_number:29,
+   generated_unix:Date.parse('2026-10-05T10:00:00Z')/1000});
+ assert.equal(seen.hourly_floor_observation?.assets[0].price,mode==='valid'?59000:undefined,mode);
 }
 // Native metadata must come from the hash-verified target, not a mutable pointer.
 for(const mode of ['valid','valid-degraded','health','time','scalar-health','missing-health-status','unknown-health-status']){
@@ -143,6 +170,42 @@ for(const mode of ['valid','valid-degraded','health','time','scalar-health','mis
  result=await f.run();assert.equal(result.source_status.native,['valid','valid-degraded'].includes(mode)?'SOURCE_ALIGNED':'UNVERIFIED','Producer native health schema: '+mode);
  if(['valid','valid-degraded'].includes(mode)){assert.equal(result.native.data_health,mode==='valid-degraded'?'DEGRADED':'PASS');assert.equal(result.native.now,'HOLD_WAIT');}
  assert.doesNotMatch(JSON.stringify(result.native),/MUST_NOT_BE_PUBLISHED|PRIVATE_UNKNOWN_STATUS/);
+}
+// Both live fields use the real builder and do not borrow a weekly or Official source.
+for(const mode of ['valid','tampered-native','wrong-auto','missing-native','weekly-mismatch','official-mismatch']){
+ const f=fixture(),auto=f.pointers.get('auto'),now=auto.packet_generated_at_utc;
+ const path='04_MARKET_LEARNING/handlekompas/runs/live.json';
+ const expiry=hours=>new Date(Date.parse(now)+hours*3600000).toISOString();
+ const row={state:'OBSERVED_PROXY',coverage:'TOP100_FULL_RANK_WINDOW',advancing:'MAJORITY',outperforming_btc:'MAJORITY',outperforming_eth:'HALF'};
+ const run={contract:'NATIVE_HANDLEKOMPAS_v1',action:{NOW:'HOLD_WAIT'},source:{packet_sha256:mode==='wrong-auto'?'b'.repeat(64):auto.packet_sha256},DATA_HEALTH:{status:'DEGRADED'},generated_at_utc:now,
+  cycle_participation:{contract:'CN_CYCLE_PARTICIPATION_READBACK_v1',semantics:'OBSERVED_24H_RELATIVE_PERFORMANCE_NOT_CAPITAL_FLOW',authority:'DESCRIPTIVE_ONLY_NO_ACTION_OR_FORECAST',status:'OBSERVED_PARTICIPATION',observed_at_utc:now,valid_until_utc:expiry(8),relative_leader:'ETH',phase:'UNAVAILABLE',rotation_confirmed:false,buckets:{LARGE_ALT_PROXY:row,MID_ALT_PROXY:row,SMALL_ALT_PROXY:{...row,coverage:'TOP100_TAIL_ONLY_NOT_FULL_SMALL_CAP_UNIVERSE'},MICROCAP_PROXY:{state:'UNAVAILABLE'},MEMES:{state:'UNAVAILABLE'}}},
+  altseason_readback:{contract:'CN_ALTSEASON_OBSERVATION_v1',source:'BLOCKCHAINCENTER_90D',authority:'CONTEXT_ONLY_NO_TRANSITION_OR_ETA',status:'OBSERVED',state:'ALTCOIN_SEASON',observed_at_utc:now,valid_until_utc:expiry(24)}};
+ const n=signed(run,'handlekompas_sha256');
+ if(mode!=='missing-native')f.files.set(resolve(f.root,path),mode==='tampered-native'?n.raw.replace('ALTCOIN_SEASON','BITCOIN_SEASON'):n.raw);
+ f.pointers.set('native',{handlekompas_path:path,handlekompas_sha256:n.hash,source_packet_sha256:auto.packet_sha256,NOW:'HOLD_WAIT',data_health:'DEGRADED',generated_at_utc:now});
+ if(mode==='weekly-mismatch')f.weeklyPointer.machine_package_sha256='a'.repeat(64);
+ if(mode==='official-mismatch')f.pointers.get('official').source_packet_sha256='b'.repeat(64);
+ const result=await f.run(),valid=['valid','weekly-mismatch','official-mismatch'].includes(mode);
+ assert.equal(result.native_cycle_participation_binding?.readback.relative_leader,valid?'ETH':undefined,mode);
+ assert.equal(result.native_altseason_binding?.readback.state,valid?'ALTCOIN_SEASON':undefined,mode);
+}
+// T6 research pointer is independently checked against exact observation bytes.
+for(const mode of ['valid','tampered','missing','wrong-path','wrong-event','authority']){
+ const f=fixture(),at=f.pointers.get('auto').packet_generated_at_utc;
+ const root='research/framework_memory/rotation_survival_forward_rows/';
+ const path=root+'observations/'+at.slice(0,10)+'_'+'a'.repeat(20)+'.json';
+ const authority={binding:false,market_interpretation:'NONE',canonical_acceptance:false,state_change:false,portfolio_action:false,market_threshold_change:false,model_weight_change:false,research_only:true};
+ const o={contract:'ROTATION_SURVIVAL_OBSERVATION_v1',authority:{...authority},event:'NO_ELIGIBLE_FIRST_CROSS',observed_at_utc:at,
+  source_packet_sha256:'b'.repeat(64),retrospective_creation:false,active_sequence_id_before:null,first_cross_detected:false,right_censored:true,
+  axes:{private:'DO_NOT_PUBLISH'}};
+ if(mode==='authority')o.authority.portfolio_action=true;
+ const raw=JSON.stringify(sort(o))+'\n';
+ f.pointers.set(resolve(f.root,root+'LATEST.json'),{contract:'ROTATION_SURVIVAL_LATEST_v1',authority,event:mode==='wrong-event'?'FIRST_CROSS_FROZEN':o.event,
+  observation_path:mode==='wrong-path'?root+'observations/../secret.json':path,observation_sha256:hash(raw),observed_at_utc:at,active_sequence_id:null});
+ if(mode!=='missing')f.files.set(resolve(f.root,path),mode==='tampered'?raw.replace('DO_NOT_PUBLISH','ALTERED'):raw);
+ const r=await f.run();
+ assert.equal(r.t6_research_observation?.event,mode==='valid'?'NO_ELIGIBLE_FIRST_CROSS':undefined,mode);
+ assert.doesNotMatch(JSON.stringify(r.t6_research_observation),/DO_NOT_PUBLISH|ALTERED/);
 }
 // Preserve Python integral-float bytes rather than parse/stringify reconstruction.
 f=fixture();const raw='{"contract":"FLOAT_TEST","number":1.0}';const digest=hash(raw),withDigest='{"contract":"FLOAT_TEST","number":1.0,"z_sha256":"'+digest+'"}';assert.equal(f.context.digest(withDigest,JSON.parse(withDigest),'z_sha256',digest),true);assert.equal(f.context.digest(withDigest.replace('1.0','2.0'),JSON.parse(withDigest.replace('1.0','2.0')),'z_sha256',digest),false);
@@ -194,3 +257,31 @@ assert.doesNotMatch(render('OK'),/SCHEDULED UPDATE DELAYED/);
  assert.match(missing,/MONDAY BASELINE · SOURCE UNVERIFIED/);
 }
 console.log('FULL_STACK_READBACK_REGRESSION_PASS');
+
+// M3: independent freshness clock, verified historical packet and separate alignment.
+for(const [issueAge,packetAge,expected] of [[20,1,'STALE_RESEARCH'],[1,13,'STALE_RESEARCH'],[1,1,'FRESH_RESEARCH'],[1,-1,'STALE_RESEARCH'],[-1,1,'STALE_RESEARCH']]){
+ const f=fixture(),now=Date.parse(f.pointers.get('auto').packet_generated_at_utc),issued=new Date(now-issueAge*3600000).toISOString(),asof=new Date(now-(issueAge+packetAge)*3600000).toISOString();
+ const path='04_MARKET_LEARNING/entry_signals/auto_market_state/runs/historical.json';
+ const packet=signed({contract:'AUTO_MARKET_STATE_PACKET_v1',packet_generated_at_utc:asof,fixture_source_identity:'historical-distinct'},'packet_sha256');
+ assert.notEqual(packet.hash,f.pointers.get('auto').packet_sha256);
+ f.files.set(resolve(f.root,path),packet.raw);f.forecast.issued_at_utc=issued;
+ f.forecast.source_bindings.auto_market_state={packet_path:path,packet_sha256:packet.hash,packet_generated_at_utc:asof};f.installForecast();
+ const result=await f.run();assert.equal(result.shadow.status,expected);assert.equal(result.shadow.current_source_aligned,false);assert.equal(result.shadow.official_source_aligned,false);
+ assert.equal(result.shadow.authority,'RESEARCH_ONLY_NO_ACTION_PERMISSION');
+}
+
+// Exercise actual retained /legacy/ renderer, not just the new root consumer.
+{
+ const legacy=await readFile(new URL('../compass-product-v5.js',import.meta.url),'utf8');
+ const context={esc:v=>String(v??''),words:v=>String(v??''),copy:v=>String(v??''),friendlyAction:v=>v};
+ vm.createContext(context);vm.runInContext(legacy.slice(legacy.indexOf('function fullStackSection('),legacy.indexOf('\nfunction render(c,e)'))+';globalThis.renderLegacy=fullStackSection;',context);
+ const render=status=>context.renderLegacy({data_status:'OK',full_stack:{contract:'PUBLIC_COMPASS_FULL_STACK_READBACK_v1',source_status:{official:'VERIFIED'},official_action:'HOLD',shadow:{status,horizons:{'1_3d':{direction:'UP',interpretation:'Verified fixture narrative'}}}}});
+ assert.match(render('FRESH_RESEARCH'),/Fresh research · separate source/);
+ assert.match(render('FRESH_RESEARCH'),/Verified fixture narrative/);
+ assert.match(render('FRESH_RESEARCH'),/<span>1–3D<\/span><strong>UP<\/strong>/);
+ assert.match(render('ALIGNED_RESEARCH'),/Source-aligned outlook/);
+ assert.match(render('STALE_RESEARCH'),/STALE · UP/);
+ assert.doesNotMatch(render('STALE_RESEARCH'),/Verified fixture narrative/);
+ assert.match(render('UNVERIFIED'),/<span>1–3D<\/span><strong>UNVERIFIED<\/strong>/);
+ assert.doesNotMatch(render('UNVERIFIED'),/Verified fixture narrative/);
+}

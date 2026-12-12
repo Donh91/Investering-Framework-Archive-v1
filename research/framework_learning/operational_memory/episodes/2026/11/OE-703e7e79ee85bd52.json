@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "tests/agents/test_s1_pr_repair_learning_skill.py",
+    "tests/exact_pr_head_support.py",
+    "tests/research/test_hre_shadow_transfer_v1.py",
+    "tests/test_exact_pr_head_support.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-703e7e79ee85bd52",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Two tests ran 'git fetch --depth=1' in the shared checkout on pull_request events, flipping a full clone to shallow=True. Later in the same pytest session the persistence replay then failed with PINNED_GIT_HISTORY_INCOMPLETE_OR_REWRITTEN: shallow=True (#2340 test job 139451092480), while the dedicated Shared Row gate on the same merge replayed 82/82 with shallow=false. - tests/exact_pr_head_support.py: #2315 blob 95c45445, byte-exact - tests/research/test_hre_shadow_transfer_v1.py: #2315 blob b8c6a7d9, byte-exact - tests/agents/test_s1_pr_repair_learning_skill.py: minimal edit of main, ensure_",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "tests/agents/test_s1_pr_repair_learning_skill.py": "14c975c205ea197a7d03ee0d758ed6bc44fc612a",
+    "tests/exact_pr_head_support.py": "95c45445cc434d286c30483ca000da08d660e67b",
+    "tests/research/test_hre_shadow_transfer_v1.py": "b8c6a7d96ac5d372b57b76984a5c7c716816ea4f",
+    "tests/test_exact_pr_head_support.py": "247657cc54a656e68e07057a578c7f5875f6f176"
+  },
+  "source_commit_sha": "703e7e79ee85bd52a27615fa8c8ef368ef140c7c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-30T13:13:40+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "tests: fetch exact PR heads without shallowing the shared checkout (#2417)"
+}

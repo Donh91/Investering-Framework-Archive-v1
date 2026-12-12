@@ -162,6 +162,7 @@ def build_context(repo_root: Path, now: datetime) -> dict[str, Any]:
             "weekly_adjudication_summary": weekly_summary,
             "weekly_escalation_queue": escalation,
             "shadow_registry_summary": shadow.get("summary"),
+            "shadow_registry_clock": {"week": shadow.get("week"), "generated_at_utc": shadow.get("generated_at_utc")},
             "shared_row_snapshot": {
                 "contract": shared.get("contract"),
                 "status": shared.get("status"),

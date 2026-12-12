@@ -163,16 +163,19 @@ function paint(model){
  const steps=$('official-pilot-path');steps.replaceChildren();
  for(const phrase of model.path_phases){
   const el=make('li','',lang(DA_PHASES[phrase]||phrase,phrase));
-  if(model.path_current_phase===phrase)el.setAttribute('aria-current','step');
+  // The weekly reference is not an active live position; no aria-current or blue marker.
+  if(model.path_reference_kind==='FROZEN_WEEK_REFERENCE'&&model.path_current_phase===phrase)
+   el.setAttribute('data-reference-kind','FROZEN_WEEK_REFERENCE');
   steps.append(el);
  }
- $('official-pilot-phase-note').textContent=model.rotation_confirmed?
-  lang('Kildebekræftet fase: '+model.path_current_phase,'Source-confirmed phase: '+model.path_current_phase):
+ $('official-pilot-phase-note').textContent=model.path_reference_kind==='FROZEN_WEEK_REFERENCE'?
+  lang('Ugens modelreference: '+(DA_PHASES[model.path_current_phase]||model.path_current_phase)+' · Aktuel fase og kapitalrotation ikke bekræftet.',
+   'Weekly model reference: '+model.path_current_phase+' · Current phase and capital rotation not confirmed.'):
   model.path_weekly_alignment!=='ALIGNED'?
   lang('Ugentlig kildebinding afventer. Ingen blå positionsmarkør.','Weekly source alignment pending. No blue position marker.'):
   lang('Aktuel fase ikke fastslået. Ingen blå positionsmarkør.','Current phase not established. No blue position marker.');
  $('official-pilot-gate').textContent=model.path_next_gate?
-  lang('NÆSTE KILDEGATE · ','NEXT SOURCE GATE · ')+model.path_next_gate:
+  lang('UGENS KILDEGATE · ','WEEKLY SOURCE GATE · ')+model.path_next_gate:
   lang('Ingen understøttet næste fase eller ETA.','No supported next phase or ETA.');
 }
 async function fetchJson(url){

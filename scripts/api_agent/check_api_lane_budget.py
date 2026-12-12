@@ -11,7 +11,7 @@ SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
 from api_agent.api_gateway import PRICES_PER_MILLION, estimate_cost
-from lib.evidence_io import cost_receipt_identity, created_utc, finite_nonnegative, json_evidence_paths, load_evidence
+from lib.evidence_io import budget_receipt, cost_receipt_identity, created_utc, finite_nonnegative, json_evidence_paths, load_evidence
 
 
 def parse_created(value: dict) -> datetime | None:
@@ -75,6 +75,11 @@ def main() -> None:
             value = evidence.value
             if not isinstance(value, dict):
                 errors.append({"path": str(path), "reason": "RECEIPT_OBJECT_REQUIRED"})
+                continue
+            try:
+                value = budget_receipt(value)
+            except ValueError as exc:
+                errors.append({"path": str(path), "reason": str(exc)})
                 continue
             if task_of(value) != args.task:
                 continue

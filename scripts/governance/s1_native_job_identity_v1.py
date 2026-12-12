@@ -14,6 +14,17 @@ import os
 import re
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+import importlib.util as _importlib_util
+from pathlib import Path as _Path
+
+# Grok #187 N2: one import-shadow rule shared with the manifest reader, loaded by exact
+# file location (no sys.path change) so this module keeps working as a package member
+# (tests) and as a sibling import (s1_tick_brief_v1).
+_spec = _importlib_util.spec_from_file_location(
+    "_s1_standing_policy_for_job_identity", _Path(__file__).resolve().parent / "s1_standing_policy_v1.py")
+_standing = _importlib_util.module_from_spec(_spec)
+_spec.loader.exec_module(_standing)
+is_import_shadow_path = _standing.is_import_shadow_path
 
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 PATH = "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json"
@@ -293,6 +304,7 @@ def _safe_changed_paths(files, release_class, policy):
         if any(not isinstance(path, str) or not path or path.startswith("/")
                or ".." in path.split("/") or path in prohibited
                or path.startswith(tuple(prefixes))
+               or is_import_shadow_path(path, executed)
                or (release_class == "DOCS_ONLY" and not path.lower().endswith(
                    (".md", ".txt", ".rst"))) for path in paths):
             return False

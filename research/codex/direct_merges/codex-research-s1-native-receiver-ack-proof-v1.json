@@ -1,0 +1,25 @@
+{
+  "contract": "CODEX_RESEARCH_DIRECT_MERGE_RECEIPT_v1",
+  "status": "DIRECT_MERGE_VERIFIED",
+  "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+  "authority": "OBSERVABILITY_ONLY_NO_COMPLETION_AUTHORITY",
+  "signature": "19427e2aa5b87c1b2426",
+  "candidate_id": "codex-research-s1-native-receiver-ack-proof-v1",
+  "candidate_sha256": "632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7",
+  "task_contract_sha256": "b8d37224b3ac0b3bcf77d6be90b6421c526bedf1fa6cd1c2c7ec1d1176ece609",
+  "branch": "repair/s1-g1-native-ack-proof-20261104",
+  "pr_number": 1885,
+  "merge_commit_sha": "20b2ceb12c32e6501f2f2e7142e25326191b9a2e",
+  "merged_at_utc": "2026-11-04T16:56:15Z",
+  "verified_at_utc": "2026-12-08T13:32:27Z",
+  "post_fix_gate": "Native authenticated recipient ACK and downstream actual job result on an original legitimate work_id, current main/blob readback, independent technical review, positive/negative/mutation tests, one natural G1 case before VERIFIED",
+  "verification_evidence": [
+    "GitHub PR #1885 merged from exact branch repair/s1-g1-native-ack-proof-20261104 at 20b2ceb12c32e6501f2f2e7142e25326191b9a2e; source HEAD c838edacb40c37e82bd663f9c24631b81c509279.",
+    "GitHub API readback on 2026-12-08: merged=true, merge_commit_sha 20b2ceb12c32e6501f2f2e7142e25326191b9a2e, merged_at 2026-11-04T16:56:15Z; local git merge-base --is-ancestor confirms the merge commit is an ancestor of main dce3af531553581bfa18c6e619f350e9a0cbf8bd.",
+    "The PR #1885 body cites this exact intake path and candidate SHA-256 632c88d9673c2dd564b5839de27c97da554175bc9b5e7afa8ad059016931b3e7, equal to the ledger candidate_sha256.",
+    "PR #1885 changes scripts/governance/s1_native_handoff_auth_v1.py, tests/governance/test_s1_native_handoff_auth_v1.py and .github/workflows/framework-learning-supervisor.yml. The natural G1 case required by the post_fix_gate is not claimed here.",
+    "This is existing-lifecycle merge reconciliation only (FRONTIER-HEALTH-REVIEW-20261208 C_ledger section 6): POST_FIX_OBSERVATION, not RESOLVED. No claim that the post_fix_gate is met, no natural post-fix verification, no completion and no code dispatch.",
+    "Do not dispatch a duplicate implementation; the existing controller should consume this receipt into POST_FIX_OBSERVATION with post_fix_gate_status REQUIRED_NOT_YET_VERIFIED."
+  ],
+  "receipt_sha256": "4c126c2e717bbe594d895b1d8c203a2acf45c256bb388289b365337443f53013"
+}

@@ -1,0 +1,168 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2026-12-03T16:00:00Z",
+  "bar_open_utc": "2026-12-03T15:00:00Z",
+  "cause_code": "SHADOW_HEAT_DOWNSIDE_ESCALATION",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2026-12-03T16:17:54Z",
+  "heat": {
+    "crossed_legs": [
+      "btc_24h_tape"
+    ],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-03T15:00:00Z",
+        "close": 54682.14,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-02T15:00:00Z",
+        "reference_close": 59707.26,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -8.416263
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-03T15:00:00Z",
+        "close": 1611.11,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-02T15:00:00Z",
+        "reference_close": 1667.83,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -3.400826
+      },
+      "median_24h": {
+        "age_seconds": 11367.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-03T13:08:27Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "0c552e177f472bde33a3ecb85c97e587b2e52dbecd530301f394f6b62bcfcae3",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -7.39983
+      }
+    },
+    "reason": "USABLE_LEG_CROSSED",
+    "state": "HOT_DOWNSIDE_REASSESSMENT"
+  },
+  "heat_already_hot_because": [
+    "LIVE_HEAT_ALREADY_HOT_DOWNSIDE"
+  ],
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "ESCALATION",
+  "live_comparator": {
+    "cause_codes": [],
+    "dispatch": false,
+    "heat_inputs": {
+      "btc_return_24h_pct": -13.63762,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": -9.34792,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -7.39983
+    },
+    "heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "prior_heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "reason": "NO_MATERIAL_CHANGE"
+  },
+  "p1": {
+    "armed_before": true,
+    "asset": "BTC",
+    "bar_close_utc": "2026-12-03T16:00:00Z",
+    "bar_open_utc": "2026-12-03T15:00:00Z",
+    "below_line": true,
+    "close": 54682.14,
+    "drawdown_from_prior24h_peak_pct": -8.564426,
+    "fired": true,
+    "prior24h_peak_bar_open_utc": "2026-12-02T19:00:00Z",
+    "prior24h_peak_close": 59804.01,
+    "status": "USABLE",
+    "threshold_pct": -5.0
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-c478f450d1ffcb2e",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-03T15:00:00Z",
+        "close": 54682.14,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-02T15:00:00Z",
+        "reference_close": 59707.26,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -8.416263
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-03T15:00:00Z",
+        "close": 1611.11,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-02T15:00:00Z",
+        "reference_close": 1667.83,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -3.400826
+      },
+      "median_24h": {
+        "age_seconds": 11367.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-03T13:08:27Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "0c552e177f472bde33a3ecb85c97e587b2e52dbecd530301f394f6b62bcfcae3",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -7.39983
+      }
+    },
+    "legs_fired": [
+      "btc_24h_tape"
+    ],
+    "source": {
+      "breadth_binding": {
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "sha256": "0c552e177f472bde33a3ecb85c97e587b2e52dbecd530301f394f6b62bcfcae3"
+      },
+      "hourly_retrieved_at_utc": "2026-12-03T16:06:11Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20261203T160611Z_46c4a02ec50e",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/03/160611_HOURLY_SEQUENCE_20261203T160611Z_46c4a02ec50e.json",
+      "hourly_window_end_utc": "2026-12-03T16:00:00Z",
+      "source_commit": "5413f16127289078ae66cd0e4de4b9024db5356a",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-02.csv",
+          "sha256": "3ef9467b27887acc1d7560e46ac7378af45ded89b2a8f05c969ca6a416360d1e"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-03.csv",
+          "sha256": "1796468096eac3182ca46f583e241613767e9e9566622e04c48f566a95008e2d"
+        }
+      ]
+    }
+  }
+}

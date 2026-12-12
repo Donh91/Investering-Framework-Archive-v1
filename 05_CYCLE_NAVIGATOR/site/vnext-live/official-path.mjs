@@ -6,7 +6,9 @@
  */
 export const PATH_CONTRACT = 'CN_PATH_SOURCE_PRESENTATION_v1';
 
-const PHASES = Object.freeze([
+// Canonical ten-phase PATH vocabulary [key, English, Danish]. Other views
+// (for example the schematic cycle map) must reuse these names verbatim.
+export const PATH_PHASES = Object.freeze([
   ['BTC','BTC leadership','BTC-lederskab'],
   ['ETH','Ethereum leadership','ETH-lederskab'],
   ['LARGE_MID','Large + mid rotation','Rotation til large og mid caps'],
@@ -18,6 +20,7 @@ const PHASES = Object.freeze([
   ['PROTECTION','Exit / protection','Exit og beskyttelse'],
   ['REENTRY','Cooldown / re-entry','Afkøling og re-entry']
 ]);
+const PHASES = PATH_PHASES;
 const LABEL = Object.freeze({
   da:{
     noSource:'Kilde utilgængelig',archived:'Arkiv · ikke live',observed:'Dokumenteret reference',

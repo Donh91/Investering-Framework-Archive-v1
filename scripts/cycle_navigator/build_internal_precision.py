@@ -952,7 +952,8 @@ def build_box(scorecard: dict[str, Any], current_freeze: dict[str, Any], generic
     critique = str(scorecard.get("self_critique") or "None recorded.").replace("\n", " ").strip()
     lines = [
         f"┌─ INTERN PRECISION — CN #{scorecard['issue_scored']} → W{scorecard['completed_iso_week']:02d} ─",
-        f"Weekly structural {compact_score(scorecard.get('public_weekly_structural_score'))} | Intraday {compact_score(intraday)} | Mature coverage {scorecard['accounted_parameter_count']}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('mature_coverage_pct'))})",
+        # "Accounted" counts NOT_EVALUABLE rows; "Scored" is the real coverage (CN repair item 6).
+        f"Weekly structural {compact_score(scorecard.get('public_weekly_structural_score'))} | Intraday {compact_score(intraday)} | Accounted {scorecard['accounted_parameter_count']}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('mature_coverage_pct'))}) | Scored {scorecard.get('scored_parameter_count')}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('scored_coverage_pct'))})",
         f"Regime {compact_score(fam.get('regime'))} | ETH/BTC {compact_score(fam.get('ethbtc'))} | Breadth {compact_score(fam.get('breadth'))} | Leadership {compact_score(fam.get('leadership'))}",
         f"Rotation {compact_score(fam.get('rotation'))} | Altseason {compact_score(fam.get('altseason'))} | BTC range {compact_score(fam.get('btc_range'))} | ETH range {compact_score(fam.get('eth_range'))}",
         f"D1–2 {compact_score(fam.get('intraday_day_1_2'))} | D3–4 {compact_score(fam.get('intraday_day_3_4'))} | D5–7 {compact_score(fam.get('intraday_day_5_7'))}",
@@ -966,7 +967,7 @@ def build_box(scorecard: dict[str, Any], current_freeze: dict[str, Any], generic
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
-    ap.add_argument("--model", default="gpt-5.6-terra")
+    ap.add_argument("--model", default="gpt-6.1-terra")
     ap.add_argument("--max-output-tokens", type=int, default=5000)
     args = ap.parse_args()
     repo = args.repo_root.resolve()

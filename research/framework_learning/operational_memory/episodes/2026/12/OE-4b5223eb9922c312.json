@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/site/SITE_CONTRACT.md",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/next-browser.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/promote-root.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/promote-root.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/retire-versions.mjs",
+    "05_CYCLE_NAVIGATOR/site/tests/verify-pages-parity.mjs"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "05_CYCLE_NAVIGATOR",
+  "episode_id": "OE-4b5223eb9922c312",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "cn-site-one-canonical-public-site-vnext-next",
+  "operation_type": "HARDEN",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Owner decision 2026-12-02: / is the official site, the rest are retired. Retired pages become redirect stubs to /; no workflow edit, no tracked file deleted. Detached review APPROVE at c866bf029a5dab02cf823444c8d27b81c507eadb; owner-present merge 2026-12-02.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/site/SITE_CONTRACT.md": "dae5b84fe6db9fae200ba4ddbb9e6a4292a6e0a2",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/next-browser.test.mjs": "87507dc453de223670c88fdf41a51fc9201631e7",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/promote-root.mjs": "59bdfd6c466ececf154b34ffcf32ade2f032ef5b",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/promote-root.test.mjs": "fad638bc51900196439dc8c1134f370ac8c9dbf3",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/retire-versions.mjs": "103d620e60b7d0553b8eb985ffe5fbf1d1184da8",
+    "05_CYCLE_NAVIGATOR/site/tests/verify-pages-parity.mjs": "b096c3de501070c4a083a5d74de0767ad966fab8"
+  },
+  "source_commit_sha": "4b5223eb9922c312a7d43e9e9acf6182be0b9a9c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-02T20:15:04Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "CN site: one canonical public site, retire /vnext/, /next/, /legacy/ and kompas-pro-test (#2439)"
+}

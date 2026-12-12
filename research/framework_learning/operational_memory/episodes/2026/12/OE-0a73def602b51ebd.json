@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py",
+    "scripts/cycle_navigator/weekly_offline_issuer.py",
+    "scripts/cycle_navigator/weekly_self_calibration.py",
+    "tests/cycle_navigator/test_weekly_self_calibration.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-0a73def602b51ebd",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Score the frozen prior CN issue against the completed week's committed hourly archive, point in time at the publication slot, and persist 05_CYCLE_NAVIGATOR/self_calibration/<Y>/W<nn>.json with its sha in the source manifest. Render a \"Prior week, scored\" section into the readable and X-ready texts (public migration CN_PUBLIC_SELF_CALIBRATION_v1). Prospective only: first scored week 2026-W49 inside the W50 issue; earlier weeks are untouched so replays stay byte-identical. Missing or late rows are UNTESTABLE, never a pass. Fail-soft: an unavailable input renders \"UNAVAILABLE: <reason>\" and neve",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py": "955f4724770b21239970be0ada65325319cde600",
+    "scripts/cycle_navigator/weekly_offline_issuer.py": "04ea8cd64482c1c07b8c241f132aad9edd896f88",
+    "scripts/cycle_navigator/weekly_self_calibration.py": "2a16fa18989e6b21af1b67a1e544ad320918cdda",
+    "tests/cycle_navigator/test_weekly_self_calibration.py": "6af9775417f2d4490dc82ce6ccfe1877decc4adc"
+  },
+  "source_commit_sha": "0a73def602b51ebd71a4f9e43d3bca643baef4ee",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T16:35:37Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "CN weekly self-calibration (backward scoring) (#2449)"
+}

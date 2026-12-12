@@ -1,0 +1,54 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/daily-raw-owner-capture.yml",
+    ".github/workflows/data-terminal-shadow-manual.yml",
+    "00_FMOS/S1/BOOTSTRAP.txt",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "02_DATA_PING/data_terminal/source_registry/fred_csv_macro_core.json",
+    "scripts/daily_capture/build_capture_index.py",
+    "scripts/data_terminal/fred_csv_collector.py",
+    "scripts/data_terminal/fred_multiseries_live_adapter.py",
+    "tests/daily_capture/test_fred_macro_freshness_propagation.py",
+    "tests/data_terminal/test_fred_csv_collector.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-df3d219c352cb54d",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "c5-admit-vix-term-structure-capture-existing-owner",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "fix(C5): admit VIX term structure capture on existing owner, derived-only publication (#2394)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/daily-raw-owner-capture.yml": "a8778aec99f08afd22c16c3cb000cbe01fee77e1",
+    ".github/workflows/data-terminal-shadow-manual.yml": "65eabfd505ac0bb37b90c6b3bfe1ace18ce9e1f5",
+    "00_FMOS/S1/BOOTSTRAP.txt": "61bb880a9e1554820ffa433ec77c265a784d7242",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "b0f383137443ad4b7fee0195074ca00bf77ee0cd",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "63082107d4271ebfbe2a654ef018414922b7300a",
+    "02_DATA_PING/data_terminal/source_registry/fred_csv_macro_core.json": "eb588fa1c5e76bbeca46ed4353184c1e9bc92cf7",
+    "scripts/daily_capture/build_capture_index.py": "ab24c2d1440b93deefd58c6cc64f38a556a7bf5a",
+    "scripts/data_terminal/fred_csv_collector.py": "f69507bff9b5ae3350cafc55199c3d58d025ea36",
+    "scripts/data_terminal/fred_multiseries_live_adapter.py": "021bc17c0e37c5abfac2916e69aae28a66b6674d",
+    "tests/daily_capture/test_fred_macro_freshness_propagation.py": "3f67b9e15d96b49430f033c5ff09894ed827b0a9",
+    "tests/data_terminal/test_fred_csv_collector.py": "6adee7afd1878a753c0c16a8950d343027cea786"
+  },
+  "source_commit_sha": "df3d219c352cb54df1cd5b498f339f244e9d71c3",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-29T00:04:59+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(C5): admit VIX term structure capture on existing owner, derived-only publication (#2394)"
+}

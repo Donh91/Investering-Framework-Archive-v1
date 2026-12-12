@@ -3,9 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
+import {SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount} from './system-cutover.mjs';
 import {readOfficialCompassPath} from './compass/official-compass-path.mjs';
 import {readOfficialGraphB,replayObservedUntil} from './graph-b/official-source-adapter.mjs';
 import {sourceOnlyPriceRangeProof} from './proof/price-range-proof.mjs';
+import {renderCompletedForecast} from './proof/completed-forecast.mjs';
+import {renderHistoryStrip} from './proof/history-strip.mjs';
 
 function snapshot({last=168}={}){
  const start=Date.parse('2026-10-19T00:00:00Z'),hour=3600000;
@@ -77,7 +80,8 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
  const context={document:doc,window:{addEventListener(){},matchMedia:()=>({matches:false})},
   fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,CustomEvent:class{constructor(type){this.type=type}},
   setTimeout:timer,clearTimeout:id=>timers.delete(id),setInterval:timer,clearInterval:id=>timers.delete(id),
-  readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,
+  readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,renderCompletedForecast,renderHistoryStrip,
+  SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,
   sourceReadbackProofRows:()=>[],console,navigator:{}};
  let source=(await readFile(new URL(path,import.meta.url),'utf8'))
   .replace(/^import .*;\n/gm,'').replaceAll('import.meta.url',JSON.stringify('https://test.invalid/next/assets/app.js'));
@@ -179,6 +183,84 @@ test('P2-C Proof renders timestamp and SLA separately from provisional score; op
  assert.match(h.get('proof-freshness').textContent,/STALE.*Freshness limit/);
  h.buttons.proofStep[2].click();assert.match(h.get('proof-focus').textContent,/75/);
  assert.equal(h.get('proof-freshness').dataset.freshness,'stale');
+});
+test('Proof shows the last completed week from the completed receipt, never a stale pointer',async()=>{
+ const latest=snapshot();
+ // Stale pointers that must never be shown as the completed week.
+ latest.public_series.latest_published={public_issue_number:20,forecast_week:'2026-W33'};
+ latest.range_score={forecast_week:'2026-W31',issue_scored:18,price_range_score:99.9};
+ const finalWeek={public_issue_number:29,forecast_week:'2026-W42',price_range_score:61.25,status:'FINAL_DUAL_TRACK'};
+ latest.public_series.latest_completed_score={...finalWeek,market_structure_status:'ANALYSIS_ONLY_NOT_SCORED'};
+ latest.latest_completed_forecast={contract:'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1',...finalWeek,held_up:[],missed:[]};
+ latest.public_scorecard={contract:'CN_PUBLIC_WEEKLY_SCORECARD_v1',public_issue_number:29,forecast_week:'2026-W42',
+  status:'FINAL_DUAL_TRACK',price_range_precision:{score:61.25,btc_score:60,eth_score:62.5,actuals_hourly_coverage:168}};
+ const h=await harness('./proof/proof-explorer.mjs',{latest});
+ const host=h.get('proof-completed');
+ assert.equal(host.dataset.state,'FINAL');
+ const text=()=>host.children.flatMap(c=>c.children.map(n=>n.textContent)).join(' | ');
+ assert.match(text(),/SENEST AFSLUTTEDE UGE · CN #29 · 2026-W42 · ENDELIG/);
+ assert.match(text(),/61,25 %/);
+ assert.match(text(),/Låst efter 168 observerede timer/);
+ assert.doesNotMatch(text(),/W33|W31|99,9/);
+ h.language('en');
+ assert.match(text(),/LAST COMPLETED WEEK · CN #29 · 2026-W42 · FINAL/);
+ assert.match(text(),/Not independently proof-sealed/);
+ // A disagreeing scorecard hides the score instead of choosing one.
+ const bad=structuredClone(latest);bad.public_scorecard.price_range_precision.score=70;
+ const h2=await harness('./proof/proof-explorer.mjs',{latest:bad});
+ assert.equal(h2.get('proof-completed').dataset.state,'UNAVAILABLE');
+ assert.doesNotMatch(h2.get('proof-completed').children.flatMap(c=>c.children.map(n=>n.textContent)).join(' '),/61|70/);
+});
+test('Proof shows the completed-weeks strip from the public scoreboard and hides it when the scoreboard is missing',async()=>{
+ const latest=snapshot();
+ const finalWeek={public_issue_number:29,forecast_week:'2026-W42',price_range_score:61.25,status:'FINAL_DUAL_TRACK'};
+ latest.public_series.latest_completed_score={...finalWeek,market_structure_status:'ANALYSIS_ONLY_NOT_SCORED'};
+ const row=(cn,week,score)=>({allow_derived_overall:false,cn,era:'PRICE_PRECISION_PLUS_STRUCTURE_ANALYSIS',evaluated_in:cn+1,
+  overall:null,provenance:'PUBLIC_CN'+cn+'_'+week+'_DUAL_TRACK_SCORECARD',range_display:'Combined '+score+' · BTC 60 · ETH 62.5',
+  structure_display:null,structure_method:'ANALYSIS_ONLY_NOT_SCORED'});
+ const scoreboard={authority:false,contract:'CN_PUBLIC_HISTORY_SCOREBOARD_V2',
+  policy:{cross_era_aggregate:false,open_issue_excluded:true,retroactive_rescoring:false},
+  records:[row(27,'2026-W40',82.05),row(28,'2026-W41',49.56),row(29,'2026-W42',61.25)]};
+ const urls=[];
+ const fetcher=board=>async url=>{urls.push(String(url));
+  if(String(url).endsWith('history-scoreboard.json')){if(board===null)throw Error('TEST_404');return {ok:true,json:async()=>board}}
+  return {ok:true,json:async()=>latest}};
+ const h=await harness('./proof/proof-explorer.mjs',{latest,fetcher:fetcher(scoreboard)});
+ // Same-origin file next to /data/, not a bundled copy under /next/assets/.
+ assert.ok(urls.includes('https://test.invalid/history-scoreboard.json'),urls.join(','));
+ const host=h.get('proof-history');
+ assert.equal(host.dataset.state,'OK');assert.equal(host.hidden,false);
+ const [title,list,note]=host.children;
+ assert.equal(title.textContent,'SENESTE 3 AFSLUTTEDE UGER · PRICE RANGE-PRÆCISION');
+ const cells=list.children.map(li=>li.children.map(part=>part.children.length?part.children.map(n=>n.textContent).join(' '):part.textContent));
+ assert.deepEqual(cells,[['W40 CN #27','82,05 %',''],['W41 CN #28','49,56 %',''],['W42 CN #29','61,25 %','']]);
+ assert.deepEqual(list.children.map(li=>li.children[2].children[0].style.width),['82.05%','49.56%','61.25%']);
+ assert.equal(list.children[2].dataset.latest,'true');
+ assert.match(list.attrs['aria-label'],/2026-W40 til 2026-W42/);
+ assert.match(note.textContent,/igangværende uge er ikke med/);
+ assert.doesNotMatch(JSON.stringify(cells),/W43|#30/,'the current unscored week never appears');
+ h.language('en');
+ assert.equal(h.get('proof-history').children[0].textContent,'LAST 3 COMPLETED WEEKS · PRICE RANGE PRECISION');
+ assert.equal(h.get('proof-history').children[1].children[0].children[1].textContent,'82.05 %');
+ // Missing or malformed scoreboard: hidden, empty, and the rest of the tab still renders.
+ for(const board of [null,{},{...scoreboard,records:'nope'},{...scoreboard,records:[row(29,'2026-W42',99)]}]){
+  const h2=await harness('./proof/proof-explorer.mjs',{latest,fetcher:fetcher(board)});
+  assert.equal(h2.get('proof-history').hidden,true);
+  assert.equal(h2.get('proof-history').children.length,0);
+  assert.equal(h2.get('proof-history').dataset.state,'UNAVAILABLE');
+  assert.match(h2.get('proof-status').textContent,/FORELØBIG/);
+ }
+});
+test('a hung scoreboard read does not hold back the source links, and the strip stays hidden meanwhile',async()=>{
+ const latest=snapshot(),urls=[];
+ const fetcher=async url=>{urls.push(String(url));
+  if(String(url).endsWith('history-scoreboard.json'))return new Promise(()=>{});
+  return {ok:true,json:async()=>latest}};
+ const h=await harness('./proof/proof-explorer.mjs',{latest,fetcher});
+ assert.ok(urls.some(u=>u.endsWith('v2/scorebook-index.json')),urls.join(','));
+ assert.ok(urls.some(u=>u.endsWith('_PUBLIC_READBACK.json')),urls.join(','));
+ assert.equal(h.get('proof-history').hidden,true);assert.equal(h.get('proof-history').children.length,0);
+ assert.match(h.get('proof-status').textContent,/FORELØBIG/);
 });
 test('P2-C failed Proof source exposes unavailable freshness, no leftover score',async()=>{
  const h=await harness('./proof/proof-explorer.mjs',{fetcher:async()=>{throw Error('TEST_OFFLINE')}});

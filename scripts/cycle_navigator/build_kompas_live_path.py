@@ -20,6 +20,15 @@ Line = Challenger B (pre-registered TASK2_CHALLENGER_B_KOMPAS_TILT_v1, formula B
   p_up_k   = Phi(m(h_k) / (sigma_hourly * sqrt(h_k)))
 Frames = Challenger A range family, q = 0.5: centre_k * exp(-/+ z * sigma_hourly * sqrt(h_k)).
 
+Week memory (KOMPAS_LIVE_WEEK_MEMORY_v1): with --remember the path issued at the real clock is appended
+once per hourly bar to an append-only, hash-chained ledger; first issuance wins and nothing is ever
+rewritten. The public KOMPAS_LIVE_WEEK_v1 projection (kompas-live-week.json, written beside the output)
+replays this week's remembered paths and the realized hourly closes. Research display only. The live
+display itself is never scored; after a target day closes, the remembered snapshots are scored
+retrospectively for calibration only by the registered test KOMPAS_LIVE_PATH_CALIBRATION_V1
+(kompas_live_calibration.py; owner decision Bridge #173 comment 7285143735, AGENTS.md section 4).
+The week file carries only its aggregates, labelled research calibration, not authority.
+
 Stdlib only. Deterministic for a fixed --now. Always writes the output file; data problems
 produce status UNAVAILABLE with a reason (fail closed) instead of a stale or invented forecast.
 """
@@ -71,6 +80,11 @@ MAX_EVENTS = 24
 ASSETS = {"BTC": ("btc_close", "btc_high", "btc_low"), "ETH": ("eth_close", "eth_high", "eth_low")}
 QUOTE = "USDT"
 DIRECTION_CODES = ("UP", "DOWN", "MIXED", "SIDEWAYS", "NO_EDGE")
+MEMORY_CONTRACT = "KOMPAS_LIVE_WEEK_MEMORY_v1"
+MEMORY_DIR = "05_CYCLE_NAVIGATOR/kompas_live_week_memory"
+WEEK_CONTRACT = "KOMPAS_LIVE_WEEK_v1"
+WEEK_OUTPUT_NAME = "kompas-live-week.json"
+MEMORY_GENESIS = "0" * 64
 HOUR = dt.timedelta(hours=1)
 DAY = dt.timedelta(days=1)
 WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
@@ -903,6 +917,194 @@ def build(root: Path, latest_json: Path | None, now: dt.datetime) -> dict:
     doc["reasons"] = sorted({b["reason"] for b in doc["assets"].values() if b.get("reason")})
     return doc
 
+# ---------------------------------------------------------------- week memory
+
+class MemoryRejected(Exception):
+    """The ledger or the candidate row breaks a point-in-time rule; nothing is written."""
+
+
+def memory_path(root: Path, issue_hour: dt.datetime) -> Path:
+    year, week, _ = issue_hour.isocalendar()
+    return root / MEMORY_DIR / f"{year}" / f"W{week:02d}.jsonl"
+
+
+def _row_sha(row: dict) -> str:
+    return digest({k: v for k, v in row.items() if k != "row_sha256"})
+
+
+def memory_row(doc: dict, issued_at: dt.datetime, source_commit: str | None) -> dict | None:
+    """The compact immutable record of one issued live path, or None when no asset is OK.
+
+    Only fields the producer already issued are copied; nothing is recomputed. issue_hour_utc is the
+    close time of the hourly bar the path is conditioned on, issued_at_utc the writer clock.
+    """
+    ok = {a: b for a, b in doc.get("assets", {}).items() if b.get("status") == "OK"}
+    if not ok:
+        return None
+    hours = {b["as_of_utc"] for b in ok.values()}
+    if len(hours) != 1:
+        raise MemoryRejected("ASSET_CLOCKS_DIFFER")
+    issue_hour = utc(hours.pop())
+    year, week, _ = issue_hour.isocalendar()
+    inputs = doc.get("inputs", {})
+    official = inputs.get("official_compass") or {}
+    assets = {}
+    for a, b in sorted(ok.items()):
+        p_up = {d["end_utc"]: d["p_up"] for d in (b["challenger_b"].get("p_up_by_day") or [])}
+        assets[a] = {"quote": b["quote"], "p0": b["p0"], "sigma_hourly": b["sigma_hourly"],
+                     "drift_per_day": b["drift_per_day"],
+                     "days": [{"end_utc": d["end_utc"], "h": d["h"], "centre": d["centre"], "lo": d["lo"],
+                               "hi": d["hi"], "challenger_b_p_up": p_up.get(d["end_utc"])} for d in b["days"]]}
+    return {
+        "contract": MEMORY_CONTRACT, "iso_week": f"{year}-W{week:02d}",
+        "issue_hour_utc": iso(issue_hour), "issued_at_utc": iso(issued_at),
+        "first_known": {"utc": iso(issued_at), "basis": "WRITER_CLOCK_AT_APPEND",
+                        "independent_proof": "FIRST_MAIN_COMMIT_OF_THIS_LINE"},
+        "source_commit": source_commit,
+        "path_contract": CONTRACT, "path_sha256": doc.get("path_sha256"),
+        "line": doc["models"]["line"]["line"], "kompas_views": doc.get("kompas_views"),
+        "inputs_as_of": {
+            "hourly_as_of_utc": iso(issue_hour),
+            "hourly_files_sha256": digest((inputs.get("hourly") or {}).get("files")),
+            "official_compass": official,
+            "kompas_view_state": doc.get("kompas_view_state"),
+            "challenger_b_prereg_sha256": (inputs.get("challenger_b_prereg") or {}).get("sha256"),
+            "challenger_a": {"z": doc["models"]["frames"].get("z"), "z_source": doc["models"]["frames"].get("z_source"),
+                             "issuance_sha256": (inputs.get("challenger_a_issuance") or {}).get("sha256")}},
+        "authority": {"research_only": True, "official_forecast": False, "compass_probability_claim": False,
+                      "scored": False, "trading": False, "promotion": False},
+        "assets": assets,
+    }
+
+
+def verify_memory(rows: list[dict], iso_week: str | None = None) -> None:
+    """Raise MemoryRejected unless rows form one untampered, strictly forward, point-in-time chain."""
+    prev_sha, prev_hour, prev_issued = MEMORY_GENESIS, None, None
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or row.get("contract") != MEMORY_CONTRACT:
+            raise MemoryRejected("ROW_CONTRACT")
+        if row.get("seq") != i or row.get("prev_row_sha256") != prev_sha or row.get("row_sha256") != _row_sha(row):
+            raise MemoryRejected("CHAIN_BROKEN")
+        try:
+            hour, issued = utc(row.get("issue_hour_utc")), utc(row.get("issued_at_utc"))
+        except ValueError:
+            raise MemoryRejected("ROW_CLOCK") from None
+        if hour.minute or hour.second or hour.microsecond:
+            raise MemoryRejected("ISSUE_HOUR_NOT_ALIGNED")
+        year, week, _ = hour.isocalendar()
+        if row.get("iso_week") != f"{year}-W{week:02d}" or (iso_week and row["iso_week"] != iso_week):
+            raise MemoryRejected("ROW_WEEK")
+        if not dt.timedelta(0) <= issued - hour <= dt.timedelta(minutes=FRESHNESS_SLA_MINUTES):
+            raise MemoryRejected("ISSUED_OUTSIDE_FRESHNESS_WINDOW")
+        if prev_hour is not None and (hour <= prev_hour or issued < prev_issued):
+            raise MemoryRejected("NOT_STRICTLY_FORWARD")
+        prev_sha, prev_hour, prev_issued = row["row_sha256"], hour, issued
+
+
+def read_memory(path: Path, iso_week: str | None = None) -> list[dict]:
+    if not path.is_file():
+        return []
+    try:
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (ValueError, UnicodeDecodeError):
+        raise MemoryRejected("LEDGER_UNPARSABLE") from None
+    verify_memory(rows, iso_week)
+    return rows
+
+
+def remember(root: Path, doc: dict, issued_at: dt.datetime, source_commit: str | None = None) -> dict:
+    """Append the issued path once per hourly bar. First issuance wins; never rewrites a line.
+
+    A late path (older bar than the freshness window), a back-dated path (bar at or before the last
+    remembered one) or a broken ledger is refused without touching the file.
+    """
+    row = memory_row(doc, issued_at, source_commit)
+    if row is None:
+        return {"memory": "SKIPPED", "reason": "NO_OK_ASSET"}
+    issue_hour = utc(row["issue_hour_utc"])
+    path = memory_path(root, issue_hour)
+    rows = read_memory(path, row["iso_week"])
+    if rows:
+        last = utc(rows[-1]["issue_hour_utc"])
+        if issue_hour == last:
+            return {"memory": "ALREADY_REMEMBERED", "issue_hour_utc": row["issue_hour_utc"],
+                    "row_sha256": rows[-1]["row_sha256"]}
+        if issue_hour < last:
+            raise MemoryRejected("BACKDATED")
+    row["seq"] = len(rows)
+    row["prev_row_sha256"] = rows[-1]["row_sha256"] if rows else MEMORY_GENESIS
+    row["row_sha256"] = _row_sha(row)
+    verify_memory(rows + [row], row["iso_week"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n")
+    return {"memory": "REMEMBERED", "issue_hour_utc": row["issue_hour_utc"], "row_sha256": row["row_sha256"],
+            "seq": row["seq"], "path": path.relative_to(root).as_posix()}
+
+
+def _calibration():
+    """The registered retrospective calibration (T14), imported lazily: it imports this module."""
+    try:
+        from scripts.cycle_navigator import kompas_live_calibration as calibration
+    except ModuleNotFoundError:  # run as a script
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import kompas_live_calibration as calibration
+    return calibration
+
+
+def _calibration_summary(root: Path, now: dt.datetime) -> dict:
+    """Aggregate retrospective calibration (read only); any failure publishes no numbers."""
+    try:
+        return _calibration().public_summary(root, now)
+    except Exception as exc:  # the week file must still publish its trail
+        return {"status": "UNAVAILABLE", "reason": "CALIBRATION_ERROR:" + type(exc).__name__,
+                "label": "research calibration, not authority"}
+
+
+def week_document(root: Path, now: dt.datetime) -> dict:
+    """Public replay of this ISO week: the remembered live paths and the realized hourly closes.
+
+    Built only from the committed ledger and the public hourly bars. A snapshot is listed only if its
+    ledger line verifies and it was issued at or before `now`; an invalid ledger publishes no trail.
+    Challenger B's p_up stays out of the public file. The `score` block holds only the aggregate
+    retrospective calibration of the registered test (research calibration, not authority).
+    """
+    year, week, _ = now.isocalendar()
+    monday = week_monday(now)
+    iso_week = f"{year}-W{week:02d}"
+    doc: dict[str, Any] = {
+        "contract": WEEK_CONTRACT, "generated_at_utc": iso(now), "status": "UNAVAILABLE", "reason": None,
+        "authority": {"research_only": True, "official_forecast": False, "compass_probability_claim": False,
+                      "scored": "RETROSPECTIVE_CALIBRATION_ONLY", "decision_authority": False,
+                      "trading": False, "promotion": False, "site_synthesis": False},
+        "week": {"iso_week": iso_week, "start_utc": iso(monday), "end_utc": iso(monday + 7 * DAY)},
+        "memory": {"contract": MEMORY_CONTRACT, "snapshots": 0, "first_issue_hour_utc": None,
+                   "last_issue_hour_utc": None, "head_row_sha256": None,
+                   "rule": "one immutable snapshot per hourly bar, written when issued; first issuance wins"},
+        "score": _calibration_summary(root, now),
+        "assets": {},
+    }
+    try:
+        rows = [r for r in read_memory(memory_path(root, now), iso_week) if utc(r["issued_at_utc"]) <= now]
+    except MemoryRejected as exc:
+        doc["reason"] = "MEMORY_INVALID:" + str(exc)
+        return doc
+    series, _ = load_hourly(root, monday - 2 * HOUR, now)
+    for asset in ASSETS:
+        actual = [[iso(t), c] for t, c in series[asset] if t >= monday]
+        snaps = [{"issue_hour_utc": r["issue_hour_utc"], "issued_at_utc": r["issued_at_utc"],
+                  "row": r["row_sha256"][:16], "line": r["line"], "p0": r["assets"][asset]["p0"],
+                  "days": [[d["end_utc"], d["centre"], d["lo"], d["hi"]] for d in r["assets"][asset]["days"]]}
+                 for r in rows if asset in r["assets"]]
+        doc["assets"][asset] = {"quote": QUOTE, "actual": actual, "snapshots": snaps}
+    if rows:
+        doc["memory"].update({"snapshots": len(rows), "first_issue_hour_utc": rows[0]["issue_hour_utc"],
+                              "last_issue_hour_utc": rows[-1]["issue_hour_utc"],
+                              "head_row_sha256": rows[-1]["row_sha256"]})
+    doc["status"] = "OK" if rows else "EMPTY"
+    doc["reason"] = None if rows else "NO_SNAPSHOT_REMEMBERED_THIS_WEEK_YET"
+    return doc
+
 
 def failure_document(now: dt.datetime, reason: str) -> dict:
     doc = base_document(now)
@@ -923,7 +1125,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--latest-json", default="05_CYCLE_NAVIGATOR/site/dist/data/latest.json")
     ap.add_argument("--output", default="05_CYCLE_NAVIGATOR/site/dist/data/kompas-live.json")
     ap.add_argument("--now", help="issue clock, ISO-8601 with timezone (default: current UTC time)")
+    ap.add_argument("--remember", action="store_true",
+                    help="append this issuance to the week memory ledger; real clock only (refused with --now)")
+    ap.add_argument("--source-commit", help="commit that holds the inputs, recorded in the remembered row")
     a = ap.parse_args(argv)
+    if a.remember and a.now:
+        ap.error("--remember uses the real clock; a chosen --now could back-date a remembered forecast")
     now = utc(a.now) if a.now else dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     root = Path(a.repo_root)
     try:
@@ -937,6 +1144,27 @@ def main(argv: list[str] | None = None) -> int:
     summary = {"contract": CONTRACT, "status": doc["status"], "reasons": doc["reasons"],
                "line": doc.get("models", {}).get("line", {}).get("line"),
                "z_source": doc.get("models", {}).get("frames", {}).get("z_source")}
+    if a.remember:
+        try:
+            summary["week_memory"] = remember(root, doc, now, a.source_commit)
+        except MemoryRejected as exc:  # refuse loudly, write nothing; the caller decides whether to fail
+            summary["week_memory"] = {"memory": "REJECTED", "reason": str(exc)}
+            print(f"::warning::KOMPAS_LIVE_MEMORY_REJECTED {exc}", file=sys.stderr)
+        # Retrospective calibration (T14), same real clock, same append-only directory. Never --now.
+        calibration = _calibration()
+        try:
+            summary["calibration"] = calibration.score_pending(root, now)
+        except calibration.CalibrationRejected as exc:  # refuse loudly, append nothing
+            summary["calibration"] = {"calibration": "REJECTED", "reason": str(exc)}
+            print(f"::warning::KOMPAS_LIVE_CALIBRATION_REJECTED {exc}", file=sys.stderr)
+    try:
+        week = week_document(root, now)
+    except Exception as exc:  # the trail is optional; the live path above is already written
+        week = {"contract": WEEK_CONTRACT, "generated_at_utc": iso(now), "status": "UNAVAILABLE",
+                "reason": "PRODUCER_ERROR:" + type(exc).__name__, "assets": {}}
+    (out.parent / WEEK_OUTPUT_NAME).write_text(
+        json.dumps(week, indent=None, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+    summary["week"] = {"status": week["status"], "snapshots": week.get("memory", {}).get("snapshots")}
     print(json.dumps(summary, sort_keys=True))
     return 0
 

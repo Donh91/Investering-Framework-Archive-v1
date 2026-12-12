@@ -11,6 +11,7 @@ import os
 import re
 import statistics
 import subprocess
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -31,6 +32,11 @@ REGISTRATION = Path("04_MARKET_LEARNING/intraday_execution/DIRECTION_REGISTRATIO
 TEST_ID = "INTRADAY_DIRECTION_CONFIDENCE_V1"
 REPOSITORY = "Donh91/Investering-Framework-Archive-v1"
 _CANONICAL_MAIN_CACHE: dict[str, tuple[str, set[str]]] = {}
+CANONICAL_MAIN_GIT_PHASES = frozenset({"ls-remote", "rev-parse", "cat-file", "fetch", "rev-list"})
+# Only the one-time acquisition of main's whole first-parent history gets a longer bound: a depth-1 CI checkout
+# --unshallow of 24,996 commits / 569 MB took 81 s on 2026-12-09 and outgrew the 60 s that every other git call
+# keeps. 240 s still fits checkout + tests + fetch + ~4 min validation inside the gate's 10 min job.
+CANONICAL_MAIN_HISTORY_FETCH_TIMEOUT_SECONDS = 240
 
 
 def content_hash(value: Any) -> str:
@@ -51,8 +57,15 @@ def require_canonical_main_commit(root: Path, commit: str) -> str:
     cached = _CANONICAL_MAIN_CACHE.get(str(root))
     if cached and commit in cached[1]:
         return cached[0]
-    def git(*args):
-        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
+    def git(*args, timeout=60):
+        try:
+            return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # Diagnostic only: the allowlisted phase and the exception class, never stderr, URLs or paths.
+            # The outcome is unchanged: the caller still raises CANONICAL_MAIN_AUTHORITY_UNAVAILABLE.
+            phase = args[0] if args and args[0] in CANONICAL_MAIN_GIT_PHASES else "other"
+            print(f"CANONICAL_MAIN_GIT_FAILURE phase={phase} kind={type(exc).__name__}", file=sys.stderr)
+            raise
     try:
         remote = git("ls-remote", "--exit-code", "origin", "refs/heads/main")
         match = re.fullmatch(r"([0-9a-f]{40})\s+refs/heads/main\s*", remote.stdout)
@@ -63,7 +76,8 @@ def require_canonical_main_commit(root: Path, commit: str) -> str:
         exists = git("cat-file", "-e", main + "^{commit}").returncode == 0
         if shallow.stdout.strip() == "true" or not exists:
             options = ("--unshallow",) if shallow.stdout.strip() == "true" else ()
-            if git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", *options, "origin", main).returncode:
+            if git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", *options, "origin", main,
+                   timeout=CANONICAL_MAIN_HISTORY_FETCH_TIMEOUT_SECONDS).returncode:
                 raise RuntimeError("CANONICAL_MAIN_HISTORY_UNAVAILABLE")
         history = git("rev-list", "--first-parent", main)
         if history.returncode:
@@ -602,6 +616,44 @@ def _exact_hourly_close(due: datetime, target: str, *, root: Path = Path(".")) -
         return None
 
 
+class _GitImmutableReadUnavailable(Exception):
+    """Preserve Git's real return code but do not cache transient read failures."""
+
+    def __init__(self, result: subprocess.CompletedProcess[str]) -> None:
+        self.result = result
+        super().__init__(result.stderr)
+
+
+@lru_cache(maxsize=8_192)
+def _immutable_git_object_read(root: str, args: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+    """Memoize ONLY successfully read immutable SHA-addressed Git objects.
+
+    Failed reads are not memoized: a later authenticated fetch can restore an
+    object without reusing a stale negative result. Mutable refs, fetch,
+    ancestry and remote head verification are NEVER cached.
+    """
+    result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise _GitImmutableReadUnavailable(result)
+    return result
+
+
+def _can_cache_immutable_git_object(args: tuple[str, ...]) -> bool:
+    sha = r"[0-9a-f]{40}"
+    if (len(args) == 4 and args[:3] == ("show", "-s", "--format=%ct")
+            and re.fullmatch(sha, args[3])):
+        return True
+    if (len(args) == 4 and args[0] == "ls-tree" and args[2] == "--"
+            and re.fullmatch(sha, args[1])):
+        return True
+    if len(args) == 2 and args[0] == "show" and re.fullmatch(sha + r":.+", args[1]):
+        return True
+    if (len(args) == 3 and args[:2] == ("cat-file", "-e")
+            and re.fullmatch(sha + r"\^\{commit\}", args[2])):
+        return True
+    return False
+
+
 def exact_hourly_close_at_commit(
     root: Path, commit: str, due: datetime, target: str,
     *, available_by: datetime | None = None, observed_at: datetime | None = None,
@@ -614,6 +666,15 @@ def exact_hourly_close_at_commit(
     checkout, tracked-file write, market API request or ref update is performed.
     """
     def git(*args):
+        # Read through Git itself. Cache only immutable commit-addressed
+        # objects, never live refs, network observations, ancestry or fetches.
+        if _can_cache_immutable_git_object(args):
+            try:
+                return _immutable_git_object_read(str(root.resolve()), args)
+            except _GitImmutableReadUnavailable as exc:
+                # Preserve historical fail-closed behavior; a later fetch may
+                # make the SHA addressable, so do NOT cache this failure.
+                return exc.result
         return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=60)
     try:
         require_canonical_main_commit(root, commit)

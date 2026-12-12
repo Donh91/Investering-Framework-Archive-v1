@@ -1,0 +1,25 @@
+{
+  "archived_at_utc": "2026-12-03T14:00:00Z",
+  "authority": "LABEL_ONLY_NO_DELETION_NO_SCORE_OR_FORECAST_CHANGE",
+  "contract": "CYCLE_NAVIGATOR_AUTONOMOUS_CALIBRATION_ARCHIVE_v1",
+  "evidence": {
+    "action_ledger_path": "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/ACTION_LEDGER.csv",
+    "eligible_verified_row_n_by_commit": {
+      "6404ff50c0": 0,
+      "dbf940a430": 0,
+      "fb95efc442": 0
+    },
+    "main_sha_at_archive": "348f83fae1c962a120802b57426ab69c54734a8e",
+    "state_path": "05_CYCLE_NAVIGATOR/autonomous_calibration_v1/STATE.json"
+  },
+  "reactivation": "A reviewed PR removes this marker once the outcome join admits at least POLICY.research_escalation_floors.minimum_verified_rows_for_review eligible rows.",
+  "reason": "The loop has had 0 scientifically eligible rows in every run since its first controller run on 2026-08-24 (commit fb95efc442). The 2026-11-30 run (6404ff50c0) read 114 raw rows and admitted 0: 106 excluded as NO_ORIGINAL_FROZEN_BENCHMARK, 4 WEEK_NOT_MATURE, 2 NOT_FULL_WINDOW_PROSPECTIVE, 2 UNSUPPORTED_IDENTITY. Its only action ever selected is CONTINUE_CALIBRATION, and nothing reads its output as calibration.",
+  "routes": [
+    "#1596",
+    "#1516"
+  ],
+  "schedule_note": "The weekly workflow schedule is unchanged. Stopping it is an owner action on .github/workflows/cycle-navigator-autonomous-calibration-loop.yml.",
+  "source": "Bridge CN-CALIBRATION-LOOP-AUDIT-20261203, sections 5 and 7 item 6 (Reform 3)",
+  "status": "ARCHIVED_INERT",
+  "what_archived_means": "The controller keeps running on its existing schedule and keeps writing its diagnostics, but STATE.json reads status ARCHIVED_INERT. No file, row, packet or ledger is deleted or rewritten."
+}

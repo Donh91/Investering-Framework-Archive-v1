@@ -81,7 +81,8 @@ test('canonical phase machine codes map to the actual 10-stage PATH without ETA'
   const l=latest();l.package.market_cycle_context.current_phase=code;
   const m=readOfficialCompassPath(official(),l,{now_utc:'2026-10-23T17:30:00Z'});
   assert.equal(m.path_current_phase,expected,code);
-  assert.equal(m.rotation_confirmed,true,code);
+  assert.equal(m.path_reference_kind,'FROZEN_WEEK_REFERENCE',code);
+  assert.equal(m.rotation_confirmed,false,code);
   assert.equal(m.path_phases.filter(p=>p===expected).length,1);
   assert.equal(m.decision_authority,false);
  }
@@ -91,6 +92,28 @@ test('defensive, unsupported and missing producer phase cannot invent reentry or
   const l=latest();l.package.market_cycle_context.current_phase=code;
   const m=readOfficialCompassPath(official(),l,{now_utc:'2026-10-23T17:30:00Z'});
   assert.equal(m.path_current_phase,'UNAVAILABLE',String(code));
+  assert.equal(m.path_reference_kind,'NONE',String(code));
   assert.equal(m.rotation_confirmed,false,String(code));
  }
+});
+
+test('weekly model reference never promotes rotation, even with forged flags or a HOLD ladder',()=>{
+ const l=latest();l.package.market_cycle_context.current_phase='ROTATION';
+ l.package.market_cycle_context.rotation_confirmed=true;
+ const c=official();c.capitalization_ladder.forEach(x=>{x.status=x.action='HOLD'});
+ c.weekly_context.rotation_confirmed=true;
+ const opts={now_utc:'2026-10-23T17:30:00Z'};
+ const m=readOfficialCompassPath(c,l,opts);
+ assert.equal(m.path_current_phase,'Large + Mid rotation');
+ assert.equal(m.path_reference_kind,'FROZEN_WEEK_REFERENCE');
+ assert.equal(m.rotation_confirmed,false);
+ assert.equal(m.official_action,'HOLD_WAIT');
+ assert.equal(m.decision_authority,false);
+ for(const mutation of [v=>v.weekly_context.public_issue_number=99,v=>v.weekly_context.status='UNVERIFIED']){
+  const x=structuredClone(c);mutation(x);
+  const result=readOfficialCompassPath(x,l,opts);
+  assert.equal(result.path_reference_kind,'NONE');assert.equal(result.rotation_confirmed,false);
+ }
+ const expired=readOfficialCompassPath(c,l,{now_utc:'2026-10-23T18:00:00Z'});
+ assert.equal(expired.path_reference_kind,'NONE');assert.equal(expired.rotation_confirmed,false);
 });

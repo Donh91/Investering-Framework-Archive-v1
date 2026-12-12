@@ -1,0 +1,34 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "tests/cycle_navigator/test_kompas_live_calibration.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-a3b148e70fe4d4fc",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "verify_settlement_claim re-proves three things for every SETTLEMENT row: no unresolved key, score_rows, and score_head_sha256. The existing false-claim test drops a score row, so the score_rows check alone already catches it, and removing the unresolved_keys(...) re-proof left every test green. The new test writes a correctly chained settlement row for 2026-W46 whose score_rows and score_head_sha256 equal the real score ledger, at a clock when later target days are still unresolved. public_summary must report INVALID / SETTLEMENT_FALSE:2026-W46 and publish no numbers. Mutation check: with the ",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "tests/cycle_navigator/test_kompas_live_calibration.py": "0386f3bbff062f5e3cb94aa8b91dbe890201f266"
+  },
+  "source_commit_sha": "a3b148e70fe4d4fcc842e41829b9125544cdb421",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-01T12:01:49Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "test(kompas-live): refuse a forged early settlement whose head matches (#2425 review N1) (#2428)"
+}
