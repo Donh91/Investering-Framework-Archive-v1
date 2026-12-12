@@ -369,6 +369,67 @@ class OperationsDashboardTests(unittest.TestCase):
                 self.assertEqual(handoff_module.trusted_weekly_pointer(root,pointer),expected)
                 if expected:
                     self.assertEqual(module.verified_weekly_target(root,pointer)[2],'MATCH')
+    def identified_package(self, week, year=2026, freeze='f'*64, sealed=True):
+        """A package with the production identity fields (iso_year, iso_week, freeze_sha256)."""
+        extra={'iso_year':year,'iso_week':week,'freeze_sha256':freeze}
+        if sealed:
+            return self.sealed_package(f'W{week}',**extra)
+        return {'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':'2026-08-17T08:00:00Z','status':'READY',**extra}
+
+    def test_weekly_pointer_identity_must_name_the_selected_package(self):
+        # #2500, NEXUS #212/7647019727: correctly sealed W49 bytes must not be admitted under a pointer that names
+        # another week, year or freeze, or names them with another type. Both bindings (byte and semantic).
+        identity={'iso_year':2026,'iso_week':49,'freeze_sha256':'f'*64}
+        divergent={
+            'wrong_week':{**identity,'iso_week':50},
+            'wrong_year':{**identity,'iso_year':2027},
+            'wrong_freeze':{**identity,'freeze_sha256':'e'*64},
+            'week_as_text':{**identity,'iso_week':'49'},
+            'week_as_bool_year':{**identity,'iso_year':True},
+            'identity_missing':{},
+            'freeze_missing':{k:v for k,v in identity.items() if k!='freeze_sha256'},
+        }
+        for binding in ('byte','semantic'):
+            package=self.identified_package(49,sealed=binding=='semantic')
+            for name,fields in [('exact',identity),*divergent.items()]:
+                with self.subTest(binding=binding,case=name), tempfile.TemporaryDirectory() as tmp:
+                    root=Path(tmp);self.base_repo(root)
+                    def pointer(v,fields=fields,package=package):
+                        out={**v,**fields}
+                        if binding=='semantic':
+                            out['machine_package_sha256']=package['package_sha256']
+                        return out
+                    path=self.write_week(root,'W49',pointer=pointer,package=package)
+                    self.assertEqual(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())),name=='exact')
+
+    def test_weekly_package_identity_must_be_typed(self):
+        # The package side is held to the same types: a pointer cannot match a package whose week is text.
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            package={**self.identified_package(49,sealed=False),'iso_week':'49'}
+            path=self.write_week(root,'W49',pointer=lambda v:{**v,'iso_year':2026,'iso_week':'49','freeze_sha256':'f'*64},package=package)
+            self.assertFalse(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
+
+    def test_refresh_handoff_keeps_w49_when_a_w50_pointer_names_w49_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            package=self.identified_package(49)
+            trusted=self.write_week(root,'W49',package=package,
+                                    pointer=lambda v:{**v,'machine_package_sha256':package['package_sha256'],'iso_year':2026,'iso_week':49,'freeze_sha256':'f'*64})
+            rel=json.loads(trusted.read_text())['machine_package_path']
+            folder='research/api_agent/outputs/weekly/2026/W50'
+            self.write_json(root,f'{folder}/MASTER_MONDAY_DELIVERY_POINTER.json',{'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','machine_package_path':rel,
+                            'machine_package_sha256':package['package_sha256'],'status':'READY','iso_year':2026,'iso_week':50,'freeze_sha256':'f'*64})
+            self.assertEqual(self.refreshed_weekly_path(root),str(trusted.relative_to(root)))
+
+    def test_legacy_pairs_without_identity_fields_stay_trusted(self):
+        # documented compatibility: an older delivery whose pointer and package both carry no identity field
+        for binding in ('byte','semantic'):
+            with self.subTest(binding=binding), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                path=self.write_week(root,'W40') if binding=='byte' else self.semantic_week(root,'W40',self.sealed_package('W40'))
+                self.assertTrue(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
+
     def test_incident_resolution_is_append_only_uncapped_and_dashboard_matches(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.base_repo(root)
