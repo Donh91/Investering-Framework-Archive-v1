@@ -17,19 +17,13 @@
   "decision": "FALSIFY",
   "decision_reason": "Resolve deterministic integrity/cohort blockers before scoring or external interpretation.",
   "deltas": [
-    "pullback_risk_state:UNAVAILABLE->ELEVATED",
-    "m6_event_count:612->613",
-    "feature_row_count:638->639",
-    "pit_verified_feature_rows:605->606",
-    "matured_event_counts.14d:413->429",
-    "matured_event_counts.24h:607->612",
-    "matured_event_counts.30d:235->240",
-    "matured_event_counts.72h:574->590",
-    "matured_event_counts.7d:520->531",
-    "unknown_horizon_counts.14d:0->2",
-    "unknown_horizon_counts.30d:0->1",
-    "unknown_horizon_counts.72h:0->2",
-    "unknown_horizon_counts.7d:0->2",
+    "m6_event_count:646->648",
+    "feature_row_count:672->674",
+    "pit_verified_feature_rows:636->638",
+    "matured_event_counts.14d:475->478",
+    "matured_event_counts.24h:631->633",
+    "matured_event_counts.30d:260->261",
+    "matured_event_counts.7d:574->577",
     "M6_FAMILY_OR_COHORT_LINEAGE_CHANGED",
     "M6_MATURED_PAYLOAD_INTEGRITY_CHANGED"
   ],
@@ -38,7 +32,7 @@
     "claude_recommended": false,
     "sol_recommended": false
   },
-  "generated_at_utc": "2026-12-09T14:52:23.406818Z",
+  "generated_at_utc": "2026-12-12T17:10:28.116492Z",
   "material_delta": true,
   "prior_false_bootstrap_supersession": null,
   "rules": {
@@ -47,7 +41,7 @@
     "raw_external_output_canonical": false,
     "warning_is_sell": false
   },
-  "semantic_fingerprint": "dfbf61c4f4938da36a35fb6b57a3f156b522297ec4eddd3397a646d7eb2d0886",
+  "semantic_fingerprint": "fd6740044bca7ec7a52a88073f389206a602e338198663bb9b507d145941bea4",
   "semantic_state": {
     "blockers": [
       "M6_EVENT_CHRONOLOGY_FAMILY_OR_COHORT_INVALID",
@@ -59,33 +53,33 @@
     "distribution_risk": "UNKNOWN",
     "economic_action_edge_claim": "NOT_ESTABLISHED",
     "feature_integrity_revision": "v1.1_PIT_STRICT",
-    "feature_row_count": 639,
+    "feature_row_count": 674,
     "information_edge_claim": "NOT_ESTABLISHED",
     "latest_sol_verdict": "WEAKENED",
-    "m6_event_count": 613,
+    "m6_event_count": 648,
     "m6_family_semantics": "PROVISIONAL_WARNING_OBSERVATION_CLUSTERS_NOT_PEAK_TROUGH_ADVERSE_FAMILIES",
     "m6_integrity": {
       "chronological": true,
       "family_anchor_valid": true,
-      "family_lineage_fingerprint": "eff54a1d17a4987ccc62aeaa05289526eff248139beb61648ba47f60e21b248c",
+      "family_lineage_fingerprint": "2a07752a18240d3aac0ca5ad46bdff5be5717c85153ceb328d3f5be8246bb3af",
       "feature_cohort_parity": false,
       "first_warning_weight_valid": true,
       "status": "BLOCKED"
     },
     "m6_integrity_revision": "v1.3_SOURCE_DATA_STATUS_OK_ONLY",
     "m6_matured_payload_integrity": {
-      "checked": 2402,
+      "checked": 2562,
       "invalid": 0,
       "reasons": [],
       "status": "PASS"
     },
     "m6_provisional_family_count": 2,
     "matured_event_counts": {
-      "14d": 429,
-      "24h": 612,
-      "30d": 240,
-      "72h": 590,
-      "7d": 531
+      "14d": 478,
+      "24h": 633,
+      "30d": 261,
+      "72h": 613,
+      "7d": 577
     },
     "matured_family_counts": {
       "14d": 2,
@@ -94,8 +88,8 @@
       "72h": 2,
       "7d": 2
     },
-    "pit_unverified_feature_rows": 33,
-    "pit_verified_feature_rows": 606,
+    "pit_unverified_feature_rows": 36,
+    "pit_verified_feature_rows": 638,
     "pullback_risk_state": "ELEVATED",
     "task15_research_admission": {
       "automatic_promotion": false,
@@ -107,33 +101,33 @@
       "status": "BLOCKED_RESEARCH_PREFLIGHT"
     },
     "unknown_horizon_counts": {
-      "14d": 2,
+      "14d": 0,
       "24h": 0,
-      "30d": 1,
-      "72h": 2,
-      "7d": 2
+      "30d": 0,
+      "72h": 0,
+      "7d": 0
     },
     "verified_independent_adverse_family_count": null
   },
   "source_bindings": {
     "calibration": {
       "path": "research/framework_memory/action_compass_calibration/LATEST_EXIT_WARNING_CALIBRATION.json",
-      "sha256": "d38e2ca8c93376ad9bb141fa4fd291596cbdb56949624d5654c28b190af25a1b",
+      "sha256": "8934b4a9c3c6302df1c6f48d4d436ce9d3785bf49680c38cb70b0aa22e70da84",
       "status": "PASS"
     },
     "compass_freeze": {
-      "path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/09/CMP-20261209-be3b87525449.json",
-      "sha256": "13848a23de1957a0555689568ae0cf657a144b592c735a81bcb94974ffe24c3d",
+      "path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/12/CMP-20261212-1dda61aaa183.json",
+      "sha256": "d3dfef66ecc00e53ea16815a5485e10d63b3085612cd420796a6edce0569a7ca",
       "status": "PASS"
     },
     "compass_pointer": {
       "path": "04_MARKET_LEARNING/handlekompas/official/LATEST_COMPASS.json",
-      "sha256": "aded8828c19865421d10616db46f3a78622c0eaf12ce5a2c864d824b8c699301",
+      "sha256": "5174af32c64d775db322d59f9546c70fca04ef61fe235dbe5247c5ee459bbdd5",
       "status": "PASS"
     },
     "edge_features": {
       "path": "research/framework_memory/edge001_tsunami_features/LATEST.json",
-      "sha256": "842c6badb72bf6f85e7e877a68b44677eb6683ffb96ed4b151c4ea386e7492db",
+      "sha256": "d42711026b2a473868b64ac5298595b1e52078c8a6298fff67931bd741d4c4b3",
       "status": "PASS"
     },
     "latest_sol": {
@@ -145,7 +139,7 @@
     },
     "m6_events": {
       "path": "research/framework_memory/m6_warning_events/LATEST.json",
-      "sha256": "2686b05184ba11ce4ab0664df1d143efce1104416712f16032b6a037800b43d1",
+      "sha256": "16d17775a67326d109e781406b18001749b567a48aa65dd8d42f48f1ca42b3e4",
       "status": "PASS"
     },
     "task15_gate": {
