@@ -33,9 +33,10 @@ _fx = importlib.util.spec_from_file_location("SYNTHETIC_oracle_price_paths", FIX
 SYNTHETIC = importlib.util.module_from_spec(_fx)
 _fx.loader.exec_module(SYNTHETIC)
 
-from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical  # noqa: E402
-from scripts.cycle_navigator import weekly_offline_issuer as issuer  # noqa: E402
-from scripts.cycle_navigator.weekly_offline_issuer import CLOCK, FIELD, METHOD, finalize_strategic  # noqa: E402
+issuer = wf.PINNED_MODULES[wf.ISSUER_MODULE]
+price_module = wf.PINNED_MODULES[wf.PRICE_MODULE]
+OriginalSpotPriceProof, _canonical = price_module.OriginalSpotPriceProof, price_module._canonical
+CLOCK, FIELD, METHOD, finalize_strategic = issuer.CLOCK, issuer.FIELD, issuer.METHOD, issuer.finalize_strategic
 
 H, DAY = SYNTHETIC.H, SYNTHETIC.DAY
 START = SYNTHETIC.START                                              # a Monday 00:00 UTC in 2031: synthetic only
@@ -260,7 +261,9 @@ class ReproductionBindingTests(unittest.TestCase):
         binding = wf.verify_binding()
         self.assertEqual(binding["status"], "BOUND_TO_PREREGISTRATION")
         self.assertEqual(binding["tape_git_blob"], wf.git_blob(wf.DATA.read_bytes()))
-        self.assertEqual(binding["issuer_git_blob"], wf.git_blob(wf.ISSUER.read_bytes()))
+        sources = wf._pinned_loader.read_sources(ROOT, wf.BASE_COMMIT, wf.issuer_pins())
+        self.assertEqual(binding["issuer_git_blob"], wf.git_blob(sources[wf.ISSUER_MODULE]))
+        self.assertEqual(sources, wf._PINNED_SOURCES)
 
     def test_v2_logic_is_imported_from_the_pinned_issuer_not_replicated(self):
         for name in ("_asset_path", "_cross", "_direction", "build_strategic_target_clock"):
@@ -268,7 +271,8 @@ class ReproductionBindingTests(unittest.TestCase):
             self.assertNotIn(f"def {name}(", SCRIPT.read_text(encoding="utf-8"))
         self.assertEqual(wf.HORIZONS, tuple(issuer.STRATEGIC_TARGET_DAYS))
         self.assertEqual(wf.STRATEGIC_METHOD_V2, issuer.STRATEGIC_METHOD_V2)
-        self.assertEqual(Path(issuer.__file__).resolve(), wf.ISSUER.resolve())
+        self.assertEqual(issuer.__file__, f"git:{wf.BASE_COMMIT}:{wf.ISSUER.relative_to(ROOT).as_posix()}")
+        self.assertNotEqual(issuer.__name__, wf.ISSUER_MODULE)
 
     def test_tampered_pins_refuse_before_any_computation(self):
         for name, bad in (("DATA_SHA256", "0" * 64), ("DATA_GIT_BLOB", "0" * 40), ("ISSUER_GIT_BLOB", "0" * 40)):
