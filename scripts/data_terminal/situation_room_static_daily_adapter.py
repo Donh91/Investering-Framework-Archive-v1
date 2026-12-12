@@ -43,14 +43,16 @@ def apply_dated_discovery_fail_closed(result: dict, date_utc: str) -> None:
     The URL date is used only to establish discovery scope. It is never promoted to a
     precise event_time_utc and never verifies the event. This prevents a client/metadata
     limitation from being silently converted into NO_NEW_MATERIAL_CATALYST.
+
+    A failed second (detail) retrieval of today's dated page is likewise unknown, not
+    no-event. That row stays DISCOVERY_FETCH_FAILED in unverified_discoveries and is
+    never promoted to a current discovery, dated or verified.
     """
     expected_url = daily_briefing_url(date_utc)
-    rows = [
-        item for item in result.get("unverified_discoveries", [])
-        if item.get("verification_status") == "DISCOVERY_UNVERIFIED"
-        and item.get("url") == expected_url
-    ]
-    if not rows:
+    dated = [item for item in result.get("unverified_discoveries", []) if item.get("url") == expected_url]
+    rows = [item for item in dated if item.get("verification_status") == "DISCOVERY_UNVERIFIED"]
+    detail_failed = any(item.get("verification_status") == "DISCOVERY_FETCH_FAILED" for item in dated)
+    if not rows and not detail_failed:
         return
     current = result.setdefault("current_unverified_discoveries", [])
     known = {item.get("url") for item in current}
