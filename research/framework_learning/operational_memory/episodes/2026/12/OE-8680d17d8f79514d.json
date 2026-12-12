@@ -1,0 +1,38 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/framework-learning-operations.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-8680d17d8f79514d",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* S1 isolation: red tests for comment lines seeding the privileged closure Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com> Claude-Session: https://claude.ai/code/session_0174j3zx4EKfi7LqJFokxZUk * S1 isolation: a full-line comment of a bash run step is no seed A writer job's comment (\"... breaks imports from scripts/.\") named the whole scripts/ tree, so every script not already secret-run was writer-run and every new script was risk HIGH. Drop full-line comments of bash/sh run steps before seeding; heredoc bodies, open quotes, continuations, inline comments and every other shell are re",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/framework-learning-operations.yml": "c5ce7c9139003e0533f4d42413973939d674f7c2",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "25c435138e0373a7358330d5b16250b7deb4296c",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "819e81b1f4a7a1c67bb3b232bb9a2a77141a2dbe"
+  },
+  "source_commit_sha": "8680d17d8f79514dee18a9d97ec6778623700b39",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-12T13:34:18+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "S1 isolation: clarify the learning workflow comment and refresh pins (#2505)"
+}
