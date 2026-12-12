@@ -376,6 +376,64 @@ class IsolatedRulesTests(unittest.TestCase):
             self.assertIn("C2:judgment:rules_from_head", evaluated["gates"])
             self.assertTrue(sentinel.exists())
 
+    def test_an_import_path_from_the_environment_cannot_bring_in_head_code(self):
+        # main's derivation imports a sibling the way the real one does (package first, then the file next to it). A
+        # PYTHONPATH that names the head checkout must not make that import find the head's copy.
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            sentinel = tmp / "CANDIDATE_SIBLING_RAN"
+            rules = "scripts/governance/"
+            derive = ("try:\n    from scripts.governance import s1_standing_policy_v1 as sp\nexcept ImportError:\n"
+                      "    import s1_standing_policy_v1 as sp\n" + FAKE_DERIVE)
+            main_files = {rules + "s1_decision_v1.py": FAKE_DECISION.format(prelude="", marker="rules_from_main"),
+                          rules + "s1_tick_brief_v1.py": FAKE_BRIEF, rules + "s1_workflow_isolation_derive_v1.py": derive,
+                          rules + "s1_standing_policy_v1.py": "SOURCE = 'main'\n",
+                          "policy.json": "{}", "isolation.json": "{}", "TREE": "main"}
+            candidate = f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\nSOURCE = 'head'\n"
+            repo, main_dir, base, head = self.make_repo(tmp, main_files, {rules + "s1_standing_policy_v1.py": candidate,
+                                                                          "TREE": "head"})
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"PYTHONPATH": str(repo)}), contextlib.redirect_stdout(out):
+                code = P.main(["--json", "--base", base, "--head", head, "--main-root", str(main_dir)], root=repo)
+            self.assertEqual(code, 1, out.getvalue())
+            self.assertFalse(sentinel.exists(), "the head's sibling module ran")
+
+    def test_rules_already_loaded_from_another_folder_are_refused(self):
+        # this process holds the checkout's rules (RULES); asking for the rules of another folder must not hand them back
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in P.RULE_MODULES:
+                (Path(tmp) / f"{name}.py").write_text("X = 1\n", encoding="utf-8")
+            try:
+                with self.assertRaises(P.Unreadable):
+                    P.load_rules(tmp)
+            finally:
+                sys.path[:] = [entry for entry in sys.path if entry != str(Path(tmp).resolve())]
+
+    def test_a_loaded_module_from_the_head_governance_folder_is_named(self):
+        import importlib.util
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scripts" / "governance" / "lane_preflight_probe_v1.py"
+            path.parent.mkdir(parents=True)
+            path.write_text("X = 1\n", encoding="utf-8")
+            spec = importlib.util.spec_from_file_location("lane_preflight_probe_v1", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            sys.modules["lane_preflight_probe_v1"] = module
+            try:
+                self.assertEqual(P.candidate_modules(tmp), ["lane_preflight_probe_v1"])
+                self.assertEqual(P.candidate_modules(Path(tmp) / "elsewhere"), [])
+            finally:
+                del sys.modules["lane_preflight_probe_v1"]
+
     def test_same_rules_in_both_trees_give_the_in_process_result(self):
         # same-version parity: with the real rules on both sides, the isolated child answers what the rules answer in
         # process on the same trees and files.

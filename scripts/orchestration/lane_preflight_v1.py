@@ -2,47 +2,56 @@
 """S1 lane preflight: replay S1's own lane admission rules on a local diff, before a PR is opened or marked ready.
 
 Advisory only. It grants nothing and decides nothing: S1's published decision on the real PR is the only verdict.
-It imports S1's rule functions from scripts/governance, so it follows them whenever they change.
+
+Main's one rules revision judges both trees, as in S1's own tick: the rule code (scripts/governance), the policy, the
+isolation switch and the push filters all come from a clean checkout of main (--main-root). The rules run in an isolated
+child interpreter (python -I -B) whose import path holds main's scripts/governance and the standard library only, so no
+governance code of the checked-out head is ever run.
+
+Binding: --base and --head are resolved once, to commit SHAs, before anything else is read; every later read uses those
+SHAs. The head checkout (this repository) must be clean and at the head SHA, the main checkout clean and at the base SHA,
+before and after the read. Anything else (an unreadable or option-shaped ref, a dirty or mismatched checkout, a checkout
+that moves during the read) gives exit code 2 and no verdict.
 
 What it replays (the checks S1 makes from the diff, the title and the body alone):
   - path exclusions 1, 2, 3, 7, 10 and 11 (s1_tick_brief_v1.path_exclusions), with the workflow isolation derivation
-    of this tree (and of --main-root when given, as S1 unites both);
+    of both trees united, as S1 unites them;
   - the judgment word lists on paths, title and body, the changed-line lists, the named class, hold words and the
     direction signal (s1_decision_v1.entry_facts);
   - the workflows a push of these paths would start (s1_decision_v1.push_trigger_matches);
   - the path risk class.
 What it cannot see: CI, reviews, threads, labels set later, the age and quiet-time clocks, and anything main changes
-after the diff is taken. GitHub may also omit the patch of a large file, which S1 then reads as unclear. A LANE_SHAPED
-result is therefore necessary for an S1 lane merge, never sufficient.
+after the SHAs are resolved. GitHub may also omit the patch of a large file, which S1 then reads as unclear. A
+LANE_SHAPED result is therefore necessary for an S1 lane merge, never sufficient.
 
-Usage (from the repository root, on the PR head):
-  python3 scripts/orchestration/lane_preflight_v1.py [--base origin/main] [--title TEXT] [--body-file FILE]
-                                                     [--main-root DIR] [--json]
-Exit code 0: LANE_SHAPED. 1: NOT_LANE_SHAPED. 2: the diff or the rules could not be read (fail closed).
+Usage (from the repository root, on the PR head, with a second checkout of main):
+  python3 scripts/orchestration/lane_preflight_v1.py --main-root DIR [--base origin/main] [--head HEAD]
+                                                     [--title TEXT] [--body-file FILE] [--json]
+Exit code 0: LANE_SHAPED. 1: NOT_LANE_SHAPED. 2: the inputs could not be read or bound (fail closed).
 """
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
+import re
 import subprocess
 import sys
+from collections import namedtuple
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RULES = ROOT / "scripts" / "governance"
-if str(RULES) not in sys.path:
-    sys.path.insert(0, str(RULES))
-
-import s1_decision_v1 as D  # noqa: E402
-import s1_tick_brief_v1 as B  # noqa: E402
-import s1_workflow_isolation_derive_v1 as I  # noqa: E402
-
+RULE_MODULES = ("s1_decision_v1", "s1_tick_brief_v1", "s1_workflow_isolation_derive_v1")
+Rules = namedtuple("Rules", "D B I")
+SHA40 = re.compile(r"[0-9a-f]{40}")
+CHILD_FLAG = "--rules-child"
+CHILD_TIMEOUT_S = 1800
 SCHEMA = "S1_LANE_PREFLIGHT_v1"
 STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "changed"}
 
 
 class Unreadable(RuntimeError):
-    """The diff or the rule inputs could not be read. The caller reports exit code 2, never a verdict."""
+    """The diff or the rule inputs could not be read or bound. The caller reports exit code 2, never a verdict."""
 
 
 def _run(args, cwd=ROOT):
@@ -50,6 +59,37 @@ def _run(args, cwd=ROOT):
     if done.returncode != 0:
         raise Unreadable(f"git {args[0]} failed: {done.stderr.strip()[:200]}")
     return done.stdout
+
+
+def resolve(ref, run, root):
+    """The commit SHA a ref names, read once. An option-shaped ref is refused before git sees it."""
+    if not ref or ref.startswith("-"):
+        raise Unreadable(f"not a ref: {ref!r}")
+    sha = run(["rev-parse", "--verify", f"{ref}^{{commit}}"], root).strip()
+    if not SHA40.fullmatch(sha):
+        raise Unreadable(f"{ref} does not resolve to a commit")
+    return sha
+
+
+def bind(tree, sha, run):
+    """Refuse a checkout that is not exactly the commit `sha`: another commit, or uncommitted or untracked changes."""
+    at = run(["rev-parse", "HEAD"], tree).strip()
+    if at != sha:
+        raise Unreadable(f"{tree} is at {at[:12] or 'nothing'}, not {sha[:12]}")
+    if run(["status", "--porcelain", "--untracked-files=all"], tree).strip():
+        raise Unreadable(f"{tree} has uncommitted or untracked changes")
+
+
+def load_rules(rules_dir):
+    """S1's rule modules, imported from rules_dir. Refused when any of them resolves elsewhere (an earlier import)."""
+    rules_dir = Path(rules_dir).resolve()
+    if str(rules_dir) not in sys.path:
+        sys.path.insert(0, str(rules_dir))
+    mods = [importlib.import_module(name) for name in RULE_MODULES]
+    stray = [m.__name__ for m in mods if Path(m.__file__).resolve().parent != rules_dir]
+    if stray:
+        raise Unreadable(f"rule modules {stray} were not loaded from {rules_dir}")
+    return Rules(*mods)
 
 
 def parse_name_status(raw):
@@ -89,13 +129,14 @@ def hunks(text):
     return "\n".join(body), added, gone
 
 
-def file_objects(base, head="HEAD", run=_run):
+def file_objects(base, head="HEAD", run=_run, root=ROOT):
     """GitHub-shaped file objects for the PR diff base...head (the merge-base diff a PR shows)."""
     span = f"{base}...{head}"
     out = []
-    for letter, old, new in parse_name_status(run(["diff", "--name-status", "-z", "-M", span])):
+    for letter, old, new in parse_name_status(run(["diff", "--name-status", "-z", "-M", span], root)):
         paths = [old, new] if old != new else [new]
-        patch, added, gone = hunks(run(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", span, "--", *paths]))
+        patch, added, gone = hunks(run(["diff", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", span, "--", *paths],
+                                       root))
         f = {"filename": new, "status": STATUS[letter], "additions": added, "deletions": gone, "changes": added + gone, "patch": patch}
         if old != new:
             f["previous_filename"] = old
@@ -107,17 +148,19 @@ def changed_paths(files):
     return [f["filename"] for f in files] + [f["previous_filename"] for f in files if f.get("previous_filename")]
 
 
-def isolation_of(files, roots, derive=I.derive):
+def isolation_of(rules, files, roots, derive=None):
     """S1's isolation classification over every changed path, uniting the derivations of the given trees. None when a
     tree cannot be derived: path_exclusions then reads exclusion 3 as not derived (fail closed, as S1 does)."""
+    derive = derive or rules.I.derive
     try:
-        return I.lane_classification(changed_paths(files), [derive(Path(r)) for r in roots])
+        return rules.I.lane_classification(changed_paths(files), [derive(Path(r)) for r in roots])
     except Exception:  # noqa: BLE001
         return None
 
 
-def evaluate(files, title, body, policy, gate_isolation_live, push_filters, isolation):
+def evaluate(rules, files, title, body, policy, gate_isolation_live, push_filters, isolation):
     """The lane-shape gates of one PR in S1's own vocabulary (pr_gates), all of them, not only the first two."""
+    D, B = rules.D, rules.B
     reasons, floor = B.path_exclusions(files, True, policy, gate_isolation_live, isolation)
     facts = D.entry_facts({"title": title, "body": body, "labels": []}, files, True, push_filters)
     gates = []
@@ -138,41 +181,96 @@ def evaluate(files, title, body, policy, gate_isolation_live, push_filters, isol
             "isolation": "DERIVED" if isolation is not None else "NOT_DERIVED"}
 
 
-def main(argv=None, run=_run):
+def _under(path, folder):
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def candidate_modules(head_root):
+    """Loaded modules whose file lies in the head's scripts/governance: none may ever run."""
+    folder = Path(head_root) / "scripts" / "governance"
+    return sorted(name for name, mod in list(sys.modules.items()) if _under(getattr(mod, "__file__", None) or "", folder))
+
+
+def rules_child(stdin=None, stdout=None):
+    """The isolated child: main's rules judge both trees. Run only as `python -I -B lane_preflight_v1.py --rules-child`."""
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    try:
+        req = json.load(stdin)
+        main_root, head_root = Path(req["main_root"]), Path(req["head_root"])
+        rules = load_rules(main_root / "scripts" / "governance")
+        policy = json.loads((main_root / rules.B.POLICY_FILE).read_text(encoding="utf-8"))
+        live = json.loads((main_root / rules.B.ISOLATION_FILE).read_text(encoding="utf-8")).get("gate_isolation") == "LIVE"
+        push_filters = rules.B.read_push_filters(main_root)
+        isolation = isolation_of(rules, req["files"], [main_root, head_root])
+        result = evaluate(rules, req["files"], req["title"], req["body"], policy, live, push_filters, isolation)
+        ran = candidate_modules(head_root)
+        if ran:
+            raise Unreadable(f"governance code of the head was loaded: {ran}")
+    except (Unreadable, OSError, ValueError, KeyError, ImportError) as exc:
+        print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    json.dump(result, stdout)
+    return 0
+
+
+def evaluate_isolated(request):
+    """Run rules_child in a fresh interpreter: -I keeps the working directory, the script folder and PYTHON* variables
+    off the import path, -B writes no bytecode into either checkout."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), CHILD_FLAG], input=json.dumps(request),
+                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise Unreadable("main's rules did not finish") from exc
+    if done.returncode != 0:
+        raise Unreadable(f"main's rules could not judge the trees: {done.stderr.strip()[-300:]}")
+    return json.loads(done.stdout)
+
+
+def main(argv=None, run=_run, root=ROOT, rules_eval=evaluate_isolated):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="origin/main", help="the PR base (default origin/main)")
-    parser.add_argument("--head", default="HEAD", help="the PR head (default HEAD; the working tree is not read)")
+    parser.add_argument("--head", default="HEAD", help="the PR head (default HEAD); this checkout must be at it, clean")
     parser.add_argument("--title", default="", help="the PR title")
     parser.add_argument("--body-file", help="a file holding the PR body")
-    parser.add_argument("--main-root", help="a checkout of main: S1 reads the policy, the push filters and one isolation derivation there")
+    parser.add_argument("--main-root", help="a clean checkout of main at the base SHA: its rules judge both trees (required)")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     args = parser.parse_args(argv)
     try:
+        base_sha = resolve(args.base, run, root)                 # once, first: every later read is by SHA
+        head_sha = resolve(args.head, run, root)
+        if not args.main_root:
+            raise Unreadable("--main-root is required: S1 applies main's one rules revision to both trees")
+        main_root = Path(args.main_root).resolve()
         body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file else ""
-        files = file_objects(args.base, args.head, run)
+        bind(root, head_sha, run)
+        bind(main_root, base_sha, run)
+        rules_tree = run(["rev-parse", "--verify", f"{base_sha}:scripts/governance"], root).strip()
+        files = file_objects(base_sha, head_sha, run, root)
         if not files:
             raise Unreadable("the diff is empty")
-        rules_root = Path(args.main_root) if args.main_root else ROOT
-        policy = json.loads((rules_root / B.POLICY_FILE).read_text(encoding="utf-8"))
-        gate_isolation_live = json.loads((rules_root / B.ISOLATION_FILE).read_text(encoding="utf-8")).get("gate_isolation") == "LIVE"
-        push_filters = B.read_push_filters(rules_root)
-        roots = [rules_root, ROOT] if args.main_root else [ROOT]
-        result = evaluate(files, args.title, body, policy, gate_isolation_live, push_filters, isolation_of(files, roots))
+        result = rules_eval({"main_root": str(main_root), "head_root": str(root), "files": files,
+                             "title": args.title, "body": body})
+        bind(root, head_sha, run)                                # neither tree moved while it was read
+        bind(main_root, base_sha, run)
     except (Unreadable, OSError, ValueError) as exc:
         print(f"{SCHEMA} verdict=UNREADABLE reason={exc}")
         return 2
-    base_sha = run(["rev-parse", args.base]).strip()
-    head_sha = run(["rev-parse", args.head]).strip()
-    result.update(base=base_sha, head=head_sha)
+    result.update(base=base_sha, head=head_sha, rules_tree=rules_tree)
     if args.json:
         print(json.dumps(result, indent=1, sort_keys=True))
     else:
         print(f"{SCHEMA} verdict={result['verdict']} risk={result['risk']} files={result['files']} "
-              f"isolation={result['isolation']} base={base_sha[:12]} head={head_sha[:12]}")
+              f"isolation={result['isolation']} base={base_sha[:12]} head={head_sha[:12]} rules={rules_tree[:12]}")
         for gate in result["gates"]:
             print(f"  {gate}")
     return 0 if result["verdict"] == "LANE_SHAPED" else 1
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == [CHILD_FLAG]:
+        raise SystemExit(rules_child())
     raise SystemExit(main())
