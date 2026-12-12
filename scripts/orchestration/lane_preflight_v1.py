@@ -32,7 +32,6 @@ Exit code 0: LANE_SHAPED. 1: NOT_LANE_SHAPED. 2: the inputs could not be read or
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import re
 import subprocess
@@ -87,7 +86,12 @@ def load_rules(rules_dir):
     rules_dir = Path(rules_dir).resolve()
     if str(rules_dir) not in sys.path:
         sys.path.insert(0, str(rules_dir))
-    mods = [importlib.import_module(name) for name in RULE_MODULES]
+    # Literal imports, one per name in RULE_MODULES: S1's isolation derivation resolves a literal load, and reads a
+    # computed one (importlib with a variable name) as an unknown closure.
+    import s1_decision_v1
+    import s1_tick_brief_v1
+    import s1_workflow_isolation_derive_v1
+    mods = [s1_decision_v1, s1_tick_brief_v1, s1_workflow_isolation_derive_v1]
     stray = [m.__name__ for m in mods if Path(m.__file__).resolve().parent != rules_dir]
     if stray:
         raise Unreadable(f"rule modules {stray} were not loaded from {rules_dir}")
