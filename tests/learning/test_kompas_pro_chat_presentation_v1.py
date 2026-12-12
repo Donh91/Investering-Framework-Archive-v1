@@ -83,6 +83,37 @@ class TestKompasProChatView(unittest.TestCase):
         horizon_lines = text.split("## Horisonter, BTC\n")[1].split("\n## Mit taktiske Kompas")[0]
         self.assertEqual(sum(s.startswith("|") and len(s.split("|")) > 2 and s.split("|")[1].strip() in HORIZON_IDS for s in horizon_lines.splitlines()), 14)
 
+    def test_malformed_nested_official_never_crashes_or_admits_action(self):
+        def changed(path, value):
+            o = official()
+            target = o
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+            return o
+
+        cases = (
+            (("source_bindings",), ["bad"]),
+            (("source_bindings", "auto_market_state"), "bad"),
+            (("source_bindings", "auto_market_state", "freshness"), ["PASS"]),
+            (("market_reference",), ["bad"]),
+            (("horizons",), ["bad"]),
+            (("horizons", "NEXT_12H"), "DOWN"),
+            (("protection_tracker",), ["bad"]),
+            (("protection_tracker", "pullback_risk_state"), ["HIGH"]),
+            (("protection_tracker", "confidence_quality"), {}),
+            (("sell_assessment",), ["bad"]),
+            (("sell_assessment", "state"), ["SELL"]),
+        )
+        for path, value in cases:
+            with self.subTest(path=path):
+                text = render_chat(ledger(), changed(path, value), official_pointer=pointer(),
+                                   as_of_utc=AS_OF, analyst={"H1_3D": row()})
+                self.assertIn("OFFICIEL HANDLING IKKE TILGÆNGELIG", text)
+                self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
+                self.assertIn("PRO ANALYSIS, base", text)
+                self.assertIn("Pullback Radar:** UKENDT", text)
+
     def test_degraded_official_does_not_remove_pro_analysis(self):
         text = render_chat(ledger(), official("DEGRADED"), official_pointer=pointer("DEGRADED"), as_of_utc=AS_OF,
                            analyst={"H1_3D": row()})
@@ -308,6 +339,12 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertNotIn("50%", text)
         self.assertNotIn("**Officiel handling:** HOLD_WAIT", text)
         self.assertIn("| H8_14D | IKKE UDSTEDT |", text)
+        # Direction and BTC direction are distinct source fields. Present the pointer-bound one.
+        divergent = {**anchor, "strategic_21_30d": {**anchor["strategic_21_30d"], "btc_direction": "UP"}}
+        bound = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
+                            strategic_anchor=divergent, strategic_pointer=p)
+        self.assertIn("H21_30D: NO_EDGE", bound)
+        self.assertNotIn("H21_30D: UP", bound)
         for bad in ({**p, "anchor_sha256": "0"*64},
                     {**p, "source_fingerprint": "0"*64},
                     {**p, "cn_expected_package_sha256": "0"*64},
@@ -316,10 +353,202 @@ class TestKompasProChatView(unittest.TestCase):
                 rejected = render_chat(ledger(), official(), as_of_utc="2026-12-09T12:21:00Z",
                                        strategic_anchor=anchor, strategic_pointer=bad)
                 self.assertNotIn("Broad recovery confirms.", rejected)
+                self.assertIn("Strategisk kilde kunne ikke verificeres", rejected)
         for clock in ("2026-12-07T09:30:00Z", "2026-12-16T12:00:00Z"):
             rejected = render_chat(ledger(), official(), as_of_utc=clock,
                                    strategic_anchor=anchor, strategic_pointer=p)
             self.assertNotIn("Broad recovery confirms.", rejected)
+
+    def test_existing_trigger_reads_one_pinned_source_chain(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject, canonical_json
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_from_canonical_main
+
+        root = Path(__file__).resolve().parents[2]
+        scope = "04_MARKET_LEARNING/handlekompas/"
+        anchor_path = scope + "strategic/anchors/2026/12/07/SC-20261207-e6469007c24d.json"
+        official_path = scope + "official/daily/2026/12/09/CMP-20261209-be3b87525449.json"
+        anchor = json.loads((root / anchor_path).read_bytes())
+        official_raw = (root / official_path).read_bytes()
+        o = json.loads(official_raw)
+        cn = anchor["source_bindings"]["cycle_navigator"]
+        # Reconstruct the two moving pointers from immutable archive items;
+        # CI must not depend on which day or week main is currently serving.
+        pinned_pointers = {
+            scope + "strategic/LATEST_STRATEGIC_COMPASS.json": {
+                "contract": "STRATEGIC_COMPASS_LATEST_POINTER_v1", "anchor_path": anchor_path,
+                **{k: anchor[k] for k in ("anchor_id", "anchor_sha256", "source_fingerprint",
+                                          "issued_at_utc", "source_binding_status")},
+                "strategic_21_30d_direction": anchor["strategic_21_30d"]["direction"],
+                "cycle_4_8w_direction": anchor["cycle_4_8w"]["direction"],
+                "cn_expected_package_sha256": cn["expected_package_sha256"],
+            },
+            scope + "official/LATEST_COMPASS.json": {
+                "contract": "OFFICIAL_DAILY_COMPASS_LATEST_POINTER_v1", "compass_path": official_path,
+                **{k: o[k] for k in ("compass_id", "compass_sha256", "issued_at_utc", "data_status")},
+                "compass_content_sha256": hashlib.sha256(official_raw).hexdigest(),
+                "source_packet_sha256": o["source_bindings"]["auto_market_state"]["packet_sha256"],
+            },
+        }
+        # Do not let future LATEST updates change the immutable test week.
+        cn_pointer = cn["path"].replace("MACHINE_PACKAGE", "DELIVERY_POINTER")
+        pinned_pointers["05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"] = json.loads(
+            (root / cn_pointer).read_bytes())
+        sha = "a" * 40
+        for edit in (None, cn["path"], anchor_path, official_path):
+            calls, resolutions = [], []
+            def resolve():
+                resolutions.append(sha)
+                return sha
+            def read_pinned(path, ref):
+                calls.append(ref)
+                payload = canonical_json(pinned_pointers[path]) if path in pinned_pointers else (root / path).read_bytes()
+                if path == edit and path == cn["path"]:
+                    payload += b" "
+                blob = hashlib.sha1(f"blob {len(payload)}\0".encode() + payload, usedforsecurity=False).hexdigest()
+                if path == edit and path != cn["path"]:
+                    blob = "f"*40  # right format, wrong bytes; canonical JSON still valid
+                return GitHubObject(path, ref, payload, blob)
+            with self.subTest(changed_path=edit):
+                text, receipt = render_from_canonical_main("Kompas!", resolve_main=resolve, read_object=read_pinned,
+                                                          as_of_utc="2026-12-09T06:18:33Z")
+                self.assertEqual(resolutions, [sha])
+                self.assertEqual(set(calls), {sha})
+                if edit is None:
+                    self.assertEqual(len(calls), 12)
+                    self.assertEqual(receipt["source_package_status"], "DEGRADED")
+                    self.assertEqual(receipt["weekly_range_status"], "CURRENT_FROZEN_WEEK")
+                    self.assertIn("44.680,35–47.072,13 USDT", text)
+                    self.assertIn("1.372,52–1.457,32 USDT", text)
+                self.assertEqual(receipt["official_status"], "FAILED_BINDING" if edit == official_path else "BOUND_CURRENT")
+                self.assertEqual("H21_30D: NO_EDGE" in text, edit not in (cn["path"], anchor_path))
+
+        with self.assertRaisesRegex(ValueError, "KOMPAS_PRO_ROUTE_REQUIRED"):
+            render_from_canonical_main("Handlekompas", resolve_main=lambda: sha, read_object=read_pinned,
+                                       as_of_utc="2026-12-09T06:18:33Z")
+
+
+    def test_existing_cn_ranges_remain_independent_with_temporal_and_custody_controls(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject, canonical_json
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_from_canonical_main
+
+        root = Path(__file__).resolve().parents[2]
+        prefix = "05_CYCLE_NAVIGATOR/weekly/2026/W50"
+        latest = "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
+        pointer = f"{prefix}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json"
+        freeze = f"{prefix}/CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+        receipt = f"{prefix}/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json"
+        sha = "a" * 40
+        cases = (
+            ("2026-12-09T14:15:23Z", None, "CURRENT_FROZEN_WEEK"),
+            ("2026-12-07T10:31:00Z", None, "UNAVAILABLE"),
+            ("2026-12-14T00:00:00Z", None, "HISTORICAL_FROZEN_WEEK"),
+            ("2026-12-09T14:15:23Z", latest, "UNAVAILABLE"),
+            ("2026-12-09T14:15:23Z", freeze, "UNAVAILABLE"),
+            ("2026-12-09T14:15:23Z", receipt, "UNAVAILABLE"),
+        )
+        for at, corrupt, expected in cases:
+            with self.subTest(at=at, corrupt=corrupt):
+                reads = []
+                def read(path, ref):
+                    reads.append(path)
+                    # Only the CN lane is available here; the other two must fail closed.
+                    if path not in (latest, pointer, freeze, receipt) and not path.startswith("07_PROMPTS_AND_AGENTS/action_compass/"):
+                        raise FileNotFoundError(path)
+                    b = (root / (pointer if path == latest else path)).read_bytes()
+                    if corrupt == path:
+                        value = json.loads(b)
+                        if path == latest:
+                            value["public_issue_number"] += 1
+                        elif path == freeze:
+                            value["daily_price_path"]["BTC"]["points"][0]["high"] += 1
+                        else:
+                            value["daily_product_acceptance"]["no_backward_reconstruction"] = False
+                        b = canonical_json(value)
+                    blob = hashlib.sha1(f"blob {len(b)}\0".encode()+b, usedforsecurity=False).hexdigest()
+                    return GitHubObject(path, ref, b, blob)
+                chat, result = render_from_canonical_main("Kompas", resolve_main=lambda: sha,
+                                                          read_object=read, as_of_utc=at)
+                self.assertEqual(len(reads), len(set(reads)))
+                self.assertEqual(result["weekly_range_status"], expected)
+                self.assertEqual(result["official_status"], "FAILED_BINDING")
+                self.assertEqual(result["strategic_status"], "FAILED_BINDING")
+                self.assertIn("OFFICIEL HANDLING IKKE TILGÆNGELIG", chat)
+                has_range = expected != "UNAVAILABLE"
+                self.assertEqual("44.680,35–47.072,13 USDT" in chat, has_range)
+                self.assertEqual("Historisk uge" in chat, expected == "HISTORICAL_FROZEN_WEEK")
+                if has_range:
+                    self.assertEqual(sum("| " + date + "/12 |" in chat for date in ("07", "08", "09", "10", "11", "12", "13")), 7)
+                    self.assertIn("Ikke sandsynligheder eller ny prognose", chat)
+
+
+    def test_existing_cn_range_outcomes_use_complete_pinned_utc_days(self):
+        import hashlib
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_from_canonical_main
+
+        # Test-only capture rows, never evidence of production market prices.
+        root = Path(__file__).resolve().parents[2]
+        prefix = "05_CYCLE_NAVIGATOR/weekly/2026/W50"
+        latest = "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
+        pointer = f"{prefix}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json"
+        tape = "03_DAILY_CAPTURE_LOGS/hourly/2026/12/"
+        at = "2026-12-09T14:30:00Z"
+        cases = ((None, "2026-12-09T14:20:00Z", 4), (None, None, 0),
+                 (None, "2026-12-09T14:31:00Z", 0),
+                 ("late_window", "2026-12-09T14:20:00Z", 2),
+                 ("partial", "2026-12-09T14:20:00Z", 2),
+                 ("duplicate", "2026-12-09T14:20:00Z", 2),
+                 ("bad_hash", "2026-12-09T14:20:00Z", 2),
+                 ("wrong_commit", "2026-12-09T14:20:00Z", 2))
+        for mode, known, count in cases:
+            with self.subTest(mode=mode, known=known):
+                reads = []
+                def read(path, ref):
+                    reads.append(path)
+                    origin = ref
+                    if path.startswith(tape):
+                        label = path.rsplit("/", 1)[-1].removesuffix(".csv")
+                        start = datetime.fromisoformat(label).replace(tzinfo=timezone.utc)
+                        rows = ["timestamp_utc,source_window_end_utc,spot_status,btc_low,btc_high,btc_close,eth_low,eth_high,eth_close"]
+                        def iso(dt):
+                            return dt.isoformat().replace("+00:00", "Z")
+                        last = (start + timedelta(days=1))  # capture batches can span several bars
+                        is_first = label.endswith("-07")
+                        if is_first and mode == "late_window":
+                            last = datetime(2026, 12, 9, 14, 21, tzinfo=timezone.utc)
+                        for hour in range(23 if is_first and mode == "partial" else 24):
+                            rows.append(f"{iso(start+timedelta(hours=hour))},{iso(last)},PASS,47000,48000,47428.06,1400,1450,1442.96")
+                        if is_first and mode == "duplicate":
+                            rows.append(rows[-1])
+                        b = ("\n".join(rows)+"\n").encode()
+                        if is_first and mode == "wrong_commit":
+                            origin = "e"*40
+                    else:
+                        b = (root / (pointer if path == latest else path)).read_bytes()
+                    blob = hashlib.sha1(f"blob {len(b)}\0".encode()+b, usedforsecurity=False).hexdigest()
+                    if path == tape+"2026-12-07.csv" and mode == "bad_hash":
+                        blob = "f"*40
+                    return GitHubObject(path, origin, b, blob)
+
+                chat, result = render_from_canonical_main("Kompas", resolve_main=lambda: "a"*40, read_object=read,
+                                                          as_of_utc=at, snapshot_observed_at_utc=known)
+                self.assertEqual(result["weekly_outcome_count"], count)
+                self.assertEqual(result["weekly_range_status"], "CURRENT_FROZEN_WEEK")
+                self.assertIn("Afventer døgnluk", chat)
+                self.assertNotIn(tape+"2026-12-09.csv", reads)
+                self.assertEqual([p for p in reads if p.startswith(tape)],
+                                 [tape+"2026-12-07.csv", tape+"2026-12-08.csv"] if count else [])
+                self.assertEqual("47.428,06 USDT (over)" in chat, bool(count))
+                self.assertEqual("1.442,96 USDT (i interval)" in chat, bool(count))
+
 
 if __name__ == "__main__":
     unittest.main()

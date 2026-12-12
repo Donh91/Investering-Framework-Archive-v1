@@ -8,12 +8,19 @@ become original CN forecasts, official targets or scored prospective rows.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import csv
+from datetime import datetime, timedelta, timezone
+import hashlib
+import io
 import math
 import re
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
-from scripts.learning.kompas_pro_horizon_readback_v2 import HORIZON_IDS
+from scripts.cycle_navigator.daily_price_journey import daily_product_acceptance
+from scripts.data_ping.truth_integrity import (
+    GitHubObject, IntegrityError, PinnedGitHubSnapshot, Reader, RefResolver, normalized_sha256,
+)
+from scripts.learning.kompas_pro_horizon_readback_v2 import HORIZON_IDS, validate_route_and_ledger
 
 CONTRACT = "KOMPAS_PRO_CHAT_PRESENTATION_v1"
 LONG_HORIZONS = frozenset(("H1_3M", "H3_6M", "H6_9M", "H9_12M"))
@@ -150,7 +157,23 @@ def _official_current(official: Mapping[str, Any], pointer: Mapping[str, Any] | 
         or pointer.get("compass_sha256") != sha
         or pointer.get("issued_at_utc") != official.get("issued_at_utc")):
         return False
-    native = ((official.get("source_bindings") or {}).get("auto_market_state") or {})
+    # An invalid nested source must withhold official authority, not crash
+    # the independent PRO analysis or Strategic/CN context presentation.
+    for key in ("source_bindings", "market_reference", "horizons", "protection_tracker", "sell_assessment"):
+        if official.get(key) is not None and not isinstance(official[key], Mapping):
+            return False
+    bindings = official.get("source_bindings") or {}
+    native = bindings.get("auto_market_state") or {}
+    if not isinstance(native, Mapping) or not isinstance(native.get("freshness"), Mapping):
+        return False
+    if any(v is not None and not isinstance(v, Mapping) for v in (official.get("horizons") or {}).values()):
+        return False
+    protect = official.get("protection_tracker") or {}
+    sell = official.get("sell_assessment") or {}
+    if any(v is not None and not isinstance(v, str) for v in (
+        protect.get("pullback_risk_state"), protect.get("confidence_quality"), sell.get("state")
+    )):
+        return False
     if ((native.get("freshness") or {}).get("status") != "PASS"
         or not isinstance(native.get("packet_sha256"), str)
         or pointer.get("source_packet_sha256") != native.get("packet_sha256")):
@@ -218,7 +241,8 @@ def _strategic_context(pointer: Any, anchor: Any, now: datetime) -> dict[str, An
     month, cycle = anchor.get("strategic_21_30d"), anchor.get("cycle_4_8w")
     result: dict[str, Any] = {}
     if isinstance(month, Mapping):
-        direction = month.get("btc_direction")
+        # The pointer binds the strategic aggregate direction, not the separate BTC field.
+        direction = month.get("direction")
         if (isinstance(direction, str) and direction in ALLOWED_DIRECTIONS.union({"UNAVAILABLE"})
                 and pointer.get("strategic_21_30d_direction") == month.get("direction")
                 and month.get("scenario_semantics") == "UNCALIBRATED_SCENARIO_WEIGHT_NOT_PROBABILITY"
@@ -257,6 +281,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
     official_ok = _official_current(official, official_pointer, now)
     strategic = _strategic_context(strategic_pointer, strategic_anchor, now)
     raw = official.get("market_reference") or {}
+    if not isinstance(raw, Mapping):
+        raw = {}
     btc_spot = raw.get("btc_usdt")
     try:
         spot_time = _parse_utc(raw.get("observation_open_utc"))
@@ -333,6 +359,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
             if "cases" in context:
                 line += "; " + "; ".join(f"{case}: {_inline(context['cases'][case])}" for case in ("base", "bull", "bear"))
             hdr.append(line)
+    elif strategic_pointer is not None or strategic_anchor is not None:
+        hdr.extend(["", "**Strategic Compass:** Strategisk kilde kunne ikke verificeres."])
     if rows:
         hdr.extend(["", "**PRO ANALYSIS, retninger og betingede scenarier (ikke officielle prognoser):**"])
         for hid in HORIZON_IDS:
@@ -350,3 +378,333 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         raise ValueError("ANALYST_INTERPRETATION_REQUIRED")
     hdr.extend(["", "## 🧠 MIN FORTOLKNING · NÆSTE 1–3 DAGE", _inline(interpretation.strip())])
     return "\n".join(hdr) + "\n"
+
+
+def _source_day_closes(raw: bytes, day: datetime, observed: datetime) -> dict[str, float]:
+    """The existing public UTC hourly tape; reproduce its complete-day eligibility.
+
+    This is a readback of native Binance BTCUSDT/ETHUSDT spot closes, not a
+    settlement writer, new issuer, range score or substitute for official
+    weekly outcome. Conflicting/duplicate hours are never resolved by order.
+    """
+    required = {"timestamp_utc", "source_window_end_utc", "spot_status",
+                *(f"{a}_{k}" for a in ("btc", "eth") for k in ("low", "high", "close"))}
+    with io.StringIO(raw.decode("utf-8"), newline="") as tape:
+        reader = csv.DictReader(tape, strict=True)
+        fields = reader.fieldnames or []
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError("KOMPAS_HOURLY_FIELDS_INVALID")
+        known = {}
+        for row in reader:
+            opened = _parse_utc(row["timestamp_utc"])
+            captured_through = _parse_utc(row["source_window_end_utc"])
+            if (None in row or not day <= opened < day + timedelta(days=1)
+                    or opened.minute or opened.second or opened.microsecond
+                    or not opened + timedelta(hours=1) <= captured_through <= observed
+                    or opened in known
+                    or row["spot_status"] not in ("PASS", "OK")):
+                raise ValueError("KOMPAS_HOURLY_EVIDENCE_INVALID")
+            known[opened] = row
+    if set(known) != {day + timedelta(hours=h) for h in range(24)}:
+        raise ValueError("KOMPAS_HOURLY_DAY_INCOMPLETE")
+    result = {}
+    for asset in ("BTC", "ETH"):
+        symbol = asset.lower()
+        prices = []
+        for hour in range(24):
+            row = known[day + timedelta(hours=hour)]
+            try:
+                low, close, high = (float(row[f"{symbol}_{key}"]) for key in ("low", "close", "high"))
+            except (TypeError, ValueError):
+                break
+            if not (all(math.isfinite(x) for x in (low, close, high)) and 0 < low <= close <= high):
+                break
+            prices.append(close)
+        if len(prices) == 24:
+            result[asset] = prices[-1]
+    return result
+
+
+def _render_original_weekly_ranges(
+    read, now: datetime, read_hourly: Callable[[str, datetime], dict[str, float]] | None = None,
+) -> tuple[str, str, int]:
+    """Independently read the original CN public freeze; never generate a range."""
+    cn = "05_CYCLE_NAVIGATOR/"
+    latest, _ = read(cn + "LATEST_CYCLE_NAVIGATOR_POINTER.json")
+    year, week = latest.get("iso_year"), latest.get("iso_week")
+    if type(year) is not int or type(week) is not int:
+        raise ValueError("KOMPAS_WEEK_ID_INVALID")
+    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+    week_id = f"{year:04d}-W{week:02d}"
+    directory = f"{cn}weekly/{year:04d}/W{week:02d}"
+    if (latest.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+            or latest.get("week_dir") != directory
+            or latest.get("status") not in ("OK", "DEGRADED")
+            or latest.get("consumer_receipt_state") != "VERIFIED"
+            or latest.get("consumer_receipt_status") != "PASS"
+            or type(latest.get("issue_number")) is not int
+            or type(latest.get("public_issue_number")) is not int):
+        raise ValueError("KOMPAS_WEEK_POINTER_INVALID")
+    specific, _ = read(f"{directory}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+    if specific != latest:
+        raise ValueError("KOMPAS_WEEK_POINTER_CONFLICT")
+
+    freeze_path = f"{directory}/CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+    freeze, freeze_digest = read(freeze_path, canonical_bytes=False)
+    receipt, _ = read(f"{directory}/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json")
+    if (receipt.get("contract") != "CN_SITE_PUBLIC_FREEZE_RECEIPT_v1"
+            or receipt.get("status") != "SITE_FROZEN_SOURCE_OF_RECORD"
+            or receipt.get("public_site_is_valid_distribution_channel") is not True
+            or receipt.get("forecast_week") != week_id
+            or receipt.get("source_forecast_freeze_path") != freeze_path
+            or receipt.get("machine_issue_number") != latest["issue_number"]
+            or receipt.get("public_issue_number") != latest["public_issue_number"]
+            or receipt.get("source_forecast_freeze_sha256") != freeze_digest
+            or latest.get("forecast_freeze_sha256") != freeze_digest):
+        raise ValueError("KOMPAS_WEEK_PUBLIC_FREEZE_NOT_VERIFIED")
+    product = receipt.get("daily_product_acceptance")
+    if not isinstance(product, dict):
+        raise ValueError("KOMPAS_WEEK_PRODUCT_RECEIPT_REQUIRED")
+    issued = _parse_utc(product.get("issued_at_utc"))
+    if (issued > now or type(receipt.get("frozen_unix")) is not int
+            or int(issued.timestamp()) != receipt["frozen_unix"]
+            or product.get("status") != "COMPLETE"
+            or daily_product_acceptance(freeze, year, week, issued) != product):
+        raise ValueError("KOMPAS_WEEK_PRICE_RANGE_NOT_ISSUED")
+    historical = now >= monday + timedelta(days=7)
+    status = "HISTORICAL_FROZEN_WEEK" if historical else "CURRENT_FROZEN_WEEK"
+    label = "Historisk uge" if historical else "Frosset ugeinterval"
+    if latest["status"] == "DEGRADED":
+        label += " · begrænset kildedækning"
+    lines = ["", "## Prisintervaller · Cycle Navigator",
+             f"{label} {week_id} · udstedt {product['issued_at_utc']}.",
+             "Oprindelige dagsintervaller. Ikke sandsynligheder eller ny prognose.",
+             "| Dato (UTC) | BTC | ETH |", "|---|---|---|"]
+    path = freeze["daily_price_path"]
+    def display(value):
+        return f"{value:,.2f}".translate(str.maketrans(",.", ".,"))
+
+    def cell(point, asset, close, maturity):
+        unit = freeze["price_quote"][asset]
+        value = f"{display(point['low'])}–{display(point['high'])} {unit}"
+        if close is None:
+            return f"{value} · {maturity}"
+        if unit != "USDT":
+            return f"{value} · luk {display(close)} USDT (ikke sammenlignet)"
+        membership = "under" if close < point["low"] else "over" if close > point["high"] else "i interval"
+        return f"{value} · luk {display(close)} USDT ({membership})"
+
+    count = 0
+    for day, (btc, eth) in enumerate(zip(path["BTC"]["points"], path["ETH"]["points"])):
+        start = monday + timedelta(days=day)
+        closed = start + timedelta(days=1) <= now
+        maturity = "Døgnluk ikke verificeret" if closed else "Afventer døgnluk"
+        values = {}
+        if closed and read_hourly is not None:
+            source = f"03_DAILY_CAPTURE_LOGS/hourly/{start:%Y/%m/%Y-%m-%d}.csv"
+            try:
+                values = read_hourly(source, start)
+            except (IntegrityError, OSError, csv.Error, KeyError, TypeError, ValueError):
+                pass
+        count += len(values)
+        b, e = cell(btc, "BTC", values.get("BTC"), maturity), cell(eth, "ETH", values.get("ETH"), maturity)
+        lines.append(f"| {start:%d/%m} | {b} | {e} |")
+    if count:
+        lines.append("Døgnluk er observationer ved 00:00 UTC. Placeringen er ikke den officielle ugescore.")
+    return "\n".join(lines) + "\n", status, count
+
+
+def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
+                          as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                          interpretation: str = "Ingen uafhængig prognose konkluderet.",
+                          _read_hourly: Callable[[str, datetime], dict[str, float]] | None = None
+                          ) -> tuple[str, dict[str, Any]]:
+    """Invoke the existing PRO route from one caller-authenticated Archive main snapshot.
+
+    Read-only consumer. The original chat owner resolves main once on a trusted
+    Git/connector reader before calling; a caller-supplied commit label alone
+    grants no source, freshness, forecast or action authority.
+    """
+    if not isinstance(snapshot, PinnedGitHubSnapshot) or snapshot.repository != "Donh91/Investering-Framework-Archive-v1":
+        raise ValueError("KOMPAS_CANONICAL_SNAPSHOT_REQUIRED")
+    now = _parse_utc(as_of_utc)
+    prompt_dir = "07_PROMPTS_AND_AGENTS/action_compass/"
+    src = "04_MARKET_LEARNING/handlekompas/"
+
+    read_cache = {}
+
+    def read(path: str, *, canonical_bytes: bool = True):
+        # The existing snapshot checks exact ref and path; use its raw digest
+        # rather than reserializing the original CN package.
+        if path not in read_cache:
+            read_cache[path] = snapshot.read_json(path)
+        v, meta = read_cache[path]
+        raw_digest = meta["raw_response_sha256"]
+        blob = meta.get("git_blob_sha")
+        if not isinstance(blob, str) or not re.fullmatch(r"[a-f0-9]{40}", blob):
+            raise ValueError("KOMPAS_SOURCE_BLOB_ID_REQUIRED")
+        if canonical_bytes and raw_digest != normalized_sha256(v):
+            raise ValueError("KOMPAS_SOURCE_ENCODING_MISMATCH")
+        return v, raw_digest
+
+    route, _ = read(prompt_dir + "GLOBAL_ACTION_COMPASS_ROUTE_v1.json", canonical_bytes=False)
+    alias = prompt.strip().casefold().rstrip(".!?").strip()
+    if (route.get("status") != "ACTIVE" or
+            route.get("output", {}).get("prompt_presentation_routing", {}).get(alias) != "KOMPAS_PRO_CURRENT"):
+        raise ValueError("KOMPAS_PRO_ROUTE_REQUIRED")
+    ledger, _ = read(prompt_dir + "KOMPAS_PRO_HORIZON_IMPLEMENTATION_LEDGER_v2.json", canonical_bytes=False)
+    validate_route_and_ledger(route, ledger)
+
+    # Keep the three independent identities: content digest, immutable path,
+    # and original publication/observation clocks. Never use a raw hash as a
+    # substitute for the producer's self-excluding digest or the reverse.
+    def validate_leaf(obj, key, declared):
+        if (not isinstance(declared, str) or not SHA256.fullmatch(declared)
+                or obj.get(key) != declared
+                or normalized_sha256({k: v for k, v in obj.items() if k != key}) != declared):
+            raise ValueError("KOMPAS_SEALED_CONTENT_MISMATCH")
+
+    def expected_path(binding, stem_key, pointer_key, directory, pattern):
+        name = binding.get(stem_key)
+        path = binding.get(pointer_key)
+        if not isinstance(name, str) or not re.fullmatch(pattern, name):
+            raise ValueError("KOMPAS_SOURCE_ID_INVALID")
+        stamp = _parse_utc(binding.get("issued_at_utc"))
+        expected = f"{src}{directory}/{stamp:%Y/%m/%d}/{name}.json"
+        if path != expected:
+            raise ValueError("KOMPAS_SOURCE_PATH_MISMATCH")
+        return expected
+
+    official, op = {}, None
+    official_status = "FAILED_BINDING"
+    try:
+        p, _ = read(src + "official/LATEST_COMPASS.json")
+        path = expected_path(p, "compass_id", "compass_path", "official/daily", r"CMP-20\d{6}-[a-f0-9]{12}")
+        value, raw = read(path)
+        validate_leaf(value, "compass_sha256", p.get("compass_sha256"))
+        if (p.get("contract") != "OFFICIAL_DAILY_COMPASS_LATEST_POINTER_v1"
+                or value.get("contract") != "OFFICIAL_DAILY_COMPASS_v1"
+                or p.get("compass_content_sha256") != raw
+                or any(p.get(k) != value.get(k) for k in ("compass_id", "issued_at_utc", "data_status"))):
+            raise ValueError("KOMPAS_OFFICIAL_BINDING_MISMATCH")
+        official, op = value, p
+        official_status = "BOUND_CURRENT" if _official_current(official, op, now) else "BOUND_NOT_CURRENT"
+    except (IntegrityError, KeyError, TypeError, ValueError):
+        pass
+
+    # A rejected Strategic source must never suppress an independently
+    # validated Official source, or change its action. The converse also holds.
+    strategic, sp = None, {}
+    strategic_status, cn_status = "FAILED_BINDING", None
+    try:
+        p, _ = read(src + "strategic/LATEST_STRATEGIC_COMPASS.json")
+        path = expected_path(p, "anchor_id", "anchor_path", "strategic/anchors", r"SC-20\d{6}-[a-f0-9]{12}")
+        value, _ = read(path)
+        validate_leaf(value, "anchor_sha256", p.get("anchor_sha256"))
+        context = _strategic_context(p, value, now)
+        if not context:
+            raise ValueError("KOMPAS_STRATEGIC_CONTEXT_UNAVAILABLE")
+        sources = value["source_bindings"]
+        cn, prev = sources["cycle_navigator"], sources["official_compass"]
+        if not isinstance(cn, Mapping) or not isinstance(prev, Mapping):
+            raise ValueError("KOMPAS_STRATEGIC_SOURCE_BINDINGS_INVALID")
+        year, week = cn.get("iso_year"), cn.get("iso_week")
+        if type(year) is not int or type(week) is not int:
+            raise ValueError("KOMPAS_CN_WEEK_INVALID")
+        monday = datetime.fromisocalendar(year, week, 1)
+        directory = f"05_CYCLE_NAVIGATOR/weekly/{monday.isocalendar().year}/W{week:02d}"
+        path = directory + "/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+        if cn.get("path") != path:
+            raise ValueError("KOMPAS_CN_PATH_MISMATCH")
+        week_ptr, _ = read(directory + "/CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+        package, raw = read(path, canonical_bytes=False)
+        if (week_ptr.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+                or week_ptr.get("week_dir") != directory
+                or package.get("contract") != "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1"
+                or not isinstance(package.get("decision_projection"), dict)
+                or any(type(cn.get(k)) is not int or week_ptr.get(k) != cn[k]
+                       for k in ("iso_year", "iso_week", "issue_number", "public_issue_number"))
+                or any(week_ptr.get(k) != package.get(k) for k in ("issue_number", "public_issue_number", "status"))
+                or raw != week_ptr.get("machine_package_sha256")
+                or raw != p.get("cn_expected_package_sha256") or raw != cn.get("expected_package_sha256")):
+            raise ValueError("KOMPAS_CN_CUSTODY_MISMATCH")
+        issued = _parse_utc(value.get("issued_at_utc"))
+        prev_id, prev_path = prev.get("compass_id"), prev.get("path")
+        match = re.fullmatch(
+            re.escape(src) + r"official/daily/\d{4}/\d{2}/\d{2}/(CMP-20\d{6}-[a-f0-9]{12})\.json",
+            prev_path if isinstance(prev_path, str) else "")
+        if not match or match[1] != prev_id:
+            raise ValueError("KOMPAS_STRATEGIC_OFFICIAL_PATH_INVALID")
+        previous, raw = read(prev_path)
+        if (raw != prev.get("sha256") or previous.get("compass_id") != prev_id
+                or previous.get("contract") != "OFFICIAL_DAILY_COMPASS_v1"
+                or _parse_utc(previous.get("issued_at_utc")) > issued):
+            raise ValueError("KOMPAS_STRATEGIC_OFFICIAL_BINDING_MISMATCH")
+        bound_status = package.get("status")
+        if bound_status not in ("OK", "DEGRADED", "UNAVAILABLE"):
+            raise ValueError("KOMPAS_CN_STATUS_INVALID")
+        strategic, sp = value, p
+        cn_status = bound_status
+        strategic_status = "BOUND_CONTEXT_ONLY"
+    except (IntegrityError, KeyError, TypeError, ValueError):
+        pass
+
+    weekly_status, outcome_count = "UNAVAILABLE", 0
+    try:
+        weekly, weekly_status, outcome_count = _render_original_weekly_ranges(read, now, _read_hourly)
+    except (IntegrityError, KeyError, TypeError, ValueError, OverflowError):
+        weekly = "\n## Prisintervaller · Cycle Navigator\nIkke tilgængelig: ingen verificeret original udstedelse for visningen.\n"
+    output = render_chat(ledger, official, official_pointer=op, as_of_utc=as_of_utc,
+                         analyst=analyst, strategic_anchor=strategic, strategic_pointer=sp,
+                         interpretation=interpretation)
+    return output + weekly, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
+                             "strategic_status": strategic_status, "source_package_status": cn_status,
+                             "weekly_range_status": weekly_status, "weekly_outcome_count": outcome_count}
+
+
+
+def render_from_canonical_main(prompt: str, *, resolve_main: RefResolver, read_object: Reader,
+                               as_of_utc: str, analyst: Mapping[str, Any] | None = None,
+                               interpretation: str = "Ingen uafhængig prognose konkluderet.",
+                               snapshot_observed_at_utc: str | None = None
+                               ) -> tuple[str, dict[str, Any]]:
+    """Adapter for the existing repository-aware chat caller, not an issuer.
+
+    The caller must resolve native Archive main and obtain Git objects from
+    that authenticated source. No prompt-provided ref, cached fallback, local
+    checkout override, or write/dispatch path is accepted here. Outcomes
+    additionally require the time the authenticated main was actually read.
+    An old evaluation cannot use a later capture or fill an unfinished day.
+    """
+    def bound_reader(path: str, ref: str) -> GitHubObject:
+        obj = read_object(path, ref)
+        if (not isinstance(obj, GitHubObject) or not isinstance(obj.raw, bytes)
+                or obj.path != path or obj.commit_sha != ref):
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "invalid_git_object")
+        hashed = hashlib.sha1(f"blob {len(obj.raw)}\0".encode(), usedforsecurity=False)
+        hashed.update(obj.raw)
+        if obj.git_blob_sha != hashed.hexdigest():
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "git_blob_bytes_mismatch")
+        return obj
+
+    snapshot = PinnedGitHubSnapshot.open("Donh91/Investering-Framework-Archive-v1", resolve_main, bound_reader)
+    # The observer supplies the time of its trusted ref read, not the
+    # committer timestamp on an arbitrary snapshot or a price-bar clock.
+    try:
+        observed = _parse_utc(snapshot_observed_at_utc)
+    except ValueError:
+        observed = None
+    known = observed is not None and observed <= _parse_utc(as_of_utc)
+
+    def read_hourly(path: str, day: datetime) -> dict[str, float]:
+        if observed is None:  # unreachable from the admitted caller
+            return {}
+        try:
+            return _source_day_closes(bound_reader(path, snapshot.commit_sha).raw, day, observed)
+        except IntegrityError:
+            raise
+        except Exception as exc:
+            raise IntegrityError("GITHUB_SOURCE_READ_FAIL", "hourly_unavailable") from exc
+
+    return render_canonical_chat(prompt, snapshot, as_of_utc=as_of_utc, analyst=analyst,
+                                 interpretation=interpretation, _read_hourly=read_hourly if known else None)
