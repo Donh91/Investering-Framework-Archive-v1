@@ -403,12 +403,18 @@ class OperationsDashboardTests(unittest.TestCase):
                     self.assertEqual(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())),name=='exact')
 
     def test_weekly_package_identity_must_be_typed(self):
-        # The package side is held to the same types: a pointer cannot match a package whose week is text.
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);self.base_repo(root)
-            package={**self.identified_package(49,sealed=False),'iso_week':'49'}
-            path=self.write_week(root,'W49',pointer=lambda v:{**v,'iso_year':2026,'iso_week':'49','freeze_sha256':'f'*64},package=package)
-            self.assertFalse(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
+        # The package side is held to the same types: equal but untyped identities on both sides never match.
+        # (pointer fields, package fields): True equals 1 in Python, so a bool week must not stand in for week 1.
+        typed={'iso_year':2026,'iso_week':1,'freeze_sha256':'f'*64}
+        cases={'week_as_text':({**typed,'iso_week':'1'},{**typed,'iso_week':'1'}),
+               'freeze_not_a_digest':({**typed,'freeze_sha256':'x'*64},{**typed,'freeze_sha256':'x'*64}),
+               'week_as_bool':({**typed,'iso_week':True},typed)}
+        for name,(named,fields) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                package={**self.identified_package(1,sealed=False),**fields}
+                path=self.write_week(root,'W01',pointer=lambda v,named=named:{**v,**named},package=package)
+                self.assertFalse(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
 
     def test_refresh_handoff_keeps_w49_when_a_w50_pointer_names_w49_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
