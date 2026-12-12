@@ -351,7 +351,11 @@ class CommentPrecisionTest(TreeCase):
                 self.assertEqual(derivation.uncommented_run(run), run)
                 self.assertIn(self.REPORT, self.derive_with(self.writer(run))["writer_job_executed_paths"])
         with self.subTest("a custom shell template that may not run the file as a script"):
-            job = self.writer("# scripts/plain/report.py\npython scripts/build/build.py", shell="bash -c 'sh {0}'")
+            for shell in ("bash -c 'sh {0}'", "bash -c {0}", "sh -ec {0}"):
+                job = self.writer("# scripts/plain/report.py\npython scripts/build/build.py", shell=shell)
+                self.assertIn(self.REPORT, self.derive_with(job)["writer_job_executed_paths"], shell)
+        with self.subTest("a template whose last word is not the step file"):
+            job = self.writer("# scripts/plain/report.py\npython scripts/build/build.py", shell="bash -e other.sh")
             self.assertIn(self.REPORT, self.derive_with(job)["writer_job_executed_paths"])
         with self.subTest("the documented templates still count as bash or sh"):
             for shell in ("bash", "sh", "bash -e {0}", "bash --noprofile --norc -eo pipefail {0}", "sh -e {0}"):
@@ -404,12 +408,12 @@ class CommentPrecisionTest(TreeCase):
         with self.subTest("workflow default shell"):
             d = self.derive_with(self.writer("# scripts/plain/report.py"), workflow_defaults={"run": {"shell": "cmd"}})
             self.assertIn(self.REPORT, d["writer_job_executed_paths"])
-        with self.subTest("after a heredoc closes, a comment line is inert again"):
+        with self.subTest("a comment line after a closed heredoc is kept: it is not in the leading block"):
             d = self.derive_with(self.writer("python - <<'PY'\nprint(1)\nPY\n# scripts/plain/report.py"))
-            self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
-        with self.subTest("a here-string is not a heredoc"):
+            self.assertIn(self.REPORT, d["writer_job_executed_paths"])
+        with self.subTest("a comment line after a here-string is kept"):
             d = self.derive_with(self.writer("cat <<< x\n# scripts/plain/report.py"))
-            self.assertNotIn(self.REPORT, d["writer_job_executed_paths"])
+            self.assertIn(self.REPORT, d["writer_job_executed_paths"])
 
     def test_codex_p1_a_secret_job_keeps_a_path_inside_a_nested_substitution(self):
         """Codex #2505 P1: the path inside "$(printf '%s' "...")" is data that can reach runpy.run_path, so the
@@ -422,13 +426,14 @@ class CommentPrecisionTest(TreeCase):
 
     def test_uncommented_run(self):
         cases = {
-            "# a\npython x.py\n  # b\n": "python x.py\n",
-            "echo ${#arr}\n#x": "echo ${#arr}",
-            "echo a#b\n#x": "echo a#b",
-            "cat <<EOF\n#kept\n EOF\n#kept too\nEOF\n#gone": "cat <<EOF\n#kept\n EOF\n#kept too\nEOF",
-            "cat <<-'E'\n#kept\n\tE\n#gone": "cat <<-'E'\n#kept\n\tE",
-            "echo \"it's\" # it's\n#gone": "echo \"it's\" # it's",
-            "echo \"a\\\"\n#kept\"": "echo \"a\\\"\n#kept\"",
+            "# a\npython x.py\n  # b\n": "python x.py\n  # b\n",
+            "  # a\n\t# b\n\npython x.py": "\npython x.py",
+            "#!/bin/bash\n# a\nset -e": "set -e",
+            "echo ${#arr}\n#x": "echo ${#arr}\n#x",
+            "echo a#b\n#x": "echo a#b\n#x",
+            "cat <<EOF\n#kept\n EOF\n#kept too\nEOF\n#kept": "cat <<EOF\n#kept\n EOF\n#kept too\nEOF\n#kept",
+            "echo \"it's\" # it's\n#kept": "echo \"it's\" # it's\n#kept",
+            "": "",
         }
         for run, want in cases.items():
             with self.subTest(run):
@@ -466,10 +471,9 @@ class CommentPrecisionTest(TreeCase):
             with self.subTest(prefix=repr(prefix)):
                 run = f"{prefix}# scripts/plain/report.py\npython scripts/build/build.py"
                 self.assertEqual(derivation.uncommented_run(run), run)
-        with self.subTest("a recognised heredoc at a token boundary still lets later comments go"):
-            self.assertEqual(derivation.uncommented_run("cat <<EOF>f\n#kept\nEOF\n#gone"), "cat <<EOF>f\n#kept\nEOF")
-            self.assertEqual(derivation.uncommented_run("cat <<'EOF' | sort\n#kept\nEOF\n#gone"),
-                             "cat <<'EOF' | sort\n#kept\nEOF")
+        with self.subTest("lines after a closed heredoc are kept too"):
+            for run in ("cat <<EOF>f\n#kept\nEOF\n#kept", "cat <<'EOF' | sort\n#kept\nEOF\n#kept"):
+                self.assertEqual(derivation.uncommented_run(run), run)
         with self.subTest("the original trigger comment still goes after the substitution guard"):
             self.assertEqual(derivation.uncommented_run(
                 "# breaks imports from scripts/.\necho \"plain $HOME text\"\npython x.py"),

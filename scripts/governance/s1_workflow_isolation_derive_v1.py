@@ -22,11 +22,10 @@ They are no longer enumerated in 00_FMOS/S1_WORKFLOW_ISOLATION_V1.json; that fil
 - the closure follows Python imports, sys.path edits, literal repository paths in code, literal dynamic loads and the
   steps of local composite actions (uses: ./path); a reusable workflow call is not followed, it is listed in
   action_refs;
-- a full-line comment of a bash or sh run step of a NON-SECRET privileged job never executes, so a path it names
-  does not raise the writer floor (uncommented_run). A job that receives a secret is always derived from its original,
-  unfiltered text (NEXUS #212/7646146101). A heredoc body, a line inside an open quote or after a line continuation,
-  an inline comment, a step of any other shell and a step whose shell structure the scanner cannot follow are read
-  whole;
+- only the LEADING comment block of a bash or sh run step of a NON-SECRET privileged job is dropped (uncommented_run):
+  before the first command line the shell is in its start state, so those lines are comments by construction. Every
+  later line, a step under any other shell or shell template, a step holding ${{ }}, and every step of a job that
+  receives a secret are derived from their original, unfiltered text (NEXUS #212/7646146101 and /7647098175);
 - NOT covered: build tools that hide the command (a Makefile target, an npm script), code fetched at run time, and data
   files that code opens by a computed name.
 
@@ -86,79 +85,46 @@ class DerivationError(ValueError):
 
 # ---------------------------------------------------------------- comments in run steps
 COMMENT_SHELLS = frozenset({"bash", "sh"})
-HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
-HEREDOC_END = frozenset(" \t;|&<>)")                  # what may follow a delimiter this scanner reads in full
 
 
 def uncommented_run(run: str) -> str:
-    """A bash run script without its full-line comments: a line whose first character after spaces and tabs is '#',
-    outside a heredoc body and an open quote, and not after a line continuation. Every other line is kept verbatim,
-    inline comments included. A step this scanner cannot read to the end is returned whole (NEXUS #212/7622751171):
-    an Actions template (${{ }} is expanded before the shell runs), ANSI-C quoting ($'...'), a heredoc whose
-    delimiter is not read up to a token boundary, and inside a double-quoted string a command substitution ($( ) or
-    backquotes) or a parameter expansion ${ } that does not close on its line without quotes or substitutions in it
-    (Codex #2505 P1: those open a new quoting context), a heredoc declared on a line that continues (a trailing
-    backslash or an open quote moves its body later), and a '#' after an escaped separator (Codex #2505 round 2).
-    Anything it does not follow keeps text, it never drops it."""
-    if "${{" in run or "$'" in run:
+    """A bash or sh run script without its LEADING comment block. Before the first command line the shell is in its
+    start state (no open quote, heredoc, expansion or continuation), so a line there whose first character after
+    spaces and tabs is '#' is a comment by construction; blank lines may separate them. Everything from the first
+    other line on is kept verbatim, comments included: no shell parsing, nothing to prove (NEXUS #212/7647098175).
+    A script holding an Actions template (${{ }}, expanded before the shell runs) is kept whole."""
+    if "${{" in run:
         return run
-    out, quote, heredocs, cont = [], None, [], False
-    for line in run.split("\n"):
-        if heredocs:
-            out.append(line)
-            dash, word = heredocs[0]
-            if (line.lstrip("\t") if dash else line) == word:
-                heredocs.pop(0)
-            continue
-        if quote is None and not cont and line.lstrip(" \t").startswith("#"):
-            continue
-        out.append(line)
-        i, n, esc_at = 0, len(line), -1
-        while i < n:
-            c = line[i]
-            if quote == "'":
-                if c == "'":
-                    quote = None
-            elif quote == '"':
-                if c == "\\":
-                    i += 1
-                elif c == '"':
-                    quote = None
-                elif c == "`" or line.startswith("$(", i):
-                    return run                              # a substitution opens a new quoting context (Codex P1)
-                elif line.startswith("${", i):
-                    end = line.find("}", i + 2)
-                    if end < 0 or any(x in line[i + 2:end] for x in "\"'`$\\"):
-                        return run                          # a parameter expansion this scanner cannot read in full
-                    i = end
-            elif c == "\\":
-                esc_at = i + 1
-                i += 1
-            elif c in "'\"":
-                quote = c
-            elif c == "#" and (i == 0 or line[i - 1] in " \t;|&("):
-                if i - 1 == esc_at:
-                    return run                              # an escaped separator: '#' is inside a word (Codex r2)
-                break                                       # an inline comment: nothing after it opens anything
-            elif line.startswith("<<<", i):
-                i += 2                                      # a here-string, not a heredoc
-            elif line.startswith("<<", i):
-                m = HEREDOC.match(line, i)
-                if not m or (m.end() < n and line[m.end()] not in HEREDOC_END):
-                    return run                              # a delimiter this scanner cannot read: keep the step whole
-                heredocs.append((m.group(1) == "-", m.group(3)))
-                i = m.end() - 1
-            i += 1
-        escaped = len(line) - len(line.rstrip("\\"))
-        cont = quote is None and escaped % 2 == 1
-        if heredocs and (cont or quote is not None):
-            return run          # the command line goes on, so its heredoc body starts later than here (Codex r2)
-    return "\n".join(out)
+    lines = run.split("\n")
+    k = 0
+    while k < len(lines) and (lines[k].strip(" \t") == "" or lines[k].lstrip(" \t").startswith("#")):
+        k += 1
+    return "\n".join([line for line in lines[:k] if not line.lstrip(" \t").startswith("#")] + lines[k:])
+
+
+SHELL_OPTION = re.compile(r"--[a-z][a-z-]*|-[abd-z]+")      # long options, short clusters without -c (a command)
 
 
 def _shell_name(shell) -> str | None:
+    """bash or sh when the shell runs the step file as a bash/sh script: the bare name or the documented template form
+    (the name, option words, {0} last); None for anything else, such as a -c command that may not run the file."""
     words = str(shell).split()
-    return words[0].rsplit("/", 1)[-1] if words else None
+    name = words[0].rsplit("/", 1)[-1] if words else None
+    if name not in COMMENT_SHELLS:
+        return None
+    rest = words[1:]
+    if rest and rest[-1] != "{0}":
+        return None
+    i = 0
+    while i < len(rest) - 1:
+        if not SHELL_OPTION.fullmatch(rest[i]):
+            return None
+        if rest[i].startswith("-") and not rest[i].startswith("--") and rest[i].endswith("o"):
+            i += 1                                          # set -o <name>, e.g. -eo pipefail
+            if i >= len(rest) - 1 or not re.fullmatch(r"[a-z]+", rest[i]):
+                return None
+        i += 1
+    return name
 
 
 def comments_are_inert(step, job) -> bool:
