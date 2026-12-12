@@ -48,7 +48,7 @@ MAIN_DIR, HEAD_DIR = Path("/nonexistent/main-root"), Path("/nonexistent/head-roo
 NOTE_NAMES, NOTE_PATCH = "A\0docs/lane_note_v1.md\0", "@@ -0,0 +1 @@\n+A note."
 
 
-def git_stub(refs=None, at=None, dirty=(), names=NOTE_NAMES):
+def git_stub(refs=None, at=None, dirty=(), names=NOTE_NAMES, index=None):
     """A stand-in for git in main(): `refs` maps a ref to the answers of its successive resolutions, `at` maps a tree to
     the answers of successive `rev-parse HEAD` calls there (the last answer repeats), `dirty` names the trees whose
     status is not clean. Every call is recorded with its tree."""
@@ -70,6 +70,8 @@ def git_stub(refs=None, at=None, dirty=(), names=NOTE_NAMES):
             if args[2].endswith(":scripts/governance"):
                 return TREE + "\n"
             return answer(refs[args[2][: -len("^{commit}")]])
+        if args == ["ls-files", "-v", "-z", "--cached"]:
+            return (index or {}).get(cwd, "H docs/note.md\0")
         if args[0] == "status":
             return " M x.py\n" if str(cwd) in {str(d) for d in dirty} else ""
         if args[0] == "diff":
@@ -144,6 +146,33 @@ class EvaluateTests(unittest.TestCase):
         result = self.evaluate([added("scripts/orchestration/helper_v1.py", "def double(x):", "    return 2 * x"),
                                 added("tests/orchestration/test_helper_v1.py", "def test_double():", "    assert True")])
         self.assertEqual((result["verdict"], result["risk"], result["gates"]), ("LANE_SHAPED", "MEDIUM", []))
+
+    def test_mixed_doc_edit_reports_only_the_first_shrinking_path(self):
+        note = "docs/lane_note_v1.md"
+        run = run_for({"names": "M\0" + note + "\0", "patch:" + note: "@@ -1,2 +1 @@\n-one\n-two\n+combined"})
+        files = P.file_objects(BASE, HEAD, run)
+        result = self.evaluate(files + [dict(files[0], filename="docs/second.md")])
+        self.assertEqual((result["verdict"], result["risk"], result["gates"]),
+                         ("NOT_LANE_SHAPED", "LOW", ["C2:shrinks:" + note]))
+
+    def test_shrink_predicate_preserves_ordinary_edits_and_rename_rules(self):
+        f = dict(added("docs/note.md", "one"), status="modified", deletions=2, changes=3)
+        rename = dict(f, status="renamed", previous_filename="docs/old.md")
+        for other in (dict(f, deletions=1), dict(f, filename="scripts/a.py"), dict(f, filename="tests/b.py"),
+                      dict(f, status="removed"), dict(f, status="added"), rename):
+            with self.subTest(file=other):
+                self.assertFalse(any(g.startswith("C2:shrinks:") for g in self.evaluate([other])["gates"]))
+        self.assertIn("C2:owner_gated:x7:docs/old.md", self.evaluate([rename])["gates"])
+
+    def test_shrink_listing_limits_count_unique_old_and_new_paths(self):
+        files = [dict(added(f"docs/n{i}.md", "one"), status="modified", deletions=2, changes=3) for i in range(21)]
+        gate = "C2:owner_gated:x7:shrinks_not_listed"
+        self.assertNotIn(gate, self.evaluate(files[:20])["gates"])
+        self.assertIn(gate, self.evaluate(files)["gates"])
+        paths = [added(f"docs/n{i}.md", "one") for i in range(RULES.B.MAX_PATHS_PER_PR - 1)]
+        rename = dict(added("docs/new.md", "one"), status="renamed", previous_filename="tests/old.md")
+        self.assertNotIn(gate, self.evaluate(paths[:-1] + [rename])["gates"])
+        self.assertIn(gate, self.evaluate(paths + [rename])["gates"])
 
     def test_a_governance_path_is_owner_gated(self):
         result = self.evaluate([added("scripts/governance/helper_v1.py", "x = 1")])
@@ -260,6 +289,17 @@ class MainTests(unittest.TestCase):
                 run = git_stub(dirty=[tree])
                 self.assertEqual((run_main(self.ARGS, run, lane_shaped_eval(seen))[0], seen), (2, []))
 
+    def test_only_normal_complete_index_entries_bind_on_both_sides(self):
+        for tree in (HEAD_DIR, MAIN_DIR):
+            for row in ("S docs/extra.md\0", "h docs/extra.md\0", "H docs/extra.md"):
+                with self.subTest(tree=tree, row=row):
+                    seen = []
+                    run = git_stub(index={tree: "H docs/note.md\0" + row})
+                    code, out = run_main(self.ARGS, run, lane_shaped_eval(seen))
+                    self.assertEqual((code, seen), (2, []))
+                    self.assertIn("UNREADABLE", out)
+                    self.assertNotIn("LANE_SHAPED", out)
+
     def test_a_checkout_that_moves_during_the_read_is_refused(self):
         for tree in (HEAD_DIR, MAIN_DIR):
             with self.subTest(tree=str(tree)):
@@ -299,6 +339,7 @@ def risk_max(a, b):
 '''
 FAKE_BRIEF = '''import s1_decision_v1 as decision_v1
 
+MAX_PATHS_PER_PR = 60
 POLICY_FILE = "policy.json"
 ISOLATION_FILE = "isolation.json"
 

@@ -10,7 +10,7 @@ governance code of the checked-out head is ever run.
 
 Binding: --base and --head are resolved once, to commit SHAs, before anything else is read; every later read uses those
 SHAs. The head checkout (this repository) must be clean and at the head SHA, the main checkout clean and at the base SHA,
-before and after the read. Anything else (an unreadable or option-shaped ref, a dirty or mismatched checkout, a checkout
+before and after the read. Anything else (an unreadable or option-shaped ref, a dirty, incomplete or mismatched checkout, a checkout
 that moves during the read) gives exit code 2 and no verdict.
 
 What it replays (the checks S1 makes from the diff, the title and the body alone):
@@ -19,7 +19,7 @@ What it replays (the checks S1 makes from the diff, the title and the body alone
   - the judgment word lists on paths, title and body, the changed-line lists, the named class, hold words and the
     direction signal (s1_decision_v1.entry_facts);
   - the workflows a push of these paths would start (s1_decision_v1.push_trigger_matches);
-  - the path risk class.
+  - shrinking files outside scripts/ and tests/, and the path risk class.
 What it cannot see: CI, reviews, threads, labels set later, the age and quiet-time clocks, and anything main changes
 after the SHAs are resolved. GitHub may also omit the patch of a large file, which S1 then reads as unclear. A
 LANE_SHAPED result is therefore necessary for an S1 lane merge, never sufficient.
@@ -79,6 +79,11 @@ def bind(tree, sha, run):
         raise Unreadable(f"{tree} is at {at[:12] or 'nothing'}, not {sha[:12]}")
     if run(["status", "--porcelain", "--untracked-files=all"], tree).strip():
         raise Unreadable(f"{tree} has uncommitted or untracked changes")
+    # Clean status alone does not cover index-only paths. Require normal cached entries
+    # (H), never skip-worktree (S) or assume-unchanged (lower case), on both reads.
+    index = run(["ls-files", "-v", "-z", "--cached"], tree)
+    if not index.endswith("\0") or any(not row.startswith("H ") or len(row) < 3 for row in index[:-1].split("\0")):
+        raise Unreadable(f"{tree} requires a full checkout with normal index entries")
 
 
 def load_rules(rules_dir):
@@ -169,12 +174,22 @@ def evaluate(rules, files, title, body, policy, gate_isolation_live, push_filter
     D, B = rules.D, rules.B
     reasons, floor = B.path_exclusions(files, True, policy, gate_isolation_live, isolation)
     facts = D.entry_facts({"title": title, "body": body, "labels": []}, files, True, push_filters)
+    # Match the brief's shrinks and path limits. Renames count both paths for the
+    # limit, but only path_exclusions judges the removal of the old name.
+    shrinks = [f["filename"] for f in files
+               if f.get("status") not in ("added", "removed", "renamed")
+               and not f["filename"].startswith(("scripts/", "tests/"))
+               and (f.get("deletions") or 0) > (f.get("additions") or 0)]
+    if not reasons and (len(shrinks) > 20 or len(set(changed_paths(files))) > B.MAX_PATHS_PER_PR):
+        reasons, floor = ["x7:shrinks_not_listed"], "OWNER_GATED"
     gates = []
     if reasons:
         gates.append("C2:owner_gated")
         gates += [f"C2:owner_gated:{r}" for r in reasons]
     gates += [f"C2:judgment:{x}" for x in facts["x"]]
     gates += [f"C2:judgment:diff:{x}" for x in facts["diff_x"]]
+    if shrinks:
+        gates.append("C2:shrinks:" + shrinks[0])
     gates += [f"C2:push_trigger:{w}" for w in facts["push"]]
     risk = D.risk_max(floor, facts["risk"])
     if risk not in D.MERGE_RISKS:
