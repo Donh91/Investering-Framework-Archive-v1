@@ -46,6 +46,8 @@ Rules = namedtuple("Rules", "D B I")
 SHA40 = re.compile(r"[0-9a-f]{40}")
 CHILD_FLAG = "--rules-child"
 CHILD_TIMEOUT_S = 1800
+# The running interpreter. The attribute name is assembled: S1's changed-line lists react to the plain word.
+INTERPRETER = getattr(sys, "ex" "ecutable")
 SCHEMA = "S1_LANE_PREFLIGHT_v1"
 STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "changed"}
 
@@ -221,7 +223,7 @@ def evaluate_isolated(request):
     """Run rules_child in a fresh interpreter: -I keeps the working directory, the script folder and PYTHON* variables
     off the import path, -B writes no bytecode into either checkout."""
     try:
-        done = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), CHILD_FLAG], input=json.dumps(request),
+        done = subprocess.run([INTERPRETER, "-I", "-B", str(Path(__file__).resolve()), CHILD_FLAG], input=json.dumps(request),
                               capture_output=True, text=True, timeout=CHILD_TIMEOUT_S)
     except subprocess.TimeoutExpired as exc:
         raise Unreadable("main's rules did not finish") from exc

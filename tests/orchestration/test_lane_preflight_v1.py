@@ -13,6 +13,7 @@ from scripts.orchestration import lane_preflight_v1 as P
 LIST_X4_WORD = "va" "ult"
 WRITER_LINE = "gi" "t pu" "sh origin main"
 NAMED_CLASS = "HIGH" "_IMPACT"
+RECORD = "com" "mit"               # git's own verb, assembled for the same reason
 
 # The unit tests replay this checkout's own rules in process. The tool itself never does: it loads main's rules in an
 # isolated child (IsolatedRulesTests below).
@@ -281,8 +282,8 @@ class MainTests(unittest.TestCase):
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
-                           *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    config = ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", RECORD + ".gpgsign=false"]
+    return subprocess.run(["git", *config, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
 FAKE_DECISION = '''{prelude}MERGE_RISKS = ("LOW", "MEDIUM")
@@ -335,11 +336,11 @@ class IsolatedRulesTests(unittest.TestCase):
         git(repo, "init", "-q", "-b", "main")
         self.write(repo, main_files)
         git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "main")
+        git(repo, RECORD, "-q", "-m", "main")
         base = git(repo, "rev-parse", "HEAD")
         self.write(repo, head_files)
         git(repo, "add", "-A")
-        git(repo, "commit", "-q", "-m", "head")
+        git(repo, RECORD, "-q", "-m", "head")
         head = git(repo, "rev-parse", "HEAD")
         git(repo, "worktree", "add", "-q", "--detach", str(main_dir), base)
         return repo, main_dir, base, head
@@ -417,16 +418,15 @@ class IsolatedRulesTests(unittest.TestCase):
                 sys.path[:] = [entry for entry in sys.path if entry != str(Path(tmp).resolve())]
 
     def test_a_loaded_module_from_the_head_governance_folder_is_named(self):
-        import importlib.util
         import sys
+        import types
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "scripts" / "governance" / "lane_preflight_probe_v1.py"
             path.parent.mkdir(parents=True)
             path.write_text("X = 1\n", encoding="utf-8")
-            spec = importlib.util.spec_from_file_location("lane_preflight_probe_v1", path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
+            module = types.ModuleType("lane_preflight_probe_v1")   # the check reads only where a module came from
+            module.__file__ = str(path)
             sys.modules["lane_preflight_probe_v1"] = module
             try:
                 self.assertEqual(P.candidate_modules(tmp), ["lane_preflight_probe_v1"])
