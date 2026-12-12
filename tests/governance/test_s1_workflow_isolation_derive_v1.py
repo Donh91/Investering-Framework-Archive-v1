@@ -336,6 +336,31 @@ class CommentPrecisionTest(TreeCase):
                                        "python -c 'import runpy,sys; runpy.run_path(sys.stdin.read().strip(\"# \\n\"))'",
     }
 
+    def test_only_a_leading_comment_block_is_dropped(self):
+        """NEXUS #212/7647098175: no shell parsing. Before the first command line the shell is in its start state, so
+        only the leading comment block is provably inert; every later line is kept, whatever it looks like."""
+        later = {
+            # Codex #2505 round 3 (r4897480606): an unquoted multi-line ${...:-...} turns '#' lines into data
+            "unquoted multi-line expansion": "printf '%s' ${UNSET_VAR:-\n# scripts/plain/report.py\n} | "
+                                             "python -c 'import runpy,sys; runpy.run_path(sys.stdin.read().strip(\"# \\n\"))'",
+            "a comment after the first command": "python scripts/build/build.py\n# scripts/plain/report.py",
+            "after a blank line that follows a command": "python scripts/build/build.py\n\n# scripts/plain/report.py",
+        }
+        for label, run in later.items():
+            with self.subTest(label):
+                self.assertEqual(derivation.uncommented_run(run), run)
+                self.assertIn(self.REPORT, self.derive_with(self.writer(run))["writer_job_executed_paths"])
+        with self.subTest("a custom shell template that may not run the file as a script"):
+            job = self.writer("# scripts/plain/report.py\npython scripts/build/build.py", shell="bash -c 'sh {0}'")
+            self.assertIn(self.REPORT, self.derive_with(job)["writer_job_executed_paths"])
+        with self.subTest("the documented templates still count as bash or sh"):
+            for shell in ("bash", "sh", "bash -e {0}", "bash --noprofile --norc -eo pipefail {0}", "sh -e {0}"):
+                job = self.writer("# scripts/plain/report.py\npython scripts/build/build.py", shell=shell)
+                self.assertNotIn(self.REPORT, self.derive_with(job)["writer_job_executed_paths"], shell)
+        with self.subTest("blank lines inside the leading block"):
+            self.assertEqual(derivation.uncommented_run("# a\n\n  # b scripts/x\n\tpython x.py\n# c"),
+                             "\n\tpython x.py\n# c")
+
     def test_codex_round2_payloads_stay_listed_in_secret_and_writer_jobs(self):
         for label, run in self.CODEX_R2.items():
             with self.subTest(label, job="secret"):
