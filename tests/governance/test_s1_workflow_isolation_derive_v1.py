@@ -316,12 +316,36 @@ class CommentPrecisionTest(TreeCase):
         self.assertEqual(d["writer_job_executed_paths"], ["scripts/build/build.py"])
         self.assertEqual(d["writer_job_named_files"], ["config/build/targets.json"])
 
-    def test_a_comment_line_in_a_secret_job_seeds_nothing(self):
+    def test_a_secret_job_keeps_every_line_of_its_run_text(self):
+        """NEXUS #212/7646146101: a job that receives a secret is derived from its original, unfiltered run text, for
+        executed paths and named files alike. Only the non-secret writer floor drops inert comments."""
         d = self.derive_with({"runs-on": "ubuntu-latest", "permissions": READ_ONLY,
-                              "steps": [{"run": "# helpers live under scripts/plain\npython -m pytest tests/pub -q",
-                                         "env": SECRET_ENV}]})
-        self.assertNotIn(self.REPORT, d["secret_job_executed_paths"])
-        self.assertEqual(derivation.lane_classification([self.REPORT], [d]), {"owner_gated": [], "high_floor": []})
+                              "steps": [{"run": "# helpers live under scripts/plain\n# reads config/build/targets.json\n"
+                                                "python -m pytest tests/pub -q", "env": SECRET_ENV}]})
+        self.assertIn(self.REPORT, d["secret_job_executed_paths"])
+        self.assertIn("config/build/targets.json", d["secret_job_named_files"])
+        self.assertEqual(derivation.lane_classification([self.REPORT], [d]), {"owner_gated": [self.REPORT], "high_floor": []})
+
+    # Codex #2505 round 2 (review 6311300325): static payloads only, nothing is executed
+    CODEX_R2 = {
+        # r4897270299: the line after "<<EOF \\" still belongs to the command, so the body starts one line later
+        "heredoc on a continued line": "python -c 'import runpy,sys; runpy.run_path(sys.stdin.read().strip(\"# \\n\"))' "
+                                       "<<EOF \\\nEOF\n\n# scripts/plain/report.py\nEOF",
+        # r4897270301: an escaped space is part of the word, so the '#' after it starts no comment and the quote opens
+        "hash after an escaped space": "printf '%s' \\ #'\n# scripts/plain/report.py\n' | "
+                                       "python -c 'import runpy,sys; runpy.run_path(sys.stdin.read().strip(\"# \\n\"))'",
+    }
+
+    def test_codex_round2_payloads_stay_listed_in_secret_and_writer_jobs(self):
+        for label, run in self.CODEX_R2.items():
+            with self.subTest(label, job="secret"):
+                d = self.derive_with({"runs-on": "ubuntu-latest", "permissions": READ_ONLY,
+                                      "steps": [{"run": run, "env": SECRET_ENV}]})
+                self.assertEqual(derivation.lane_classification([self.REPORT], [d]),
+                                 {"owner_gated": [self.REPORT], "high_floor": []})
+            with self.subTest(label, job="writer"):
+                self.assertEqual(derivation.uncommented_run(run), run)
+                self.assertIn(self.REPORT, self.derive_with(self.writer(run))["writer_job_executed_paths"])
 
     def test_a_comment_in_a_composite_action_seeds_nothing(self):
         files = base_files()
