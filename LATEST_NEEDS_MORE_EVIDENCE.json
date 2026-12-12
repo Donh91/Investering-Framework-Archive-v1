@@ -1,6 +1,6 @@
 {
   "contract": "NEEDS_MORE_EVIDENCE_v1",
-  "generated_at_utc": "2026-12-11T08:14:29Z",
+  "generated_at_utc": "2026-12-12T08:34:57Z",
   "items": [
     {
       "allowed_change_scope": [
@@ -11,7 +11,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -19,9 +19,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 3daf44fe299817b3e50e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48528931944,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48528931944",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48776268276,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48776268276",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for continuity-learning-maintenance.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -36,7 +36,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "3daf44fe299817b3e50e",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -68,12 +68,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 567527d9b72e9975ed4e --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
       "latest_run_id": 47792455974,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/47792455974",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for sunday-market-close-and-cfgi.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 99,
+      "observations": 101,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 567527d9b72e9975ed4e for sunday-market-close-and-cfgi.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -85,7 +85,7 @@
       "risk_class": "A_SELF_HEAL_OR_OBSERVE",
       "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
       "signature": "567527d9b72e9975ed4e",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "PERSISTING",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -117,12 +117,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 645585fa96fb9eede1ff --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48736820476,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48736820476",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48946496253,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48946496253",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE for s1-tick-brief.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 47,
+      "observations": 49,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 645585fa96fb9eede1ff for s1-tick-brief.yml/SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -134,7 +134,7 @@
       "risk_class": "A_SELF_HEAL_OR_OBSERVE",
       "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
       "signature": "645585fa96fb9eede1ff",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "PERSISTING",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -143,109 +143,11 @@
         "positive and negative acceptance tests",
         "3_SUCCESSFUL_EXPECTED_RUNS"
       ],
-      "success_streak": 19,
+      "success_streak": 20,
       "task_contract_sha256": "78a8b231e50c3ab03773b9a9eab9f68a04844c6a951974edd7cc40b8d039fe0c",
       "transition_receipt_path": "research/remediation/transitions/645585fa96fb9eede1ff.json",
       "transition_receipt_required": true,
       "workflow": "s1-tick-brief.yml"
-    },
-    {
-      "allowed_change_scope": [
-        ".github/workflows/hourly-sequence-capture.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 6571e5dbd9e65e4f3ea4 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48733974504,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48733974504",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for hourly-sequence-capture.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature 6571e5dbd9e65e4f3ea4 for hourly-sequence-capture.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "6571e5dbd9e65e4f3ea4",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 20,
-      "task_contract_sha256": "580952f565d9eaefb6a249ed2d11dc93fa9f2142567f3f45ecd18e5652bfc631",
-      "transition_receipt_path": "research/remediation/transitions/6571e5dbd9e65e4f3ea4.json",
-      "transition_receipt_required": true,
-      "workflow": "hourly-sequence-capture.yml"
-    },
-    {
-      "allowed_change_scope": [
-        ".github/workflows/adaptive-rotation-cadence.yml",
-        "directly related scripts and tests"
-      ],
-      "clean_noop_condition": "The finding is absent from fresh health, is non-actionable under verified lifecycle semantics, or the target workflow has been superseded or retired.",
-      "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
-      "failure_streak": 0,
-      "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
-      "forbidden_changes": [
-        "market gates",
-        "model weights",
-        "canonical authority",
-        "portfolio logic"
-      ],
-      "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 66e05403a780e4c2b06f --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48614051687,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48614051687",
-      "lifecycle_state": "ACTIVE",
-      "objective": "Resolve SCHEDULE_STALE for adaptive-rotation-cadence.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 1,
-      "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
-      "precondition": "Fresh Automation Production Health still contains signature 66e05403a780e4c2b06f for adaptive-rotation-cadence.yml/SCHEDULE_STALE, and verified lifecycle state does not make the finding non-actionable.",
-      "required_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests"
-      ],
-      "required_observations": 2,
-      "risk_class": "B_CODEX_PR",
-      "route": "OBSERVE",
-      "signature": "66e05403a780e4c2b06f",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
-      "state": "OBSERVED",
-      "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
-      "success_evidence": [
-        "workflow job logs",
-        "reproduction or repeated identical signature",
-        "positive and negative acceptance tests",
-        "3_SUCCESSFUL_EXPECTED_RUNS"
-      ],
-      "success_streak": 20,
-      "task_contract_sha256": "b96b15f2722d1c69df9012dc59293b3c1904d9e975e20ccb1777f65c0814bd24",
-      "transition_receipt_path": "research/remediation/transitions/66e05403a780e4c2b06f.json",
-      "transition_receipt_required": true,
-      "workflow": "adaptive-rotation-cadence.yml"
     },
     {
       "allowed_change_scope": [
@@ -264,12 +166,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 69fcc2d6cfd9ec2f7085 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
       "latest_run_id": 37676031230,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/37676031230",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve RECOVERING_AFTER_RECENT_FAILURES for edge001-t2-registry.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 142,
+      "observations": 144,
       "post_fix_gate": "CI_PLUS_ONE_PRODUCTION_SHAPE_RUN",
       "precondition": "Fresh Automation Production Health still contains signature 69fcc2d6cfd9ec2f7085 for edge001-t2-registry.yml/RECOVERING_AFTER_RECENT_FAILURES, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -281,7 +183,7 @@
       "risk_class": "A_SELF_HEAL_OR_OBSERVE",
       "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
       "signature": "69fcc2d6cfd9ec2f7085",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "PERSISTING",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -305,7 +207,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -313,9 +215,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 7b5a3a5dcbfb2e85d940 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48599098132,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48599098132",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48846048862,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48846048862",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for framework-learning-operations.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -330,7 +232,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "7b5a3a5dcbfb2e85d940",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -354,7 +256,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -362,9 +264,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 87dd1c301c89b280d678 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48536082214,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48536082214",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48780853336,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48780853336",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for adaptive-decision-miss-validation.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -379,7 +281,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "87dd1c301c89b280d678",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -411,12 +313,12 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature 9647a849c6137484fed0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48733974504,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48733974504",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48951092539,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48951092539",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H for hourly-sequence-capture.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
-      "observations": 111,
+      "observations": 113,
       "post_fix_gate": "3_SUCCESSFUL_EXPECTED_RUNS",
       "precondition": "Fresh Automation Production Health still contains signature 9647a849c6137484fed0 for hourly-sequence-capture.yml/HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H, and verified lifecycle state does not make the finding non-actionable.",
       "required_evidence": [
@@ -428,7 +330,7 @@
       "risk_class": "A_SELF_HEAL_OR_OBSERVE",
       "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
       "signature": "9647a849c6137484fed0",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "PERSISTING",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -437,7 +339,7 @@
         "positive and negative acceptance tests",
         "3_SUCCESSFUL_EXPECTED_RUNS"
       ],
-      "success_streak": 20,
+      "success_streak": 19,
       "task_contract_sha256": "282fd50c873e2af3cc2ef152b60a544b4f2b3a57bbbab8f7214314326cc899bd",
       "transition_receipt_path": "research/remediation/transitions/9647a849c6137484fed0.json",
       "transition_receipt_required": true,
@@ -452,7 +354,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -460,9 +362,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature af5b499d68a39fb27f4b --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48586975424,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48586975424",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48833173203,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48833173203",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for native-ota-research-readback.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -477,7 +379,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "af5b499d68a39fb27f4b",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -501,7 +403,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -509,9 +411,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature b7d564e3ef6658cb807c --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48529451210,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48529451210",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48776558334,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48776558334",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for adaptive-evidence-gap.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -526,7 +428,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "b7d564e3ef6658cb807c",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
@@ -535,7 +437,7 @@
         "positive and negative acceptance tests",
         "3_SUCCESSFUL_EXPECTED_RUNS"
       ],
-      "success_streak": 10,
+      "success_streak": 11,
       "task_contract_sha256": "c058280f112a89f97d6d8c17bb3e14f8184e746b5861f0dd28eac48196ce76b4",
       "transition_receipt_path": "research/remediation/transitions/b7d564e3ef6658cb807c.json",
       "transition_receipt_required": true,
@@ -550,7 +452,7 @@
       "escalation_condition": "Escalate to the framework owner if resolution requires market gates, model weights, canonical authority, portfolio logic, API budget, or new policy semantics.",
       "failure_streak": 0,
       "finding": "SCHEDULE_STALE",
-      "first_observed_at_utc": "2026-12-11T08:14:18Z",
+      "first_observed_at_utc": "2026-12-12T08:34:47Z",
       "forbidden_changes": [
         "market gates",
         "model weights",
@@ -558,9 +460,9 @@
         "portfolio logic"
       ],
       "fresh_state_preflight_command": "python scripts/remediation/write_transition_receipt.py --signature e07d536039e0da5b85b0 --branch <TASK_BRANCH>",
-      "last_observed_at_utc": "2026-12-11T08:14:18Z",
-      "latest_run_id": 48536945104,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48536945104",
+      "last_observed_at_utc": "2026-12-12T08:34:47Z",
+      "latest_run_id": 48781553314,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/48781553314",
       "lifecycle_state": "ACTIVE",
       "objective": "Resolve SCHEDULE_STALE for daily-machine-throughput.yml with the smallest bounded code change that satisfies the existing acceptance gates.",
       "observations": 1,
@@ -575,7 +477,7 @@
       "risk_class": "B_CODEX_PR",
       "route": "OBSERVE",
       "signature": "e07d536039e0da5b85b0",
-      "source_health_generated_at_utc": "2026-12-11T08:09:38.294865Z",
+      "source_health_generated_at_utc": "2026-12-12T08:20:02.385009Z",
       "state": "OBSERVED",
       "stop_condition": "Stop without code changes if the precondition fails, the finding cannot be reproduced from scoped evidence, or the required fix exceeds allowed change scope.",
       "success_evidence": [
