@@ -484,6 +484,28 @@ class CommentPrecisionTest(TreeCase):
                 "python -m unittest x")
 
 
+class CommentAdapterBoundaryTest(unittest.TestCase):
+    def test_only_known_runner_and_shell_may_omit_leading_prose(self):
+        note = "# explanatory note" + chr(10) + "echo hello"
+        hosted = {"runs-on": "ubuntu-latest"}
+        cases = [
+            ("known", hosted, None, False),
+            ("documented sh", hosted, "sh -e {0}", False),
+            ("documented bash", hosted, "bash --noprofile --norc -eo pipefail {0}", False),
+            ("unclassified host", {"runs-on": "team-linux"}, None, True),
+            ("runner labels", {"runs-on": ["self-hosted", "linux"]}, None, True),
+            ("container", {**hosted, "container": "example-image"}, None, True),
+            ("custom entry point", hosted, "/opt/team/bin/sh", True),
+            ("unknown switches", hosted, "bash --verbose {0}", True),
+            ("secret", {**hosted, "s1_secret_job": True}, None, True),
+            ("other shell", hosted, "pwsh", True),
+        ]
+        for label, runner, shell, keep in cases:
+            with self.subTest(label=label):
+                step = {"run": note} if shell is None else {"run": note, "shell": shell}
+                self.assertEqual("explanatory note" in derivation.seed_text([step], runner), keep)
+
+
 class CliTest(TreeCase):
     def run_cli(self, *args):
         scratch = Path(tempfile.mkdtemp(prefix="s1iso_cwd_"))
