@@ -379,23 +379,29 @@ def parse_blockchaincenter(payload: bytes) -> dict[str, Any]:
     pattern = re.compile(r"self\.__next_f\.push\(\[1,((?:\"(?:\\.|[^\"\\])*\")|null)\]\)", re.S)
     candidates = []
     for script in parser.scripts:
-        if "latestScores" not in script:
-            continue
         for match in pattern.finditer(script):
             try:
                 flight_payload = json.loads(match.group(1))
             except json.JSONDecodeError:
                 continue
-            if not isinstance(flight_payload, str) or "latestScores" not in flight_payload:
+            if not isinstance(flight_payload, str):
                 continue
             for row in flight_payload.split("\n"):
                 prefix = re.match(r"^[0-9a-fA-F]+:(?=\[)", row)
-                if prefix is None or '"latestScores"' not in row:
+                if prefix is None:
                     continue
                 try:
                     tree = json.loads(row[prefix.end():], object_pairs_hook=_unique_bc_object)
-                    candidates.extend(_all_altcoin_props(tree))
                 except (ValueError, RecursionError) as exc:
+                    # Ignore unrelated malformed Flight rows, but never silently
+                    # discard a broken candidate, even with an escaped key.
+                    keys = re.finditer(r'"(?:[A-Za-z]|\\u[0-9a-fA-F]{4})+"(?=\s*:)', row)
+                    if '"latestScores"' not in row and not any(json.loads(k.group()) == "latestScores" for k in keys):
+                        continue
+                    raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "invalid Altcoin Season model row") from exc
+                try:
+                    candidates.extend(_all_altcoin_props(tree))
+                except RecursionError as exc:
                     raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "invalid Altcoin Season model row") from exc
                 if len(candidates) > 1:
                     raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "ambiguous Altcoin Season props")

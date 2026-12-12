@@ -185,17 +185,29 @@ class Top100BreadthOwnerTests(unittest.TestCase):
                          MODULE.build_rotation_context(raw, retrieval)["horizons"])
         self.assertEqual(MODULE.build_rotation_context(payload(a), retrieval)["headline"]["published_score"], 41)
         self.assertEqual(MODULE.build_rotation_context(payload(b), retrieval)["headline"]["published_score"], 43)
+        escaped = b.replace('"latestScores":', r'"latest\u0053cores":', 1)
+        unrelated = r'aa:[{"latest\u0053coresNote":' + "\n"
+        self.assertEqual(MODULE.build_rotation_context(payload(unrelated + a), retrieval)["headline"]["published_score"], 41)
         partial = json.loads(json.dumps(tree))
         del partial[3]["stats"]
         duplicate_key = a.replace('"latestScores":', '"latestScores":{"90":0},"latestScores":', 1)
         for chunks in (
             (a + "\n" + b,), (b + "\n" + a,), (a, b), (a + "\n" + a,),
+            (r'2c:[{"latest\u0053cores":{"90":43},"change":' + "\n" + a,),
             (model([tree, alternate]),), (model(partial) + "\n" + b,),
             ('2c:[{"latestScores":{"90":43},"change":\n' + b,), (duplicate_key,),
         ):
             with self.subTest(layout=chunks[0][:70]), self.assertRaises(MODULE.E) as raised:
                 MODULE.build_rotation_context(payload(*chunks), retrieval)
             self.assertEqual(raised.exception.status, "BLOCKCHAINCENTER_SCHEMA_DRIFT")
+
+        for layout, chunks in (("batched", (a + "\n" + escaped,)),
+                               ("separate", (a, escaped)), ("reversed", (escaped, a))):
+            with self.subTest(escaped_layout=layout):
+                with self.assertRaises(MODULE.E) as raised:
+                    MODULE.build_rotation_context(payload(*chunks), retrieval)
+                self.assertEqual(raised.exception.status, "BLOCKCHAINCENTER_SCHEMA_DRIFT")
+        self.assertEqual(MODULE.build_rotation_context(payload(escaped), retrieval)["headline"]["published_score"], 43)
 
     def test_blockchaincenter_dense_series_preserves_calendar_gaps(self):
         context = MODULE.build_rotation_context(blockchaincenter_payload(dense=True), "2026-08-25T07:15:00Z")
