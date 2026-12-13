@@ -1,4 +1,6 @@
 import hashlib
+import json
+import shutil
 from importlib import import_module
 import tempfile
 import unittest
@@ -95,4 +97,29 @@ class FinalMasterGateTests(unittest.TestCase):
         gate = contracts.load_json(contracts.GATE_PATH)
         row = next(r for r in gate["mandatory_gates"] if r["gate"].startswith("G02_"))
         row["status"] = "PASS"
-        self.assertFalse(contracts.validate_gate(gate).ok)
+        self.assertTrue(contracts.validate_gate(gate).ok)
+        register = contracts.G02_REGISTER
+        names = ("G02_BYTE_ACCEPTANCE_20261213.json", "ACQUISITION_DELTA_G02_20261213.json",
+                 "SOURCE_CONTRACTS_v1.json")
+        row["audit_receipt"] = contracts.load_json(register / names[0])
+        with patch.object(contracts, "G02_REGISTER", self.root):
+            for name in names:
+                shutil.copyfile(register / name, self.root / name)
+            for name in names:
+                path = self.root / name
+                original = path.read_bytes()
+                with self.subTest(missing=name):
+                    path.unlink()
+                    self.assertFalse(contracts.validate_gate(gate).ok)
+                with self.subTest(altered=name):
+                    altered = json.loads(original)
+                    if name == names[0]:
+                        altered["owner_acceptance"]["decision"] = "PENDING"
+                    elif name == names[1]:
+                        altered["sha256"] = "0" * 64
+                    else:
+                        bound = next(r for r in altered["contracts"] if r["contract_id"] == "BACKTEST_EXACT_FINAL_MASTER")
+                        bound["substitution_allowed"] = True
+                    path.write_text(json.dumps(altered))
+                    self.assertFalse(contracts.validate_gate(gate).ok)
+                path.write_bytes(original)

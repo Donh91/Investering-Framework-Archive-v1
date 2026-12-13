@@ -8,6 +8,7 @@ run economic tests, or produce framework/portfolio decisions.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from dataclasses import dataclass
@@ -148,6 +149,27 @@ def validate_owner_registry(registry: dict[str, Any]) -> ValidationResult:
     return ValidationResult(errors, warnings, checks)
 
 
+G02_REGISTER = ARCH.parent / "research/global_liquidity_causal_chain_v1"
+G02_ACCEPTANCE_SHA256 = "05123437ef2b50fd4debae1e8ec8e1a329eec778a3fdc5c3fcb205af5210b903"
+
+
+def has_accepted_g02_evidence() -> bool:
+    try:
+        raw = (G02_REGISTER / "G02_BYTE_ACCEPTANCE_20261213.json").read_bytes()
+        if hashlib.sha256(raw).hexdigest() != G02_ACCEPTANCE_SHA256:
+            return False
+        receipt = json.loads(raw)
+        source = receipt["source_record"]
+        metadata = (G02_REGISTER / source["filename"]).read_bytes()
+        if hashlib.sha256(metadata).hexdigest() != source["sha256"]:
+            return False
+        contracts = load_json(G02_REGISTER / "SOURCE_CONTRACTS_v1.json")["contracts"]
+        bound = [row for row in contracts if row["contract_id"] == "BACKTEST_EXACT_FINAL_MASTER"]
+        return json.dumps(bound, sort_keys=True) == json.dumps([receipt["source_contract"]], sort_keys=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def validate_gate(gate: dict[str, Any]) -> ValidationResult:
     errors: list[str] = []
     warnings: list[str] = []
@@ -176,9 +198,11 @@ def validate_gate(gate: dict[str, Any]) -> ValidationResult:
     if not g20 or g20.get("status") != "NO":
         errors.append("G20 must remain NO until artifact-backed approval")
 
-    g02 = next((row for row in rows if str(row.get("gate", "")).startswith("G02_")), None)
-    if g02 and g02.get("status") == "PASS":
-        errors.append("G02 PASS requires a formally accepted byte-audit receipt; the registered source observation is metadata-only")
+    g02_rows = [row for row in rows if str(row.get("gate", "")).startswith("G02_")]
+    if len(g02_rows) != 1 or g02_rows[0].get("gate") != "G02_FINAL_MASTER_BYTE_INTEGRITY":
+        errors.append("expected exactly one canonical G02 gate")
+    elif g02_rows[0].get("status") == "PASS" and not has_accepted_g02_evidence():
+        errors.append("G02 PASS requires the accepted canonical byte evidence and bound source contract")
 
     checks.extend(["execution_lock", "gate_uniqueness", "gate_coverage", "G20_lock"])
     return ValidationResult(errors, warnings, checks)
