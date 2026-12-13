@@ -1,0 +1,5 @@
+# Historical load-path candidate
+
+Transport-only proposal for original ORACLE #2477 research owner and CN #2496. The original issuer pin 79e65245975d22496d637edc4b57e6722907d759, BASE_COMMIT 67e0644689934f9035dfcd594e89ddb05e9baa5d, tape, preregistration, methods and historical results are unchanged. Only the historical strategic dependency closure is loaded from pinned Git objects; current production source is not imported. The legacy deferred weekly calibration import is not admitted by this research-only loader.
+
+This is a candidate pending original-owner allocation, complete native tests, byte-identical --check on the already admitted closed tape, independent exact-head review and qualified release. Synthetic local loader tests 8/8; full archive and real-tape reproduction NOT run in this session. No new research, tuning, Round 3 access, activation or market authority. #2481 must be reconciled separately in its original draft because it pins the harness blob and records it in output metadata. Preserve prior source/output custody; do not silently relabel old results.
