@@ -1,0 +1,48 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/cycle-navigator-weekly-publication.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py",
+    "scripts/cycle_navigator/weekly_offline_issuer.py",
+    "tests/cycle_navigator/test_cn_vdr_shadow_publication_boundary_v1.py",
+    "tests/cycle_navigator/test_cn_vdr_shadow_v1.py",
+    "tests/cycle_navigator/test_risk_vdr_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-a75ab073a2688e25",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "cn-vdr-pullback-risk-shadow-bound-point-time",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(cn): renew pullback risk weekly with the deterministic VDR_v1 floor (owner D1) The API-free weekly issuer had no risk assessor, so pullback_risk_state was carried from issue 33 (W45, 2026-11-02) with renewal NOT_RENEWED / NO_WEEKLY_RISK_ASSESSOR. Kompas showed ELEVATED \"inherited, 36 days\" while BTC fell about 39% from its 30-day peak. Owner D1 (2026-12-03, RISK_STATE_BRIER_v1 renewal_hierarchy rank 2): with no valid paid renewal, the deterministic VDR is the canonical floor, with state_basis RENEWED_BY_DETERMINISTIC_RULE. This builds that floor exactly as pre-registered in Bridge CN-CRI",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/cycle-navigator-weekly-publication.yml": "d0038900f055c076da903b98676b94546762d55c",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "434c11e8882f65db2cf80c89f6f99ccbb0f790fb",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "faf517808d53aee6d6225f9af34b18adfc95120c",
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py": "21f349701786f211c651bbbcb80ad725ce4c7ab1",
+    "scripts/cycle_navigator/weekly_offline_issuer.py": "e78c5131a383a4532817badd955195ca85ad5132",
+    "tests/cycle_navigator/test_cn_vdr_shadow_publication_boundary_v1.py": "3d9a9e2d6730dc9d61e7a9b3d66e5536c9d78d21",
+    "tests/cycle_navigator/test_cn_vdr_shadow_v1.py": "84d7f97d2afcaf537757c55ab297a83de78694ef",
+    "tests/cycle_navigator/test_risk_vdr_v1.py": "105b16972725ac456790227c5e7a90534f625d71"
+  },
+  "source_commit_sha": "a75ab073a2688e25efff59417a2cf1e6aae7085a",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-13T12:02:26Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(cn): VDR_v1 pullback risk in shadow, bound to a point-in-time input commit (owner D1/D2) (#2496)"
+}
