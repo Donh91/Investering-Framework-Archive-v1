@@ -33,6 +33,20 @@ class LiquidityResearchStatisticsTests(unittest.TestCase):
         self.assertEqual(best.lag, 3)
         self.assertGreater(best.correlation, 0.99)
 
+    def test_lag_counts_only_finite_pairs(self) -> None:
+        nan = math.nan
+        same_clock = lagged_correlation(
+            [1, 2, nan, 4, 5, 6, 7], [20, nan, 90, 80, 100, nan, 140], 0
+        )
+        self.assertEqual(same_clock.sample_size, 4)
+        self.assertAlmostEqual(same_clock.correlation, 1.0)
+
+        positive_lag = lagged_correlation(
+            [1, nan, 3, 4, 5, 6], [99, 2, 99, 6, nan, 10], 1
+        )
+        self.assertEqual(positive_lag.sample_size, 3)
+        self.assertAlmostEqual(positive_lag.correlation, 1.0)
+
     def test_negative_lag_is_rejected(self) -> None:
         with self.assertRaises(ResearchContractViolation):
             lagged_correlation([1, 2, 3, 4], [1, 2, 3, 4], -1)

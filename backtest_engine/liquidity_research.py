@@ -36,7 +36,10 @@ def _finite_pairs(x: Sequence[float], y: Sequence[float]) -> list[tuple[float, f
 
 
 def pearson_correlation(x: Sequence[float], y: Sequence[float]) -> float:
-    pairs = _finite_pairs(x, y)
+    return _pearson_finite_pairs(_finite_pairs(x, y))
+
+
+def _pearson_finite_pairs(pairs: Sequence[tuple[float, float]]) -> float:
     if len(pairs) < 3:
         raise ResearchContractViolation("at least three finite pairs are required")
     xs = [pair[0] for pair in pairs]
@@ -64,7 +67,8 @@ def lagged_correlation(predictor: Sequence[float], outcome: Sequence[float], lag
         raise ResearchContractViolation("lag leaves too few observations")
     x = [float(value) for value in predictor[: len(predictor) - lag or None]]
     y = [float(value) for value in outcome[lag:]]
-    return LagResult(lag=lag, correlation=pearson_correlation(x, y), sample_size=len(x))
+    pairs = _finite_pairs(x, y)
+    return LagResult(lag=lag, correlation=_pearson_finite_pairs(pairs), sample_size=len(pairs))
 
 
 def scan_lags(predictor: Sequence[float], outcome: Sequence[float], lags: Iterable[int]) -> list[LagResult]:
