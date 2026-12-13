@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import subprocess
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
@@ -356,6 +357,130 @@ def _api_metrics(
     }
 
 
+ROUTER_PATH_RE = re.compile(
+    r"^research/api_agent/outputs/daily/(\d{4})/(\d{2})/(\d{2})/(\d{2})(\d{2})(\d{2})/API_CONFLICT_ROUTER\.json$"
+)
+
+
+CONFLICT_METRIC_KEYS = (
+    "daily_conflicts_detected",
+    "daily_conflict_reviews_eligible",
+    "daily_conflict_reviews_not_eligible",
+    "daily_conflict_reviews_director_evidence_missing",
+    "daily_conflict_reviews_completed",
+    "daily_conflict_reviews_failed",
+    "daily_conflict_reviews_skipped_budget_guard",
+    "daily_conflict_reviews_unaccounted",
+    "daily_conflict_review_evidence_conflicts",
+)
+
+
+# The receipt contract both writers emit (scripts/api_agent/api_gateway.py and the zero-cost skip receipt in
+# .github/workflows/daily-director-shadow.yml); anything else is not evidence.
+RECEIPT_CONTRACTS = frozenset({"API_AGENT_RECEIPT_v3"})
+# api_gateway.py: an attempted model call ends PASS, API_OUTPUT_INVALID or COST_EXCEEDED.
+ATTEMPTED_STATUSES = frozenset({"PASS", "API_OUTPUT_INVALID", "COST_EXCEEDED"})
+# daily-director-shadow.yml: the Director skips with exactly these when delta_ready or fresh_ready is false.
+DIRECTOR_SKIP_STATUSES = frozenset({"SKIPPED_NO_DELTA", "SKIPPED_OWNER_RUN_ALREADY_ANALYZED"})
+RECEIPT_STATUSES = {
+    "DAILY_DIRECTOR_SHADOW": ATTEMPTED_STATUSES | DIRECTOR_SKIP_STATUSES,
+    "DAILY_CONFLICT_REVIEW": ATTEMPTED_STATUSES,
+}
+
+
+def _same_stamp_receipt(root: Path, sha: str, path: str, task: str) -> dict[str, Any] | None:
+    """Return the API receipt at path if it is a valid receipt for task, else None.
+
+    Valid means the exact receipt contract (RECEIPT_CONTRACTS), the task, and a status the writer documents for
+    that task (RECEIPT_STATUSES). A missing, non-string or unknown status is unproven, never eligible.
+    """
+    if not _git_exists(root, sha, path):
+        return None
+    try:
+        data = json.loads(_git_bytes(root, sha, path))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    contract = data.get("contract") if isinstance(data, dict) else None
+    if not isinstance(contract, str) or contract not in RECEIPT_CONTRACTS:
+        return None
+    if str(data.get("task") or data.get("task_id") or "") != task:
+        return None
+    status = data.get("status")
+    if not isinstance(status, str) or status not in RECEIPT_STATUSES.get(task, frozenset()):
+        return None
+    return data
+
+
+def _conflict_router_metrics(
+    root: Path, end_sha: str, touched: set[str], target: date, zone: ZoneInfo
+) -> dict[str, int]:
+    """Account for every Director conflict of the local day, from same-stamp evidence only.
+
+    daily-director-shadow.yml writes API_CONFLICT_ROUTER.json under research/api_agent/outputs/daily/<UTC stamp>/ on
+    every run. A detected conflict (conflict_review true) is only a candidate. The workflow attempts a review only when
+    delta_ready and fresh_ready, and exactly when either is false it writes a zero-cost DAILY_DIRECTOR_SHADOW receipt whose
+    status starts with SKIPPED_. So eligibility is read from the same-stamp Director receipt:
+      - no valid Director receipt at that stamp       -> director_evidence_missing (unproven, never assumed eligible);
+        valid means the exact contract and a documented status (_same_stamp_receipt)
+      - a documented skip status                      -> not_eligible
+      - a documented attempted-call status            -> eligible
+    An eligible conflict is then exactly one of:
+      - completed / failed: a same-stamp DAILY_CONFLICT_REVIEW receipt exists (PASS or not)
+      - skipped_budget_guard: no receipt and the router says review_status SKIPPED_BUDGET_GUARD
+      - unaccounted: neither, so the absence of a review is not explained by the evidence
+    Contradictory evidence (a review receipt or budget marker on a run without Director evidence or on a not-eligible run,
+    or both a receipt and a budget marker) is counted in evidence_conflicts as well.
+    """
+    counts = dict.fromkeys(CONFLICT_METRIC_KEYS, 0)
+    for path in sorted(touched):
+        match = ROUTER_PATH_RE.match(path)
+        if not match or not _git_exists(root, end_sha, path):
+            continue
+        try:
+            stamp = datetime(*(int(part) for part in match.groups()), tzinfo=UTC)
+        except ValueError:
+            continue
+        if _local_day(stamp, zone) != target:
+            continue
+        try:
+            router = json.loads(_git_bytes(root, end_sha, path))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(router, dict) or router.get("conflict_review") is not True:
+            continue
+        counts["daily_conflicts_detected"] += 1
+        stamp_dir = path.rsplit("/", 1)[0]
+        director = _same_stamp_receipt(root, end_sha, f"{stamp_dir}/DAILY_DIRECTOR_RECEIPT.json", "DAILY_DIRECTOR_SHADOW")
+        review = _same_stamp_receipt(
+            root, end_sha,
+            stamp_dir.replace("research/api_agent/outputs/daily/", "research/api_agent/outputs/conflicts/", 1)
+            + "/DAILY_CONFLICT_RECEIPT.json",
+            "DAILY_CONFLICT_REVIEW",
+        )
+        budget_skip = router.get("review_status") == "SKIPPED_BUDGET_GUARD"
+        if director is None:
+            counts["daily_conflict_reviews_director_evidence_missing"] += 1
+            if review is not None or budget_skip:
+                counts["daily_conflict_review_evidence_conflicts"] += 1
+            continue
+        if director["status"] in DIRECTOR_SKIP_STATUSES:
+            counts["daily_conflict_reviews_not_eligible"] += 1
+            if review is not None or budget_skip:
+                counts["daily_conflict_review_evidence_conflicts"] += 1
+            continue
+        counts["daily_conflict_reviews_eligible"] += 1
+        if review is not None:
+            key = "daily_conflict_reviews_completed" if review.get("status") == "PASS" else "daily_conflict_reviews_failed"
+            counts[key] += 1
+            if budget_skip:
+                counts["daily_conflict_review_evidence_conflicts"] += 1
+        elif budget_skip:
+            counts["daily_conflict_reviews_skipped_budget_guard"] += 1
+        else:
+            counts["daily_conflict_reviews_unaccounted"] += 1
+    return counts
+
+
 def _learning_metrics(
     root: Path, start_sha: str, end_sha: str, touched: set[str]
 ) -> dict[str, int]:
@@ -423,6 +548,7 @@ def build_receipt(
     hourly = _hourly_metrics(repo_root, end_sha, touched, target, zone)
     durable = _durable_metrics(repo_root, start_sha, end_sha, touched)
     api = _api_metrics(repo_root, end_sha, touched, target, zone)
+    api.update(_conflict_router_metrics(repo_root, end_sha, touched, target, zone))
     learning = _learning_metrics(repo_root, start_sha, end_sha, touched)
 
     core_observation_units = capture["live_anchor_captures"] + hourly["unique_hourly_observation_rows"]
@@ -528,6 +654,13 @@ def render_markdown(receipt: dict[str, Any]) -> str:
         f"- API-agent receipts: **{a['api_agent_receipts']}**",
         f"- Actual model calls: **{a['actual_model_calls']}**",
         f"- Daily Director model calls: **{a['daily_director_model_calls']}**",
+        f"- Director conflicts detected: **{a['daily_conflicts_detected']}** "
+        f"({a['daily_conflict_reviews_eligible']} eligible for review, {a['daily_conflict_reviews_not_eligible']} not eligible, "
+        f"{a['daily_conflict_reviews_director_evidence_missing']} without Director evidence)",
+        f"- Conflict reviews: **{a['daily_conflict_reviews_completed']} completed, {a['daily_conflict_reviews_failed']} failed, "
+        f"{a['daily_conflict_reviews_skipped_budget_guard']} skipped by the budget guard, "
+        f"{a['daily_conflict_reviews_unaccounted']} unaccounted**"
+        + (f" ({a['daily_conflict_review_evidence_conflicts']} with contradictory evidence)" if a['daily_conflict_review_evidence_conflicts'] else ""),
         f"- Input/output tokens: **{a['input_tokens']} / {a['output_tokens']}**",
         f"- Recorded API cost: **${a['estimated_cost_usd']:.6f}**",
         f"- New experiment candidates: **{l['experiment_candidates_created']}**",
