@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import re
 import zipfile
@@ -63,7 +64,26 @@ def audit_zip(path: Path) -> PackageAudit:
         raise ValueError(f"not a ZIP archive: {path}")
 
     outer_sha = sha256_file(path)
-    with zipfile.ZipFile(path) as archive:
+    return _audit_members(path, path, outer_sha, path.stat().st_size)
+
+
+def audit_confirmed_final(path: Path, identity: tuple[str, int, str]) -> bool:
+    filename, size, digest = identity
+    if path.name != filename or path.stat().st_size != size:
+        return False
+    with path.open("rb") as source:
+        payload = source.read(size + 1)
+    if len(payload) != size or sha256_bytes(payload) != digest:
+        return False
+    # Inspect the same bounded bytes whose outer identity passed.
+    audit = _audit_members(path, io.BytesIO(payload), digest, size, strict_final=True)
+    return audit.status == "PASS" and audit.zip_members == 514 and audit.checksum_entries == 513
+
+
+def _audit_members(
+    path: Path, source: Path | io.BytesIO, outer_sha: str, size: int, *, strict_final: bool = False
+) -> PackageAudit:
+    with zipfile.ZipFile(source) as archive:
         names = archive.namelist()
         name_set = set(names)
         bad_crc = archive.testzip()
@@ -71,6 +91,8 @@ def audit_zip(path: Path) -> PackageAudit:
 
         checksum_name = _find_checksum_file(names)
         checksum_entries = 0
+        covered = set()
+        malformed = False
         mismatches = 0
         missing = 0
         if checksum_name:
@@ -81,6 +103,7 @@ def audit_zip(path: Path) -> PackageAudit:
                     continue
                 match = _CHECKSUM_RE.match(line)
                 if not match:
+                    malformed = True
                     continue
                 expected, target = match.groups()
                 checksum_entries += 1
@@ -88,10 +111,17 @@ def audit_zip(path: Path) -> PackageAudit:
                 if resolved is None:
                     missing += 1
                     continue
+                if strict_final:
+                    relative = str(PurePosixPath(checksum_name).parent / target)
+                    candidates = {target, relative} & name_set
+                    if candidates != {resolved} or resolved in covered:
+                        malformed = True
+                    covered.add(resolved)
                 actual = sha256_bytes(archive.read(resolved))
                 if actual.lower() != expected.lower():
                     mismatches += 1
 
+        has_directories = strict_final and any(info.is_dir() for info in archive.infolist())
         manifest_name = next((name for name in names if PurePosixPath(name).name == "manifest.json"), None)
         manifest_claimed: int | None = None
         manifest_self_defect = False
@@ -126,12 +156,16 @@ def audit_zip(path: Path) -> PackageAudit:
     status = "PASS"
     if crc_status != "PASS" or mismatches or missing:
         status = "FAIL"
+    elif strict_final and (malformed or len(name_set) != len(names)
+                           or has_directories
+                           or covered != name_set - {checksum_name}):
+        status = "FAIL"
     elif manifest_self_defect:
         status = "PASS_WITH_MANIFEST_SELF_REFERENCE_DEFECT"
 
     return PackageAudit(
         path=str(path),
-        bytes=path.stat().st_size,
+        bytes=size,
         sha256=outer_sha,
         zip_members=len(names),
         zip_crc_status=crc_status,

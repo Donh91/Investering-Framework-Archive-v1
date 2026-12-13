@@ -178,7 +178,7 @@ def validate_gate(gate: dict[str, Any]) -> ValidationResult:
 
     g02 = next((row for row in rows if str(row.get("gate", "")).startswith("G02_")), None)
     if g02 and g02.get("status") == "PASS":
-        warnings.append("G02 is PASS; confirm final master byte audit receipt exists")
+        errors.append("G02 PASS requires a formally accepted byte-audit receipt; the registered source observation is metadata-only")
 
     checks.extend(["execution_lock", "gate_uniqueness", "gate_coverage", "G20_lock"])
     return ValidationResult(errors, warnings, checks)
