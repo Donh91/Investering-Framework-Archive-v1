@@ -20,10 +20,9 @@
     },
     {
       "gate": "G02_FINAL_MASTER_BYTE_INTEGRITY",
-      "status": "BLOCKED",
+      "status": "PASS",
       "pass_condition": "DATA_PING_BACKTEST_HISTORY_PACK_FINAL_20260727T183529Z.zip CRC, member count and all detached checksums independently pass.",
-      "progress": "Recovered predecessor DATA PING BACKTEST HISTORY PACK 20260727T052808Z(1).zip passes CRC and 180/180 internal checksums and contains the master panel, code and tests.",
-      "blocker": "The recovered predecessor and deltas are not a substitute for the exact final 183529Z binary."
+      "progress": "Owner-accepted byte evidence: research/global_liquidity_causal_chain_v1/G02_BYTE_ACCEPTANCE_20261213.json (Git blob c3157bca7bec750e57f046fff080b0481119d38c). The exact final archive matched 1,438,640 bytes and SHA-256 f3f4adf4dbcaf62a455c864d8a84f89c5df437ebdbd90abaed38b788359664fe. Chief verified CRC, 514 members and 513 detached checksums with zero mismatches or missing targets at head 7848d5e1480dcff0c414089354c5761527cc5772 (PR #2511 review 6321541869)."
     },
     {
       "gate": "G03_OWNER_DATASET_REGISTRY_FROZEN",
