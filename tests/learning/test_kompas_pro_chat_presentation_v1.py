@@ -18,7 +18,10 @@ def official(state="OK"):
     return {
         "contract": "OFFICIAL_DAILY_COMPASS_v1", "data_status": state,
         "compass_id": "CMP-TEST", "compass_sha256": "a" * 64,
-        "source_bindings": {"auto_market_state": {"freshness": {"status": "PASS"}, "packet_sha256": "c" * 64}},
+        "source_bindings": {
+            "auto_market_state": {"freshness": {"status": "PASS"}, "packet_sha256": "c" * 64},
+            "cycle_navigator": {"status": "PASS", "issue_number": 33, "iso_year": 2026, "iso_week": 45},
+        },
         "capitalization_ladder": [
             {"segment": "BTC", "direction": "BEARISH", "action": "HOLD"},
             {"segment": "MICROCAPS", "direction": "MIXED", "action": "HARD_WAIT"},
@@ -36,8 +39,14 @@ def official(state="OK"):
         "risk_freshness": {
             "contract": "COMPASS_RISK_FRESHNESS_v1", "status": "FRESH",
             "displayed_pullback_risk_state": "ELEVATED",
-            "renewal": {"status": "RENEWED"},
+            "authority": "DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION",
+            "source_freshness_status": "FRESH",
+            "basis": ["EVALUATED_IN_BOUND_WEEKLY_ISSUE"],
+            "renewal": {"status": "RENEWED", "reason": None},
             "risk_last_evaluated_at_utc": "2026-11-02T08:19:08Z",
+            "inheritance": {"state_basis": "UNSTATED", "issuer_method": "CN_WEEKLY_MODEL_FIXTURE",
+                "origin": {"status": "RESOLVED", "issue_number": 33, "forecast_week": "2026-W45",
+                           "issues_carried": 0, "evaluated_at_utc": "2026-11-02T08:19:08Z"}},
         },
         "sell_assessment": {"state": "UNAVAILABLE"},
     }
@@ -119,6 +128,38 @@ class TestKompasProChatView(unittest.TestCase):
         for risk in cases:
             with self.subTest(risk=risk):
                 o = {**official(), "risk_freshness": risk}
+                text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
+                radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
+                self.assertIn("UKENDT", radar)
+                self.assertNotIn("3/5", radar)
+                self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+
+    def test_current_risk_needs_coherent_issuer_and_bound_evaluation(self):
+        def risk(o):
+            return o["risk_freshness"]
+
+        def binding(o):
+            return o["source_bindings"]["cycle_navigator"]
+
+        def origin(o):
+            return risk(o)["inheritance"]["origin"]
+
+        cases = {
+            "no weekly assessor": lambda o: risk(o)["renewal"].update(reason="NO_WEEKLY_RISK_ASSESSOR"),
+            "conflicting inherited basis": lambda o: risk(o)["basis"].append("INHERITED_FROM_PRIOR_ISSUE"),
+            "offline issuer": lambda o: risk(o)["inheritance"].update(issuer_method="CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"),
+            "carried origin": lambda o: origin(o).update(issues_carried=5),
+            "different issue": lambda o: origin(o).update(issue_number=32),
+            "different origin clock": lambda o: origin(o).update(evaluated_at_utc="2026-11-02T09:19:08Z"),
+            "unverified weekly identity": lambda o: binding(o).update(status="UNKNOWN"),
+            "unverified source clock": lambda o: risk(o).update(source_freshness_status="UNKNOWN"),
+        }
+        good = render_chat(ledger(), official(), official_pointer=pointer(), as_of_utc=AS_OF)
+        self.assertIn("**Pullback Radar:** 3/5 (ELEVATED)", good)
+        for label, mutate in cases.items():
+            with self.subTest(label=label):
+                o = official()
+                mutate(o)
                 text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
                 radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
                 self.assertIn("UKENDT", radar)

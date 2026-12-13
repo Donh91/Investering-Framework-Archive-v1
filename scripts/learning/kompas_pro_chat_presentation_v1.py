@@ -197,7 +197,7 @@ def _pullback_label(official: Mapping[str, Any], official_ok: bool) -> str:
     if (not isinstance(freshness, Mapping)
             or freshness.get("contract") != "COMPASS_RISK_FRESHNESS_v1"
             or freshness.get("displayed_pullback_risk_state") != risk
-            or risk not in RISK_ORDER):
+            or not isinstance(risk, str) or risk not in RISK_ORDER):
         return unknown
     renewal = freshness.get("renewal")
     renewal_status = renewal.get("status") if isinstance(renewal, Mapping) else None
@@ -214,6 +214,32 @@ def _pullback_label(official: Mapping[str, Any], official_ok: bool) -> str:
         return (f"Arvet vurdering, ikke fornyet. Sidst vurderede niveau: {risk} ({RISK_ORDER[risk]}/5), "
                 f"{evaluated.isoformat().replace('+00:00', 'Z')} ({age} dage ved udstedelse).")
     if status != "FRESH" or renewal_status != "RENEWED" or age is None:
+        return unknown
+    # Fresh market evidence cannot renew inherited weekly risk.
+    inheritance = freshness.get("inheritance")
+    origin = inheritance.get("origin") if isinstance(inheritance, Mapping) else None
+    basis = freshness.get("basis")
+    bindings = official.get("source_bindings")
+    cn = bindings.get("cycle_navigator") if isinstance(bindings, Mapping) else None
+    year = cn.get("iso_year") if isinstance(cn, Mapping) else None
+    week = cn.get("iso_week") if isinstance(cn, Mapping) else None
+    issue = cn.get("issue_number") if isinstance(cn, Mapping) else None
+    if (freshness.get("authority") != "DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION"
+            or freshness.get("source_freshness_status") != "FRESH"
+            or not isinstance(renewal, Mapping) or "reason" not in renewal or renewal["reason"] is not None
+            or not isinstance(basis, list) or "EVALUATED_IN_BOUND_WEEKLY_ISSUE" not in basis
+            or "INHERITED_FROM_PRIOR_ISSUE" in basis
+            or not isinstance(inheritance, Mapping)
+            or inheritance.get("state_basis") == "INHERITED_FROM_PRIOR_ISSUE"
+            or inheritance.get("issuer_method") == "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"
+            or not isinstance(cn, Mapping) or cn.get("status") != "PASS"
+            or type(year) is not int or type(week) is not int or not 1 <= week <= 53
+            or type(issue) is not int
+            or not isinstance(origin, Mapping) or origin.get("status") != "RESOLVED"
+            or type(origin.get("issues_carried")) is not int or origin["issues_carried"] != 0
+            or type(origin.get("issue_number")) is not int or origin["issue_number"] != issue
+            or origin.get("forecast_week") != f"{year:04d}-W{week:02d}"
+            or origin.get("evaluated_at_utc") != freshness.get("risk_last_evaluated_at_utc")):
         return unknown
     quality = protect.get("confidence_quality") or "UKENDT"
     return f"{RISK_ORDER[risk]}/5 ({risk}), evidenskvalitet {_inline(quality)}."
