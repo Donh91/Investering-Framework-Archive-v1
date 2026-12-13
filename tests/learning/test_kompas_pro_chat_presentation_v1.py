@@ -33,6 +33,12 @@ def official(state="OK"):
             "NEXT_2_3W": {"expected_direction": "MIXED", "action_posture": "WAIT"},
         },
         "protection_tracker": {"pullback_risk_state": "ELEVATED", "confidence_quality": "LOW"},
+        "risk_freshness": {
+            "contract": "COMPASS_RISK_FRESHNESS_v1", "status": "FRESH",
+            "displayed_pullback_risk_state": "ELEVATED",
+            "renewal": {"status": "RENEWED"},
+            "risk_last_evaluated_at_utc": "2026-11-02T08:19:08Z",
+        },
         "sell_assessment": {"state": "UNAVAILABLE"},
     }
 
@@ -82,6 +88,54 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertTrue(text.rstrip().endswith("Neutral to cautious short-term interpretation."))
         horizon_lines = text.split("## Horisonter, BTC\n")[1].split("\n## Mit taktiske Kompas")[0]
         self.assertEqual(sum(s.startswith("|") and len(s.split("|")) > 2 and s.split("|")[1].strip() in HORIZON_IDS for s in horizon_lines.splitlines()), 14)
+
+    def test_inherited_risk_is_never_presented_as_a_current_score(self):
+        o = official()
+        o["risk_freshness"].update(
+            status="INHERITED", renewal={"status": "NOT_RENEWED"},
+            risk_age_days=999,  # derive display age from the original clock
+        )
+        text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
+        radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
+        self.assertIn("Arvet vurdering, ikke fornyet", radar)
+        self.assertIn("ELEVATED (3/5)", radar)
+        self.assertIn("2026-11-02T08:19:08Z", radar)
+        self.assertIn("5 dage ved udstedelse", radar)
+        self.assertNotIn("999", radar)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+
+    def test_unverified_risk_does_not_inherit_the_price_packet_status(self):
+        original = official()["risk_freshness"]
+        cases = (
+            None, ["invalid"], {},
+            {**original, "renewal": []},
+            {**original, "contract": "OTHER"},
+            {**original, "displayed_pullback_risk_state": "HIGH"},
+            {**original, "status": ["FRESH"]},
+            {**original, "status": "STALE"},
+            {**original, "status": "DEGRADED"},
+            {**original, "risk_last_evaluated_at_utc": "2026-11-08T00:00:00Z"},
+        )
+        for risk in cases:
+            with self.subTest(risk=risk):
+                o = {**official(), "risk_freshness": risk}
+                text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
+                radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
+                self.assertIn("UKENDT", radar)
+                self.assertNotIn("3/5", radar)
+                self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+
+    def test_nonrenewal_cannot_be_overridden_by_conflicting_fresh_label(self):
+        o = official()
+        o["risk_freshness"].update(
+            status="FRESH", renewal={"status": "NOT_RENEWED"},
+            risk_last_evaluated_at_utc="invalid",
+        )
+        text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
+        radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
+        self.assertIn("Arvet vurdering, ikke fornyet", radar)
+        self.assertIn("Tidspunkt ikke verificeret", radar)
+        self.assertNotIn("3/5", radar)
 
     def test_malformed_nested_official_never_crashes_or_admits_action(self):
         def changed(path, value):

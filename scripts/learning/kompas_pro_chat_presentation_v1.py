@@ -186,6 +186,39 @@ def _official_current(official: Mapping[str, Any], pointer: Mapping[str, Any] | 
     return 0 <= age <= 10800 and 0 <= observed_age <= 10800
 
 
+def _pullback_label(official: Mapping[str, Any], official_ok: bool) -> str:
+    """Render the weekly risk clock separately from fresh market prices."""
+    unknown = "UKENDT (ugentlig risikovurdering ikke verificeret)."
+    if not official_ok:
+        return unknown
+    freshness = official.get("risk_freshness")
+    protect = official.get("protection_tracker") or {}
+    risk = protect.get("pullback_risk_state")
+    if (not isinstance(freshness, Mapping)
+            or freshness.get("contract") != "COMPASS_RISK_FRESHNESS_v1"
+            or freshness.get("displayed_pullback_risk_state") != risk
+            or risk not in RISK_ORDER):
+        return unknown
+    renewal = freshness.get("renewal")
+    renewal_status = renewal.get("status") if isinstance(renewal, Mapping) else None
+    status = freshness.get("status")
+    try:
+        evaluated = _parse_utc(freshness.get("risk_last_evaluated_at_utc"))
+        issued = _parse_utc(official.get("issued_at_utc"))
+        age = (issued - evaluated).days if evaluated <= issued else None
+    except ValueError:
+        age = None
+    if renewal_status == "NOT_RENEWED":
+        if age is None:
+            return "Arvet vurdering, ikke fornyet. Tidspunkt ikke verificeret."
+        return (f"Arvet vurdering, ikke fornyet. Sidst vurderede niveau: {risk} ({RISK_ORDER[risk]}/5), "
+                f"{evaluated.isoformat().replace('+00:00', 'Z')} ({age} dage ved udstedelse).")
+    if status != "FRESH" or renewal_status != "RENEWED" or age is None:
+        return unknown
+    quality = protect.get("confidence_quality") or "UKENDT"
+    return f"{RISK_ORDER[risk]}/5 ({risk}), evidenskvalitet {_inline(quality)}."
+
+
 def _price_range(pair: tuple[float, float], quote: str) -> str:
     low, high = pair
     return f"{low:,.0f}–{high:,.0f} {quote}".replace(",", ".")
@@ -341,12 +374,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
         if posture not in ("HOLD", "WAIT", "HARD_WAIT", "UNAVAILABLE"):
             posture = "Ingen ny autoriseret handling"
         hdr.append(f"| {asset} | {_inline(state) if isinstance(state, str) and state else 'Ikke aktuelt vurderet'} | {posture} |")
-    protect = official.get("protection_tracker") or {} if official_ok else {}
-    risk = protect.get("pullback_risk_state") if official_ok else None
-    ordinal = f"{RISK_ORDER[risk]}/5" if risk in RISK_ORDER else "UKENDT"
-    quality = protect.get("confidence_quality", "UKENDT") if official_ok else "UKENDT"
     sell = (official.get("sell_assessment") or {}).get("state", "UNAVAILABLE") if official_ok else "UNAVAILABLE"
-    hdr.extend(["", f"**Pullback Radar:** {ordinal} ({risk or 'ukendt'}), evidenskvalitet {quality}.",
+    hdr.extend(["", f"**Pullback Radar:** {_pullback_label(official, official_ok)}",
                 f"**SELL/Swing/Re-entry:** SELL {sell}, ingen automatisk porteføljehandling eller implicit genkøb."])
     if strategic:
         hdr.extend(["", "**Strategic Compass, eksisterende ugentlig kildekontekst (ikke ny prognose):**",
