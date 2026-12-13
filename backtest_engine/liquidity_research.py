@@ -97,6 +97,11 @@ def rolling_beta(predictor: Sequence[float], outcome: Sequence[float], window: i
 
 
 def holm_adjust(p_values: Sequence[float]) -> list[float]:
+    if any(
+        isinstance(value, bool) or not math.isfinite(value) or not 0.0 <= value <= 1.0
+        for value in p_values
+    ):
+        raise ResearchContractViolation("p-values must be finite and between zero and one")
     count = len(p_values)
     order = sorted(range(count), key=lambda index: p_values[index])
     adjusted = [0.0] * count
@@ -109,6 +114,11 @@ def holm_adjust(p_values: Sequence[float]) -> list[float]:
 
 
 def benjamini_hochberg_adjust(p_values: Sequence[float]) -> list[float]:
+    if any(
+        isinstance(value, bool) or not math.isfinite(value) or not 0.0 <= value <= 1.0
+        for value in p_values
+    ):
+        raise ResearchContractViolation("p-values must be finite and between zero and one")
     count = len(p_values)
     order = sorted(range(count), key=lambda index: p_values[index], reverse=True)
     adjusted = [0.0] * count

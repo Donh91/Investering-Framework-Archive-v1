@@ -59,6 +59,33 @@ class LiquidityResearchStatisticsTests(unittest.TestCase):
         self.assertGreaterEqual(holm[0], p_values[0])
         self.assertGreaterEqual(bh[0], p_values[0])
 
+    def test_adjustment_rejects_nonfinite_and_out_of_range_pvalues(self) -> None:
+        for adjust in (holm_adjust, benjamini_hochberg_adjust):
+            for invalid in (-0.01, 1.01, math.nan, math.inf, -math.inf):
+                for position in range(3):
+                    values = [0.1, 0.2]
+                    values.insert(position, invalid)
+                    with self.subTest(adjust=adjust.__name__, invalid=invalid, position=position):
+                        with self.assertRaises(ResearchContractViolation):
+                            adjust(values)
+
+    def test_adjustment_preserves_valid_boundary_values(self) -> None:
+        for adjust in (holm_adjust, benjamini_hochberg_adjust):
+            self.assertEqual(adjust([]), [])
+            self.assertEqual(adjust([0.0, 1.0]), [0.0, 1.0])
+            self.assertEqual(adjust([0.2, 0.2]), [0.4, 0.4] if adjust is holm_adjust else [0.2, 0.2])
+
+    def test_adjustment_distinguishes_boolean_from_numeric_endpoints(self) -> None:
+        for adjust in (holm_adjust, benjamini_hochberg_adjust):
+            for value in (False, True):
+                for position in range(3):
+                    values = [0.1, 0.2]
+                    values.insert(position, value)
+                    with self.subTest(adjust=adjust.__name__, value=value, position=position):
+                        with self.assertRaises(ResearchContractViolation):
+                            adjust(values)
+            self.assertEqual(adjust([0, 0.25, 1]), adjust([0.0, 0.25, 1.0]))
+
     def test_block_permutation_is_deterministic(self) -> None:
         x = [math.sin(index / 5.0) for index in range(100)]
         y = [math.cos(index / 8.0) for index in range(100)]
