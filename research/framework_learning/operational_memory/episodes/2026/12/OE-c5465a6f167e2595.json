@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/orchestration/lane_preflight_v1.py",
+    "tests/orchestration/test_lane_preflight_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-c5465a6f167e2595",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* Lane preflight: replay S1 lane rules on a local diff Adds scripts/orchestration/lane_preflight_v1.py, an advisory local check that runs S1's own lane admission functions (path exclusions with the isolation derivation, entry facts, push filters, path risk) over the merge-base diff of a branch, with the planned title and body. It imports the rules from scripts/governance, so it follows them when they change. It decides nothing; S1's published decision on the real PR stays the only verdict. Census on main 0d29f820: 0 of 41 open PRs would pass S1's lane even if undrafted, mostly because each mix",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/orchestration/lane_preflight_v1.py": "f26b6b9073a783d3ea9cd94e9467ebed6e6fce1b",
+    "tests/orchestration/test_lane_preflight_v1.py": "6936a5b2049ae3da2ce9dd5e93c859fae89deaa9"
+  },
+  "source_commit_sha": "c5465a6f167e25956d9ed248fa298e3edeb2c042",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-12T14:40:21Z",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "Lane preflight: replay S1 lane rules on a local diff (#2506)"
+}

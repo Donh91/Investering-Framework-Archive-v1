@@ -636,7 +636,7 @@ jobs:
       - name: Build descriptive exit-warning calibration
         run: |
           # Run in module mode so repo root stays on sys.path; direct script mode
-          # sets sys.path to tests/learning and breaks imports from scripts/.
+          # sets sys.path to tests/learning and breaks imports from the repository root.
           python -m unittest tests.learning.test_action_compass_exit_calibration -q
           python scripts/learning/action_compass_exit_calibration.py \
             --repo-root . \
