@@ -220,8 +220,9 @@ class ReproductionTests(unittest.TestCase):
         the canonical RESULTS.json text, never a metric."""
         b = ch.verify_binding()
         self.assertEqual(b["harness_change_since_original_run"],
-                         "REPRODUCTION_BINDING_GATE_AND_CANONICAL_RESULTS_TEXT_ONLY_METRICS_IDENTICAL")
+                         "REPRODUCTION_BINDING_GATE_CANONICAL_RESULTS_TEXT_AND_HISTORICAL_ISSUER_LOAD_ONLY_METRICS_IDENTICAL")
         self.assertEqual(b["harness_git_blob_reviewed_stack"], "63309a5c83e94f763891c467a37680e23f97b8ad")
+        self.assertEqual(b["harness_git_blob_pre_historical_load"], "5891bd13bae444c495121e1ea9602f1affd382b8")
 
 
 class ReproductionBindingTests(unittest.TestCase):

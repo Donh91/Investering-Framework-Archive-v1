@@ -41,7 +41,10 @@ HARNESS_GIT_BLOB_ORIGINAL_RUN = "6f6dcb5075d30845e7904d129cbd1b77d62dacd9"
 # The harness blob NEXUS reviewed this stack against (#2477 at 4ef2a580). #2477 then changed only `dumps`, the
 # canonical RESULTS.json text (one line per top-level key and per cell, same JSON), and merged as 3d3a0ba2.
 HARNESS_GIT_BLOB_REVIEWED_STACK = "63309a5c83e94f763891c467a37680e23f97b8ad"
-HARNESS_GIT_BLOB = "5891bd13bae444c495121e1ea9602f1affd382b8"   # merged #2477 harness on main
+# The merged #2477 harness (3d3a0ba2). #2509 (cd9b0cee) then changed only how it loads the pre-registered issuer:
+# from git objects at its BASE_COMMIT instead of the live file. Same issuer bytes, same metrics.
+HARNESS_GIT_BLOB_PRE_HISTORICAL_LOAD = "5891bd13bae444c495121e1ea9602f1affd382b8"
+HARNESS_GIT_BLOB = "fb6340f76fbdc939d5e55f9188348304e2e82459"   # harness on main after #2509
 
 DAY = wf.DAY
 N_MIN = 10
@@ -287,7 +290,8 @@ def verify_binding(data=DATA):
                    harness_git_blob_original_run=HARNESS_GIT_BLOB_ORIGINAL_RUN,
                    harness_sha256_original_run=HARNESS_SHA256_ORIGINAL_RUN,
                    harness_git_blob_reviewed_stack=HARNESS_GIT_BLOB_REVIEWED_STACK,
-                   harness_change_since_original_run="REPRODUCTION_BINDING_GATE_AND_CANONICAL_RESULTS_TEXT_ONLY_METRICS_IDENTICAL")
+                   harness_git_blob_pre_historical_load=HARNESS_GIT_BLOB_PRE_HISTORICAL_LOAD,
+                   harness_change_since_original_run="REPRODUCTION_BINDING_GATE_CANONICAL_RESULTS_TEXT_AND_HISTORICAL_ISSUER_LOAD_ONLY_METRICS_IDENTICAL")
     return binding
 
 
