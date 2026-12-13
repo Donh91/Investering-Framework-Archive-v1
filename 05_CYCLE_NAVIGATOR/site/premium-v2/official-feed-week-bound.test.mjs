@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectOfficialPublicFeeds} from '../vnext-live/official-feed-parity.mjs';
+import {sourceWatch} from './compass-reader.mjs';
 
 const MIN = 60000;
 const at = (ms) => new Date(ms).toISOString();
@@ -34,6 +35,7 @@ function feeds(isoYear, isoWeek, nowUtc) {
     protection_tracker: {pullback_risk_state: 'ELEVATED', distribution_risk: 'UNKNOWN', reentry_state: 'INACTIVE'},
     sell_assessment: {state: 'NONE'}
   };
+  issueRiskFixture(compass,week,now);
   return {latest, compass, week};
 }
 
@@ -116,4 +118,82 @@ test('2020-W53 (long ISO year) closes at Tue 2021-01-05 00:00Z', () => {
 test('a W53 that does not exist in its ISO year fails closed', () => {
   // 2025 has 52 ISO weeks. Without a real week start there is no bound to honour.
   assertClosed(inspect(2025, 53, '2025-12-29T02:00:00.000Z'));
+});
+
+// A synthetic producer-contract fixture, not evidence that the offline issuer renewed its risk.
+function issueRiskFixture(compass,week,now){
+  const evaluation=at(Date.parse(compass.issued_at_utc)-15*MIN);
+  Object.assign(compass.protection_tracker,{
+    contract:'COMPASS_PROTECTION_TRACKER_v1',
+    authority:{new_market_classifier:false,portfolio_execution:false},
+    public_explanation:{
+      contract:'CN_PUBLIC_PROTECTION_COPY_v1',action_authority:false,
+      forecast_week:week,risk_state:'ELEVATED',
+      watch_for:'Watch whether the published evidence continues to agree.'
+    }
+  });
+  compass.risk_freshness={
+    contract:'COMPASS_RISK_FRESHNESS_v1',authority:'DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION',
+    status:'FRESH',source_freshness_status:'FRESH',displayed_pullback_risk_state:'ELEVATED',
+    basis:['EVALUATED_IN_BOUND_WEEKLY_ISSUE'],
+    renewal:{status:'RENEWED',reason:null},risk_last_evaluated_at_utc:evaluation,
+    inheritance:{state_basis:'UNSTATED',issuer_method:'CN_WEEKLY_MODEL_FIXTURE',
+      origin:{status:'RESOLVED',issues_carried:0,forecast_week:week,
+        public_issue_number:30,evaluated_at_utc:evaluation}}
+  };
+  return compass;
+}
+
+const integrityClock='2026-12-13T21:40:00.000Z';
+const integrityFeeds=()=>feeds(2026,50,integrityClock);
+for (const [label, change] of Object.entries({
+  'missing typed evidence': c=>delete c.risk_freshness,
+  'typed null': c=>{c.risk_freshness=null;},
+  'matching flags but inherited basis': c=>{
+    c.risk_freshness.inheritance.state_basis='INHERITED_FROM_PRIOR_ISSUE';
+    c.risk_freshness.basis.push('INHERITED_FROM_PRIOR_ISSUE');
+  },
+  'matching flags but no weekly assessor': c=>{
+    c.risk_freshness.renewal.reason='NO_WEEKLY_RISK_ASSESSOR';
+  },
+  'matching flags but an earlier carried origin': c=>{
+    c.risk_freshness.inheritance.origin.issues_carried=5;
+    c.risk_freshness.inheritance.origin.forecast_week='2026-W45';
+    c.risk_freshness.inheritance.origin.public_issue_number=25;
+  },
+  'matching flags but origin is from a different issue': c=>{
+    c.risk_freshness.inheritance.origin.public_issue_number=29;
+  },
+  'matching flags but disagreeing evaluation clock': c=>{
+    c.risk_freshness.risk_last_evaluated_at_utc=integrityClock;
+  },
+  'matching flags but future evaluation': c=>{
+    c.risk_freshness.risk_last_evaluated_at_utc=integrityClock;
+    c.risk_freshness.inheritance.origin.evaluated_at_utc=integrityClock;
+  },
+  'contradictory inherited display banner': c=>{
+    c.full_stack.truth_banner={inherited:true};
+  }
+})) {
+  test('live pullback refuses '+label+' without hiding official action',()=>{
+    const {latest,compass}=integrityFeeds();
+    change(compass);
+    const view=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+    assert.equal(view.compass.state,'FRESH');
+    assert.equal(view.compass.action_now,'HOLD_WAIT');
+    assert.equal(view.compass.reentry_state,'INACTIVE');
+    assert.equal(view.compass.sell_assessment_state,'NONE');
+    assert.equal(view.compass.pullback_risk_state,'UNAVAILABLE');
+    assert.equal(view.compass.pullback_stage,null);
+    assert.equal(view.compass.pullback_window,null);
+    assert.equal(view.compass.pullback_investor_facts,null);
+    assert.equal(sourceWatch({latest,compass,view,lang:'en',now:Date.parse(integrityClock)}),null);
+  });
+}
+test('producer-consistent test fixture can present its own risk and watch copy',()=>{
+  const {latest,compass}=integrityFeeds();
+  const view=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+  assert.equal(view.compass.pullback_risk_state,'ELEVATED');
+  assert.equal(view.compass.pullback_stage.source_risk_state,'ELEVATED');
+  assert.match(sourceWatch({latest,compass,view,lang:'en',now:Date.parse(integrityClock)}).text,/^Watch/);
 });

@@ -31,6 +31,31 @@ const compactDay = (ymdValue, lang) => {
   return new Intl.DateTimeFormat(locale,{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(ymdValue+'T12:00:00Z'));
 };
 
+
+// Live risk requires coherent evidence from the original assessor. A fresh
+// action/source envelope is not a new risk evaluation; archived ETA is separate.
+export function currentOfficialPullbackRisk(compass, weekly) {
+  const f=compass?.risk_freshness;
+  const i=f?.inheritance, origin=i?.origin;
+  const evaluated=dateUtc(f?.risk_last_evaluated_at_utc);
+  const issued=dateUtc(compass?.issued_at_utc);
+  return f?.contract==='COMPASS_RISK_FRESHNESS_v1' &&
+    f.authority==='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION' &&
+    f.displayed_pullback_risk_state===compass?.protection_tracker?.pullback_risk_state &&
+    f.status==='FRESH' && f.source_freshness_status==='FRESH' &&
+    f.renewal?.status==='RENEWED' && f.renewal.reason===null &&
+    Array.isArray(f.basis) && f.basis.includes('EVALUATED_IN_BOUND_WEEKLY_ISSUE') &&
+    !f.basis.includes('INHERITED_FROM_PRIOR_ISSUE') &&
+    i?.state_basis!=='INHERITED_FROM_PRIOR_ISSUE' &&
+    i?.issuer_method!=='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1' &&
+    compass?.full_stack?.truth_banner?.inherited!==true &&
+    origin?.status==='RESOLVED' && origin.issues_carried===0 &&
+    typeof weekly?.forecast_week==='string' && origin.forecast_week===weekly.forecast_week &&
+    Number.isInteger(weekly?.public_issue_number) && origin.public_issue_number===weekly.public_issue_number &&
+    origin.evaluated_at_utc===f.risk_last_evaluated_at_utc &&
+    evaluated!==null && issued!==null && evaluated<=issued;
+}
+
 export function officialPullbackDisplay(compass, weekly, language='da') {
   const lang = language==='en'?'en':'da';
   const unknown = {

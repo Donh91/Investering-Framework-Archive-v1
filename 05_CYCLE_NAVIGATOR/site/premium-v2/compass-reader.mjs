@@ -3,6 +3,8 @@
  * trading permission, day-by-day path or portfolio recommendation.
  * All narrative is already published public prose, translated by exact match.
  */
+import {currentOfficialPullbackRisk} from '../vnext-live/official-pullback-eta.mjs';
+
 export const VIEWS = Object.freeze([
   {id:'NEXT_1_3D',da:'1–3 dage',en:'1–3 days'},
   {id:'NEXT_5_7D',da:'5–7 dage',en:'5–7 days'},
@@ -199,7 +201,7 @@ export function explainCurrentAction({latest,compass,view,lang='da',now=Date.now
  * mechanical trigger, and can never change the official action.
  */
 export function sourceWatch({latest,compass,view,lang='da',now=Date.now()}){
- if(!currentCompass({compass,view,now})||compass?.full_stack?.truth_banner?.inherited===true)return null;
+ if(!currentCompass({compass,view,now})||!currentOfficialPullbackRisk(compass,view.weekly))return null;
  const p=compass?.protection_tracker,c=p?.public_explanation;
  if(c?.contract!=='CN_PUBLIC_PROTECTION_COPY_v1'||c.action_authority!==false||
     c.risk_state!==p?.pullback_risk_state||
