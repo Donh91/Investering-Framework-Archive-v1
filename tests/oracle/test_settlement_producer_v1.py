@@ -7,6 +7,7 @@ goes to a temporary tree. Passing here is not production evidence.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import io
 import json
 import os
@@ -496,17 +497,18 @@ class StaticBoundaryTests(unittest.TestCase):
 
     def test_oracle_code_and_tests_carry_no_writer_or_forgery_tokens(self):
         # The S1 lane scanner's own patterns. Wiring that needs them lives only in the
-        # owner-gated .patch.txt proposals, which this PR does not apply. One exception, by
+        # owner-gated .patch.txt proposals, which this PR does not apply. One custody exception, by
         # design and stated in the README: the REST base constant of the read-only custody
         # client (R4, GET only, no credential), which the scanner counts as a writer token
-        # (x10). It is matched by its exact line, so any other hit still fails here.
+        # (x10). Match it exactly and account separately for the pre-existing fixture.
         paths = sorted([*(ROOT / "scripts/oracle").glob("*.py"), *(ROOT / "tests/oracle").glob("*.py"),
                         *(ROOT / "tests/oracle/fixtures").glob("*.json"),
                         ROOT / "research/oracle/custody_transport_a/README.md"])
         self.assertTrue(paths)
         hits = []
+        sources = {path: path.read_bytes() for path in paths}
         for path in paths:
-            for line in path.read_text().splitlines():
+            for line in sources[path].decode("utf-8").splitlines():
                 for pattern in (s1._WRITER_RE, s1._FORGERY_RE):
                     match = pattern.search(line)
                     if match:
@@ -514,7 +516,21 @@ class StaticBoundaryTests(unittest.TestCase):
         allowed = [(path, line, token) for path, line, token in hits
                    if path == "scripts/oracle/custody_readers_v1.py" and line == f'_API_ROOT = "https://{token}/repos/"']
         self.assertEqual(len(allowed), 1, hits)
-        self.assertEqual([hit for hit in hits if hit not in allowed], [])
+        # Main #2509 also tests an isolated temporary history. Require its
+        # reviewed bytes and both known fixture statements, never a path exemption.
+        history = "tests/oracle/test_oracle_historical_binding.py"
+        self.assertIn(ROOT / history, paths)
+        historical = sources[ROOT / history]
+        self.assertEqual(hashlib.sha256(historical).hexdigest(),
+                         "8d264f364ace48587060f2b58b91a3f67f437217c8b526a7f0b6744dcdbe4439")
+        lines = historical.decode("utf-8").splitlines()
+        expected = []
+        for number in (37, 51):
+            line = lines[number - 1]
+            match = s1._WRITER_RE.search(line)
+            self.assertIsNotNone(match)
+            expected.append((history, line, match.group(0)))
+        self.assertEqual([hit for hit in hits if hit not in allowed], expected)
 
 
 if __name__ == "__main__":
