@@ -1,65 +1,81 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-09T02:07:00.314150Z",
+    "as_of_utc": "2026-12-14T06:41:29.401305Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "7db6519f08bd01706a6379d8d1268aa2f81bc98fd42a4ab703121884d18d7ef1",
+    "context_sha256": "5a67a5c9b2ce4e73aae93583aa312c609f475b4091782978da8d79e79ae0e8ad",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
-      "as_of_utc": "2026-12-08T16:59:56Z",
+      "as_of_utc": "2026-12-14T06:32:37Z",
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "gh-48112552302-1",
-      "context_sha256": "4c1970097e1b2a39dcffbcc43937e98a15a9b8b4d204f0f9fe246b3449e87aed",
+      "capture_run_id": "gh-49227461089-1",
+      "context_sha256": "81e87f0986015a2107321b43c102607aa33d0eaf642a33745f7591caf5cf9984",
       "pit_method": "NATIVE_CAPTURE",
-      "ratio_change_3_sessions": 0.078,
+      "ratio_change_3_sessions": 0.038,
       "scoring_allowed": false,
-      "session_date": "2026-12-07",
+      "session_date": "2026-12-10",
       "source_class": "FRED_CBOE_TERM_STRUCTURE",
-      "source_sha256": "4003439ad59761f459d60018db1f413e7e0e306c03d90dab2a26248edd4168d4",
+      "source_sha256": "bc34ab2312668bf3225fcfae313af2b345108646aae59cfe1848f5a1efbaf58d",
       "status": "AVAILABLE",
-      "term_structure_class": "CONTANGO",
-      "vix_3m_ratio": 0.977
+      "term_structure_class": "INVERTED",
+      "vix_3m_ratio": 1.015
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-09T00:05:04.497283Z",
+      "as_of_utc": "2026-12-14T06:32:42.715867Z",
       "assets": {
         "BTC": {
           "24h": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 3347000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 2557000,
+            "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 15670000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 21465000,
+            "status": "AVAILABLE_LOWER_BOUND"
           }
         },
         "ETH": {
           "24h": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 2781000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 2226000,
+            "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
-            "pressure_class": "UNAVAILABLE",
-            "reason": "OKX_PERSISTED_EVENT_EVIDENCE_UNVERIFIED",
-            "status": "UNAVAILABLE"
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 15930000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 16479000,
+            "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-48192489389-1",
-      "context_sha256": "751d7ef7c26f8a884c7cf37fb1fb7c2ed077d3116b15ec021d7bb263a78664c8",
+      "capture_run_id": "pfr-49227461089-1",
+      "context_sha256": "ca6f447697a254e86e9c73c619c9284a7484a3f413584b9fda6a57b087ddf565",
       "pit_method": "NATIVE_CAPTURE",
-      "reason": "OKX_CAPTURE_OR_PERSISTED_EVIDENCE_GAP",
+      "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "d42296af72539b01916eb6c4638f33b2000791dda1f4f809565b0f403564bc17",
-      "status": "UNAVAILABLE"
+      "source_sha256": "27fe815c0b80fd502216f40239efc9a93f49053ccf24e99e2ee96099a9ab5538",
+      "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
-    "status": "PARTIAL"
+    "status": "AVAILABLE"
   },
   "contract": "MASTER_MONDAY_LEARNING_PACKET_v1",
   "contradictions": [],
@@ -74,12 +90,12 @@
     "portfolio_execution": false,
     "reason": "WEEKLY_REVIEW_NOT_MERGED_OR_STALE",
     "status": "PENDING_REVIEWED_WEEKLY_SNAPSHOT",
-    "week": "2026-W50",
-    "weeks_behind": 2
+    "week": "2026-W51",
+    "weeks_behind": 3
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-09T02:07:00.314150Z",
-  "iso_week": 50,
+  "generated_at_utc": "2026-12-14T06:41:29.401305Z",
+  "iso_week": 51,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
@@ -90,13 +106,13 @@
   "skill_calibration_advisory": {
     "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
     "contract": "WEEKLY_SKILL_CALIBRATION_v1",
-    "evaluated_week": "2026-W49",
+    "evaluated_week": "2026-W50",
     "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
     "independent_value_proven": false,
     "live_execution_allowed": false,
     "original_owner": "Framework Learning Supervisor / #1157",
-    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W49.json",
-    "source_scorecard_sha256": "8dc8321f21f207fc7b6a383f23f4cdec1276d607b8cde854011286f6df0db6d8",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W50.json",
+    "source_scorecard_sha256": "b64797b54d6f429944aa026dcd026daf1a0acad65245dd02d23e81e2c5b353e4",
     "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
   },
   "strengthened": [],
@@ -118,7 +134,7 @@
         "severity": "MEDIUM"
       }
     ],
-    "source_iso_week": 49,
+    "source_iso_week": 50,
     "source_iso_year": 2026,
     "source_mode": "FINAL"
   }

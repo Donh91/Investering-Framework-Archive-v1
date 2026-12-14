@@ -424,5 +424,61 @@ for _index in range(100):
     setattr(DeterministicPropertyChecks, f"test_adversarial_property_{_index:03d}", _property_case(_index))
 
 
+class CustodyByteBindingTests(unittest.TestCase):
+    def test_strict_custody_identity_and_raw_binding(self):
+        path = 'evidence/data.json'
+        raw = b'{"value":42}\n'
+        modified = b'{"value":43}\n'
+        repo = 'Donh91/Investering-Framework-Archive-v1'
+        # Git CLI is an independent oracle for the blob preimage.
+        import subprocess
+        blob = subprocess.check_output(['git', 'hash-object', '--stdin'], input=raw, text=False).decode().strip()
+        digest = hashlib.sha256(raw).hexdigest()
+        binding = dict(repository=repo, exact_commit_sha=PINNED_SHA,
+                       exact_path=path, git_blob_sha=blob, raw_response_sha256=digest)
+        original = dict(path=path, commit_sha=PINNED_SHA, raw=raw, git_blob_sha=blob)
+        def view(**overrides):
+            value = {**original, **overrides}
+            return integrity.PinnedGitHubSnapshot(repo, PINNED_SHA,
+                lambda p, c: integrity.GitHubObject(**value))
+        snapshot = view()
+        value, provenance = snapshot.read_json(path, expected_custody=binding)
+        self.assertEqual(value, {'value': 42})
+        self.assertEqual(provenance['git_blob_sha'], blob)
+        self.assertEqual(provenance['raw_response_sha256'], digest)
+        self.assertEqual(snapshot.read_paths, [path])
+        self.assertEqual(snapshot.read_count, 1)
+        self.assertEqual(view(git_blob_sha=None).read_json(path)[0], value)
+        negatives = (
+            ('raw_changed', {'raw': modified}, {}),
+            ('wrong_returned_blob', {'git_blob_sha': 'b'*40}, {}),
+            ('missing_returned_blob', {'git_blob_sha': None}, {}),
+            ('forged_matching_blob', {'git_blob_sha': 'b'*40}, {'git_blob_sha': 'b'*40}),
+            ('recomputed_raw_sha_only', {'raw': modified}, {'raw_response_sha256': hashlib.sha256(modified).hexdigest()}),
+            ('wrong_raw_digest', {}, {'raw_response_sha256': '0'*64}),
+            ('bad_raw_digest', {}, {'raw_response_sha256': 'bad'}),
+            ('missing_expected_blob', {}, {'git_blob_sha': None}),
+            ('wrong_repository', {}, {'repository': 'other/repo'}),
+            ('wrong_expected_commit', {}, {'exact_commit_sha': ADVANCED_SHA}),
+            ('wrong_expected_path', {}, {'exact_path': 'other.json'}),
+            ('nonbytes', {'raw': raw.decode()}, {}),
+        )
+        for name, returned, expected in negatives:
+            with self.subTest(case=name):
+                with self.assertRaisesRegex(integrity.IntegrityError, 'GITHUB_CUSTODY_BINDING_INVALID'):
+                    view(**returned).read_json(path, expected_custody={**binding, **expected})
+        for returned, reason in (({'commit_sha': ADVANCED_SHA}, 'GITHUB_MIXED_SNAPSHOT'),
+                                 ({'path': 'other.json'}, 'GITHUB_POINTER_CONFLICT')):
+            with self.subTest(returned=returned):
+                with self.assertRaisesRegex(integrity.IntegrityError, reason):
+                    view(**returned).read_json(path, expected_custody=binding)
+        for invalid in (False, {}, 'invalid'):
+            with self.subTest(invalid=invalid):
+                snapshot = view()
+                with self.assertRaisesRegex(integrity.IntegrityError, 'GITHUB_CUSTODY_BINDING_INVALID'):
+                    snapshot.read_json(path, expected_custody=invalid)
+                self.assertEqual(snapshot.read_count, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

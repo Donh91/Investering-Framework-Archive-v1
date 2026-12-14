@@ -21,7 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_shadow, vdr_shadow_persist, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -746,6 +746,14 @@ def build_weekly_price_product_diagnostic(
     }
 
 
+def weekly_risk_shadow(repo: Path, target_year: int, target_week: int, *, knowledge_cutoff: datetime,
+                       issued_at: datetime) -> dict[str, Any]:
+    """The VDR_v1 SHADOW record for the forecast week: bar window ending at its Monday 00:00Z, tape read from the
+    last main commit at or before ``knowledge_cutoff``. Never an official state (owner D2, RISK_STATE_BRIER_v1)."""
+    week_start = datetime.combine(date.fromisocalendar(target_year, target_week, 1), datetime.min.time(), timezone.utc)
+    return vdr_shadow(repo, week_start, knowledge_cutoff, issued_at)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
@@ -1141,6 +1149,16 @@ def main() -> None:
                                          generated_unix=generated_unix, completed_capture=weekly_capture,
                                          range_forecast=range_forecast)
     source_manifest["range_benchmark_freeze"] = benchmark_snapshot
+    # VDR_v1 SHADOW (owner D1 destination, D2 calibration first; DOT disposition on #2496): evaluated at the
+    # forecast week's Monday 00:00Z from the tape known at the publication slot clock, written once per week and
+    # bound here by hash. It never changes the protection state, publication, bands or actions.
+    # Persisted here, BEFORE the manifest is sealed (DOT CP03, Bridge #212/7564700639): a shadow read or write
+    # failure, or an existing file that is not a valid shadow of the week, is a NOT_BOUND row; it never stops the
+    # official issue, and a rejected existing file is never bound or rewritten.
+    shadow_path = target_dir / VDR_SHADOW_FILE
+    source_manifest["risk_shadow"] = vdr_shadow_persist(shadow_path, weekly_risk_shadow(
+        repo, target_year, target_week, knowledge_cutoff=parse_utc(slot),
+        issued_at=datetime.fromtimestamp(generated_unix, tz=timezone.utc)))
     if self_calibration_entry is not None:
         source_manifest["weekly_self_calibration"] = self_calibration_entry
     scoring_valid_from_unix = ((generated_unix + 3599) // 3600) * 3600

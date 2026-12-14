@@ -375,6 +375,24 @@ jobs:
             --ref origin/main \
             --output runtime_cn_readback_receipt.json
 
+      # VDR_v1 SHADOW only (#2496; DOT #212/7577996006). Binds the shadow to the commit THIS job pushed after
+      # rebase (HEAD) and to this run's identity, which the manifest's risk_shadow row records. The publication
+      # commit is found in main's first-parent history, never taken from the moving ref or from GITHUB_SHA.
+      # No-diff exit, another run/attempt and a later replacement fail. Exit 0 PASS, 2 NOT_BOUND, 1 FAIL;
+      # it never blocks the official issue. The proof is re-derivable from git alone later.
+      - name: Optional VDR SHADOW publication readback (never blocks the official issue)
+        if: steps.precheck.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          python -m scripts.cycle_navigator.weekly_offline_issuer \
+            --pointer 05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json \
+            --ref origin/main \
+            --head "$(git rev-parse HEAD)" \
+            --start-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --output runtime_cn_shadow_readback_receipt.json
+
       - name: Publish optional immutable Challenger A SHADOW issue after original CN main readback
         if: steps.precheck.outputs.skip != 'true'
         continue-on-error: true

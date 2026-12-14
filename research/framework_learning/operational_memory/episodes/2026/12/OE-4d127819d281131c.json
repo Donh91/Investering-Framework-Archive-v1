@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/compass-outcomes.yml",
+    ".github/workflows/cycle-navigator-weekly-publication.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/learning/strategic_compass_outcomes.py",
+    "tests/cycle_navigator/test_weekly_publication_resilience.py",
+    "tests/learning/test_strategic_compass_outcomes.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": ".github",
+  "episode_id": "OE-4d127819d281131c",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Default-off release. Both ORACLE switches stay '0'. Owner-present merge in the Claude chat on 2026-12-09, after an exact-head detached APPROVE (Bridge #212/7523286024, report sha256 bdab3607...). Rollback: revert this squash with a pin recompute.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/compass-outcomes.yml": "f386df4f052e03eec8c8f6a49a642b1de942b84e",
+    ".github/workflows/cycle-navigator-weekly-publication.yml": "2bb9112d78ea19a549e59579261a84f7d3c5100f",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "4b4a065d2987624f9d217a0ad88e1c5520bb6a1a",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "3f220c82aed063d56ef99f0e8704a7cc681d6cbc",
+    "scripts/learning/strategic_compass_outcomes.py": "afa4966791f69af29c929c261957cb73e68a0d37",
+    "tests/cycle_navigator/test_weekly_publication_resilience.py": "846fdea161eac0a518a6260959450b6aa36f811f",
+    "tests/learning/test_strategic_compass_outcomes.py": "5f6959b7a8f125f8f02fdcaff6d028bc1334d744"
+  },
+  "source_commit_sha": "4d127819d281131c9124f28ee9487d739718f539",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-09T03:40:20Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "ORACLE A9: connect original price-owner custody without activation (#2472)"
+}
