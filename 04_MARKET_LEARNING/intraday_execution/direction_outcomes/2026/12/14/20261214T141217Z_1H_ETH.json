@@ -1,0 +1,104 @@
+{
+  "actual_direction": "UP",
+  "adjudication_delay_hours": 0.255473,
+  "authority": {
+    "automatic_rule_changes": false,
+    "portfolio_execution": false,
+    "shadow_only": true
+  },
+  "brier_score": null,
+  "calibration_group": "ETH:1H:NO_EDGE:4_of_8",
+  "calibration_key": "4_of_8",
+  "contract": "INTRADAY_DIRECTION_OUTCOME_v1",
+  "due_at_utc": "2026-12-14T15:00:00Z",
+  "end_value": 1453.92,
+  "evidence_candle_open_utc": "2026-12-14T14:00:00Z",
+  "evidence_deadline_utc": "2026-12-14T16:30:00Z",
+  "evidence_horizon_error_hours": 0.0,
+  "evidence_observation_utc": "2026-12-14T15:00:00Z",
+  "evidence_semantics": "EXACT_DUE_CLOSED_1H_OWNER_CANDLE",
+  "evidence_source_binding_sha256": "206845934715cd870fcbef8ac505c3b46deebae94b2279c71a6ad931ecc2bab9",
+  "evidence_source_commit_sha": "b04eb2cf2bf95701c2123a89608a8c931ce86d97",
+  "evidence_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-14.csv",
+  "evidence_source_snapshot_utc": "2026-12-14T15:13:08Z",
+  "frozen_calibrated_probability_pct": null,
+  "horizon_hours": 1,
+  "issued_at_utc": "2026-12-14T14:12:17.732995Z",
+  "measured_at_utc": "2026-12-14T15:15:19.701800Z",
+  "miss_analysis": {
+    "families_aligned_with_actual": [
+      "return_1h",
+      "momentum_acceleration",
+      "taker_change",
+      "ethbtc_1h"
+    ],
+    "families_opposed_to_actual": [
+      "return_4h",
+      "session_vwap",
+      "taker_balance",
+      "breadth_balance"
+    ]
+  },
+  "predicted_direction": "NO_EDGE",
+  "prediction_path": "04_MARKET_LEARNING/intraday_execution/direction_predictions/2026/12/14/20261214T141217Z.json",
+  "prediction_sha256": "cef8d263f675af27fc9fa87eb2eb8b8fc5679125673f1a7fc5222036ef10a7ff",
+  "production_context": {
+    "commit_sha": "b04eb2cf2bf95701c2123a89608a8c931ce86d97",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "49318460674"
+  },
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "result": "ABSTAINED",
+  "return_pct": 0.08053691,
+  "source_candle_open_utc": "2026-12-14T13:00:00+00:00",
+  "source_price_observation_utc": "2026-12-14T14:00:00Z",
+  "start_value": 1452.75,
+  "status": "MATURED",
+  "target": "ETH",
+  "votes": [
+    {
+      "direction": "UP",
+      "family": "return_1h",
+      "value": 0.14683376763
+    },
+    {
+      "direction": "DOWN",
+      "family": "return_4h",
+      "value": -0.610940835203333
+    },
+    {
+      "direction": "DOWN",
+      "family": "session_vwap",
+      "value": -1.1362770124724086
+    },
+    {
+      "direction": "UP",
+      "family": "momentum_acceleration",
+      "value": 0.399652365859
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_balance",
+      "value": 0.493414320699
+    },
+    {
+      "direction": "UP",
+      "family": "taker_change",
+      "value": 0.011818885326999984
+    },
+    {
+      "direction": "UP",
+      "family": "ethbtc_1h",
+      "value": 0.0322788896062
+    },
+    {
+      "direction": "DOWN",
+      "family": "breadth_balance",
+      "value": 0.25
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 # Operational Memory Post-Production Audit
 
 Status: **WARN**
-Source head: `f05d448144f416572ce0078ab02a0b61a59fcf73`
-Episodes: 5074
-New episodes this run: 131
+Source head: `ce1377fa7f04dfb4f6a85eb532636a0edacad001`
+Episodes: 5175
+New episodes this run: 153
 Procedural candidates: 36
-Compatibility: `{"DRIFTED": 1050, "EXACT": 671, "PARTIAL": 3201, "REMOVED": 12, "UNKNOWN": 140}`
+Compatibility: `{"DRIFTED": 1100, "EXACT": 681, "PARTIAL": 3242, "REMOVED": 12, "UNKNOWN": 140}`
 Retrieval probe precision: 1.0
 Recommended action: `CONTINUE_SHADOW_AND_ACCUMULATE_BASELINE`
 

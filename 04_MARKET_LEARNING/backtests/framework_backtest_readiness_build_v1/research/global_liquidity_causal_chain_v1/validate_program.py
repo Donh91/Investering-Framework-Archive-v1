@@ -2,6 +2,7 @@
 """Validate the Global Liquidity Causal Chain research control package."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -16,6 +17,24 @@ def load(name: str):
 
 def fail(message: str) -> None:
     raise AssertionError(message)
+
+
+G02_DELTA = "ACQUISITION_DELTA_G02_20261213.json"
+
+
+def validate_g02_observation(receipt: dict) -> None:
+    binding = receipt.get("source_owner_binding")
+    if not isinstance(binding, dict):
+        fail("missing source-owner binding")
+    identity = {key: receipt[key] for key in ("filename", "bytes", "sha256")}
+    if binding.get("content_identity") != identity or binding.get("source_thread_title") != receipt.get("source_thread_title"):
+        fail("source-owner binding does not match the reported delivery")
+    if receipt.get("status") != "SOURCE_CONFIRMED_REGISTRATION_PROPOSED":
+        fail("metadata proposal cannot record formal admission")
+    # Pin the complete metadata, including owner, confirmation scope and Chief's inventory.
+    canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != "c7bf7e7b4e112ba779196215b8a8459013e54983539cd8dc5dfacd23d7815159":
+        fail("frozen G02 source observation changed")
 
 
 def main() -> int:
@@ -89,6 +108,9 @@ def main() -> int:
     exact_final = recovery["expected_exact_final"]
     if exact_final["present_in_upload_set"] is not False or exact_final["byte_integrity_status"] != "BLOCKED_NOT_PRESENT":
         fail("exact final binary must remain explicitly blocked until byte-visible")
+
+    checks += 1
+    validate_g02_observation(load(G02_DELTA))
 
     checks += 1
     base = recovery["base_build"]
