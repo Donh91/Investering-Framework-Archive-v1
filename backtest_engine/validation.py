@@ -99,10 +99,11 @@ class ContinuationPage:
 def validate_backward_continuation(current: ContinuationPage, older: ContinuationPage) -> None:
     if not current.timestamps_ms or not older.timestamps_ms:
         raise ContractViolation("continuation pages must not be empty")
-    if tuple(sorted(current.timestamps_ms, reverse=True)) != current.timestamps_ms:
-        raise ContractViolation("current page timestamps must be descending")
-    if tuple(sorted(older.timestamps_ms, reverse=True)) != older.timestamps_ms:
-        raise ContractViolation("older page timestamps must be descending")
+    for label, page in (("current", current), ("older", older)):
+        if not isinstance(page.timestamps_ms, tuple):
+            raise ContractViolation(f"{label} page timestamps must be a tuple")
+        if any(not left > right for left, right in zip(page.timestamps_ms, page.timestamps_ms[1:])):
+            raise ContractViolation(f"{label} page timestamps must be descending without duplicates")
     current_oldest = min(current.timestamps_ms)
     if current.next_after_ms != current_oldest:
         raise ContractViolation(
