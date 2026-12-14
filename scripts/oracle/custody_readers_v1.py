@@ -42,6 +42,7 @@ authenticated_custody=...); no flag or variable selects it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -50,7 +51,7 @@ import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -285,6 +286,84 @@ class CountedCustody:
 
     def summary(self) -> str:
         return "ORACLE_CUSTODY_COUNTS " + json.dumps(self.counts(), sort_keys=True, separators=(",", ":"))
+
+
+_WINDOW_CURSOR = "ORACLE_CUSTODY_WINDOW_CURSOR_v1"
+
+
+def read_custody_window(repo: Path, bindings: Sequence[Mapping[str, Any]], *, as_of,
+                        reader: CountedCustody, cursor: Mapping[str, str] | None = None,
+                        verified_prior: Callable[..., Mapping[str, Any] | None] | None = None) -> dict:
+    """Offline opt-in traversal of a fixed, already admitted cohort; the verifier stays unchanged.
+
+    Cursor records work attempted, not authority or completed settlement. The caller must supply
+    an independent, verified prior advancing window on resume; a cursor alone cannot prove coverage.
+    No disk state, workflow connection, or cached proof
+    across invocations. After a sweep, a new pass may recheck still-pending/rejected targets.
+    """
+    bad = "ORACLE_CUSTODY_ARGUMENT_INVALID"
+    _require(isinstance(reader, CountedCustody) and isinstance(reader.api, CustodyReadApi)
+             and reader.api.reads == 0 and reader.api.refused_over_budget == 0, bad)
+    _require(isinstance(bindings, (list, tuple)) and len(bindings) <= 256, bad)
+    by_key = {}
+    for binding in bindings:
+        _require(isinstance(binding, Mapping), bad)
+        key = binding.get("target_key")
+        _require(isinstance(key, str) and custody._TARGET_KEY.fullmatch(key) and key not in by_key, bad)
+        try:
+            by_key[key] = json.loads(custody._canonical(dict(binding)))
+        except (TypeError, ValueError, OverflowError):
+            raise custody.CustodyError(bad) from None
+    keys = sorted(by_key)
+    digest = hashlib.sha256(custody._canonical([by_key[key] for key in keys]).encode("ascii")).hexdigest()
+    after = None
+    if cursor is not None:
+        _require(isinstance(cursor, Mapping)
+                 and set(cursor) == {"contract", "queue_sha256", "after_target_key"}
+                 and cursor["contract"] == _WINDOW_CURSOR and cursor["queue_sha256"] == digest
+                 and isinstance(cursor["after_target_key"], str) and cursor["after_target_key"] in by_key
+                 and cursor["after_target_key"] != keys[-1], "ORACLE_CUSTODY_BINDING_MISMATCH")
+        after = cursor["after_target_key"]
+        # Obtain the last verified advancing boundary independently of the supplied position.
+        # No production provider exists in this offline candidate. Absence or doubt stops resume.
+        unverified = "ORACLE_CUSTODY_ADMISSION_UNVERIFIED"
+        _require(callable(verified_prior), unverified)
+        try:
+            prior = verified_prior(repo, queue_sha256=digest, as_of=as_of)
+        except Exception:
+            raise custody.CustodyError(unverified) from None
+        _require(isinstance(prior, Mapping) and prior.get("state") == "CONTINUE"
+                 and prior.get("queue_sha256") == digest and prior.get("pass_complete") is False
+                 and prior.get("cursor") == {"contract": _WINDOW_CURSOR, "queue_sha256": digest,
+                                             "after_target_key": after}
+                 and prior.get("budget_deferred_target") == keys[keys.index(after) + 1], unverified)
+
+    attempts, deferred = [], None
+    for key in keys[0 if after is None else keys.index(after) + 1:]:
+        try:
+            proof = reader(repo, by_key[key], as_of=as_of)
+        except custody.CustodyError as exc:
+            if exc.code == BUDGET_EXHAUSTED:
+                deferred = key   # next invocation retries this exact key, not the following one
+                break
+            status = exc.code
+        else:
+            status = "NO_RECEIPT" if proof is None else "VERIFIED"
+        attempts.append((key, status))
+        after = key
+
+    next_cursor = None if deferred is None or after is None else {
+        "contract": _WINDOW_CURSOR, "queue_sha256": digest, "after_target_key": after,
+    }
+    return {
+        "state": ("PASS_INSPECTED" if deferred is None else
+                  "CONTINUE" if attempts else "BLOCKED_BUDGET_NO_PROGRESS"),
+        "pass_complete": deferred is None,
+        "queue_sha256": digest,
+        "cursor": next_cursor,
+        "attempts": attempts,
+        "budget_deferred_target": deferred,
+    }
 
 
 def _refusing(code: str) -> Callable[..., Any]:
