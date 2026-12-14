@@ -122,7 +122,7 @@ test('a W53 that does not exist in its ISO year fails closed', () => {
 });
 
 // A synthetic producer-contract fixture, not evidence that the offline issuer renewed its risk.
-function issueRiskFixture(compass,week,now){
+function issueRiskFixture(compass,week,now,mutateSource){
   // Use one coherent original evaluation across the entire week, including a valid pre-week freeze.
   const [year,index]=week.split('-W').map(Number);
   const jan4=Date.UTC(year,0,4);
@@ -134,6 +134,7 @@ function issueRiskFixture(compass,week,now){
     decision_projection:{contract:'CYCLE_NAVIGATOR_DECISION_PROJECTION_v1',protection:{pullback_risk_state:state}}};
   const official={source_bindings:{cycle_navigator:{status:'PASS',decision_projection_source:'MACHINE_PACKAGE',
     iso_year:year,iso_week:index,issue_number:31,machine_package:{content_sha256:digest}}}};
+  if(mutateSource)mutateSource(source.decision_projection.protection);
   compass.full_stack.pullback_risk_source=boundPublicRiskSource(official,pointer,source,digest);
   Object.assign(compass.protection_tracker,{
     contract:'COMPASS_PROTECTION_TRACKER_v1',
@@ -162,6 +163,20 @@ function issueRiskFixture(compass,week,now){
 
 const integrityClock='2026-12-13T21:40:00.000Z';
 const integrityFeeds=()=>feeds(2026,50,integrityClock);
+for (const [label, renewal, accepted] of [
+  ['coherent renewal', {status:'RENEWED',reason:null}, true],
+  ['missing reason', {status:'RENEWED'}, false],
+  ['no assessor despite renewed', {status:'RENEWED',reason:'NO_WEEKLY_RISK_ASSESSOR'}, false],
+  ['reason without status', {reason:'NO_WEEKLY_RISK_ASSESSOR'}, false],
+  ['explicit nonrenewal', {status:'NOT_RENEWED',reason:'NO_WEEKLY_RISK_ASSESSOR'}, false],
+  ['malformed null renewal', null, false],
+]){
+  test('bound weekly issue: '+label,()=>{
+    const compass=integrityFeeds().compass;
+    issueRiskFixture(compass,'2026-W50',integrityClock,p=>{p.renewal=renewal;});
+    assert.equal(Boolean(compass.full_stack.pullback_risk_source),accepted);
+  });
+}
 for (const [label, change] of Object.entries({
   'missing typed evidence': c=>delete c.risk_freshness,
   'missing original bound issue': c=>delete c.full_stack.pullback_risk_source,

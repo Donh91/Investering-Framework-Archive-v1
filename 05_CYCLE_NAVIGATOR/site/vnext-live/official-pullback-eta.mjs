@@ -42,6 +42,9 @@ export function boundPublicRiskSource(official, pointer, immutablePackage, diges
   const p=immutablePackage?.decision_projection;
   const r=p?.protection;
   const method=immutablePackage?.issuer_method;
+  // Older original issues omit renewal; a supplied declaration must attest renewal without a reason.
+  const declaresRenewal=r!=null && Object.prototype.hasOwnProperty.call(r,'renewal');
+  const coherentRenewal=!declaresRenewal || (r.renewal?.status==='RENEWED' && r.renewal.reason===null);
   const epoch=immutablePackage?.generated_unix;
   const week=String(pointer?.iso_year)+'-W'+String(pointer?.iso_week).padStart(2,'0');
   if(b?.status!=='PASS' || b.decision_projection_source!=='MACHINE_PACKAGE' ||
@@ -55,7 +58,7 @@ export function boundPublicRiskSource(official, pointer, immutablePackage, diges
       immutablePackage.contract!=='CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1' ||
       p?.contract!=='CYCLE_NAVIGATOR_DECISION_PROJECTION_v1' ||
       !RISK_STATES.has(r?.pullback_risk_state) || r.pullback_risk_state==='UNAVAILABLE' ||
-      r.state_basis==='INHERITED_FROM_PRIOR_ISSUE' || r.renewal?.status==='NOT_RENEWED' ||
+      r.state_basis==='INHERITED_FROM_PRIOR_ISSUE' || !coherentRenewal ||
       r.inherited_from_issue_number!=null ||
       typeof method!=='string' || !method.trim() ||
       ['UNSTATED','UNAVAILABLE',OFFLINE_ISSUER].includes(method) ||
