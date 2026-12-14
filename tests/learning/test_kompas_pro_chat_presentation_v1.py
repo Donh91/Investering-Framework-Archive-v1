@@ -88,7 +88,7 @@ class TestKompasProChatView(unittest.TestCase):
         self.assertIn("75.936 USDT", text)
         self.assertIn("## Mit taktiske Kompas", text)
         self.assertIn("## Aktivklasser", text)
-        self.assertIn("Pullback Radar:** 3/5", text)
+        self.assertIn("Pullback Radar:** UKENDT", text)
         self.assertIn("SELL UNAVAILABLE", text)
         self.assertIn("| BTC | BEARISH | HOLD |", text)
         self.assertIn("| MICROCAPS | MIXED | HARD_WAIT |", text)
@@ -134,37 +134,107 @@ class TestKompasProChatView(unittest.TestCase):
                 self.assertNotIn("3/5", radar)
                 self.assertIn("**Officiel handling:** HOLD_WAIT", text)
 
-    def test_current_risk_needs_coherent_issuer_and_bound_evaluation(self):
-        def risk(o):
-            return o["risk_freshness"]
+    def test_unbound_renderer_never_promotes_a_fresh_claim(self):
+        output = render_chat(ledger(), official(), official_pointer=pointer(), as_of_utc=AS_OF)
+        self.assertIn("**Pullback Radar:** UKENDT", output)
+        self.assertIn("**Officiel handling:** HOLD_WAIT", output)
 
-        def binding(o):
-            return o["source_bindings"]["cycle_navigator"]
+    def test_current_risk_binds_actual_weekly_issue_through_chat_entrypoint(self):
+        import hashlib
+        from copy import deepcopy
+        from pathlib import Path
+        from scripts.data_ping.truth_integrity import GitHubObject, canonical_json, normalized_sha256
+        from scripts.learning.kompas_pro_chat_presentation_v1 import render_from_canonical_main
 
-        def origin(o):
-            return risk(o)["inheritance"]["origin"]
+        root = Path(__file__).resolve().parents[2]
+        prefix = "05_CYCLE_NAVIGATOR/weekly/2026/W45"
+        machine = f"{prefix}/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+        delivery = f"{prefix}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json"
+        official_root = "04_MARKET_LEARNING/handlekompas/official/"
+        official_path = official_root + "daily/2026/11/07/CMP-20261107-000000000001.json"
+        sha = "a" * 40
+        stamp = "2026-11-01T22:00:00Z"  # Valid pre-week freeze.
+        package = {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
+                   "generated_unix": 1793570400, "issue_number": 33,
+                   "public_issue_number": 32, "issuer_method": "CN_WEEKLY_MODEL_FIXTURE",
+                   "status": "OK",
+                   "decision_projection": {"contract": "CYCLE_NAVIGATOR_DECISION_PROJECTION_v1",
+                       "protection": {"pullback_risk_state": "ELEVATED"}}}
+        package_raw = canonical_json(package)
+        machine_sha = hashlib.sha256(package_raw).hexdigest()
+        weekly_pointer = {"contract": "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1", "week_dir": prefix,
+                          "iso_year": 2026, "iso_week": 45, "issue_number": 33, "public_issue_number": 32,
+                          "status": "OK", "machine_package_sha256": machine_sha}
+        good = official()
+        good["compass_id"] = "CMP-20261107-000000000001"
+        good["source_bindings"]["cycle_navigator"]["machine_package"] = {
+            "path": machine, "content_sha256": machine_sha}
+        r = good["risk_freshness"]
+        r.update(risk_age_days=5, risk_last_evaluated_at_utc=stamp,
+                 since={"kind": "RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER", "at_utc": stamp,
+                        "issue_number": 33, "public_issue_number": 32, "forecast_week": "2026-W45"})
+        r["inheritance"]["origin"].update(
+            public_issue_number=32, evaluated_at_utc=stamp, machine_package_sha256=machine_sha,
+            issuer_method=package["issuer_method"], chain_issue_numbers=[33])
+        def both_clocks(o):
+            f = o["risk_freshness"]
+            old = "2026-09-21T22:00:00Z"
+            f.update(risk_last_evaluated_at_utc=old, risk_age_days=46)
+            f["since"]["at_utc"] = old
+            f["inheritance"]["origin"]["evaluated_at_utc"] = old
 
         cases = {
-            "no weekly assessor": lambda o: risk(o)["renewal"].update(reason="NO_WEEKLY_RISK_ASSESSOR"),
-            "conflicting inherited basis": lambda o: risk(o)["basis"].append("INHERITED_FROM_PRIOR_ISSUE"),
-            "offline issuer": lambda o: risk(o)["inheritance"].update(issuer_method="CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"),
-            "carried origin": lambda o: origin(o).update(issues_carried=5),
-            "different issue": lambda o: origin(o).update(issue_number=32),
-            "different origin clock": lambda o: origin(o).update(evaluated_at_utc="2026-11-02T09:19:08Z"),
-            "unverified weekly identity": lambda o: binding(o).update(status="UNKNOWN"),
-            "unverified source clock": lambda o: risk(o).update(source_freshness_status="UNKNOWN"),
+            "valid pre-week issue": None,
+            "both older clocks plus consistent age and since": both_clocks,
+            "explicit expired basis": lambda o: o["risk_freshness"]["basis"].append("CN_FORECAST_WEEK_EXPIRED"),
+            "explicit inherited basis": lambda o: o["risk_freshness"]["basis"].append("INHERITED_FROM_PRIOR_ISSUE"),
+            "no weekly assessor": lambda o: o["risk_freshness"]["renewal"].update(reason="NO_WEEKLY_RISK_ASSESSOR"),
+            "offline issuer": lambda o: o["risk_freshness"]["inheritance"].update(
+                issuer_method="CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"),
+            "carried origin": lambda o: o["risk_freshness"]["inheritance"]["origin"].update(issues_carried=5),
+            "different issue": lambda o: o["risk_freshness"]["inheritance"]["origin"].update(issue_number=32),
+            "unverified identity": lambda o: o["source_bindings"]["cycle_navigator"].update(status="UNKNOWN"),
+            "unverified source clock": lambda o: o["risk_freshness"].update(source_freshness_status="UNKNOWN"),
+            "future evaluation": lambda o: o["risk_freshness"].update(risk_last_evaluated_at_utc="2026-11-08T22:00:00Z"),
+
+            "conflicting age": lambda o: o["risk_freshness"].update(risk_age_days=41),
+            "conflicting since": lambda o: o["risk_freshness"]["since"].update(issue_number=32),
+            "missing issuer": lambda o: o["risk_freshness"]["inheritance"].pop("issuer_method"),
+            "different assessor": lambda o: o["risk_freshness"]["inheritance"]["origin"].update(issuer_method="OTHER"),
+            "different machine bytes": None,
+            "missing machine": None,
         }
-        good = render_chat(ledger(), official(), official_pointer=pointer(), as_of_utc=AS_OF)
-        self.assertIn("**Pullback Radar:** 3/5 (ELEVATED)", good)
         for label, mutate in cases.items():
-            with self.subTest(label=label):
-                o = official()
-                mutate(o)
-                text = render_chat(ledger(), o, official_pointer=pointer(), as_of_utc=AS_OF)
-                radar = next(line for line in text.splitlines() if line.startswith("**Pullback Radar:**"))
-                self.assertIn("UKENDT", radar)
-                self.assertNotIn("3/5", radar)
-                self.assertIn("**Officiel handling:** HOLD_WAIT", text)
+            value = deepcopy(good)
+            if mutate is not None:
+                mutate(value)
+            value.pop("compass_sha256")
+            value["compass_sha256"] = normalized_sha256(value)
+            raw = canonical_json(value)
+            ref_pointer = pointer()
+            ref_pointer.update(compass_id=value["compass_id"], compass_path=official_path,
+                               compass_sha256=value["compass_sha256"],
+                               compass_content_sha256=hashlib.sha256(raw).hexdigest())
+            objects = {official_path: raw, official_root + "LATEST_COMPASS.json": canonical_json(ref_pointer),
+                       delivery: canonical_json(weekly_pointer)}
+            if label != "missing machine":
+                objects[machine] = package_raw + (b" " if label == "different machine bytes" else b"")
+
+            def read(path, ref):
+                blob = objects.get(path)
+                if blob is None:
+                    blob = (root / path).read_bytes()
+                git_hash = hashlib.sha1(f"blob {len(blob)}\0".encode() + blob, usedforsecurity=False).hexdigest()
+                return GitHubObject(path, ref, blob, git_hash)
+
+            with self.subTest(case=label):
+                output, receipt = render_from_canonical_main(
+                    "Kompas", resolve_main=lambda: sha, read_object=read, as_of_utc=AS_OF)
+                self.assertEqual(receipt["official_status"], "BOUND_CURRENT")
+                self.assertIn("**Officiel handling:** HOLD_WAIT", output)
+                self.assertIn("75.936 USDT", output)
+                radar = next(line for line in output.splitlines() if line.startswith("**Pullback Radar:**"))
+                self.assertIn("3/5 (ELEVATED)" if label == "valid pre-week issue" else "UKENDT", radar)
 
     def test_nonrenewal_cannot_be_overridden_by_conflicting_fresh_label(self):
         o = official()

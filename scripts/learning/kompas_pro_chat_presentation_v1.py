@@ -16,7 +16,10 @@ import math
 import re
 from typing import Any, Callable, Mapping
 
-from scripts.cycle_navigator.daily_price_journey import daily_product_acceptance
+from scripts.cycle_navigator.daily_price_journey import (
+    DECISION_PROJECTION_CONTRACT, OFFLINE_ISSUER_METHOD, daily_product_acceptance,
+    issue_time, issuer_method, protection_state_basis,
+)
 from scripts.data_ping.truth_integrity import (
     GitHubObject, IntegrityError, PinnedGitHubSnapshot, Reader, RefResolver, normalized_sha256,
 )
@@ -186,7 +189,10 @@ def _official_current(official: Mapping[str, Any], pointer: Mapping[str, Any] | 
     return 0 <= age <= 10800 and 0 <= observed_age <= 10800
 
 
-def _pullback_label(official: Mapping[str, Any], official_ok: bool) -> str:
+def _pullback_label(
+    official: Mapping[str, Any], official_ok: bool, now: datetime,
+    bound_weekly: tuple[Mapping[str, Any], str] | None,
+) -> str:
     """Render the weekly risk clock separately from fresh market prices."""
     unknown = "UKENDT (ugentlig risikovurdering ikke verificeret)."
     if not official_ok:
@@ -213,33 +219,51 @@ def _pullback_label(official: Mapping[str, Any], official_ok: bool) -> str:
             return "Arvet vurdering, ikke fornyet. Tidspunkt ikke verificeret."
         return (f"Arvet vurdering, ikke fornyet. Sidst vurderede niveau: {risk} ({RISK_ORDER[risk]}/5), "
                 f"{evaluated.isoformat().replace('+00:00', 'Z')} ({age} dage ved udstedelse).")
-    if status != "FRESH" or renewal_status != "RENEWED" or age is None:
+    if status != "FRESH" or renewal_status != "RENEWED" or age is None or bound_weekly is None:
         return unknown
-    # Fresh market evidence cannot renew inherited weekly risk.
+    # Only the caller-authenticated original weekly issue can attest its clock.
+    package, package_hash = bound_weekly
+    method = issuer_method(package)
+    projection = package.get("decision_projection")
+    decision = projection.get("protection") if isinstance(projection, Mapping) else None
+    declared_renewal = decision.get("renewal") if isinstance(decision, Mapping) else None
     inheritance = freshness.get("inheritance")
     origin = inheritance.get("origin") if isinstance(inheritance, Mapping) else None
     basis = freshness.get("basis")
-    bindings = official.get("source_bindings")
-    cn = bindings.get("cycle_navigator") if isinstance(bindings, Mapping) else None
-    year = cn.get("iso_year") if isinstance(cn, Mapping) else None
-    week = cn.get("iso_week") if isinstance(cn, Mapping) else None
-    issue = cn.get("issue_number") if isinstance(cn, Mapping) else None
     if (freshness.get("authority") != "DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION"
             or freshness.get("source_freshness_status") != "FRESH"
             or not isinstance(renewal, Mapping) or "reason" not in renewal or renewal["reason"] is not None
             or not isinstance(basis, list) or "EVALUATED_IN_BOUND_WEEKLY_ISSUE" not in basis
-            or "INHERITED_FROM_PRIOR_ISSUE" in basis
-            or not isinstance(inheritance, Mapping)
+            or any(code in basis for code in ("INHERITED_FROM_PRIOR_ISSUE", "CN_FORECAST_WEEK_EXPIRED"))
+            or not isinstance(inheritance, Mapping) or inheritance.get("issuer_method") != method
+            or inheritance.get("state_basis") != protection_state_basis(package)
             or inheritance.get("state_basis") == "INHERITED_FROM_PRIOR_ISSUE"
-            or inheritance.get("issuer_method") == "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1"
-            or not isinstance(cn, Mapping) or cn.get("status") != "PASS"
-            or type(year) is not int or type(week) is not int or not 1 <= week <= 53
-            or type(issue) is not int
+            or inheritance.get("declared_inherited_from_issue_number") is not None
+            or method in ("UNAVAILABLE", "UNSTATED", OFFLINE_ISSUER_METHOD)
+            or not isinstance(decision, Mapping) or projection.get("contract") != DECISION_PROJECTION_CONTRACT
+            or decision.get("pullback_risk_state") != risk or issue_time(package) != evaluated
+            or decision.get("inherited_from_issue_number") is not None
+            or (isinstance(declared_renewal, Mapping) and declared_renewal.get("status") == "NOT_RENEWED")
             or not isinstance(origin, Mapping) or origin.get("status") != "RESOLVED"
             or type(origin.get("issues_carried")) is not int or origin["issues_carried"] != 0
-            or type(origin.get("issue_number")) is not int or origin["issue_number"] != issue
+            or origin.get("issuer_method") != method or origin.get("machine_package_sha256") != package_hash
+            or origin.get("evaluated_at_utc") != freshness.get("risk_last_evaluated_at_utc")
+            or type(freshness.get("risk_age_days")) is not int or freshness["risk_age_days"] != age):
+        return unknown
+    binding = official["source_bindings"]["cycle_navigator"]
+    year, week, issue = (binding[k] for k in ("iso_year", "iso_week", "issue_number"))
+    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+    public = package["public_issue_number"]
+    if (now >= monday + timedelta(days=8)  # Native Sunday-close grace, not an arbitrary risk TTL.
             or origin.get("forecast_week") != f"{year:04d}-W{week:02d}"
-            or origin.get("evaluated_at_utc") != freshness.get("risk_last_evaluated_at_utc")):
+            or type(origin.get("issue_number")) is not int or origin["issue_number"] != issue
+            or type(origin.get("public_issue_number")) is not int or origin["public_issue_number"] != public
+            or origin.get("chain_issue_numbers") != [issue]
+            or freshness.get("since") != {
+                "kind": "RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER",
+                "at_utc": origin["evaluated_at_utc"], "issue_number": issue,
+                "public_issue_number": public, "forecast_week": origin["forecast_week"],
+            }):
         return unknown
     quality = protect.get("confidence_quality") or "UKENDT"
     return f"{RISK_ORDER[risk]}/5 ({risk}), evidenskvalitet {_inline(quality)}."
@@ -329,7 +353,8 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
                 as_of_utc: str, analyst: Mapping[str, Any] | None = None,
                 strategic_pointer: Mapping[str, Any] | None = None,
                 strategic_anchor: Mapping[str, Any] | None = None,
-                interpretation: str = "Ingen uafhængig prognose konkluderet.") -> str:
+                interpretation: str = "Ingen uafhængig prognose konkluderet.",
+                _bound_weekly_risk: tuple[Mapping[str, Any], str] | None = None) -> str:
     """Make a source-aware, text-only chat view; the caller verifies real custody."""
     now = _parse_utc(as_of_utc)
     if not isinstance(ledger, Mapping) or [x.get("id") for x in ledger.get("horizons", [])] != list(HORIZON_IDS):
@@ -401,7 +426,7 @@ def render_chat(ledger: Mapping[str, Any], official: Mapping[str, Any], *,
             posture = "Ingen ny autoriseret handling"
         hdr.append(f"| {asset} | {_inline(state) if isinstance(state, str) and state else 'Ikke aktuelt vurderet'} | {posture} |")
     sell = (official.get("sell_assessment") or {}).get("state", "UNAVAILABLE") if official_ok else "UNAVAILABLE"
-    hdr.extend(["", f"**Pullback Radar:** {_pullback_label(official, official_ok)}",
+    hdr.extend(["", f"**Pullback Radar:** {_pullback_label(official, official_ok, now, _bound_weekly_risk)}",
                 f"**SELL/Swing/Re-entry:** SELL {sell}, ingen automatisk porteføljehandling eller implicit genkøb."])
     if strategic:
         hdr.extend(["", "**Strategic Compass, eksisterende ugentlig kildekontekst (ikke ny prognose):**",
@@ -647,6 +672,40 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
     except (IntegrityError, KeyError, TypeError, ValueError):
         pass
 
+    # This optional risk proof is from the Official packet's original CN package,
+    # not from the Strategic package or the current public forecast on another clock.
+    bound_weekly_risk = None
+    freshness = official.get("risk_freshness")
+    if official_status == "BOUND_CURRENT" and isinstance(freshness, Mapping) and freshness.get("status") == "FRESH":
+        try:
+            binding = official["source_bindings"]["cycle_navigator"]
+            year, week, issue = (binding[key] for key in ("iso_year", "iso_week", "issue_number"))
+            if binding.get("status") != "PASS" or any(type(v) is not int for v in (year, week, issue)):
+                raise ValueError("KOMPAS_RISK_WEEK_BINDING_INVALID")
+            datetime.fromisocalendar(year, week, 1)
+            directory = f"05_CYCLE_NAVIGATOR/weekly/{year:04d}/W{week:02d}"
+            path = directory + "/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+            expected = binding["machine_package"]
+            if expected.get("path") != path:
+                raise ValueError("KOMPAS_RISK_PACKAGE_PATH_MISMATCH")
+            p_week, _ = read(directory + "/CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+            p_source, digest = read(path, canonical_bytes=False)
+            if (p_week.get("contract") != "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+                    or p_week.get("week_dir") != directory
+                    or any(type(p_week.get(key)) is not int or p_week[key] != v for key, v in
+                           (("iso_year", year), ("iso_week", week), ("issue_number", issue)))
+                    or p_source.get("contract") != "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1"
+                    or any(type(p_source.get(key)) is not int or p_source[key] != p_week.get(key)
+                           for key in ("issue_number", "public_issue_number"))
+                    or p_source.get("status") not in ("OK", "DEGRADED")
+                    or p_source.get("status") != p_week.get("status")
+                    or digest != p_week.get("machine_package_sha256")
+                    or digest != expected.get("content_sha256")):
+                raise ValueError("KOMPAS_RISK_PACKAGE_CUSTODY_MISMATCH")
+            bound_weekly_risk = (p_source, digest)
+        except (IntegrityError, AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            pass
+
     # A rejected Strategic source must never suppress an independently
     # validated Official source, or change its action. The converse also holds.
     strategic, sp = None, {}
@@ -711,7 +770,7 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
         weekly = "\n## Prisintervaller · Cycle Navigator\nIkke tilgængelig: ingen verificeret original udstedelse for visningen.\n"
     output = render_chat(ledger, official, official_pointer=op, as_of_utc=as_of_utc,
                          analyst=analyst, strategic_anchor=strategic, strategic_pointer=sp,
-                         interpretation=interpretation)
+                         interpretation=interpretation, _bound_weekly_risk=bound_weekly_risk)
     return output + weekly, {"commit_sha": snapshot.commit_sha, "official_status": official_status,
                              "strategic_status": strategic_status, "source_package_status": cn_status,
                              "weekly_range_status": weekly_status, "weekly_outcome_count": outcome_count}
