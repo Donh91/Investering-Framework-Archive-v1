@@ -1577,6 +1577,56 @@ class ReviewRoute(unittest.TestCase):
         self.assertEqual(got("CTRL_s1_branch", codex_limit), "7:C5:fallback_parked:not_data")
 
 
+class InHouseReviewHandoff(unittest.TestCase):
+    def blocked(self, *modifiers):
+        mutate = _chain(COUNTEREXAMPLES["codex_authored_no_review"][0], *modifiers)
+        return decide(mutate, "LIVE", RECALL)[0]
+
+    def advice(self, result):
+        return [v for v in result["advice"] if v.get("action") == "BLOCKED_REVIEW"]
+
+    def test_codex_author_is_an_internal_blocker_not_a_claude_dispatch(self):
+        result = self.blocked()
+        self.assertEqual((result["action"], result["merge"]), ("NOOP", None))
+        self.assertEqual(self.advice(result), [
+            {"action": "BLOCKED_REVIEW", "pr": 7, "head": HEAD,
+             "how": "IN_HOUSE_DETACHED", "reason": "TRUSTED_NONAUTHOR_RECEIPT_REQUIRED"}])
+        self.assertIn("IN_HOUSE_REVIEW_HOLD #7", " ".join(result["print"]))
+        self.assertFalse(any(v.get("how") == "OWNER_CLAUDE_DETACHED" for v in result["advice"]))
+        self.assertTrue(D.decision_schema_ok(result))
+
+    def test_old_claude_request_is_not_a_dependency(self):
+        def pending(w):
+            w["pr"][7]["comments"].append(TB.comment(20, CLAUDE_REQUEST, minutes_ago=200))
+        blocked = self.advice(self.blocked(pending))
+        self.assertEqual(len(blocked), 1)
+        self.assertEqual(blocked, self.advice(self.blocked()))
+
+    def test_failed_ci_and_native_veto_are_not_review_only_holds(self):
+        def veto(w):
+            w["pr"][7]["reviews"].append(
+                {"id": 881, "state": "CHANGES_REQUESTED", "commit_id": HEAD, "user": dict(TB.OWNER)})
+        for modifier in (ci_fail, veto):
+            result = self.blocked(modifier)
+            self.assertEqual((result["action"], result["merge"]), ("NOOP", None))
+            self.assertEqual(self.advice(result), [])
+
+    def test_completed_codex_self_review_is_not_owner_merge_ready(self):
+        for policy in (RECALL, "NATIVE_GATES"):
+            with self.subTest(policy=policy):
+                result, _ = decide(
+                    lambda w: w["pulls"][0]["head"].update(ref="codex/x"), "LIVE", policy)
+                self.assertEqual((result["action"], result["merge"]), ("NOOP", None))
+                self.assertEqual(len(self.advice(result)), 1)
+                self.assertIn("IN_HOUSE_REVIEW_HOLD #7", " ".join(result["print"]))
+                self.assertNotIn("owner_merge:C5:codex_authored", result["print"][0])
+
+    def test_existing_authentic_nonauthor_codex_is_unchanged(self):
+        d, _ = decide(None, "LIVE", RECALL)
+        self.assertEqual(d["merge"]["review"], "CODEX")
+        self.assertEqual(self.advice(d), [])
+
+
 class OfflineSignalCannotBeForged(unittest.TestCase):
     """Fix round 3, P1-A: route (c) opens only on evidence that Codex itself is out of usage. Anyone can comment on a
     public repository, and Codex writes sentences too."""
