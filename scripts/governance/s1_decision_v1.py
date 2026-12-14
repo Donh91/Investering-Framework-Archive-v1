@@ -632,6 +632,8 @@ def review_route(e, policy, fallback="OFF"):
         if author.get("s1") is not False:
             return None, "C5:s1_authored"
         return ("CLAUDE", None) if thin.get("claude_written") is False else (None, "C5:claude_authored")
+    if recall and author.get("codex") is True and (cx in NO_REVIEW_STATES or cx == "REQUESTED"):
+        return None, "C5:independent_review_required"  # not a Codex request, and not an offline data candidate
     if cx == "REQUESTED":
         return None, "C5:codex_review_pending"
     if cx not in NO_REVIEW_STATES:
@@ -965,16 +967,27 @@ def _decide(brief, now=None):
         unverified += [f"{e['n']}:{g}" for g in gates if unverified_gate(g)][:1]
     base["unverified"] = sorted(set(unverified))[:6]
     ranked.sort(key=lambda r: r[0])
-    chosen, owner_route = None, []
+    chosen, owner_route, review_handoffs = None, [], []
     for _key, e, gates in ranked:
         if gates:
             if not e.get("skip") or not str(e.get("skip")).startswith("NOT_READ"):
                 skipped.append(f"{e['n']}:{gates[0]}")
+            if (not e.get("skip") and gates == ["C5:independent_review_required"]
+                    and e.get("author", {}).get("s1") is False and e.get("thin", {}).get("claude_written") is False
+                    and e.get("thin", {}).get("claude_request_pending") is False):
+                # Chief advisory only. The existing executor never posts or grants this receipt.
+                review_handoffs.append({"action": "REQUEST_REVIEW", "pr": e["n"], "head": e["head"],
+                                        "how": "OWNER_CLAUDE_DETACHED", "reason": gates[0]})
             if not e.get("skip") and all(g.startswith(OWNER_ROUTE_GATES) for g in gates) and isinstance(e.get("head"), str):
                 owner_route.append(f"#{e['n']} {e['head'][:8]} (owner_merge:{gates[0][:60]})")
             continue
         if chosen is None and not skipped_lane(skipped):
             chosen = e
+    if review_handoffs:
+        keys = {(x["pr"], x["head"]) for x in review_handoffs}
+        # Preserve repairs and recall advice, each with its existing cap. Suppress only conflicting review suggestions.
+        base["advice"] = [x for x in base["advice"] if (x.get("pr"), x.get("head")) not in keys
+                          or x.get("action") != "REQUEST_REVIEW" or x.get("how") == "CODEX_RECALL"] + review_handoffs[:3]
     if owner_route:
         # finished work the executor may not merge (its policy, not a failed gate): the owner's first line names it
         first = base["status_lines"][0]

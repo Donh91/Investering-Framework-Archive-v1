@@ -1572,7 +1572,7 @@ class ReviewRoute(unittest.TestCase):
             for offline in (codex_limit, codex_silent, codex_out_of_usage):
                 self.assertEqual(decide(_chain(mutate, offline), "LIVE", RECALL)[0]["action"], "NOOP", name)
         self.assertEqual(got("codex_authored_no_review", claude_receipt()), "CLAUDE")
-        self.assertEqual(got("codex_authored_no_review", codex_limit), "7:C5:fallback_parked:not_data")
+        self.assertEqual(got("codex_authored_no_review", codex_limit), "7:C5:independent_review_required")
         self.assertEqual(got("CTRL_bot_opened", codex_limit), "7:C5:fallback_parked:not_data")       # a bot that is not github-actions[bot]
         self.assertEqual(got("CTRL_s1_branch", codex_limit), "7:C5:fallback_parked:not_data")
 
