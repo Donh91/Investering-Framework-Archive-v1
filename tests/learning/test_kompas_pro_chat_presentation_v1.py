@@ -167,6 +167,7 @@ class TestKompasProChatView(unittest.TestCase):
                           "status": "OK", "machine_package_sha256": machine_sha}
         good = official()
         good["compass_id"] = "CMP-20261107-000000000001"
+        good["source_bindings"]["cycle_navigator"]["decision_projection_source"] = "MACHINE_PACKAGE"
         good["source_bindings"]["cycle_navigator"]["machine_package"] = {
             "path": machine, "content_sha256": machine_sha}
         r = good["risk_freshness"]
@@ -201,13 +202,46 @@ class TestKompasProChatView(unittest.TestCase):
             "conflicting since": lambda o: o["risk_freshness"]["since"].update(issue_number=32),
             "missing issuer": lambda o: o["risk_freshness"]["inheritance"].pop("issuer_method"),
             "different assessor": lambda o: o["risk_freshness"]["inheritance"]["origin"].update(issuer_method="OTHER"),
+            "missing projection provenance": lambda o: o["source_bindings"]["cycle_navigator"].pop(
+                "decision_projection_source"),
+            "wrong projection provenance": lambda o: o["source_bindings"]["cycle_navigator"].update(
+                decision_projection_source="LEGACY_PROJECTION"),
+            "declared renewed without reason": None,
+            "legacy machine without renewal": None,
+            "machine valid renewal": None,
+            "machine no assessor with renewal": None,
+            "machine reason without status": None,
+            "machine explicit nonrenewal": None,
+            "machine null renewal": None,
+            "machine blank issuer": None,
             "different machine bytes": None,
             "missing machine": None,
         }
+        machine_renewals = {
+            "declared renewed without reason": {"status": "RENEWED"},
+            "machine valid renewal": {"status": "RENEWED", "reason": None},
+            "machine no assessor with renewal": {"status": "RENEWED", "reason": "NO_WEEKLY_RISK_ASSESSOR"},
+            "machine reason without status": {"reason": "NO_WEEKLY_RISK_ASSESSOR"},
+            "machine explicit nonrenewal": {"status": "NOT_RENEWED", "reason": "NO_WEEKLY_RISK_ASSESSOR"},
+            "machine null renewal": None,
+        }
+        positive = {"valid pre-week issue", "legacy machine without renewal", "machine valid renewal"}
         for label, mutate in cases.items():
             value = deepcopy(good)
             if mutate is not None:
                 mutate(value)
+            candidate = deepcopy(package)
+            if label in machine_renewals:
+                candidate["decision_projection"]["protection"]["renewal"] = machine_renewals[label]
+            if label == "machine blank issuer":
+                candidate["issuer_method"] = "  "
+                value["risk_freshness"]["inheritance"]["issuer_method"] = "  "
+                value["risk_freshness"]["inheritance"]["origin"]["issuer_method"] = "  "
+            candidate_raw = canonical_json(candidate)
+            candidate_sha = hashlib.sha256(candidate_raw).hexdigest()
+            value["source_bindings"]["cycle_navigator"]["machine_package"]["content_sha256"] = candidate_sha
+            value["risk_freshness"]["inheritance"]["origin"]["machine_package_sha256"] = candidate_sha
+            bound_pointer = {**weekly_pointer, "machine_package_sha256": candidate_sha}
             value.pop("compass_sha256")
             value["compass_sha256"] = normalized_sha256(value)
             raw = canonical_json(value)
@@ -216,9 +250,9 @@ class TestKompasProChatView(unittest.TestCase):
                                compass_sha256=value["compass_sha256"],
                                compass_content_sha256=hashlib.sha256(raw).hexdigest())
             objects = {official_path: raw, official_root + "LATEST_COMPASS.json": canonical_json(ref_pointer),
-                       delivery: canonical_json(weekly_pointer)}
+                       delivery: canonical_json(bound_pointer)}
             if label != "missing machine":
-                objects[machine] = package_raw + (b" " if label == "different machine bytes" else b"")
+                objects[machine] = candidate_raw + (b" " if label == "different machine bytes" else b"")
 
             def read(path, ref):
                 blob = objects.get(path)
@@ -234,7 +268,7 @@ class TestKompasProChatView(unittest.TestCase):
                 self.assertIn("**Officiel handling:** HOLD_WAIT", output)
                 self.assertIn("75.936 USDT", output)
                 radar = next(line for line in output.splitlines() if line.startswith("**Pullback Radar:**"))
-                self.assertIn("3/5 (ELEVATED)" if label == "valid pre-week issue" else "UKENDT", radar)
+                self.assertIn("3/5 (ELEVATED)" if label in positive else "UKENDT", radar)
 
     def test_nonrenewal_cannot_be_overridden_by_conflicting_fresh_label(self):
         o = official()

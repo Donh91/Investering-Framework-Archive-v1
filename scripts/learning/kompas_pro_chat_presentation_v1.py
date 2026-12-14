@@ -239,11 +239,14 @@ def _pullback_label(
             or inheritance.get("state_basis") != protection_state_basis(package)
             or inheritance.get("state_basis") == "INHERITED_FROM_PRIOR_ISSUE"
             or inheritance.get("declared_inherited_from_issue_number") is not None
-            or method in ("UNAVAILABLE", "UNSTATED", OFFLINE_ISSUER_METHOD)
+            or not method.strip() or method in ("UNAVAILABLE", "UNSTATED", OFFLINE_ISSUER_METHOD)
             or not isinstance(decision, Mapping) or projection.get("contract") != DECISION_PROJECTION_CONTRACT
             or decision.get("pullback_risk_state") != risk or issue_time(package) != evaluated
             or decision.get("inherited_from_issue_number") is not None
-            or (isinstance(declared_renewal, Mapping) and declared_renewal.get("status") == "NOT_RENEWED")
+            # Older original issues omit renewal; an explicit declaration must be coherent.
+            or ("renewal" in decision and (not isinstance(declared_renewal, Mapping)
+                or declared_renewal.get("status") != "RENEWED"
+                or "reason" not in declared_renewal or declared_renewal["reason"] is not None))
             or not isinstance(origin, Mapping) or origin.get("status") != "RESOLVED"
             or type(origin.get("issues_carried")) is not int or origin["issues_carried"] != 0
             or origin.get("issuer_method") != method or origin.get("machine_package_sha256") != package_hash
@@ -680,7 +683,8 @@ def render_canonical_chat(prompt: str, snapshot: PinnedGitHubSnapshot, *,
         try:
             binding = official["source_bindings"]["cycle_navigator"]
             year, week, issue = (binding[key] for key in ("iso_year", "iso_week", "issue_number"))
-            if binding.get("status") != "PASS" or any(type(v) is not int for v in (year, week, issue)):
+            if (binding.get("status") != "PASS" or binding.get("decision_projection_source") != "MACHINE_PACKAGE"
+                    or any(type(v) is not int for v in (year, week, issue))):
                 raise ValueError("KOMPAS_RISK_WEEK_BINDING_INVALID")
             datetime.fromisocalendar(year, week, 1)
             directory = f"05_CYCLE_NAVIGATOR/weekly/{year:04d}/W{week:02d}"
