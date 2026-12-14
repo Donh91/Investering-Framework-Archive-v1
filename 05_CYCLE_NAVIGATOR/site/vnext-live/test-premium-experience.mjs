@@ -1,6 +1,6 @@
 /* Product alignment executable negatives. Synthetic fixtures ONLY; no seeded market claims. */
 import assert from 'node:assert/strict';
-import './test-compass-pro-readback.mjs';
+import {bindW43Risk} from './test-compass-pro-readback.mjs';
 import {decisionModel,pathModel,publicAuditPrompt,riskStageLabel,priceSequenceModel,presentOfficialAction} from './premium-experience.mjs';
 const bullBear={
  contract:'OFFICIAL_COMPASS_BULL_BEAR_DISPLAY_v1',
@@ -24,7 +24,7 @@ const official={
  sell_assessment:{state:'UNAVAILABLE'}
 };
 const keys=['BTC','ETH','LARGE_MID','ALT_IGNITION','MICRO','BROAD','MANIA','DISTRIBUTION','PROTECTION','REENTRY'];
-const view={
+const baseView={
  weekly:{forecast_week:'2026-W43',public_issue_number:30},
  compass:{state:'FRESH',permit_path_live_gates:true,action_now:'HOLD_WAIT',compass_id:'CMP-TEST-W43'},
  path:{state:'SOURCE_BOUND',source_issue:30,source_week:'2026-W43',source_identity:'CMP-TEST-W43',
@@ -37,6 +37,7 @@ const view={
   rotation:[{key:'BTC',action:'HOLD',eta:'now'},{key:'MEMES',action:'UNAVAILABLE',eta:null}]
  }
 };
+const view=bindW43Risk(baseView,official);
 const now=decisionModel(view,official,'da');
 assert.equal(now.eligible,true);
 assert.equal(now.action,'HOLD_WAIT');
@@ -54,7 +55,10 @@ assert.notEqual(now.riskWindow,'UNAVAILABLE');
 for(const lang of ['da','en']){
  const inherited=structuredClone(official);inherited.full_stack={truth_banner:{inherited:true}};
  const d=decisionModel(view,inherited,lang);assert.equal(d.riskIndex,-1);assert.match(d.riskLabel,/ikke fornyet|not refreshed/);assert.equal(d.action,'HOLD_WAIT');assert.equal(d.bull,5);
- inherited.full_stack.truth_banner.inherited=false;assert.equal(decisionModel(view,inherited,lang).riskIndex,2);
+ inherited.full_stack.truth_banner.inherited=false;
+ assert.equal(decisionModel(view,inherited,lang).riskIndex,-1,'Clearing a banner is not renewed risk evidence');
+ inherited.full_stack=structuredClone(official.full_stack);
+ assert.equal(decisionModel(view,inherited,lang).riskIndex,2);
 }
 const en=decisionModel(view,official,'en');
 assert.match(en.riskLabel,/Elevated/);
@@ -73,8 +77,9 @@ assert.equal(decisionModel(view,forged).bull,null,'Invalid scale must not create
 const notAllowed=structuredClone(official);notAllowed.protection_tracker.authority.portfolio_execution=true;
 assert.equal(decisionModel(view,notAllowed).riskIndex,-1,'A future trade-authority escalation must fail shut');
 const safety=structuredClone(official);safety.protection_tracker.pullback_risk_state='HIGH';
-assert.equal(decisionModel(view,safety).riskIndex,3);
-assert.equal(decisionModel(view,safety).sell,'UNAVAILABLE','Pullback HIGH does not confer SELL');
+const safetyView=bindW43Risk(view,safety);
+assert.equal(decisionModel(safetyView,safety).riskIndex,3);
+assert.equal(decisionModel(safetyView,safety).sell,'UNAVAILABLE','Pullback HIGH does not confer SELL');
 const p=pathModel(view,'en');
 assert.equal(p.eligible,true);
 assert.equal(p.phases.length,10);

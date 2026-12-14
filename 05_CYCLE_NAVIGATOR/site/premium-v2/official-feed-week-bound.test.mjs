@@ -7,6 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectOfficialPublicFeeds} from '../vnext-live/official-feed-parity.mjs';
 import {sourceWatch} from './compass-reader.mjs';
+import {compassProReadback} from '../vnext-live/compass-pro-readback.mjs';
+import {decisionModel} from '../vnext-live/premium-experience.mjs';
 import {boundPublicRiskSource} from '../vnext-live/official-pullback-eta.mjs';
 
 const MIN = 60000;
@@ -242,4 +244,68 @@ test('producer-consistent test fixture can present its own risk and watch copy',
   assert.equal(view.compass.pullback_risk_state,'ELEVATED');
   assert.equal(view.compass.pullback_stage.source_risk_state,'ELEVATED');
   assert.match(sourceWatch({latest,compass,view,lang:'en',now:Date.parse(integrityClock)}).text,/^Watch/);
+});
+
+test('both public consumers require renewed bound risk without suppressing a valid official action',()=>{
+  const rejected=[
+    c=>{delete c.risk_freshness;},
+    c=>{delete c.full_stack.pullback_risk_source;},
+    c=>{c.risk_freshness.renewal={status:'NOT_RENEWED',reason:'NO_WEEKLY_RISK_ASSESSOR'};},
+    c=>{c.risk_freshness.inheritance.origin.machine_package_sha256='0'.repeat(64);},
+    c=>{c.risk_freshness.status='STALE';},
+    c=>{c.full_stack.truth_banner={inherited:true};}
+  ];
+  for(const lang of ['da','en']){
+    for(const mutate of [null,...rejected]){
+      const {latest,compass}=integrityFeeds();
+      mutate?.(compass);
+      const view=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+      const pro=compassProReadback(view,compass,{lang,nowUtc:integrityClock});
+      const decision=decisionModel(view,compass,lang);
+      assert.equal(view.compass.action_now,'HOLD_WAIT');
+      assert.equal(decision.action,'HOLD_WAIT');
+      assert.equal(pro.status,'OFFICIAL_SOURCE_BOUND');
+      assert.equal(pro.severity,mutate?null:3);
+      assert.equal(decision.riskIndex,mutate?-1:2);
+      if(mutate){
+        assert.equal(pro.onsetWindowCurrent,false);
+        assert.doesNotMatch([pro.riskLabel,pro.guidance,pro.watchWindow,decision.riskWindow,decision.riskLabel].join(' '),
+          /forhøjet|elevated|trimliste|trim list/i);
+      }
+    }
+    const {latest,compass}=integrityFeeds();
+    const view=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+    const oldIdentity={...compass,compass_id:'CMP-DIFFERENT'};
+    assert.equal(compassProReadback(view,oldIdentity,{lang,nowUtc:integrityClock}).severity,null);
+    assert.equal(decisionModel(view,oldIdentity,lang).riskIndex,-1);
+    // The pinned view is fresh; conflicting raw renewal evidence at presentation still fails closed.
+    compass.risk_freshness.renewal={status:'NOT_RENEWED',reason:'NO_WEEKLY_RISK_ASSESSOR'};
+    assert.equal(compassProReadback(view,compass,{lang,nowUtc:integrityClock}).severity,null);
+    assert.equal(decisionModel(view,compass,lang).riskIndex,-1);
+    const reopened=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+    assert.equal(compassProReadback(reopened,compass,{lang,nowUtc:integrityClock}).severity,null);
+    assert.equal(decisionModel(reopened,compass,lang).riskIndex,-1);
+    compass.risk_freshness.renewal={status:'RENEWED',reason:null};
+    // Restoring raw evidence cannot bypass the sanitized view; re-inspect before displaying risk.
+    assert.equal(compassProReadback(reopened,compass,{lang,nowUtc:integrityClock}).severity,null);
+    assert.equal(decisionModel(reopened,compass,lang).riskIndex,-1);
+    const recovered=inspectOfficialPublicFeeds(latest,compass,{nowUtc:integrityClock});
+    assert.equal(compassProReadback(recovered,compass,{lang,nowUtc:integrityClock}).severity,3);
+    assert.equal(decisionModel(recovered,compass,lang).riskIndex,2);
+    for(const mutateView of [
+      v=>{v.compass.issued_at_utc='2026-12-13T21:29:00Z';},
+      v=>{delete v.compass.pullback_stage;},
+      v=>{v.compass.pullback_stage.source_week='2026-W49';},
+      v=>{v.compass.pullback_stage.source_risk_state='HIGH';},
+      v=>{v.weekly.state='MISMATCH';},
+    ]){
+      const changed=structuredClone(recovered);
+      mutateView(changed);
+      assert.equal(compassProReadback(changed,compass,{lang,nowUtc:integrityClock}).severity,null);
+      assert.equal(decisionModel(changed,compass,lang).riskIndex,-1);
+    }
+    const expired=inspectOfficialPublicFeeds(latest,compass,{nowUtc:'2026-12-15T00:00:00Z'});
+    assert.equal(compassProReadback(expired,compass,{lang,nowUtc:integrityClock}).severity,null);
+    assert.equal(decisionModel(expired,compass,lang).eligible,false);
+  }
 });

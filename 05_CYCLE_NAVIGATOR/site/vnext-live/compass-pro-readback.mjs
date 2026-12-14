@@ -4,6 +4,24 @@
  * Only source-valid public Official Compass and the existing weekly adapter.
  */
 import {officialPullbackStage} from './official-pullback-stage.mjs';
+import {currentOfficialPullbackRisk} from './official-pullback-eta.mjs';
+
+// Risk may be current only when both the normalized public view and the same Official
+// issuance still prove a renewed original assessment. This does not gate the Official action.
+export function livePullbackStageMatches(view,official,risk){
+  const c=view?.compass,w=view?.weekly;
+  return risk?.status==='SOURCE_VALID'&&c?.state==='FRESH'&&c.permit_path_live_gates===true&&
+    typeof official?.compass_id==='string'&&!!official.compass_id&&
+    c.compass_id===official.compass_id&&c.issued_at_utc===official.issued_at_utc&&
+    (w?.state==='OK'||w?.state==='DEGRADED')&&official.weekly_context?.status==='ALIGNED'&&
+    official.weekly_context.forecast_week===w.forecast_week&&
+    official.weekly_context.public_issue_number===w.public_issue_number&&
+    c.pullback_stage?.source_week===w.forecast_week&&
+    c.pullback_risk_state===risk.sourceRiskState&&
+    c.pullback_stage?.source_risk_state===risk.sourceRiskState&&
+    currentOfficialPullbackRisk(official,w);
+}
+
 
 const STAGES=['NORMAL','BUILDING','ELEVATED','HIGH','CONFIRMED'];
 // Official action vocabulary may evolve; require exact verified source echo, never derive a new action.
@@ -83,7 +101,7 @@ export function compassProReadback(view,official,{lang='da',nowUtc=new Date().to
   const inherited=official?.full_stack?.truth_banner?.inherited===true;
   const raw=inherited?null:official.protection_tracker;
   const risk=officialPullbackStage(official,{forecast_week:view.weekly.forecast_week},lang);
-  const ok=risk.status==='SOURCE_VALID'&&STAGES.includes(risk.sourceRiskState);
+  const ok=livePullbackStageMatches(view,official,risk)&&STAGES.includes(risk.sourceRiskState);
   const riskState=ok?risk.sourceRiskState:null;
   out.severity=ok?STAGES.indexOf(riskState)+1:null;
   out.riskLabel=ok||inherited?risk.stageLabel:out.riskLabel;
