@@ -206,7 +206,7 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
   const forecastWeekLive = forecastWeekStart !== null &&
     nowEpochMs < forecastWeekStart + FORECAST_WEEK_LIVE_SPAN_MS;
   const actionable = cOK && cnJoined && ownerCurrent && forecastWeekLive;
-  const livePullback = actionable && currentOfficialPullbackRisk(compass, {forecast_week:forecastWeek, public_issue_number:issue});
+  const livePullback = actionable && currentOfficialPullbackRisk(compass, result.weekly);
   result.compass = {
     state: actionable ? 'FRESH' : compassAge === 'STALE' ? 'STALE' : 'UNAVAILABLE',
     compass_id: typeof compass.compass_id === 'string' ? compass.compass_id : null,

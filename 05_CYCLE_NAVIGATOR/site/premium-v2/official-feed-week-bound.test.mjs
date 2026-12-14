@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inspectOfficialPublicFeeds} from '../vnext-live/official-feed-parity.mjs';
 import {sourceWatch} from './compass-reader.mjs';
+import {boundPublicRiskSource} from '../vnext-live/official-pullback-eta.mjs';
 
 const MIN = 60000;
 const at = (ms) => new Date(ms).toISOString();
@@ -122,7 +123,18 @@ test('a W53 that does not exist in its ISO year fails closed', () => {
 
 // A synthetic producer-contract fixture, not evidence that the offline issuer renewed its risk.
 function issueRiskFixture(compass,week,now){
-  const evaluation=at(Date.parse(compass.issued_at_utc)-15*MIN);
+  // Use one coherent original evaluation across the entire week, including a valid pre-week freeze.
+  const [year,index]=week.split('-W').map(Number);
+  const jan4=Date.UTC(year,0,4);
+  const evaluation=at(jan4-((new Date(jan4).getUTCDay()+6)%7)*86400000+(index-1)*7*86400000-86400000);
+  const method='CN_WEEKLY_MODEL_FIXTURE',digest='a'.repeat(64),state='ELEVATED';
+  const pointer={iso_year:year,iso_week:index,issue_number:31,public_issue_number:30,machine_package_sha256:digest};
+  const source={contract:'CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1',issue_number:31,public_issue_number:30,
+    generated_unix:Date.parse(evaluation)/1000,issuer_method:method,
+    decision_projection:{contract:'CYCLE_NAVIGATOR_DECISION_PROJECTION_v1',protection:{pullback_risk_state:state}}};
+  const official={source_bindings:{cycle_navigator:{status:'PASS',decision_projection_source:'MACHINE_PACKAGE',
+    iso_year:year,iso_week:index,issue_number:31,machine_package:{content_sha256:digest}}}};
+  compass.full_stack.pullback_risk_source=boundPublicRiskSource(official,pointer,source,digest);
   Object.assign(compass.protection_tracker,{
     contract:'COMPASS_PROTECTION_TRACKER_v1',
     authority:{new_market_classifier:false,portfolio_execution:false},
@@ -137,9 +149,13 @@ function issueRiskFixture(compass,week,now){
     status:'FRESH',source_freshness_status:'FRESH',displayed_pullback_risk_state:'ELEVATED',
     basis:['EVALUATED_IN_BOUND_WEEKLY_ISSUE'],
     renewal:{status:'RENEWED',reason:null},risk_last_evaluated_at_utc:evaluation,
+    risk_age_days:Math.floor((Date.parse(compass.issued_at_utc)-Date.parse(evaluation))/86400000),
+    since:{kind:'RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER',at_utc:evaluation,
+      forecast_week:week,issue_number:31,public_issue_number:30},
     inheritance:{state_basis:'UNSTATED',issuer_method:'CN_WEEKLY_MODEL_FIXTURE',
       origin:{status:'RESOLVED',issues_carried:0,forecast_week:week,
-        public_issue_number:30,evaluated_at_utc:evaluation}}
+        public_issue_number:30,issue_number:31,evaluated_at_utc:evaluation,
+        issuer_method:method,machine_package_sha256:digest,chain_issue_numbers:[31]}}
   };
   return compass;
 }
@@ -148,6 +164,21 @@ const integrityClock='2026-12-13T21:40:00.000Z';
 const integrityFeeds=()=>feeds(2026,50,integrityClock);
 for (const [label, change] of Object.entries({
   'missing typed evidence': c=>delete c.risk_freshness,
+  'missing original bound issue': c=>delete c.full_stack.pullback_risk_source,
+  'matching old clocks plus matching age and since': c=>{
+    const f=c.risk_freshness;
+    const past='2026-11-02T00:00:00.000Z';
+    f.risk_last_evaluated_at_utc=past;
+    f.inheritance.origin.evaluated_at_utc=past;
+    f.risk_age_days=41;
+    if(f.since)f.since.at_utc=past;
+  },
+  'explicit expired week': c=>c.risk_freshness.basis.push('CN_FORECAST_WEEK_EXPIRED'),
+  'wrong declared age': c=>{c.risk_freshness.risk_age_days=41;},
+  'different origin assessor': c=>{c.risk_freshness.inheritance.origin.issuer_method='OTHER';},
+  'different since': c=>{if(c.risk_freshness.since)c.risk_freshness.since.issue_number=30;},
+  'different machine digest': c=>{c.risk_freshness.inheritance.origin.machine_package_sha256='e'.repeat(64);},
+
   'typed null': c=>{c.risk_freshness=null;},
   'matching flags but inherited basis': c=>{
     c.risk_freshness.inheritance.state_basis='INHERITED_FROM_PRIOR_ISSUE';
