@@ -3,14 +3,17 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
 SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_ROOT) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_ROOT))
-from api_agent.api_gateway import PRICES_PER_MILLION, estimate_cost
+from api_agent.api_gateway import PRICES_PER_MILLION, USAGE_RECONCILIATION_METHOD, estimate_cost
+from api_agent.check_monthly_cost_guard import CANONICAL_LIABILITY_LEDGER
 from lib.evidence_io import budget_receipt, cost_receipt_identity, created_utc, finite_nonnegative, held_usage_exposure, json_evidence_paths, load_evidence
 
 
@@ -55,22 +58,110 @@ def effective_cost(value: dict) -> tuple[float | None, bool, str | None]:
     return float(recorded), False, None
 
 
+WEEKLY_TASK = "WEEKLY_CALIBRATION_SHADOW"
+PENDING_RECEIPTS = SCRIPTS_ROOT.parent / "runtime/api-cost-ledger"
+
+
+def weekly_native_liability_error(path: Path) -> str | None:
+    """Current canonical native rows have no authenticated task/receipt join."""
+    evidence = load_evidence(path)
+    ledger = evidence.value
+    if (evidence.state != "USABLE" or not isinstance(ledger, dict)
+            or ledger.get("contract") != "API_PENDING_BILLING_RISK_V1"
+            or ledger.get("no_retry_original_ids") is not True
+            or ledger.get("requires_reconciliation_before_releasing_reserve") is not True
+            or not isinstance(ledger.get("unresolved"), list)):
+        return "WEEKLY_LIABILITY_EVIDENCE_UNVERIFIED"
+    # Settled and separately governed owner/mission reservations remain global-only.
+    # Extra task labels or similarities in costs/clocks are not attribution.
+    return "WEEKLY_NATIVE_LIABILITY_UNATTRIBUTED" if ledger["unresolved"] else None
+
+
+def paid_proof(value: dict, path: Path) -> tuple | None:
+    """Only provider identity plus request + lane + model + UTC billing month."""
+    request, model, task = (value.get(k) for k in ("request_hash", "model", "task"))
+    created = parse_created(value)
+    if (value.get("contract") != "API_AGENT_RECEIPT_v3" or created is None
+            or not isinstance(request, str) or re.fullmatch(r"[0-9a-f]{64}", request) is None
+            or not isinstance(task, str) or not task or not isinstance(model, str)
+            or model not in PRICES_PER_MILLION):
+        return None
+    try:
+        identity = cost_receipt_identity(value, path, created)
+        cost, _, error = effective_cost(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if identity[0] != "paid_responses" or cost is None or error:
+        return None
+    return identity, request, task, model, created.year, created.month
+
+
+def is_verified_completion(value: dict) -> bool:
+    recon = value.get("usage_reconciliation")
+    reserve = value.get("reservation_check")
+    actual, _, error = effective_cost(value)
+    return (value.get("status") in {"PASS", "API_OUTPUT_INVALID"}
+            and isinstance(recon, dict) and isinstance(reserve, dict)
+            and recon.get("result") == "RECONCILED"
+            and recon.get("method") == USAGE_RECONCILIATION_METHOD
+            and reserve.get("result") == "VERIFIED"
+            and finite_nonnegative(recon.get("actual_cost_usd"))
+            and finite_nonnegative(reserve.get("reserved_usd"))
+            and actual is not None and error is None
+            and 0 < actual == recon["actual_cost_usd"] == value["estimated_cost_usd"]
+            <= reserve["reserved_usd"] <= 3)
+
+
+def weekly_pending_errors(root: Path, published: dict) -> list[dict]:
+    # The existing optional root is not the source of paid authority. A distinct
+    # liability seen only there cannot silently become a zero in the weekly cap.
+    if not root.exists():
+        return []
+    if not root.is_dir():
+        return [{"path": str(root), "reason": "WEEKLY_PENDING_ROOT_UNAVAILABLE"}]
+    paths, errors = json_evidence_paths(root)
+    for path in paths:
+        evidence = load_evidence(path)
+        try:
+            pending = budget_receipt(evidence.value) if isinstance(evidence.value, dict) else {}
+            proof = paid_proof(pending, path)
+            candidates = published.get(proof, {})
+            if len(candidates) == 1:
+                rendered = json.dumps(pending, sort_keys=True, allow_nan=False)
+                if rendered in candidates:
+                    continue  # the already-accounted receipt was mirrored
+                held, _, held_err = held_usage_exposure(pending)
+                if held and held_err is None and is_verified_completion(next(iter(candidates.values()))):
+                    continue  # same authenticated provider responses, not a second charge
+        except (TypeError, ValueError, OverflowError):
+            pass
+        errors.append({"path": str(path), "reason": "WEEKLY_PENDING_RECEIPT_UNATTRIBUTED_OR_CONFLICT"})
+    return errors
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--receipt-root", type=Path, required=True)
     parser.add_argument("--task", required=True)
     parser.add_argument("--cap-usd", type=float, required=True)
     parser.add_argument("--reserve-usd", type=float, default=0.1)
+    parser.add_argument("--weekly-liability-ledger", type=Path, default=CANONICAL_LIABILITY_LEDGER)
+    parser.add_argument("--pending-ledger-root", type=Path, default=PENDING_RECEIPTS)
     args = parser.parse_args()
     if not finite_nonnegative(args.cap_usd) or not finite_nonnegative(args.reserve_usd):
         parser.error("cap and reserve must be finite nonnegative amounts")
 
     now = datetime.now(timezone.utc)
     spent = 0.0
+    weekly = args.task == WEEKLY_TASK
+    weekly_spent = Decimal(0)
+    published = {}
     receipts = 0
     repriced_api_receipts = 0
     seen: dict[tuple, tuple] = {}
     errors = []
+    if weekly and (liability_error := weekly_native_liability_error(args.weekly_liability_ledger)):
+        errors.append({"path": str(args.weekly_liability_ledger), "reason": liability_error})
     if not args.receipt_root.is_dir():
         errors.append({"path": str(args.receipt_root), "reason": "RECEIPT_ROOT_UNAVAILABLE"})
     else:
@@ -90,6 +181,8 @@ def main() -> None:
             except ValueError as exc:
                 errors.append({"path": str(path), "reason": str(exc)})
                 continue
+            if weekly and (proof := paid_proof(value, path)) is not None:
+                published.setdefault(proof, {})[json.dumps(value, sort_keys=True, allow_nan=False)] = value
             if task_of(value) != args.task:
                 continue
             created = parse_created(value)
@@ -111,13 +204,25 @@ def main() -> None:
             seen[identity] = accounting
             if (created.year, created.month) == (now.year, now.month):
                 spent += cost
+                if weekly:
+                    weekly_spent += Decimal(str(cost))
                 receipts += 1
                 repriced_api_receipts += int(repriced)
+    if weekly:
+        errors.extend(weekly_pending_errors(args.pending_ledger_root, published))
     if not math.isfinite(spent):
         errors.append({"path": str(args.receipt_root), "reason": "COST_TOTAL_NONFINITE"})
         spent = None
     remaining = args.cap_usd - spent if spent is not None else None
-    status = "PASS" if not errors and remaining is not None and remaining > args.reserve_usd else "BLOCKED"
+    # The complete bounded quote can fill (but never exceed) the weekly cap.
+    # Retain strict historical reserve behavior for every independent lane.
+    if weekly and spent is not None:
+        remaining_exact = Decimal(str(args.cap_usd)) - weekly_spent
+        fits = remaining_exact >= Decimal(str(args.reserve_usd))
+        remaining = float(remaining_exact)
+    else:
+        fits = remaining is not None and remaining > args.reserve_usd
+    status = "PASS" if not errors and fits else "BLOCKED"
     print(json.dumps({
         "status": status,
         "task": args.task,
