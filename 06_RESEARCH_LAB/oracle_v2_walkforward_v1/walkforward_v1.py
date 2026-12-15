@@ -18,6 +18,7 @@ import argparse
 import csv
 import gzip
 import hashlib
+import importlib.util
 import json
 import math
 import sys
@@ -30,10 +31,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.cycle_navigator.weekly_offline_issuer import (  # noqa: E402  (read-only import of the issued method)
-    STRATEGIC_METHOD_V2, STRATEGIC_TARGET_DAYS, _asset_path, _cross, _direction, build_strategic_target_clock,
-)
-
 HERE = Path(__file__).resolve().parent
 DATA = ROOT / "06_RESEARCH_LAB/historical_altseason_pullback_v1/artifacts/hourly_features.csv.gz"
 ISSUER = ROOT / "scripts/cycle_navigator/weekly_offline_issuer.py"
@@ -45,6 +42,42 @@ DATA_SHA256 = "f3adc5716343c3a6e7dca812f4ca2d607abb5dd37495a7fa268ab41e5e889bd8"
 DATA_GIT_BLOB = "9df69fa3a5675c46d529a277ecd5a7a73693b1e2"      # PREREGISTRATION.md section 2
 ISSUER_GIT_BLOB = "79e65245975d22496d637edc4b57e6722907d759"    # PREREGISTRATION.md section 1
 TAPE_STATUS = "TAPE_CLOSED_FOR_ORACLE_TUNING"                    # RESULTS.md: no further ORACLE band/centre tuning
+
+# Historical strategic dependency closure at BASE_COMMIT. The legacy weekly
+# calibration import is outside this research's strategic evaluation scope and
+# cannot silently fall back to the current production package.
+ISSUER_MODULE = "scripts.cycle_navigator.weekly_offline_issuer"
+DAILY_MODULE = "scripts.cycle_navigator.daily_price_journey"
+PRICE_MODULE = "scripts.cycle_navigator.price_input_attestation"
+_loader_spec = importlib.util.spec_from_file_location("_oracle_v2_historical_loader", HERE / "pinned_issuer.py")
+_pinned_loader = importlib.util.module_from_spec(_loader_spec)
+_loader_spec.loader.exec_module(_pinned_loader)
+BindingError = _pinned_loader.BindingError
+
+
+def issuer_pins():
+    return {
+        ISSUER_MODULE: ISSUER_GIT_BLOB,
+        DAILY_MODULE: "f0ac7bb1bbf607d28c4bfc4c4f253f635e82dbf4",
+        PRICE_MODULE: "19601766f63179d1a108bcab112078bae2958a4a",
+    }
+
+
+try:
+    PINNED_MODULES, _PINNED_SOURCES = _pinned_loader.load_modules(ROOT, BASE_COMMIT, issuer_pins())
+except BindingError as exc:
+    if __name__ == "__main__":
+        print(f"REFUSED: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+    raise
+
+_pinned_issuer = PINNED_MODULES[ISSUER_MODULE]
+STRATEGIC_METHOD_V2 = _pinned_issuer.STRATEGIC_METHOD_V2
+STRATEGIC_TARGET_DAYS = _pinned_issuer.STRATEGIC_TARGET_DAYS
+_asset_path = _pinned_issuer._asset_path
+_cross = _pinned_issuer._cross
+_direction = _pinned_issuer._direction
+build_strategic_target_clock = _pinned_issuer.build_strategic_target_clock
 
 H = 3600
 DAY = 86400
@@ -67,10 +100,6 @@ class LookaheadError(RuntimeError):
     """A forecast tried to read a price after its information cutoff."""
 
 
-class BindingError(RuntimeError):
-    """The official reproduction refused to run: its tape or issuer is not the pre-registered one."""
-
-
 def git_blob(raw):
     """The object id the repository stores for these bytes (sha1 over "blob <size>\\0" + bytes)."""
     return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
@@ -86,10 +115,13 @@ def verify_binding(data=DATA):
     sha, blob = hashlib.sha256(raw).hexdigest(), git_blob(raw)
     if (sha, blob) != (DATA_SHA256, DATA_GIT_BLOB):
         raise BindingError(f"tape hash mismatch: sha256 {sha} blob {blob}; pre-registered sha256 {DATA_SHA256} blob {DATA_GIT_BLOB}")
-    imported = Path(sys.modules[build_strategic_target_clock.__module__].__file__).resolve()
-    if imported != ISSUER.resolve():
-        raise BindingError(f"issuer imported from {imported}, not the pre-registered {ISSUER.relative_to(ROOT)}")
-    issuer_raw = ISSUER.read_bytes()
+    sources = _pinned_loader.read_sources(ROOT, BASE_COMMIT, issuer_pins())
+    if sources != _PINNED_SOURCES:
+        raise BindingError("historical dependency bytes changed since import")
+    for name in ("_asset_path", "_cross", "_direction", "build_strategic_target_clock"):
+        if globals()[name] is not getattr(_pinned_issuer, name):
+            raise BindingError("historical issuer function binding changed")
+    issuer_raw = sources[ISSUER_MODULE]
     issuer_blob = git_blob(issuer_raw)
     if issuer_blob != ISSUER_GIT_BLOB:
         raise BindingError(f"issuer blob {issuer_blob} is not the pre-registered {ISSUER_GIT_BLOB}")
@@ -472,7 +504,7 @@ def run(data=DATA):
     result["meta"] = {
         "contract": CONTRACT, "method": STRATEGIC_METHOD_V2, "prereg_commit": PREREG_COMMIT, "base_commit": BASE_COMMIT,
         "data_path": str(Path(data).resolve().relative_to(ROOT)) if Path(data).resolve().is_relative_to(ROOT) else "EXTERNAL",
-        "data_sha256": hashlib.sha256(raw).hexdigest(), "issuer_sha256": hashlib.sha256(ISSUER.read_bytes()).hexdigest(),
+        "data_sha256": hashlib.sha256(raw).hexdigest(), "issuer_sha256": binding["issuer_sha256"],
         "horizons_days": list(HORIZONS), "assets": list(ASSETS), "generated_offset_s": GEN_OFFSET_S,
         "family_size": FAMILY, "alpha": ALPHA, "alpha_adjusted": _r(ALPHA_ADJ, 8), "min_n_eff": MIN_NEFF,
         "adapter": "CLOSE_ONLY_RANGE_PROXY_NARROWER_THAN_PRODUCTION_HIGH_LOW",

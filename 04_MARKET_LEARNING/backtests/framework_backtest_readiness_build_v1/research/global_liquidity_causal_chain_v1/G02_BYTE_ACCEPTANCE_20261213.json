@@ -1,0 +1,45 @@
+{
+  "receipt_id": "GLC_WP01_G02_BYTE_ACCEPTANCE_20261213",
+  "gate": "G02_FINAL_MASTER_BYTE_INTEGRITY",
+  "content_identity": {
+    "filename": "DATA_PING_BACKTEST_HISTORY_PACK_FINAL_20260727T183529Z.zip",
+    "bytes": 1438640,
+    "sha256": "f3f4adf4dbcaf62a455c864d8a84f89c5df437ebdbd90abaed38b788359664fe"
+  },
+  "source_record": {
+    "filename": "ACQUISITION_DELTA_G02_20261213.json",
+    "git_blob": "3f40ac19c34d835ef1c0028beb6133544e4b85c7",
+    "sha256": "045ffb8e618e15deacd97ea4ec995afe9fec1f34eb551ecd7a2cf3301794d2d5"
+  },
+  "source_contract": {
+    "priority": 1,
+    "contract_id": "BACKTEST_EXACT_FINAL_MASTER",
+    "dataset_id": "DATA_PING_BACKTEST_HISTORY_PACK_FINAL_20260727T183529Z",
+    "role": "REQUIRED_EXACT_BINARY",
+    "status": "BLOCKED_NOT_PRESENT",
+    "expected_filename": "DATA_PING_BACKTEST_HISTORY_PACK_FINAL_20260727T183529Z.zip",
+    "sha256": null,
+    "row_count": null,
+    "publication_lag": "N/A_INTERNAL_ARTIFACT",
+    "revision_policy": "IMMUTABLE_BINARY_REQUIRED",
+    "redistribution_class": "PRIVATE_FRAMEWORK_ARTIFACT",
+    "substitution_allowed": false
+  },
+  "independent_byte_audit": {
+    "review": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2511#pullrequestreview-6321541869",
+    "reviewed_head": "7848d5e1480dcff0c414089354c5761527cc5772",
+    "reviewer": "Chief",
+    "identity_match": true,
+    "crc": "PASS",
+    "members": 514,
+    "detached_checksums_verified": 513,
+    "checksum_mismatches": 0,
+    "missing_checksum_targets": 0
+  },
+  "owner_acceptance": {
+    "owner": "Morten",
+    "decision": "ACCEPTED_FOR_G02_BYTE_EVIDENCE",
+    "accepted_at_utc": "2026-12-13T18:52:54Z",
+    "reference": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/206#issuecomment-7678230240"
+  }
+}
