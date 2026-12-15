@@ -221,6 +221,59 @@ class WeeklyUsageReconciliationTests(unittest.TestCase):
         self.assertEqual((receipt["attempt_count"], receipt["estimated_cost_usd"]), (0, 0.0))
         self.assertNotIn("usage_reconciliation", receipt)
 
+    # Transport failure after the POST was sent: usage is unknown, so the reserved exposure is held.
+    def _post_raises(self, error):
+        posts = []
+
+        def fake_post(api_key, payload, timeout_seconds=180):
+            posts.append(payload)
+            raise error
+
+        with tempfile.TemporaryDirectory() as raw, sol._env(OPENAI_API_KEY="mock-key"), \
+                mock.patch.object(g, "fetch_available_models", return_value=[MODEL]), \
+                mock.patch.object(g, "count_input_tokens", return_value=COUNTED), \
+                mock.patch.object(g, "call_api", side_effect=fake_post):
+            tmp = Path(raw)
+            argv = self._files(tmp, sol._context())
+            extra, reservation_path = self._reserve(argv)
+            reserved = json.loads(reservation_path.read_text())["reserved_usd"]
+            raised = None
+            try:
+                self._main([*argv, *extra])
+            except BaseException as exc:  # noqa: BLE001 - the test inspects what the gateway left behind
+                raised = exc
+            receipt = json.loads((tmp / "out/receipt.json").read_text()) if (tmp / "out/receipt.json").exists() else None
+            output = json.loads((tmp / "out/output.json").read_text()) if (tmp / "out/output.json").exists() else None
+        return receipt, output, posts, raised, reserved
+
+    def _assert_transport_held(self, receipt, output, posts, reserved, reason):
+        self.assertEqual(len(posts), 1, "no retry after a transport failure")
+        self.assertEqual(receipt["attempt_count"], 1, "the sent POST counts as an attempt")
+        self.assertIsNotNone(receipt, "a receipt must exist even when the POST never returned")
+        self.assertEqual(receipt["status"], "BLOCKED_USAGE_UNRECONCILED")
+        self.assertGreaterEqual(receipt["estimated_cost_usd"], reserved)
+        self.assertIn(reason, receipt["usage_reconciliation"]["reasons"])
+        self.assertEqual(receipt["reservation_check"]["result"], "VERIFIED")
+        self.assertEqual(receipt["token_count"]["input_tokens"], COUNTED)
+        self.assertFalse(_has_ready(output))
+        for module in (lane, monthly):
+            cost, _, error = module.effective_cost(receipt)
+            self.assertIsNone(error)
+            self.assertGreaterEqual(cost, reserved)
+
+    def test_transport_error_after_post_holds_the_reservation(self):
+        for error in (RuntimeError("openai_http_500:upstream"), TimeoutError("read timed out"), OSError("reset")):
+            receipt, output, posts, raised, reserved = self._post_raises(error)
+            self.assertIsInstance(raised, SystemExit)
+            self.assertEqual(str(raised), "USAGE_UNRECONCILED")
+            self._assert_transport_held(receipt, output, posts, reserved, "POST_TRANSPORT_FAILED")
+            self.assertIn(type(error).__name__, receipt["usage_reconciliation"]["transport_error"])
+
+    def test_process_killed_mid_post_leaves_a_write_ahead_receipt(self):
+        receipt, output, posts, raised, reserved = self._post_raises(KeyboardInterrupt())
+        self.assertIsInstance(raised, KeyboardInterrupt)  # not swallowed
+        self._assert_transport_held(receipt, output, posts, reserved, "POST_IN_FLIGHT_NO_RESPONSE")
+
     # Budget scripts: the held exposure cannot be talked down.
     def test_budget_rejects_an_unreconciled_receipt_without_held_exposure(self):
         base = {"contract": "API_AGENT_RECEIPT_v3", "task": "WEEKLY_CALIBRATION_SHADOW", "model": MODEL,

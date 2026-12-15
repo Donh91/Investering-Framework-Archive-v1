@@ -739,6 +739,7 @@ def main() -> None:
     # reservation_required task the bound is reported, and the exact count below is the gate.
     pre_post_upper = request_upper_usd(model, request_payload, run_cfg) if route or reservation_required else None
     token_count: dict[str, Any] | None = None
+    transport_error: str | None = None
     responses: list[dict[str, Any]] = []
     errors: list[str] = []
     output: dict[str, Any] | None = None
@@ -798,7 +799,35 @@ def main() -> None:
                 payload = dict(request_payload)
                 if attempt == 1:
                     payload["max_output_tokens"] = retry_output_token_limit(task_cfg)
-                response = call_api(api_key, payload, timeout_seconds=request_timeout_seconds(task_cfg))
+                if reservation_required:
+                    # Write-ahead: from here the provider may bill, so a crash, kill or timeout before the final
+                    # receipt still leaves the reserved exposure accounted. Overwritten by the final receipt.
+                    held = float(reservation["reserved_usd"])
+                    in_flight_output = blocked_output("POST_IN_FLIGHT_NO_RESPONSE", args.task)
+                    (args.output_dir / "output.json").write_bytes(canonical_bytes(in_flight_output))
+                    (args.output_dir / "receipt.json").write_bytes(canonical_bytes({
+                        "contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model,
+                        "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash,
+                        "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()),
+                        "output_hash": sha256_bytes(canonical_bytes(in_flight_output)), "response_id": None, "response_ids": [],
+                        "attempt_count": 1, "input_tokens": None, "output_tokens": None, "estimated_cost_usd": held,
+                        "created_unix": int(time.time()), "status": "BLOCKED_USAGE_UNRECONCILED",
+                        "blocked_reason": "USAGE_UNRECONCILED", "allowed_write_prefix": allowed_prefix,
+                        "intended_write_prefix": args.intended_write_prefix, "authority": registry["authority"],
+                        "reservation_check": {"result": "VERIFIED", "reserved_usd": reservation["reserved_usd"],
+                                              "reservation_sha256": sha256_bytes(args.reservation.read_bytes())},
+                        "token_count": token_count, "provider_usage": [],
+                        "usage_reconciliation": {"method": USAGE_RECONCILIATION_METHOD, "result": "UNRECONCILED",
+                                                 "reasons": ["POST_IN_FLIGHT_NO_RESPONSE"], "reserved_usd": held,
+                                                 "held_exposure_usd": held, "basis": "RESERVED_EXPOSURE_HELD_UNTIL_RECONCILED"}}))
+                try:
+                    response = call_api(api_key, payload, timeout_seconds=request_timeout_seconds(task_cfg))
+                except Exception as exc:
+                    if not reservation_required:
+                        raise
+                    # The request may have been billed; never retry, hold the reservation.
+                    transport_error = f"{type(exc).__name__}:{str(exc)[:200]}"
+                    break
                 responses.append(response)
                 try:
                     output = extract_output(response, args.task)
@@ -807,7 +836,17 @@ def main() -> None:
                     errors.append(f"attempt_{attempt + 1}:{type(exc).__name__}:{str(exc)[:240]}")
     reservation_result = blocked_reason or "VERIFIED"  # the reservation proof, decided before any POST
     usage_reconciliation: dict[str, Any] | None = None
-    if reservation_required and live and responses and blocked_reason is None:
+    if reservation_required and live and transport_error is not None and blocked_reason is None:
+        held = float(reservation["reserved_usd"])
+        usage_reconciliation = {"method": USAGE_RECONCILIATION_METHOD, "result": "UNRECONCILED",
+                                "reasons": ["POST_TRANSPORT_FAILED"], "provider_usage": [], "input_tokens": None,
+                                "output_tokens": None, "cached_input_tokens": 0, "actual_cost_usd": None,
+                                "reserved_usd": held, "held_exposure_usd": held,
+                                "basis": "RESERVED_EXPOSURE_HELD_UNTIL_RECONCILED", "transport_error": transport_error}
+        input_tokens = output_tokens = None
+        blocked_reason = "USAGE_UNRECONCILED"
+        cost = held
+    elif reservation_required and live and responses and blocked_reason is None:
         # Usage is a provider fact to reconcile, never a number to coerce: missing, boolean, text, fractional or zero
         # usage, or usage above what was counted and reserved, keeps the reserved exposure. No second call is made.
         usage_reconciliation = reconcile_usage(
@@ -842,7 +881,7 @@ def main() -> None:
                   else "BLOCKED_" + blocked_reason.split(":")[0])
     else:
         status = "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
-    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"]}
+    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses) + (1 if transport_error is not None else 0), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"]}
     if pre_post_upper is not None:
         receipt.update({"pre_post_upper_usd": pre_post_upper, "pre_post_bound_method": INPUT_BOUND_METHOD,
                         "pre_post_estimate_usd": request_estimate_usd(model, request_payload, run_cfg)})
