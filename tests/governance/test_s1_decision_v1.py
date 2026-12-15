@@ -844,34 +844,35 @@ class CodeIsNeverMergedUnreviewed(unittest.TestCase):
         statuses = (None, "NOT_PROVEN", "NONE", "REQUESTED", "FINDINGS", "FINAL", "INADMISSIBLE", "UNAVAILABLE", "SILENT", "banana", 7)
         flags = (False, True, None)
         passed = []
-        for cx, policy, s1, codex, package, ai, bot, docs in itertools.product(statuses, D.REVIEW_POLICIES + ("banana", None), flags, flags, flags, flags, flags, flags):
+        for cx, policy, s1, codex, package, ai, bot, docs, written in itertools.product(
+                statuses, D.REVIEW_POLICIES + ("banana", None), *([flags] * 7)):
             e = {"review": {"codex": {"status": cx}}, "author": {"s1": s1, "codex": codex, "claude_package": package},
-                 "thin": {"bot": bot, "docs_only": docs, "ai": ai}}
+                 "thin": {"bot": bot, "docs_only": docs, "ai": ai, "claude_written": written}}
             if D.review_gate(e, policy) is None:
-                passed.append((cx, policy, s1, codex, package, ai, bot, docs))
+                passed.append((cx, policy, s1, codex, package, ai, bot, docs, written))
         reviewed = [c for c in passed if c[0] == "FINAL"]
         unreviewed = [c for c in passed if c[0] != "FINAL"]
         self.assertTrue(reviewed and unreviewed)
-        for cx, policy, s1, codex, package, ai, bot, docs in reviewed:
+        for cx, policy, s1, codex, package, ai, bot, docs, written in reviewed:
             self.assertIs(codex, False)                                               # a completed review never passes a head Codex wrote
-        for cx, policy, s1, codex, package, ai, bot, docs in unreviewed:
+        for cx, policy, s1, codex, package, ai, bot, docs, written in unreviewed:
             self.assertEqual(policy, "NATIVE_GATES")                                  # the strict policy (and an unknown one) never passes without a review
             self.assertIn(cx, D.NO_REVIEW_STATES)                                     # findings, a pending request, an unread or unknown state never pass
-            self.assertEqual((s1, codex, package, ai, bot), (False, False, False, False, False))   # each PROVEN false: unknown blocks
+            self.assertEqual((s1, codex, package, ai, bot, written), (False, False, False, False, False, False))   # each PROVEN false: unknown blocks
             self.assertIs(docs, True)                                                 # documents only, PROVEN: code never passes
         self.assertEqual(len(unreviewed), len(D.NO_REVIEW_STATES))                    # exactly one combination of the facts per state
 
     def test_every_missing_fact_blocks(self):
         ok = {"review": {"codex": {"status": "NONE"}}, "author": {"s1": False, "codex": False, "claude_package": False},
-              "thin": {"bot": False, "docs_only": True, "ai": False}}
+              "thin": {"bot": False, "docs_only": True, "ai": False, "claude_written": False}}
         self.assertIsNone(D.review_gate(ok, "NATIVE_GATES"))
         self.assertEqual(D.review_gate(ok, "CODEX_FINAL_REQUIRED"), "C5:codex_final_required")
         for drop, want in (("s1", "C5:s1_authored"), ("codex", "C5:codex_authored"), ("claude_package", "C5:ai_authored")):
             e = dict(ok, author={k: v for k, v in ok["author"].items() if k != drop})
             self.assertEqual(D.review_gate(e, "NATIVE_GATES"), want, drop)
         self.assertEqual(D.review_gate(dict(ok, thin={"bot": False, "docs_only": True}), "NATIVE_GATES"), "C5:ai_authored")
-        self.assertEqual(D.review_gate(dict(ok, thin={"docs_only": True, "ai": False}), "NATIVE_GATES"), "C5:bot_authored")
-        self.assertEqual(D.review_gate(dict(ok, thin={"bot": False, "ai": False}), "NATIVE_GATES"), "C5:review_required")
+        self.assertEqual(D.review_gate(dict(ok, thin={"docs_only": True, "ai": False, "claude_written": False}), "NATIVE_GATES"), "C5:bot_authored")
+        self.assertEqual(D.review_gate(dict(ok, thin={"bot": False, "ai": False, "claude_written": False}), "NATIVE_GATES"), "C5:review_required")
         self.assertEqual(D.review_gate(dict(ok, thin=None), "NATIVE_GATES"), "C5:ai_authored")
         self.assertEqual(D.review_gate(dict(ok, author=None), "NATIVE_GATES"), "C5:s1_authored")
         self.assertEqual(D.review_gate({}, "NATIVE_GATES"), "C5:review_unreadable")
@@ -929,6 +930,24 @@ class CodeIsNeverMergedUnreviewed(unittest.TestCase):
         self.assertEqual((d["action"], d["merge"]["review"]), ("MERGE", "CODEX"))
         d, _b = decide(lambda w: w["pulls"][0]["head"].update(ref="codex/x"), "LIVE", "NATIVE_GATES")   # Codex reviewing Codex is no review
         self.assertEqual((d["action"], d["skipped"]), ("NOOP", ["7:C5:codex_authored"]))
+
+    def test_claude_app_only_author_needs_review_under_native_gates(self):
+        def app(w):
+            docs_no_review(w)
+            w["pr"][7]["detail"]["performed_via_github_app"] = {"slug": "claude", "id": 1236702}
+
+        d, brief = decide(app, "LIVE", "NATIVE_GATES")
+        self.assertIs(TB.entry(brief)["thin"]["claude_written"], True)
+        self.assertEqual((d["action"], d["skipped"]), ("NOOP", ["7:C5:ai_authored"]))
+        d, _brief = decide(docs_no_review, "LIVE", "NATIVE_GATES")
+        self.assertEqual(d["merge"]["review"], "NONE(policy=NATIVE_GATES)")
+
+    def test_unknown_claude_origin_cannot_supply_a_plain_docs_exception(self):
+        e = {"review": {"codex": {"status": "NONE"}}, "author": {"s1": False, "codex": False, "claude_package": False},
+             "thin": {"bot": False, "docs_only": True, "ai": False}}
+        self.assertEqual(D.review_gate(e, "NATIVE_GATES"), "C5:ai_authored")
+        e["thin"]["claude_written"] = None
+        self.assertEqual(D.review_gate(e, "NATIVE_GATES"), "C5:ai_authored")
 
     def test_authorship_marks_and_never_publishes_the_branch_name(self):
         clean = {"s1": False, "codex": False, "claude_package": False}

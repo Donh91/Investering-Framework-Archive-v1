@@ -664,7 +664,8 @@ def review_route(e, policy, fallback="OFF"):
         return None, "C5:s1_authored"
     if author.get("codex") is not False:
         return None, "C5:codex_authored"
-    if author.get("claude_package") is not False or thin.get("ai") is not False:
+    if (author.get("claude_package") is not False or thin.get("ai") is not False
+            or thin.get("claude_written") is not False):
         return None, "C5:ai_authored"
     if thin.get("bot") is not False:
         return None, "C5:bot_authored"
