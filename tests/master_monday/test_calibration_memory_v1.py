@@ -42,7 +42,8 @@ def _machine(year: int, week: int, *, retrospective=None, cost=0.5, api_status="
     if retrospective is not None:
         value["calibration_memory"] = retrospective
     if cohort:  # built after the calibration cohort gate existed
-        value["calibration_cohort"] = {"contract": "CALIBRATION_COHORT_ELIGIBILITY_v1", "filter_applied": True}
+        value["calibration_cohort"] = {"contract": "CALIBRATION_COHORT_ELIGIBILITY_v1", "filter_applied": True,
+                                       "lane_status": {"compass_learning": "EVALUABLE"}}
     return value
 
 
@@ -66,7 +67,7 @@ def _no_rollups(repo_root, end, cohort=None):
 
 class _AdmitAll:
     """Test double: admits every row so the rollup arithmetic is tested on its own (the gate: test_calibration_cohort_v1)."""
-    def compass_row(self, family, value): return True, family, None, "ADMITTED", []
+    def compass_row(self, family, value, cutoff=None): return True, family, None, "ADMITTED", []
     def week_open(self, *args): return True
     def record(self, *args): pass
     def lane_block(self, lane): return {"status": "EVALUABLE"}
@@ -83,11 +84,15 @@ class CadenceTests(unittest.TestCase):
 
     def test_missed_checkpoint_is_caught_up_the_next_week(self):
         missed = {"retrospective": {"checkpoint_kind": "CHECKPOINT_2W", "window_weeks": 2, "model_verdict_status": "API_UNAVAILABLE"}}
-        delivered = {"retrospective": {"checkpoint_kind": "CHECKPOINT_4W", "window_weeks": 4, "model_verdict_status": "PRESENT"}}
+        delivered = {"retrospective": {"checkpoint_kind": "CHECKPOINT_4W", "window_weeks": 4, "model_verdict_status": "PRESENT",
+                                       "evaluation_completed": True}}
         weekly = {"retrospective": {"checkpoint_kind": "WEEKLY", "window_weeks": 1, "model_verdict_status": "NOT_DUE"}}
-        # 2026-W52 is scheduled WEEKLY; W51 was a due 4W checkpoint that was not delivered.
+        # 2026-W52 is scheduled WEEKLY; W51 was a due checkpoint that was not delivered. The last completion is three
+        # weeks back, so the catch-up snaps to the 4W window the rollups carry (never an uncarried 3W window).
         cp = cm.checkpoint_for(2026, 52, [missed, weekly, delivered, weekly])
-        self.assertEqual((cp["kind"], cp["due"], cp["window_weeks"]), ("CHECKPOINT_CATCHUP", True, 3))
+        self.assertEqual((cp["kind"], cp["due"], cp["window_weeks"]), ("CHECKPOINT_CATCHUP", True, 4))
+        cp = cm.checkpoint_for(2026, 52, [missed, delivered, weekly, weekly])
+        self.assertEqual((cp["kind"], cp["window_weeks"]), ("CHECKPOINT_CATCHUP", 2))
         cp = cm.checkpoint_for(2026, 52, [missed, weekly, weekly, weekly])
         self.assertEqual((cp["kind"], cp["window_weeks"]), ("CHECKPOINT_CATCHUP", 4))
         self.assertEqual(cm.checkpoint_for(2026, 52, [weekly, delivered, weekly, weekly])["kind"], "WEEKLY")
@@ -171,14 +176,15 @@ class RollupTests(unittest.TestCase):
 
 
 class VerdictAndFailSoftTests(unittest.TestCase):
-    def _memory(self, kind="CHECKPOINT_2W", window=2):
+    def _memory(self, kind="CHECKPOINT_2W", window=2, rows=3):
         return {"contract": cm.CONTRACT, "status": "AVAILABLE",
-                "checkpoint": {"kind": kind, "due": kind != "WEEKLY", "window_weeks": window}}
+                "checkpoint": {"kind": kind, "due": kind != "WEEKLY", "window_weeks": window,
+                               "population": {"status": "EVALUABLE", "admitted_rows": rows}}}
 
     def test_verdict_detection(self):
-        good = {"scorecard": {"status": "READY", "summary": "RETROSPECTIVE 2W: W49 claim HELD ...", "evidence_keys": ["calibration_memory", "compass_learning"]}}
+        good = {"scorecard": {"status": "READY", "summary": "RETROSPECTIVE 2W n=3: W49 claim HELD ...", "evidence_keys": ["calibration_memory", "compass_learning"]}}
         self.assertEqual(cm.model_verdict_status(self._memory(), "success", good), "PRESENT")
-        wrong_window = {"scorecard": {**good["scorecard"], "summary": "RETROSPECTIVE 4W: ..."}}
+        wrong_window = {"scorecard": {**good["scorecard"], "summary": "RETROSPECTIVE 4W n=3: ..."}}
         no_key = {"scorecard": {**good["scorecard"], "evidence_keys": ["compass_learning"]}}
         self.assertEqual(cm.model_verdict_status(self._memory(), "success", wrong_window), "MISSING")
         self.assertEqual(cm.model_verdict_status(self._memory(), "success", no_key), "MISSING")
@@ -209,7 +215,8 @@ class WiringTests(unittest.TestCase):
     def test_weekly_instruction_carries_the_checkpoint_contract_into_the_request(self):
         registry = json.loads((ROOT / "research/api_agent/API_TASK_REGISTRY_v1.json").read_text())
         task = registry["tasks"]["WEEKLY_CALIBRATION_SHADOW"]
-        self.assertIn("RETROSPECTIVE <window_weeks>W:", task["governed_instruction"])
+        self.assertIn("RETROSPECTIVE <window_weeks>W n=<admitted_rows>:", task["governed_instruction"])
+        self.assertIn("checkpoint population is NOT_EVALUABLE, write NOT_EVALUABLE", task["governed_instruction"])
         payload = gateway.build_request(gateway.WEEKLY_TASK, task, "p", {"calibration_memory": {}})
         text = payload.get("instructions") or payload["input"][0]["content"]
         self.assertIn("calibration_memory.checkpoint.due", text)

@@ -20,7 +20,7 @@ class _AdmitAll:
     """Test double: admits every row, so these tests keep exercising the loader mechanics.
     The calibration cohort gate itself is tested in tests/master_monday/test_calibration_cohort_v1.py."""
     def week_decision(self, *args, **kwargs): return True, "ADMITTED", []
-    def compass_row(self, family, value): return True, family, None, "ADMITTED", []
+    def compass_row(self, family, value, cutoff=None): return True, family, None, "ADMITTED", []
     def week_open(self, *args): return True
     def record(self, *args): pass
     def lane_block(self, lane): return {"status": "EVALUABLE"}

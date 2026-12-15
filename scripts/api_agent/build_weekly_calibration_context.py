@@ -382,8 +382,25 @@ def load_legacy_context(root: Path | None) -> dict[str, Any]:
     }
 
 
+def known_cutoff_from_freeze(freeze: dict[str, Any]) -> datetime:
+    """The latest instant evidence may have become known and still count: the freeze clock, never before the window end."""
+    end = ts(freeze["window_end_utc"])
+    try:
+        created = ts(freeze.get("created_at_utc"))
+    except (ValueError, OverflowError, OSError):
+        return end
+    return created if created >= end else end
+
+
 def load_experiment_learning(registry_path: Path, outcome_root: Path, start: datetime, end: datetime,
-                             *, repo_root: Path | None = None, forecast_root: Path | None = None) -> dict[str, Any]:
+                             *, repo_root: Path | None = None, forecast_root: Path | None = None,
+                             cohort: Cohort | None = None) -> dict[str, Any]:
+    """Experiment lifecycle evidence for the weekly calibration.
+
+    With a cohort, every matured outcome and every listed candidate is gated by its verified lineage before it is
+    copied or counted (calibration_cohort_v1.experiment_row / experiment_candidate_lineage): Kompas/CN-dependent,
+    derived-prior, mixed or unknown lineage leaves week-level facts only; independent lineage is kept.
+    """
     repo_root = (repo_root or Path.cwd()).resolve()
     forecast_root = forecast_root or repo_root / 'research/framework_memory/forecast_memory'
     forecast_paths = None
@@ -426,7 +443,7 @@ def load_experiment_learning(registry_path: Path, outcome_root: Path, start: dat
             if not isinstance(path, str) or not path or Path(path).name == 'LATEST.json':
                 raise ValueError('EVIDENCE_BINDING_PATH_INVALID')
             bound_document(repo_root / path, digest)
-        return str(candidates[0])
+        return str(candidates[0]), forecast
 
     def unavailable(status: str, reason: str) -> dict[str, Any]:
         return {
@@ -462,6 +479,11 @@ def load_experiment_learning(registry_path: Path, outcome_root: Path, start: dat
         "GOVERNANCE_REVIEW_PERMITTED",
     }
     candidates = [row for row in registry.get("candidates", []) if isinstance(row, dict)]
+    listed_count = len(candidates)
+    if cohort is not None:
+        # Candidate lists and state counts are derived sums over outcomes: keep verified independent lineage only.
+        candidates = [row for row in candidates
+                      if cohort.experiment_candidate_lineage(row.get("candidate_id"))["class"] == "INDEPENDENT"]
     active = [row for row in candidates if isinstance(row.get("state"), str) and row['state'] in active_states]
     active.sort(key=lambda row: (str(row.get("state")), str(row.get("created_at_utc"))), reverse=True)
     outcomes = []
@@ -512,11 +534,16 @@ def load_experiment_learning(registry_path: Path, outcome_root: Path, start: dat
             diagnostics.append({'path': str(path), 'reason': 'OUTCOME_STATUS_UNSUPPORTED'})
             continue
         try:
-            forecast_path = verify_bindings(value)
+            forecast_path, forecast = verify_bindings(value)
         except (OSError, UnicodeError, ValueError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) and str(exc).startswith(('BINDING_', 'FORECAST_', 'EVIDENCE_')) else 'BINDING_EVIDENCE_UNREADABLE'
             diagnostics.append({'path': str(path), 'reason': reason})
             continue
+        if cohort is not None:
+            admitted, product, yw, gate_status, reasons = cohort.experiment_row(value, forecast, cutoff=end)
+            cohort.record("experiment_learning", admitted, product, yw, gate_status, reasons)
+            if not admitted:
+                continue  # excluded lineage is a cohort decision, not an ingestion failure: week-level facts only
         outcomes.append({
             "source_contract": value['contract'],
             "source_authority": value.get('authority'),
@@ -537,6 +564,19 @@ def load_experiment_learning(registry_path: Path, outcome_root: Path, start: dat
         })
     outcomes.sort(key=lambda row: str(row.get("created_at_utc")))
     latent = sum(row.get("state") in ("PROPOSED", "WAITING_FOR_DATA", "WAITING_FOR_MAPPING", "INCUBATING") for row in candidates)
+    gated: dict[str, Any] = {}
+    if cohort is not None:
+        state_counts: dict[str, int] = {}
+        for row in candidates:
+            if isinstance(row.get("state"), str):
+                state_counts[row["state"]] = state_counts.get(row["state"], 0) + 1
+        gated = {
+            "candidate_count": len(candidates),
+            "state_counts": state_counts,
+            "lineage_excluded_candidate_count": listed_count - len(candidates),
+            "cohort": cohort.lane_block("experiment_learning"),
+            "lineage_rule": "Only verified independent lineage is listed or counted; Kompas/CN-dependent, derived-prior, mixed or unknown-lineage experiments are never credited, whatever week they mature in. cohort.status NOT_EVALUABLE means no clean experiment population this week.",
+        }
     return {
         "status": "AVAILABLE",
         "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION",
@@ -544,6 +584,7 @@ def load_experiment_learning(registry_path: Path, outcome_root: Path, start: dat
         "registry_sha256": hashlib.sha256(canonical(registry)).hexdigest(),
         "candidate_count": registry.get("candidate_count", len(candidates)),
         "state_counts": registry.get("state_counts", {}),
+        **gated,
         "active_candidates": active[:50],
         "active_candidates_truncated": len(active) > 50,
         "latent_candidate_count": latent,
@@ -760,7 +801,8 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime, cohor
     cohort = cohort or Cohort(repo_root)
 
     def admit(family: str, lane: str, value: dict[str, Any]) -> bool:
-        admitted, product, yw, status, reasons = cohort.compass_row(family, value)
+        # cutoff: an otherwise admitted row first known after the freeze (else after the window end) is next week's
+        admitted, product, yw, status, reasons = cohort.compass_row(family, value, cutoff=end)
         cohort.record(lane, admitted, product, yw, status, reasons)
         return admitted
     tactical_root = repo_root / "04_MARKET_LEARNING/handlekompas/official/outcomes"
@@ -777,7 +819,7 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime, cohor
             dt = ts(stamp)
         except Exception:
             return False
-        return start <= dt <= end
+        return start <= dt < end  # half-open: the freeze's exclusive window end belongs to the next week
 
     if tactical_root.exists():
         for path in sorted(tactical_root.rglob("*.json")):
@@ -927,7 +969,7 @@ def main() -> None:
     director_context = collect_director_context(args.daily_output_root, start, end)
     target_week = (date.fromisocalendar(int(freeze["iso_year"]), int(freeze["iso_week"]), 1)
                    + timedelta(days=7)).isocalendar()
-    cohort = Cohort(args.repo_root)
+    cohort = Cohort(args.repo_root, known_cutoff=known_cutoff_from_freeze(freeze))
     prospective_bridge = load_bridge(args.repo_root, target_year=target_week.year, target_week=target_week.week,
         freeze_at=ts(freeze.get("created_at_utc") or freeze.get("generated_at_utc") or freeze["window_end_utc"]))
     context = {
@@ -943,7 +985,7 @@ def main() -> None:
         **director_context,
         "legacy_research_context": load_legacy_context(args.legacy_root),
         "experiment_learning": load_experiment_learning(args.experiment_registry, args.experiment_outcome_root, start, end,
-            repo_root=args.repo_root, forecast_root=args.experiment_forecast_root),
+            repo_root=args.repo_root, forecast_root=args.experiment_forecast_root, cohort=cohort),
         "cycle_navigator_range_score": load_latest_range_score(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), cohort),
         "cycle_navigator_prospective_range": prospective_bridge,
         "deterministic_range_baseline_learning": load_deterministic_range_learning(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), cohort=cohort),
@@ -965,6 +1007,8 @@ def main() -> None:
             "Evaluate analysis and operational translation separately.",
             "Legacy research is a hypothesis prior only and cannot count as prospective evidence.",
             "Experiment learning may report evidence and review candidates but cannot promote rules automatically.",
+            "experiment_learning lists and counts only experiments of verified independent lineage; an experiment whose source context read Kompas/CN, a derived prior or an unclassified family is never credited, whatever week it matures in. Its cohort.status NOT_EVALUABLE means no clean experiment population.",
+            "Windows are half-open Europe/Copenhagen calendar weeks ending at the exclusive window_end_utc; evidence first known after the freeze is next week's, never back-filled.",
             "Compass learning is immutable post-maturity calibration evidence. Use it to test recurring forecast errors, not to rewrite prior forecasts or auto-promote thresholds.",
             "calibration_memory carries this machine's own last four published weekly conclusions and nested 1/2/4-week outcome counts; re-test prior conclusions against newly matured evidence and treat the windows as overlapping, never independent.",
             "Latent or strange hypotheses remain retained without affecting weekly conclusions unless new mature evidence exists.",

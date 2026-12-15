@@ -16,6 +16,17 @@ Policy (CALIBRATION_COHORT_REGISTRY_v1, research/api_agent/CALIBRATION_COHORT_RE
 
 Excluded rows leave only week-level diagnostic facts (product, week, status, reason codes); none of their values,
 scores or counts. Deterministic, offline, read-only.
+
+Time: an otherwise admitted outcome counts only when it is documented as known (matured_at_utc) no later than the
+freeze clock (known_cutoff, else the caller's exclusive window end). A later one is LATE_AFTER_FREEZE: not this week's
+evidence and not a gap; it belongs to the next freeze.
+
+Experiment learning (registry section experiment_lineage, same positive-allowlist default-deny policy): an experiment
+outcome is bound to its original issuance week (forecast frozen_at_utc), forecast id, the raw-byte SHA-256 of the
+Daily Director context that created its candidate, and first availability. A context family that derives from
+Kompas/CN, a derived prior (experiment or compounding memory), an unclassified family or a CN/Kompas token inside a
+family classified as independent makes the lineage dependent or unknown; such a Director forecast mixes sources
+inseparably and is never credited, whatever week it matures in. Only verified independent lineage is admitted.
 """
 from __future__ import annotations
 
@@ -40,6 +51,12 @@ CPH = ZoneInfo("Europe/Copenhagen")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 FAMILY_PRODUCTS = {"official": "KOMPAS_OFFICIAL", "strategic": "KOMPAS_STRATEGIC", "shadow_v2": "KOMPAS_SHADOW_V2"}
+LATE = "LATE_AFTER_FREEZE"
+EXPERIMENT_PRODUCT = "EXPERIMENT_LEARNING"
+EXPERIMENT_CANDIDATE_ROOT = "research/experiment_lifecycle/candidates"
+LINEAGE_FAMILY_LISTS = ("derived_prior_context_families", "independent_context_families", "metadata_context_families")
+# Detector for Kompas/CN content inside a family classified as independent ("encompass" is not a hit).
+CN_KOMPAS_TOKEN = re.compile(r"(?i)cycle[_ ]?navigator|handlekompas|(?<![a-z])(?:compass|kompas)")
 
 
 def _utc(raw: Any) -> datetime | None:
@@ -105,7 +122,26 @@ def validate_registry(registry: Any) -> str | None:
         if key in admitted_keys:
             return "REGISTRY_ADMISSION_DUPLICATE"
         admitted_keys.add(key)
+    if "experiment_lineage" in registry and not _lineage_ok(registry["experiment_lineage"]):
+        return "REGISTRY_EXPERIMENT_LINEAGE_INVALID"
     return None
+
+
+def _lineage_ok(lineage: Any) -> bool:
+    """Shape of the experiment lineage policy; the four family classes must be disjoint."""
+    if not isinstance(lineage, dict) or lineage.get("policy") != POLICY or not _str_list(lineage.get("decision_refs")):
+        return False
+    dependent = lineage.get("dependent_context_families")
+    if not isinstance(dependent, dict) or not dependent or any(not isinstance(k, str) or not k or v not in PRODUCTS for k, v in dependent.items()):
+        return False
+    seen = set(dependent)
+    for key in LINEAGE_FAMILY_LISTS:
+        values = lineage.get(key)
+        if not isinstance(values, list) or any(not isinstance(v, str) or not v for v in values) or seen & set(values) or len(set(values)) != len(values):
+            return False
+        seen |= set(values)
+    denied = lineage.get("unreviewed_families_denied", [])  # optional, informational: must stay unclassified
+    return isinstance(denied, list) and all(isinstance(v, str) and v for v in denied) and not seen & set(denied)
 
 
 def _load_json(path: Path) -> Any:
@@ -118,8 +154,9 @@ def _load_json(path: Path) -> Any:
 class Cohort:
     """One registry read per build; every lane asks the same object, so every lane applies the same decision."""
 
-    def __init__(self, repo_root: Path, registry_path: Path | None = None) -> None:
+    def __init__(self, repo_root: Path, registry_path: Path | None = None, known_cutoff: datetime | None = None) -> None:
         self.repo_root = repo_root
+        self.known_cutoff = known_cutoff.astimezone(timezone.utc) if isinstance(known_cutoff, datetime) and known_cutoff.utcoffset() is not None else None
         self.registry_path = registry_path or repo_root / REGISTRY_REL
         try:
             raw = self.registry_path.read_bytes()
@@ -139,8 +176,11 @@ class Cohort:
                 self.tombstones[(row["product"], row["iso_year"], row["iso_week"])] = row
             for row in self.registry["admitted"]:
                 self.admitted[(row["product"], row["iso_year"], row["iso_week"])] = row
+        self.lineage = self.registry.get("experiment_lineage") if self.registry is not None else None
         self._cn_cache: dict[tuple[int, int], tuple[list[str], list[str], str | None]] = {}
         self._lanes: dict[str, dict[str, Any]] = {}
+        self._candidate_index: dict[str, list[Path]] | None = None
+        self._lineage_cache: dict[str, dict[str, Any]] = {}
 
     # ---- week level -------------------------------------------------------------------------------------------
     def cn_week_evidence(self, year: int, week: int) -> tuple[list[str], list[str], str | None]:
@@ -189,24 +229,32 @@ class Cohort:
                 return False
         return True
 
+    def week_status(self, product: str, year: int | None, week: int | None) -> tuple[str, list[str]]:
+        """Week-level status of one product week: ADMITTED, EXCLUDE, QUARANTINE or PENDING, with reason codes."""
+        if self.error is not None:
+            return "PENDING", [self.error]
+        if not _week_ok(year, week):
+            return "PENDING", ["ISSUANCE_WEEK_UNVERIFIABLE"]
+        tomb = self.tombstones.get((product, year, week)) or self.tombstones.get(("*", year, week))
+        if tomb is not None:
+            return tomb["status"], list(tomb["reasons"])
+        fallback, degraded, _ = self.cn_week_evidence(year, week)
+        if fallback:
+            return "EXCLUDE", ["DETECTED_SYSTEM_FALLBACK", *fallback, *degraded]
+        if (product, year, week) not in self.admitted:
+            return "PENDING", ["NOT_ADMITTED_DEFAULT_DENY", *degraded]
+        if degraded:
+            return "QUARANTINE", ["ADMISSION_VETOED_BY_DEGRADED_DELIVERY", *degraded]
+        return "ADMITTED", []
+
     def week_decision(self, product: str, year: int | None, week: int | None, *, model_version: str | None = None,
                       horizon: str | None = None) -> tuple[bool, str, list[str]]:
         """(admitted, status, reason codes) for one product week. Status: ADMITTED, EXCLUDE, QUARANTINE or PENDING."""
-        if self.error is not None:
-            return False, "PENDING", [self.error]
-        if not _week_ok(year, week):
-            return False, "PENDING", ["ISSUANCE_WEEK_UNVERIFIABLE"]
-        tomb = self.tombstones.get((product, year, week)) or self.tombstones.get(("*", year, week))
-        if tomb is not None:
-            return False, tomb["status"], list(tomb["reasons"])
-        fallback, degraded, cn_model = self.cn_week_evidence(year, week)
-        if fallback:
-            return False, "EXCLUDE", ["DETECTED_SYSTEM_FALLBACK", *fallback, *degraded]
-        entry = self.admitted.get((product, year, week))
-        if entry is None:
-            return False, "PENDING", ["NOT_ADMITTED_DEFAULT_DENY", *degraded]
-        if degraded:
-            return False, "QUARANTINE", ["ADMISSION_VETOED_BY_DEGRADED_DELIVERY", *degraded]
+        status, reasons = self.week_status(product, year, week)
+        if status != "ADMITTED":
+            return False, status, reasons
+        entry = self.admitted[(product, year, week)]
+        _, _, cn_model = self.cn_week_evidence(year, week)
         if product == "CN_WEEKLY_RANGE":
             model_version = model_version or cn_model
         if model_version not in entry["model_versions"]:
@@ -225,8 +273,24 @@ class Cohort:
         return not fallback and not degraded and (product, year, week) in self.admitted
 
     # ---- row level --------------------------------------------------------------------------------------------
-    def compass_row(self, family: str, value: dict[str, Any]) -> tuple[bool, str, tuple[int, int] | None, str, list[str]]:
-        """Admission of one matured Compass outcome: (admitted, product, issuance week, status, reasons)."""
+    def _late(self, known_raw: Any, cutoff: datetime | None) -> bool:
+        """True when a documented knowledge time lies after the freeze clock (or the caller's exclusive window end)."""
+        limit = self.known_cutoff or cutoff
+        known = _utc(known_raw)
+        return limit is not None and known is not None and known > limit
+
+    def compass_row(self, family: str, value: dict[str, Any], cutoff: datetime | None = None
+                    ) -> tuple[bool, str, tuple[int, int] | None, str, list[str]]:
+        """Admission of one matured Compass outcome: (admitted, product, issuance week, status, reasons).
+
+        An otherwise admitted row first known after the freeze is LATE_AFTER_FREEZE (next week's evidence, not a gap).
+        """
+        admitted, product, yw, status, reasons = self._compass_row(family, value)
+        if admitted and self._late(value.get("matured_at_utc"), cutoff):
+            return False, product, yw, LATE, ["KNOWN_AFTER_FREEZE"]
+        return admitted, product, yw, status, reasons
+
+    def _compass_row(self, family: str, value: dict[str, Any]) -> tuple[bool, str, tuple[int, int] | None, str, list[str]]:
         product = FAMILY_PRODUCTS[family]
         if family == "strategic":
             anchor = _load_json(self.repo_root / value["forecast_path"]) if isinstance(value.get("forecast_path"), str) else None
@@ -281,11 +345,128 @@ class Cohort:
             version = value.get("scoring_contract")
         return problems, version if isinstance(version, str) else None
 
+    # ---- experiment lineage -----------------------------------------------------------------------------------
+    def _candidate_path(self, candidate_id: Any) -> Path | None:
+        if self._candidate_index is None:
+            index: dict[str, list[Path]] = {}
+            base = self.repo_root / EXPERIMENT_CANDIDATE_ROOT
+            for path in sorted(base.rglob("*.json")) if base.is_dir() else []:
+                index.setdefault(path.stem, []).append(path)
+            self._candidate_index = index
+        paths = self._candidate_index.get(candidate_id, []) if isinstance(candidate_id, str) else []
+        return paths[0] if len(paths) == 1 else None
+
+    def experiment_candidate_lineage(self, candidate_id: Any) -> dict[str, Any]:
+        """Lineage of one experiment candidate from the hash-verified Daily Director context that created it.
+
+        class INDEPENDENT (every family allowlisted, no Kompas/CN token), DEPENDENT (a Kompas/CN family or token) or
+        UNKNOWN (derived prior, unclassified family, unverifiable source). Cached per candidate.
+        """
+        key = candidate_id if isinstance(candidate_id, str) else repr(candidate_id)
+        if key in self._lineage_cache:
+            return self._lineage_cache[key]
+        result: dict[str, Any] = {"class": "UNKNOWN", "products": [], "reasons": [], "created_at_utc": None, "context_week": None}
+        self._lineage_cache[key] = result
+        if self.error is not None:
+            result["reasons"] = [self.error]
+            return result
+        if self.lineage is None:
+            result["reasons"] = ["EXPERIMENT_LINEAGE_POLICY_MISSING"]
+            return result
+        path = self._candidate_path(candidate_id)
+        candidate = _load_json(path) if path is not None else None
+        if path is None:
+            result["reasons"] = ["LINEAGE_CANDIDATE_MISSING_OR_AMBIGUOUS"]
+            return result
+        if not isinstance(candidate, dict) or candidate.get("contract") != "EXPERIMENT_CANDIDATE_v1" or candidate.get("candidate_id") != candidate_id:
+            result["reasons"] = ["LINEAGE_CANDIDATE_CONTRACT_INVALID"]
+            return result
+        result["created_at_utc"] = candidate.get("created_at_utc")
+        result["context_week"] = iso_week_cph(candidate.get("created_at_utc"))
+        source = candidate.get("source") if isinstance(candidate.get("source"), dict) else {}
+        rel, digest = source.get("daily_context_path"), source.get("daily_context_sha256")
+        if not isinstance(rel, str) or not rel or not isinstance(digest, str) or not _HEX64.match(digest):
+            result["reasons"] = ["LINEAGE_SOURCE_UNSUPPORTED"]
+            return result
+        root = self.repo_root.resolve()
+        context_path = (root / rel).resolve()
+        if not context_path.is_relative_to(root):
+            result["reasons"] = ["LINEAGE_SOURCE_OUTSIDE_REPOSITORY"]
+            return result
+        try:
+            raw = context_path.read_bytes()
+        except OSError:
+            result["reasons"] = ["LINEAGE_SOURCE_MISSING"]
+            return result
+        if hashlib.sha256(raw).hexdigest() != digest:
+            result["reasons"] = ["LINEAGE_SOURCE_HASH_MISMATCH"]
+            return result
+        try:
+            context = json.loads(raw)
+        except ValueError:
+            context = None
+        if not isinstance(context, dict):
+            result["reasons"] = ["LINEAGE_SOURCE_UNREADABLE"]
+            return result
+        dependent, products, unknown = [], set(), []
+        dep_map = self.lineage["dependent_context_families"]
+        derived, independent, metadata = (set(self.lineage[k]) for k in LINEAGE_FAMILY_LISTS)
+        for family in sorted(context):
+            if family in dep_map:
+                dependent.append(f"KOMPAS_CN_CONTEXT:{family}")
+                products.add(dep_map[family])
+            elif family in derived:
+                unknown.append(f"DERIVED_PRIOR_CONTEXT:{family}")
+            elif family in independent:
+                if CN_KOMPAS_TOKEN.search(json.dumps(context[family], sort_keys=True)):
+                    dependent.append(f"KOMPAS_CN_CONTENT_DETECTED:{family}")
+                    products.update(("KOMPAS_OFFICIAL", "CN_WEEKLY_RANGE"))
+            elif family not in metadata:
+                unknown.append(f"LINEAGE_FAMILY_UNCLASSIFIED:{family}")
+        result["class"] = "DEPENDENT" if dependent else ("UNKNOWN" if unknown else "INDEPENDENT")
+        result["products"] = sorted(products)
+        result["reasons"] = dependent + unknown
+        return result
+
+    def experiment_row(self, outcome: dict[str, Any], forecast: dict[str, Any], cutoff: datetime | None = None
+                       ) -> tuple[bool, str, tuple[int, int] | None, str, list[str]]:
+        """Admission of one matured experiment outcome, bound to its original issuance (not to its maturity)."""
+        product = EXPERIMENT_PRODUCT
+        frozen, created = _utc(forecast.get("frozen_at_utc")), _utc(outcome.get("created_at_utc"))
+        yw = iso_week_cph(forecast.get("frozen_at_utc"))
+        if frozen is None or yw is None:
+            return False, product, None, "PENDING", ["ISSUANCE_WEEK_UNVERIFIABLE"]
+        lineage = self.experiment_candidate_lineage(forecast.get("source_candidate_id"))
+        reasons = list(lineage["reasons"])
+        origin = _utc(lineage.get("created_at_utc"))
+        if created is None or created < frozen or (origin is not None and origin > frozen):
+            reasons.append("FIRST_AVAILABILITY_INCONSISTENT")
+        if lineage["class"] == "DEPENDENT":
+            reasons.append("MIXED_SOURCE_NOT_SEPARABLE")
+            statuses = []
+            for dep in lineage["products"]:
+                for week in {yw, lineage.get("context_week")} - {None}:
+                    status, week_reasons = self.week_status(dep, *week)
+                    if status != "ADMITTED":
+                        statuses.append(status)
+                        reasons.extend(week_reasons)
+            # An admitted week does not help: the context aggregates Kompas/CN history it cannot separate.
+            status = min(statuses, key=TOMBSTONE_STATUSES.index) if statuses else "PENDING"
+            return False, product, yw, status, list(dict.fromkeys(reasons))
+        if lineage["class"] != "INDEPENDENT" or reasons:
+            return False, product, yw, "PENDING", list(dict.fromkeys(reasons))
+        if self._late(outcome.get("created_at_utc"), cutoff):
+            return False, product, yw, LATE, ["KNOWN_AFTER_FREEZE"]
+        return True, product, yw, "ADMITTED", []
+
     # ---- accounting -------------------------------------------------------------------------------------------
     def record(self, lane: str, admitted: bool, product: str, yw: tuple[int, int] | None, status: str, reasons: list[str]) -> None:
-        book = self._lanes.setdefault(lane, {"admitted": 0, "excluded": {}})
+        book = self._lanes.setdefault(lane, {"admitted": 0, "late": 0, "excluded": {}})
         if admitted:
             book["admitted"] += 1
+            return
+        if status == LATE:
+            book["late"] += 1  # next freeze's evidence: neither a population member nor a gap
             return
         key = (product, *(yw or (None, None)))
         entry = book["excluded"].setdefault(key, {"status": status, "reasons": set()})
@@ -294,11 +475,14 @@ class Cohort:
         entry["reasons"].update(reasons)
 
     def lane_block(self, lane: str) -> dict[str, Any]:
-        book = self._lanes.get(lane, {"admitted": 0, "excluded": {}})
+        book = self._lanes.get(lane, {"admitted": 0, "late": 0, "excluded": {}})
         excluded = [{"product": p, "week": week_tag(y, w), "status": e["status"], "reasons": sorted(e["reasons"])}
                     for (p, y, w), e in sorted(book["excluded"].items(), key=lambda kv: (kv[0][0], kv[0][1] or 0, kv[0][2] or 0))]
+        cutoff = self.known_cutoff.isoformat().replace("+00:00", "Z") if self.known_cutoff else None
         return {"contract": CONTRACT, "policy": POLICY, "registry_sha256": self.registry_sha256, "filter_applied": True,
                 "status": "EVALUABLE" if book["admitted"] else "NOT_EVALUABLE", "admitted_row_count": book["admitted"],
+                "late_after_freeze_count": book["late"], "known_cutoff_utc": cutoff,
+                "known_cutoff_rule": "freeze clock when known, else the lane's exclusive window end",
                 "excluded_weeks": excluded}
 
     def summary(self) -> dict[str, Any]:
@@ -324,20 +508,41 @@ class Cohort:
                 "Never stitch a 2-4 week window across a non-admitted week, and never treat calendar weeks on both sides of a gap as neighbours.",
                 "Prior weekly summaries built without this filter carry a hidden contribution from the gap and are excluded from calibration memory.",
                 "A completed but degraded week is not a good product week; Master Monday delivery status READY is not admission.",
+                "Only outcomes documented as known no later than the freeze count; a later one is next week's evidence, never back-filled.",
+                "experiment_learning keeps only verified independent lineage: a Kompas/CN-dependent, derived-prior, mixed or unknown-lineage experiment is never credited, whatever week it matures in.",
             ],
         }
 
 
-def prior_summary_admitted(machine: Any) -> bool:
-    """A prior Master Monday summary is calibration evidence only if that week's build already applied this filter."""
+def prior_summary_state(machine: Any) -> str:
+    """How a later week may read a published Master Monday package.
+
+    ADMITTED: built with this filter and at least one calibration lane had an admitted population.
+    NOT_EVALUABLE_EMPTY_ADMITTED_COHORT: filtered, but every lane was empty; it stays NOT_EVALUABLE when read back.
+    EXCLUDED_BUILT_WITHOUT_COHORT_FILTER: built before the filter; its conclusions carry excluded rows.
+    """
     cohort = machine.get("calibration_cohort") if isinstance(machine, dict) else None
-    return isinstance(cohort, dict) and cohort.get("contract") == CONTRACT and cohort.get("filter_applied") is True
+    if not isinstance(cohort, dict) or cohort.get("contract") != CONTRACT or cohort.get("filter_applied") is not True:
+        return "EXCLUDED_BUILT_WITHOUT_COHORT_FILTER"
+    lanes = cohort.get("lane_status")
+    if isinstance(lanes, dict) and any(v == "EVALUABLE" for v in lanes.values()):
+        return "ADMITTED"
+    return "NOT_EVALUABLE_EMPTY_ADMITTED_COHORT"
+
+
+def prior_summary_admitted(machine: Any) -> bool:
+    """A prior Master Monday summary is calibration evidence only if it was filtered and not empty."""
+    return prior_summary_state(machine) == "ADMITTED"
 
 
 def machine_record(context_cohort: Any) -> dict[str, Any]:
-    """What the publisher stores with every week, so later memory can tell clean summaries from pre-filter ones."""
+    """What the publisher stores with every week, so later memory can tell clean summaries from pre-filter or empty ones."""
     if not isinstance(context_cohort, dict) or context_cohort.get("contract") != CONTRACT:
         return {"contract": None, "filter_applied": False}
+    lanes = context_cohort.get("lanes") if isinstance(context_cohort.get("lanes"), dict) else {}
+    lane_status = {k: (v or {}).get("status") for k, v in lanes.items()}
     return {"contract": CONTRACT, "filter_applied": context_cohort.get("filter_applied") is True,
             "status": context_cohort.get("status"), "registry_sha256": context_cohort.get("registry_sha256"),
-            "lane_status": {k: (v or {}).get("status") for k, v in (context_cohort.get("lanes") or {}).items()}}
+            "lane_status": lane_status,
+            "lane_admitted_row_count": {k: (v or {}).get("admitted_row_count") for k, v in lanes.items()},
+            "evaluable": any(v == "EVALUABLE" for v in lane_status.values())}

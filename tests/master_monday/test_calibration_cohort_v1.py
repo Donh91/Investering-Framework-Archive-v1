@@ -281,7 +281,7 @@ class LaneLeakTests(unittest.TestCase):
         self.assertNotIn(str(LEAK), payload)
         self.assertIn("NOT_EVALUABLE", payload)
 
-    def test_empty_clean_cohort_is_not_evaluable_and_never_a_missed_checkpoint(self):
+    def test_empty_clean_cohort_is_not_evaluable_and_never_a_completed_checkpoint(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             _cn_week(root, 2027, 11, clean=False)
@@ -294,7 +294,10 @@ class LaneLeakTests(unittest.TestCase):
         self.assertEqual(ranges["current_completed_week_score"]["status"], "NOT_ADMITTED")
         self.assertEqual((memory["status"], memory["reason"]), ("NOT_EVALUABLE", "CLEAN_COHORT_EMPTY"))
         not_evaluable = {"retrospective": {"checkpoint_kind": "CHECKPOINT_2W", "window_weeks": 2, "model_verdict_status": "NOT_EVALUABLE"}}
-        self.assertEqual(cm.checkpoint_for(2026, 52, [not_evaluable])["kind"], "WEEKLY", "no catch-up loop on an empty cohort")
+        # Bridge #212/7749820137 (c): NOT_EVALUABLE never completes a checkpoint, also when next week reads the old
+        # receipt; the retrospective stays due (inside the one weekly call, no extra model call) until a clean one.
+        checkpoint = cm.checkpoint_for(2026, 52, [not_evaluable])
+        self.assertEqual((checkpoint["kind"], checkpoint["due"]), ("CHECKPOINT_CATCHUP", True), "an empty cohort never closes the cadence")
 
 
 class RepositoryLaneTests(unittest.TestCase):

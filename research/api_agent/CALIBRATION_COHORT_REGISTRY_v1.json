@@ -14,7 +14,8 @@
   "A tombstone (EXCLUDE, QUARANTINE, PENDING) always wins over an admission; product '*' covers every product.",
   "A week whose original CN delivery shows a continuity fallback, an API-free issuer, zero input tokens or a range identical to the deterministic baseline is excluded even without a tombstone.",
   "An admission needs an independently reviewed change to this file that cites the original freeze, delivery pointer and API receipt blobs and a decision reference; no week is admitted automatically.",
-  "Excluded weeks are permanent gaps: never a zero, a miss, a success or part of a population, and never bridged by a 2-4 week window."
+  "Excluded weeks are permanent gaps: never a zero, a miss, a success or part of a population, and never bridged by a 2-4 week window.",
+  "experiment_lineage: an experiment is credited only when every family of the hash-verified Daily Director context that created its candidate is allowlisted here as independent or metadata and carries no Kompas/CN token; a Kompas/CN family, a derived prior or an unclassified family makes it NOT_EVALUABLE in every week, because the aggregated context cannot be separated per week."
  ],
  "admitted": [],
  "tombstones": [
@@ -354,5 +355,49 @@
     "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
    ]
   }
- ]
+ ],
+ "experiment_lineage": {
+  "policy": "POSITIVE_ALLOWLIST_DEFAULT_DENY",
+  "rule": "Membership is bound to the original issuance (forecast frozen_at_utc ISO week, forecast id, candidate id and the raw sha256 of the creating Daily Director context), never to the maturity date. A family not listed below is unclassified and denies credit.",
+  "dependent_context_families": {
+   "action_compass_exit_calibration": "KOMPAS_OFFICIAL",
+   "research_governance_learning": "CN_WEEKLY_RANGE"
+  },
+  "derived_prior_context_families": [
+   "experiment_learning",
+   "compounding_learning"
+  ],
+  "independent_context_families": [
+   "latest_capture",
+   "previous_capture",
+   "metric_deltas",
+   "canonical_data_ping",
+   "coverage",
+   "limitations",
+   "owner_status_transitions",
+   "api_intelligence_v2",
+   "legacy_research_context",
+   "btc_dominance"
+  ],
+  "metadata_context_families": [
+   "authority",
+   "contract",
+   "context_hash",
+   "delta_status",
+   "predecessor_age_hours",
+   "predecessor_path",
+   "predecessor_selection_rule",
+   "predecessor_sha256",
+   "context_routing_contract",
+   "learning_context_provenance"
+  ],
+  "unreviewed_families_denied": [
+   "situation_room_shadow",
+   "temporal_coherence",
+   "news_intelligence"
+  ],
+  "decision_refs": [
+   "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7749820137 (owner REGEL via Chief: filter experiment_learning on Kompas/CN lineage, 2026-12-15)"
+  ]
+ }
 }
