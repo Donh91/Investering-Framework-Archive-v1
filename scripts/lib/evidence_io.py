@@ -73,6 +73,26 @@ def finite_nonnegative(value: Any) -> bool:
         return False
 
 
+def held_usage_exposure(value: dict) -> tuple[bool, float | None, str | None]:
+    """Budget view of a gateway receipt whose provider usage did not reconcile.
+
+    Returns (applies, held_cost, error). A receipt marked UNRECONCILED is accounted at its recorded cost, which must be
+    a positive held exposure; it is never repriced from token fields to something lower. Receipts without the marker,
+    or marked RECONCILED, keep their existing accounting.
+    """
+    if "usage_reconciliation" not in value:
+        return False, None, None
+    recon = value["usage_reconciliation"]
+    if not isinstance(recon, dict) or recon.get("result") not in ("RECONCILED", "UNRECONCILED"):
+        return True, None, "USAGE_RECONCILIATION_INVALID"
+    if recon["result"] == "RECONCILED":
+        return False, None, None
+    held, recorded = recon.get("held_exposure_usd"), value.get("estimated_cost_usd")
+    if not (finite_nonnegative(held) and held > 0 and finite_nonnegative(recorded) and recorded >= held):
+        return True, None, "UNRECONCILED_USAGE_WITHOUT_HELD_EXPOSURE"
+    return True, float(recorded), None
+
+
 def created_utc(value: dict) -> datetime | None:
     """Require explicit timezones; never infer a machine-local timezone."""
     if "created_unix" in value:

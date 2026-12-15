@@ -541,6 +541,84 @@ def usage_of(response: dict[str, Any]) -> tuple[int, int]:
     return int(usage.get("input_tokens", 0) or 0), int(usage.get("output_tokens", 0) or 0)
 
 
+USAGE_RECONCILIATION_METHOD = "PROVIDER_USAGE_VS_COUNT_AND_RESERVATION_v1"
+_USAGE_FACT_MAX_BYTES = 4096
+
+
+def _token_int(value: Any) -> int | None:
+    """A provider token count is a non-negative int: never a bool, text or fraction."""
+    return value if type(value) is int and value >= 0 else None
+
+
+def _usage_fact(usage: Any) -> Any:
+    """The usage object exactly as returned, kept as evidence when it is small, strict JSON."""
+    try:
+        raw = json.dumps(usage, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return {"unserializable": True, "repr": repr(usage)[:500]}
+    if len(raw.encode()) > _USAGE_FACT_MAX_BYTES:
+        return {"oversize": True, "sha256": sha256_bytes(raw.encode()), "bytes": len(raw.encode())}
+    return usage
+
+
+def reconcile_usage(responses: list[dict[str, Any]], *, model: str, counted_input: int | None, max_output_tokens: int,
+                    reserved_usd: float, hard_stop: float) -> dict[str, Any]:
+    """Reconcile the returned usage with the facts held before the POST: the provider's count and the reservation.
+
+    Anything that does not reconcile keeps the reserved exposure (or the valid actual price, if higher) until a human
+    or a later reconciliation settles it. It is never priced at USD 0 and never accepted.
+    """
+    reasons: list[str] = []
+    facts: list[dict[str, Any]] = []
+    total_in = total_out = cached_in = 0
+    parsed = True
+    for response in responses:
+        rid, usage = response.get("id"), response.get("usage")
+        facts.append({"response_id": rid if isinstance(rid, str) else None, "usage": _usage_fact(usage)})
+        if not isinstance(rid, str) or not rid.strip():
+            reasons.append("RESPONSE_ID_MISSING")
+        if not isinstance(usage, dict):
+            reasons.append("USAGE_MISSING")
+            parsed = False
+            continue
+        i, o = _token_int(usage.get("input_tokens")), _token_int(usage.get("output_tokens"))
+        if i is None:
+            reasons.append("USAGE_INPUT_TOKENS_INVALID")
+            parsed = False
+        elif i == 0:
+            reasons.append("USAGE_INPUT_TOKENS_ZERO")  # a real request always has input
+        if o is None:
+            reasons.append("USAGE_OUTPUT_TOKENS_INVALID")
+            parsed = False
+        details = usage.get("input_tokens_details")
+        if details is not None:
+            cached = details.get("cached_tokens", 0) if isinstance(details, dict) else None
+            if _token_int(cached) is None or i is None or cached > i:
+                reasons.append("USAGE_CACHED_TOKENS_INVALID")
+            else:
+                cached_in += cached
+        total_in += i or 0
+        total_out += o or 0
+    cost = estimate_cost(model, total_in, total_out) if parsed else None
+    if parsed:
+        if counted_input is None or total_in > len(responses) * counted_input:
+            reasons.append("USAGE_INPUT_ABOVE_COUNTED")
+        if total_out > len(responses) * max_output_tokens:
+            reasons.append("USAGE_OUTPUT_ABOVE_MAX_OUTPUT_TOKENS")
+        if cost > reserved_usd:
+            reasons.append("USAGE_COST_ABOVE_RESERVATION")
+        if cost > hard_stop:
+            reasons.append("USAGE_COST_ABOVE_CAP")
+    result = {"method": USAGE_RECONCILIATION_METHOD, "result": "UNRECONCILED" if reasons else "RECONCILED",
+              "reasons": sorted(set(reasons)), "provider_usage": facts,
+              "input_tokens": total_in if parsed else None, "output_tokens": total_out if parsed else None,
+              "cached_input_tokens": cached_in, "actual_cost_usd": cost, "reserved_usd": reserved_usd}
+    if reasons:
+        result["held_exposure_usd"] = max(reserved_usd, cost) if cost is not None else reserved_usd
+        result["basis"] = "RESERVED_EXPOSURE_HELD_UNTIL_RECONCILED"
+    return result
+
+
 def blocked_output(reason: str, task: str | None = None) -> dict[str, Any]:
     value = {
         "status": "BLOCKED",
@@ -727,13 +805,29 @@ def main() -> None:
                     break
                 except (ValueError, json.JSONDecodeError) as exc:
                     errors.append(f"attempt_{attempt + 1}:{type(exc).__name__}:{str(exc)[:240]}")
-    input_tokens = output_tokens = 0
-    for response in responses:
-        i, o = usage_of(response);input_tokens += i;output_tokens += o
-    cost = estimate_cost(model, input_tokens, output_tokens)
+    reservation_result = blocked_reason or "VERIFIED"  # the reservation proof, decided before any POST
+    usage_reconciliation: dict[str, Any] | None = None
+    if reservation_required and live and responses and blocked_reason is None:
+        # Usage is a provider fact to reconcile, never a number to coerce: missing, boolean, text, fractional or zero
+        # usage, or usage above what was counted and reserved, keeps the reserved exposure. No second call is made.
+        usage_reconciliation = reconcile_usage(
+            responses, model=model, counted_input=(token_count or {}).get("input_tokens"),
+            max_output_tokens=int(request_payload["max_output_tokens"]),
+            reserved_usd=float(reservation["reserved_usd"]), hard_stop=hard_stop)
+        input_tokens, output_tokens = usage_reconciliation["input_tokens"], usage_reconciliation["output_tokens"]
+        if usage_reconciliation["result"] == "RECONCILED":
+            cost = usage_reconciliation["actual_cost_usd"]
+        else:
+            blocked_reason = "USAGE_UNRECONCILED"
+            cost = usage_reconciliation["held_exposure_usd"]
+    else:
+        input_tokens = output_tokens = 0
+        for response in responses:
+            i, o = usage_of(response);input_tokens += i;output_tokens += o
+        cost = estimate_cost(model, input_tokens, output_tokens)
     if token_count is not None and responses:
         token_count["billed_input_tokens"] = input_tokens  # evidence: provider count versus billed usage
-    cost_exceeded = cost > hard_stop
+    cost_exceeded = blocked_reason is None and cost > hard_stop
     accepted = output is not None and not cost_exceeded and blocked_reason is None
     if blocked_reason is not None:
         output = blocked_output(blocked_reason, args.task)
@@ -753,11 +847,14 @@ def main() -> None:
         receipt.update({"pre_post_upper_usd": pre_post_upper, "pre_post_bound_method": INPUT_BOUND_METHOD,
                         "pre_post_estimate_usd": request_estimate_usd(model, request_payload, run_cfg)})
     if reservation_required and live:
-        receipt["reservation_check"] = {"result": blocked_reason or "VERIFIED",
+        receipt["reservation_check"] = {"result": reservation_result,
                                         "reserved_usd": reservation.get("reserved_usd") if isinstance(reservation, dict) else None,
                                         "reservation_sha256": sha256_bytes(args.reservation.read_bytes()) if args.reservation and args.reservation.is_file() else None}
     if token_count is not None:
         receipt["token_count"] = token_count
+    if usage_reconciliation is not None:
+        receipt["provider_usage"] = usage_reconciliation.pop("provider_usage")
+        receipt["usage_reconciliation"] = usage_reconciliation
     if blocked_reason is not None:
         receipt["blocked_reason"] = blocked_reason
     if route_evidence is not None:
