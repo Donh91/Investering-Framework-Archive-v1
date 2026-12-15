@@ -2854,10 +2854,14 @@ def _publish_chat_prerender(repo_root: Path, compass, pointer, public, public_po
                 read_committed=read, prove_absent=absent, prove_ancestor=is_ancestor, now=now,
             )
             return "ALREADY_FROZEN"
-        ref, body, payload = _build_chat_prerender(
-            compass, pointer, public, public_pointer, base_commit_sha=commit,
-            read_committed=read, prove_absent=absent, now=now,
-        )
+        try:
+            ref, body, payload = _build_chat_prerender(
+                compass, pointer, public, public_pointer, base_commit_sha=commit,
+                read_committed=read, prove_absent=absent, now=now,
+            )
+        except (ImportError, SyntaxError, RuntimeError):
+            # An absent, unparseable or failed optional renderer cannot hold Official.
+            return "UNAVAILABLE"
         receipt_path = repo_root / ref
         body_path = repo_root / payload["artifact_path"]
         target = receipt_path.parent
@@ -2986,12 +2990,12 @@ def write_official_compass(compass: Mapping[str, Any], output_root: Path, *,
         "public_projection_sha256": public.get("projection_sha256"),
         "public_projection_content_sha256": public_content_sha256,
     }
+    (output_root / "LATEST_COMPASS.json").write_bytes(canon(pointer))
+    (output_root / "PUBLIC_LATEST_COMPASS.json").write_bytes(canon(public_pointer))
     chat_status = "NOT_REQUESTED"
     if chat_repo_root is not None and output_root == DEFAULT_OFFICIAL_ROOT:
         chat_status = _publish_chat_prerender(chat_repo_root, selected, pointer, public, public_pointer,
                                               existing_freeze=existing_freeze)
-    (output_root / "LATEST_COMPASS.json").write_bytes(canon(pointer))
-    (output_root / "PUBLIC_LATEST_COMPASS.json").write_bytes(canon(public_pointer))
     return {
         "status": "EXISTING_DAILY_FREEZE" if existing_freeze else "WRITTEN",
         "path": path.as_posix(),

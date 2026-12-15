@@ -1489,6 +1489,58 @@ class OfficialChatPrerenderTest(unittest.TestCase):
                 self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=False), "UNAVAILABLE")
                 self.assertEqual((root / manifest["artifact_path"]).read_bytes(), b"fixture mismatch")
 
+    def test_optional_renderer_failure_keeps_both_original_selectors(self):
+        import builtins
+        from contextlib import nullcontext
+
+        original_import = builtins.__import__
+        failures = (
+            ModuleNotFoundError("missing optional renderer"),
+            ImportError("missing optional renderer export"),
+            SyntaxError("unparseable optional renderer"),
+            RuntimeError("known optional renderer failed"),
+        )
+        for failure in failures:
+            with self.subTest(error=type(failure).__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                output = root / nh._CHAT_OFFICIAL
+                latest = output / "LATEST_COMPASS.json"
+                public_latest = output / "PUBLIC_LATEST_COMPASS.json"
+                selectors_before_failure = []
+
+                def fail_optional(*args, **kwargs):
+                    selectors_before_failure.append((latest.exists(), public_latest.exists()))
+                    raise failure
+
+                def load_optional(name, *args, **kwargs):
+                    if name == nh._CHAT_CODE[nh._CHAT_RENDERER]:
+                        fail_optional()
+                    return original_import(name, *args, **kwargs)
+
+                loader = (nullcontext() if isinstance(failure, RuntimeError) else
+                          mock.patch("builtins.__import__", new=load_optional))
+                builder = (mock.patch.object(nh, "_build_chat_prerender", side_effect=fail_optional)
+                           if isinstance(failure, RuntimeError) else nullcontext())
+                with mock.patch.object(nh, "DEFAULT_OFFICIAL_ROOT", output), \
+                     mock.patch.object(nh, "head_sha", return_value="a" * 40), loader, builder:
+                    written = nh.write_official_compass(self.issue, output, chat_repo_root=root)
+
+                self.assertEqual(selectors_before_failure, [(True, True)])
+                self.assertEqual(written["status"], "WRITTEN")
+                self.assertEqual(written["chat_prerender_status"], "UNAVAILABLE")
+                official_raw = Path(written["path"]).read_bytes()
+                public_raw = Path(written["public_path"]).read_bytes()
+                self.assertEqual(official_raw, nh.canon(self.issue))
+                self.assertEqual(public_raw, nh.canon(self.public))
+                official_ptr = json.loads(latest.read_bytes())
+                public_ptr = json.loads(public_latest.read_bytes())
+                self.assertEqual(official_ptr["compass_content_sha256"], nh.digest(official_raw))
+                for pointer in (official_ptr, public_ptr):
+                    self.assertEqual(pointer["compass_id"], self.issue["compass_id"])
+                    self.assertEqual(pointer["issued_at_utc"], self.issue["issued_at_utc"])
+                    self.assertEqual(pointer["public_projection_content_sha256"], nh.digest(public_raw))
+                self.assertFalse((output / "chat").exists())
+
     def test_existing_freeze_never_builds_and_only_reads_committed_receipt(self):
         with tempfile.TemporaryDirectory() as tmp, \
              mock.patch.object(nh, "head_sha", return_value="b" * 40), \
