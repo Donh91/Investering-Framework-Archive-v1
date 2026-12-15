@@ -1,15 +1,15 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-15T05:37:36.929777Z",
+    "as_of_utc": "2026-12-15T12:59:36.702288Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "c77398d81d9a73ac2d4a56ff3a78224a6e453f46886c5b5241917d8ee5aa5e33",
+    "context_sha256": "a466faabff55ab44d64bcc4bd3f17f7eafc4112842c9f80af4463cd37bffe9eb",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
-      "as_of_utc": "2026-12-15T03:38:27Z",
+      "as_of_utc": "2026-12-15T12:30:48Z",
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "gh-49456258476-1",
-      "context_sha256": "6476dc4a234429712d3d964180c35328c50f773e6c6bf5a50b17e3994c90f6de",
+      "capture_run_id": "gh-49540028080-1",
+      "context_sha256": "f5fad02c5fb50c95710a1eb9596a0283466df2bc3510d48d553d215e0ddc4a44",
       "pit_method": "NATIVE_CAPTURE",
       "ratio_change_3_sessions": 0.003,
       "scoring_allowed": false,
@@ -21,25 +21,25 @@
       "vix_3m_ratio": 0.96
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-15T03:38:32.727819Z",
+      "as_of_utc": "2026-12-15T12:30:53.450403Z",
       "assets": {
         "BTC": {
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 8023000,
+            "long_notional_usd": 7191000,
             "pressure_class": "HIGH",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 1977000,
+            "short_notional_usd": 4106000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 22038000,
+            "long_notional_usd": 22555000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 21739000,
+            "short_notional_usd": 22961000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         },
@@ -47,31 +47,31 @@
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 7597000,
+            "long_notional_usd": 7637000,
             "pressure_class": "HIGH",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 1864000,
+            "short_notional_usd": 2034000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 20061000,
+            "long_notional_usd": 20941000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 17072000,
+            "short_notional_usd": 15251000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-49456258476-1",
-      "context_sha256": "f623f5829e07360a915ac97a8192f4c095adbae4d90231248c03ef7ba89b75ce",
+      "capture_run_id": "pfr-49540028080-1",
+      "context_sha256": "e3ac84311a856b181fd34f69d699a2f0c8c1ab7bceee0f99e87ad32d44ebc8c0",
       "pit_method": "NATIVE_CAPTURE",
       "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "d20cbb90ecfcc91af8be9f7a172680902c484eda867541851cefab02bf16692e",
+      "source_sha256": "c1a2373ba06a1b3a5ca166878995cc20b1b4bbc3c2d2c5fe05c2c9715bda4c91",
       "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
@@ -94,64 +94,13 @@
     "weeks_behind": 3
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-15T05:37:36.929777Z",
+  "generated_at_utc": "2026-12-15T12:59:36.702288Z",
   "iso_week": 51,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
   "negative_findings": [],
-  "new_learning": [
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "0cb9e5719123b37133743fea99e26574b1c1491cd57f775cfc4f04a01beddb6b",
-      "titles": [
-        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "117d6037220f5f95fbdb30d0efbc36c61ec01637a79f377a2b81d1b75ca3d544",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "14456d13b6b9017fb06824e0c4b36dd59b0a028a35d23fb38e01dc566df53af9",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 0,
-      "semantic_identity": "18f3e8bc86b12082f1b3253f1c9a6c58357ce9552b7b4eaf187cd2c86089f117",
-      "titles": [
-        "Prospective api_intelligence_v2.ethbtc_direct_hourly_close DOWN"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    },
-    {
-      "change": "NEW",
-      "from": null,
-      "matured_outcome_count": 1,
-      "semantic_identity": "201af45ab6c41e9a3d3806609dff50b2e4e9d9e6e2b42d13869c555bc0cfe4af",
-      "titles": [
-        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
-      ],
-      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
-    }
-  ],
+  "new_learning": [],
   "range_context": [],
   "scientific_status": "FORECAST_SKILL_UNPROVEN",
   "skill_calibration_advisory": {

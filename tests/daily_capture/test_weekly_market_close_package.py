@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 def load_owner(path, name):
@@ -389,8 +389,11 @@ class WeeklyCloseArchitectureTests(unittest.TestCase):
     def run_cfgi(self, root, rows, key='synthetic-test-key'):
         environment = {'CFGI_API_KEY': key} if key else {}
         with patch('sys.argv', ['cfgi', '--output-dir', str(root)]), patch.dict(cfgi.os.environ, environment, clear=True), patch.object(cfgi.urllib.request, 'urlopen', return_value=Response(rows)) as request, contextlib.redirect_stdout(io.StringIO()):
-            cfgi.main()
-        request.assert_called_once()
+            try:
+                cfgi.main()
+            finally:
+                # The empty case exits from main before a post-call assertion can run.
+                self.assertEqual(request.call_count, 1 if rows else 3)
 
     def test_cfgi_owner_is_shadow_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -425,8 +428,10 @@ class WeeklyCloseArchitectureTests(unittest.TestCase):
     def test_empty_cfgi_response_does_not_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'cfgi'
-            with self.assertRaisesRegex(SystemExit, 'cfgi_empty'):
-                self.run_cfgi(root, [])
+            with patch.object(cfgi, 'time') as clock:
+                with self.assertRaisesRegex(SystemExit, '^cfgi_empty_after_2_retries$'):
+                    self.run_cfgi(root, [])
+            self.assertEqual(clock.sleep.call_args_list, [call(30), call(30)])
             self.assertFalse(root.exists())
 
     def test_missing_cfgi_key_does_not_request_or_publish(self):
