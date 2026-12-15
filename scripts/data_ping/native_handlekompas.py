@@ -2473,7 +2473,421 @@ def _immutable_write(path: Path, value: Mapping[str, Any]) -> None:
     path.write_bytes(payload)
 
 
-def write_official_compass(compass: Mapping[str, Any], output_root: Path) -> dict[str, Any]:
+# Official Compass remains the only source/publisher. This is a presentation receipt,
+# not a second latest pointer, forecast, trade trigger, or authority to use an old source.
+_CHAT_OFFICIAL = "04_MARKET_LEARNING/handlekompas/official"
+_CHAT_PROMPTS = "07_PROMPTS_AND_AGENTS/action_compass/"
+_CHAT_RENDERER = "scripts/learning/kompas_pro_chat_presentation_v1.py"
+_CHAT_POINTER_CONTRACT = "KOMPAS_CHAT_RENDER_POINTER_v1"
+_CHAT_PUBLISHER = "scripts/data_ping/native_handlekompas.py"
+_CHAT_CODE = {
+    _CHAT_PUBLISHER: "scripts.data_ping.native_handlekompas",
+    _CHAT_RENDERER: "scripts.learning.kompas_pro_chat_presentation_v1",
+    "scripts/learning/kompas_pro_horizon_readback_v2.py": "scripts.learning.kompas_pro_horizon_readback_v2",
+    "scripts/data_ping/truth_integrity.py": "scripts.data_ping.truth_integrity",
+    "scripts/cycle_navigator/daily_price_journey.py": "scripts.cycle_navigator.daily_price_journey",
+}
+# All four are namespace packages on the accepted tree. A new initializer can
+# change execution without changing the existing module blobs, so stop on it.
+_CHAT_CODE_ABSENT = (
+    "scripts/__init__.py", "scripts/cycle_navigator/__init__.py",
+    "scripts/data_ping/__init__.py", "scripts/learning/__init__.py",
+)
+
+
+def _chat_enum(value: Any, allowed: set[str], fallback: str = "UNAVAILABLE") -> str:
+    return value if isinstance(value, str) and value in allowed else fallback
+
+
+def _chat_blob(raw: bytes) -> str:
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw, usedforsecurity=False).hexdigest()
+
+
+def _chat_tree_entry(repo_root: Path, commit: str, rel: str) -> bytes:
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or not re.fullmatch(r"[A-Za-z0-9_./-]+", rel):
+        raise ValueError("KOMPAS_CHAT_REPO_INPUT_INVALID")
+    if rel.startswith("/") or ".." in rel.split("/"):
+        raise ValueError("KOMPAS_CHAT_REPO_PATH_INVALID")
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "ls-tree", "-z", "--full-tree", commit, "--", ":(literal)" + rel],
+        cwd=repo_root, stderr=subprocess.PIPE,
+    )
+
+
+def _chat_read_commit(repo_root: Path, commit: str, rel: str) -> tuple[bytes, str]:
+    row = _chat_tree_entry(repo_root, commit, rel)
+    m = re.fullmatch(rb"100644 blob ([a-f0-9]{40})\t" + re.escape(rel.encode()) + rb"\0", row)
+    if not m:
+        raise ValueError("KOMPAS_CHAT_COMMITTED_BLOB_REQUIRED")
+    blob = m[1].decode()
+    data = subprocess.check_output(["git", "--no-replace-objects", "cat-file", "blob", blob],
+                                   cwd=repo_root, stderr=subprocess.PIPE)
+    if _chat_blob(data) != blob:
+        raise ValueError("KOMPAS_CHAT_BLOB_MISMATCH")
+    return data, blob
+
+
+def _chat_code_inputs(base: str, read_committed, prove_absent, record) -> str:
+    """Bind the whole approved repository import closure, not just its entry point."""
+    import ast
+
+    allowed = set(_CHAT_CODE.values())
+    namespaces = {name.rsplit(".", 1)[0] for name in allowed}
+    observed = set()
+    for path, module in _CHAT_CODE.items():
+        raw, blob = read_committed(path, base)
+        file = __file__ if path == _CHAT_PUBLISHER else getattr(sys.modules.get(module), "__file__", None)
+        if file is None or raw != Path(file).read_bytes():
+            raise ValueError("KOMPAS_CHAT_CODE_BYTES_MISMATCH")
+        record(path, raw, blob)
+        for node in ast.walk(ast.parse(raw, filename=path)):
+            imported = ()
+            if isinstance(node, ast.Import):
+                imported = (name.name for name in node.names if name.name.startswith("scripts"))
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    raise ValueError("KOMPAS_CHAT_CODE_CLOSURE_UNADMITTED")
+                target = node.module or ""
+                if target.startswith("scripts"):
+                    imported = (f"{target}.{name.name}" for name in node.names) if target in namespaces else (target,)
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {
+                "__import__", "eval", "exec",
+            }:
+                raise ValueError("KOMPAS_CHAT_CODE_CLOSURE_UNADMITTED")
+            for dep in imported:
+                if dep not in allowed:
+                    raise ValueError("KOMPAS_CHAT_CODE_CLOSURE_UNADMITTED")
+                observed.add(dep)
+        if path == _CHAT_RENDERER:
+            renderer_blob = blob
+    if ((allowed - {_CHAT_CODE[_CHAT_PUBLISHER]}) != observed
+            or not all(prove_absent(path, base) is True for path in _CHAT_CODE_ABSENT)):
+        raise ValueError("KOMPAS_CHAT_CODE_CLOSURE_UNADMITTED")
+    return renderer_blob
+
+
+def _chat_deadline(compass: Mapping[str, Any], issued: datetime) -> tuple[datetime, datetime]:
+    observed = _parse_utc(nested(compass, "market_reference", "observation_open_utc"))
+    freshness = nested(compass, "source_bindings", "auto_market_state", "freshness")
+    if (observed is None or observed > issued or not isinstance(freshness, Mapping)
+            or freshness.get("status") != "PASS" or _parse_utc(freshness.get("evaluated_at_utc")) != issued
+            or not isinstance(freshness.get("checks"), list) or not freshness["checks"]):
+        raise ValueError("KOMPAS_CHAT_SOURCE_CLOCK_UNAVAILABLE")
+    # Keep the renderer's two 3h limits, all original owner's TTLs, and the next
+    # UTC day where the display's matured-vs-upcoming CN rows can change.
+    ends = [issued + timedelta(hours=3), observed + timedelta(hours=3),
+            issued.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)]
+    for check in freshness["checks"]:
+        if not isinstance(check, Mapping):
+            raise ValueError("KOMPAS_CHAT_SOURCE_CLOCK_UNVERIFIED")
+        age = finite(check.get("max_age_seconds"))
+        stamp = _parse_utc(check.get("timestamp"))
+        if (stamp is None or stamp > issued or age is None or age < 0
+                or check.get("status") != "PASS" or (issued - stamp).total_seconds() > age):
+            raise ValueError("KOMPAS_CHAT_SOURCE_CLOCK_UNVERIFIED")
+        if age < (min(ends) - stamp).total_seconds():
+            ends.append(stamp + timedelta(seconds=age))
+    return observed, min(ends)
+
+
+def _chat_public_view(compass: Mapping[str, Any], public: Mapping[str, Any]) -> dict[str, Any]:
+    # The internal fields retained here are only identity/clock gates for the
+    # existing renderer; no quote/analyst/portfolio/raw data is passed to it.
+    def get(row, key):  # iterate explicit display fields only
+        return row.get(key) if isinstance(row, Mapping) else None
+
+    directions = {"UP", "DOWN", "BULLISH", "BEARISH", "MIXED", "SIDEWAYS", "LEAN_BULLISH",
+                  "LEAN_BEARISH", "NO_EDGE", "UNAVAILABLE"}
+    protection = public.get("protection_tracker") or {}
+    risk = public.get("risk_freshness") or {}
+    risk_clock = _parse_utc(get(risk, "risk_last_evaluated_at_utc"))
+    safe_risk = {
+        "contract": _chat_enum(get(risk, "contract"), {"COMPASS_RISK_FRESHNESS_v1"}),
+        "status": _chat_enum(get(risk, "status"), {"FRESH", "INHERITED", "STALE", "UNKNOWN"}),
+        "displayed_pullback_risk_state": _chat_enum(get(risk, "displayed_pullback_risk_state"), PROTECTION_RISK_STATES),
+        "risk_last_evaluated_at_utc": _stamp(risk_clock) if risk_clock is not None else None,
+        "renewal": {"status": _chat_enum(nested(risk, "renewal", "status"), {"NOT_RENEWED", "RENEWED"})},
+    }
+    return {
+        "contract": OFFICIAL_COMPASS_CONTRACT, "compass_sha256": compass["compass_sha256"],
+        **{key: public.get(key) for key in ("compass_id", "issued_at_utc", "data_status")},
+        "source_bindings": {"auto_market_state": {"freshness": {"status": "PASS"},
+            "packet_sha256": nested(compass, "source_bindings", "auto_market_state", "packet_sha256")}},
+        "market_reference": {"observation_open_utc": nested(compass, "market_reference", "observation_open_utc")},
+        "action_now": _chat_enum(public.get("action_now"), {
+            "HOLD_WAIT", "HOLD_DEFENSIVE_WAIT", "PREPARE", "GRADUATED_TOPUP_ACTIVE", "HOLD_WAIT_DATA_DEGRADED"}),
+        "horizons": {key: {"expected_direction": _chat_enum(get(row, "expected_direction"), directions),
+                           "action_posture": _chat_enum(get(row, "action_posture"), {"HOLD", "WAIT", "PREPARE"})}
+                     for key, row in (public.get("horizons") or {}).items() if key in HORIZON_ORDER},
+        "capitalization_ladder": [
+            {"segment": row["segment"], "direction": _chat_enum(row.get("direction"), directions),
+             "action": _chat_enum(row.get("action"), {"HOLD", "WAIT", "HARD_WAIT", "UNAVAILABLE"})}
+            for row in (public.get("capitalization_ladder") or ())
+            if isinstance(row, Mapping) and row.get("segment") in CAPITALIZATION_ORDER
+        ],
+        "protection_tracker": {"pullback_risk_state": _chat_enum(get(protection, "pullback_risk_state"), PROTECTION_RISK_STATES),
+                               "confidence_quality": _chat_enum(get(protection, "confidence_quality"), {"LOW", "MEDIUM", "HIGH"})},
+        "risk_freshness": safe_risk,
+        "sell_assessment": {"state": _chat_enum(nested(public, "sell_assessment", "state"), {"UNAVAILABLE"})},
+    }
+
+
+def _chat_frozen_label(cid: str, issued: datetime, deadline: datetime) -> str:
+    return (
+        "> Frosset, begrænset offentlig læsevisning. Ikke et nyt Kompas eller en liveopdatering.\n"
+        f"> Kompas-ID: {cid} · Oprindelig udstedelse (UTC): {_stamp(issued)}"
+        f" · Gyldig indtil (UTC, ekskl.): {_stamp(deadline)}.\n\n"
+    )
+
+
+def _build_chat_prerender(
+    compass: Mapping[str, Any], pointer: Mapping[str, Any],
+    public: Mapping[str, Any], public_pointer: Mapping[str, Any], *,
+    base_commit_sha: str, read_committed, prove_absent, now: datetime,
+) -> tuple[str, bytes, dict[str, Any]]:
+    # No call to render_from_canonical_main: the issuer has selected four
+    # verified siblings which are not committed yet. Every other read is pinned.
+    from scripts.learning.kompas_pro_chat_presentation_v1 import (
+        _official_current, _render_original_weekly_ranges, render_chat,
+    )
+    from scripts.learning.kompas_pro_horizon_readback_v2 import validate_route_and_ledger
+
+    issued = _parse_utc(compass.get("issued_at_utc"))
+    cid = compass.get("compass_id")
+    if (issued is None or not isinstance(cid, str) or not re.fullmatch(r"CMP-20\d{6}-[a-f0-9]{12}", cid)
+            or not cid.startswith(f"CMP-{issued:%Y%m%d}-") or _stamp(issued) != compass["issued_at_utc"]
+            or not re.fullmatch(r"[a-f0-9]{40}", base_commit_sha) or now.utcoffset() is None):
+        raise ValueError("KOMPAS_CHAT_ISSUE_IDENTITY_INVALID")
+    if compass.get("bound_main_sha") != base_commit_sha:
+        raise ValueError("KOMPAS_CHAT_ORIGINAL_BASE_MISMATCH")
+    observed, deadline = _chat_deadline(compass, issued)
+    if not issued <= now < deadline:
+        raise ValueError("KOMPAS_CHAT_SOURCE_NOT_CURRENT")
+
+    source_inputs = {}
+
+    def record(path, raw, blob):
+        if _chat_blob(raw) != blob:
+            raise ValueError("KOMPAS_CHAT_BLOB_MISMATCH")
+        source_inputs[path] = {"git_blob_sha": blob, "sha256": digest(raw)}
+
+    def read(rel, *, canonical_bytes=True):
+        raw, blob = read_committed(rel, base_commit_sha)
+        record(rel, raw, blob)
+        value = json.loads(raw)
+        if not isinstance(value, dict) or (canonical_bytes and canon(value) != raw):
+            raise ValueError("KOMPAS_CHAT_BOUND_SOURCE_ENCODING_INVALID")
+        return value, digest(raw)
+
+    fpath = f"{_CHAT_OFFICIAL}/daily/{issued:%Y/%m/%d}/{cid}.json"
+    ppath = f"{_CHAT_OFFICIAL}/public/{issued:%Y/%m/%d}/{cid}.json"
+    raw_official, raw_public = canon(compass), canon(public)
+    public_shape = build_public_projection(compass)
+    public_hash = digest(canon(public_shape))
+    internal_hash = digest(canon({k: v for k, v in compass.items() if k != "compass_sha256"}))
+    fields = ("compass_id", "issued_at_utc", "data_status")
+    if (not _official_current(compass, pointer, issued)
+            or pointer.get("compass_path") != fpath or pointer.get("compass_content_sha256") != digest(raw_official)
+            or compass.get("compass_sha256") != internal_hash or public != dict(public_shape, projection_sha256=public_hash)
+            or public_pointer.get("contract") != PUBLIC_COMPASS_POINTER
+            or pointer.get("public_projection_path") != ppath or public_pointer.get("public_projection_path") != ppath
+            or pointer.get("public_projection_sha256") != public_hash or public_pointer.get("public_projection_sha256") != public_hash
+            or pointer.get("public_projection_content_sha256") != digest(raw_public)
+            or public_pointer.get("public_projection_content_sha256") != digest(raw_public)
+            or any(compass.get(key) != public_pointer.get(key) or compass.get(key) != public.get(key) for key in fields)):
+        raise ValueError("KOMPAS_CHAT_OFFICIAL_PUBLIC_BINDING_MISMATCH")
+    for path, raw in (
+        (f"{_CHAT_OFFICIAL}/LATEST_COMPASS.json", canon(pointer)), (fpath, raw_official),
+        (f"{_CHAT_OFFICIAL}/PUBLIC_LATEST_COMPASS.json", canon(public_pointer)), (ppath, raw_public),
+    ):
+        record(path, raw, _chat_blob(raw))
+
+    renderer_blob = _chat_code_inputs(base_commit_sha, read_committed, prove_absent, record)
+    route, _ = read(_CHAT_PROMPTS + "GLOBAL_ACTION_COMPASS_ROUTE_v1.json", canonical_bytes=False)
+    ledger, _ = read(_CHAT_PROMPTS + "KOMPAS_PRO_HORIZON_IMPLEMENTATION_LEDGER_v2.json", canonical_bytes=False)
+    validate_route_and_ledger(route, ledger)
+    if any(not isinstance(h.get("label"), str) or not re.fullmatch(
+           r"(?:Nu|[0-9]{1,2}(?:-[0-9]{1,2})? (?:timer|dage|uger|måneder))", h["label"])
+           for h in ledger["horizons"]):
+        raise ValueError("KOMPAS_CHAT_PUBLIC_LABEL_UNADMITTED")
+    aliases = ("kompas", "compass")
+    if (route.get("status") != "ACTIVE"
+            or any(nested(route, "output", "prompt_presentation_routing", alias) != "KOMPAS_PRO_CURRENT"
+                   for alias in aliases)):
+        raise ValueError("KOMPAS_CHAT_ALIAS_ROUTE_MISMATCH")
+
+    # Same existing renderer, no original private/prose enrichment. CN intervals
+    # are included only after the already existing public freeze receipt gate.
+    # No current risk ordinal is admitted here without its original risk proof.
+    weekly, weekly_status, count = _render_original_weekly_ranges(read, issued)
+    if weekly_status == "CURRENT_FROZEN_WEEK":
+        cn_latest, _ = read("05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json")
+        week_end = datetime.fromisocalendar(cn_latest["iso_year"], cn_latest["iso_week"], 1).replace(
+            tzinfo=timezone.utc) + timedelta(days=7)
+        deadline = min(deadline, week_end)
+        if now >= deadline:
+            raise ValueError("KOMPAS_CHAT_SOURCE_NOT_CURRENT")
+    if weekly_status not in {"CURRENT_FROZEN_WEEK", "HISTORICAL_FROZEN_WEEK"} or count != 0:
+        raise ValueError("KOMPAS_CHAT_WEEKLY_PROOF_INVALID")
+    view = _chat_public_view(compass, public)
+    frozen_label = _chat_frozen_label(cid, issued, deadline)
+    body = (frozen_label + render_chat(ledger, view, official_pointer=pointer, as_of_utc=_stamp(issued),
+                        interpretation="Kun offentligt godkendte kildefelter; spotpris og privat analyse er ikke med.")
+            + weekly).encode("utf-8")
+    sha = digest(body)
+    bundle = f"{_CHAT_OFFICIAL}/chat/{issued:%Y/%m/%d}/{cid}.{digest(raw_official)}"
+    receipt_ref = f"{bundle}/manifest.json"
+    packet = {
+        "contract": _CHAT_POINTER_CONTRACT, "audience": "PUBLIC_SOURCE_PROJECTION", "locale": "da-DK",
+        "render_mode": "ISSUER_AS_ISSUED_PUBLIC_PROJECTION", "compass_id": cid,
+        "issued_at_utc": _stamp(issued), "render_as_of_utc": _stamp(issued),
+        "source_observed_at_utc": _stamp(observed), "valid_until_utc": _stamp(deadline),
+        "artifact_path": f"{bundle}/kompas.{sha}.md", "artifact_sha256": sha,
+        "base_commit_sha": base_commit_sha, "renderer_blob_sha": renderer_blob,
+        "source_inputs": source_inputs, "source_absences": list(_CHAT_CODE_ABSENT),
+    }
+    return receipt_ref, body, packet
+
+
+def _read_existing_chat_prerender(
+    compass: Mapping[str, Any], pointer: Mapping[str, Any],
+    public: Mapping[str, Any], public_pointer: Mapping[str, Any], *,
+    current_commit: str, read_committed, prove_absent, prove_ancestor, now: datetime,
+) -> None:
+    """Read an already published pair only. No rendering, no fallback to worktree."""
+    issued = _parse_utc(compass.get("issued_at_utc"))
+    cid, base = compass.get("compass_id"), compass.get("bound_main_sha")
+    if (issued is None or not isinstance(cid, str) or not re.fullmatch(r"CMP-20\d{6}-[a-f0-9]{12}", cid)
+            or not cid.startswith(f"CMP-{issued:%Y%m%d}-") or _stamp(issued) != compass["issued_at_utc"]
+            or not isinstance(base, str) or not re.fullmatch(r"[a-f0-9]{40}", base)
+            or not prove_ancestor(base, current_commit)):
+        raise ValueError("KOMPAS_CHAT_PRIOR_ISSUE_BASE_INVALID")
+    observed, cap = _chat_deadline(compass, issued)
+    raw_official = canon(compass)
+    date_dir = f"{issued:%Y/%m/%d}"
+    root = f"{_CHAT_OFFICIAL}/chat/{date_dir}/{cid}.{digest(raw_official)}"
+
+    def read(rel):
+        raw, blob = read_committed(rel, current_commit)
+        if _chat_blob(raw) != blob:
+            raise ValueError("KOMPAS_CHAT_BLOB_MISMATCH")
+        return raw, {"git_blob_sha": blob, "sha256": digest(raw)}
+
+    mraw, _ = read(root + "/manifest.json")
+    m = json.loads(mraw)
+    if not isinstance(m, dict) or canon(m) != mraw:
+        raise ValueError("KOMPAS_CHAT_PRIOR_MANIFEST_INVALID")
+    expiry = _parse_utc(m.get("valid_until_utc"))
+    body_sha = m.get("artifact_sha256")
+    if (m.get("contract") != _CHAT_POINTER_CONTRACT or m.get("audience") != "PUBLIC_SOURCE_PROJECTION"
+            or m.get("locale") != "da-DK" or m.get("render_mode") != "ISSUER_AS_ISSUED_PUBLIC_PROJECTION"
+            or m.get("compass_id") != cid or m.get("base_commit_sha") != base
+            or m.get("issued_at_utc") != _stamp(issued) or m.get("render_as_of_utc") != _stamp(issued)
+            or m.get("source_observed_at_utc") != _stamp(observed)
+            or expiry is None or not issued <= now < expiry <= cap
+            or not isinstance(body_sha, str) or not re.fullmatch(r"[a-f0-9]{64}", body_sha)
+            or m.get("artifact_path") != f"{root}/kompas.{body_sha}.md"
+            or m.get("source_absences") != list(_CHAT_CODE_ABSENT)
+            or not all(prove_absent(path, current_commit) is True for path in _CHAT_CODE_ABSENT)):
+        raise ValueError("KOMPAS_CHAT_PRIOR_MANIFEST_INVALID")
+
+    staged = {
+        f"{_CHAT_OFFICIAL}/LATEST_COMPASS.json": canon(pointer),
+        f"{_CHAT_OFFICIAL}/PUBLIC_LATEST_COMPASS.json": canon(public_pointer),
+        f"{_CHAT_OFFICIAL}/daily/{date_dir}/{cid}.json": raw_official,
+        f"{_CHAT_OFFICIAL}/public/{date_dir}/{cid}.json": canon(public),
+    }
+    cn = "05_CYCLE_NAVIGATOR/"
+    (latest_raw, _) = read(cn + "LATEST_CYCLE_NAVIGATOR_POINTER.json")
+    latest = json.loads(latest_raw)
+    year, week = latest.get("iso_year"), latest.get("iso_week")
+    if type(year) is not int or type(week) is not int:
+        raise ValueError("KOMPAS_CHAT_PRIOR_CN_INVALID")
+    monday = datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+    week_end = monday + timedelta(days=7)
+    if issued < week_end < expiry:
+        raise ValueError("KOMPAS_CHAT_PRIOR_WEEK_EXPIRY_INVALID")
+    week_dir = f"{cn}weekly/{year:04d}/W{week:02d}/"
+    expected = set(staged) | set(_CHAT_CODE) | {
+        _CHAT_PROMPTS + "GLOBAL_ACTION_COMPASS_ROUTE_v1.json",
+        _CHAT_PROMPTS + "KOMPAS_PRO_HORIZON_IMPLEMENTATION_LEDGER_v2.json",
+        cn + "LATEST_CYCLE_NAVIGATOR_POINTER.json",
+        week_dir + "CYCLE_NAVIGATOR_DELIVERY_POINTER.json",
+        week_dir + "CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+        week_dir + "CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json",
+    }
+    inputs = m.get("source_inputs")
+    if not isinstance(inputs, dict) or set(inputs) != expected:
+        raise ValueError("KOMPAS_CHAT_PRIOR_INPUT_SET_INVALID")
+    for path in sorted(expected):
+        raw, proof = read(path)
+        if proof != inputs[path] or (path in staged and staged[path] != raw):
+            raise ValueError("KOMPAS_CHAT_PRIOR_INPUT_DRIFT")
+    if m.get("renderer_blob_sha") != inputs[_CHAT_RENDERER]["git_blob_sha"]:
+        raise ValueError("KOMPAS_CHAT_PRIOR_RENDERER_MISMATCH")
+    body, proof = read(m["artifact_path"])
+    if proof["sha256"] != body_sha or not body.startswith(_chat_frozen_label(cid, issued, expiry).encode("utf-8")):
+        raise ValueError("KOMPAS_CHAT_PRIOR_BODY_MISMATCH")
+
+
+def _publish_chat_prerender(repo_root: Path, compass, pointer, public, public_pointer, *,
+                            existing_freeze: bool) -> str:
+    from tempfile import TemporaryDirectory
+
+    commit = head_sha(repo_root)
+    if not isinstance(commit, str):
+        return "UNAVAILABLE"
+    try:
+        def read(path, ref):
+            return _chat_read_commit(repo_root, ref, path)
+
+        def absent(path, ref):
+            return _chat_tree_entry(repo_root, ref, path) == b""
+
+        now = datetime.now(timezone.utc)
+        if existing_freeze:
+            def is_ancestor(old, new):
+                return subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", old, new],
+                                      cwd=repo_root, capture_output=True, check=False).returncode == 0
+            _read_existing_chat_prerender(
+                compass, pointer, public, public_pointer, current_commit=commit,
+                read_committed=read, prove_absent=absent, prove_ancestor=is_ancestor, now=now,
+            )
+            return "ALREADY_FROZEN"
+        ref, body, payload = _build_chat_prerender(
+            compass, pointer, public, public_pointer, base_commit_sha=commit,
+            read_committed=read, prove_absent=absent, now=now,
+        )
+        receipt_path = repo_root / ref
+        body_path = repo_root / payload["artifact_path"]
+        target = receipt_path.parent
+        if target.exists():
+            return "UNAVAILABLE"
+
+        # The existing writer stages only official/. Do not let an interrupted
+        # presentation attempt leave a body or manifest in that staged scope.
+        # The sibling temp root is on the same filesystem as its destination.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".chat-unpublished-", dir=(repo_root / _CHAT_OFFICIAL).parent) as tmp:
+            staged = Path(tmp) / "bundle"
+            staged.mkdir()
+            (staged / body_path.name).write_bytes(body)
+            (staged / receipt_path.name).write_bytes(canon(payload))
+            if ((staged / body_path.name).read_bytes() != body or
+                    (staged / receipt_path.name).read_bytes() != canon(payload)):
+                raise ValueError("KOMPAS_CHAT_BUNDLE_READBACK_MISMATCH")
+            # One directory rename atomically publishes both immutable files.
+            # The existing workflow serializes this writer; a pre-existing nonempty
+            # bundle cannot be replaced by POSIX rename, even in a race.
+            staged.rename(target)
+        return "STAGED_WITH_OFFICIAL_SOURCE"
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError, OSError, subprocess.SubprocessError):
+        # Presentation failure never changes the original producer decision.
+        return "UNAVAILABLE"
+
+
+def write_official_compass(compass: Mapping[str, Any], output_root: Path, *,
+                           chat_repo_root: Path | None = None) -> dict[str, Any]:
     dt = datetime.fromisoformat(str(compass["issued_at_utc"]).replace("Z", "+00:00"))
     day_dir = output_root / "daily" / dt.strftime("%Y/%m/%d")
     reason = str(compass.get("run_reason") or "ON_DEMAND")
@@ -2563,7 +2977,6 @@ def write_official_compass(compass: Mapping[str, Any], output_root: Path) -> dic
         "authority": OFFICIAL_AUTHORITY,
     }
     output_root.mkdir(parents=True, exist_ok=True)
-    (output_root / "LATEST_COMPASS.json").write_bytes(canon(pointer))
     public_pointer = {
         "contract": PUBLIC_COMPASS_POINTER,
         "compass_id": selected.get("compass_id"),
@@ -2573,6 +2986,11 @@ def write_official_compass(compass: Mapping[str, Any], output_root: Path) -> dic
         "public_projection_sha256": public.get("projection_sha256"),
         "public_projection_content_sha256": public_content_sha256,
     }
+    chat_status = "NOT_REQUESTED"
+    if chat_repo_root is not None and output_root == DEFAULT_OFFICIAL_ROOT:
+        chat_status = _publish_chat_prerender(chat_repo_root, selected, pointer, public, public_pointer,
+                                              existing_freeze=existing_freeze)
+    (output_root / "LATEST_COMPASS.json").write_bytes(canon(pointer))
     (output_root / "PUBLIC_LATEST_COMPASS.json").write_bytes(canon(public_pointer))
     return {
         "status": "EXISTING_DAILY_FREEZE" if existing_freeze else "WRITTEN",
@@ -2581,6 +2999,7 @@ def write_official_compass(compass: Mapping[str, Any], output_root: Path) -> dic
         "pointer": (output_root / "LATEST_COMPASS.json").as_posix(),
         "compass_id": selected.get("compass_id"),
         "sha256": selected.get("compass_sha256"),
+        "chat_prerender_status": chat_status,
     }
 
 
@@ -2616,7 +3035,8 @@ def main() -> None:
             run_reason=args.run_reason,
             prior_compass=prior_compass,
         )
-        result = compass if args.no_write else write_official_compass(compass, args.output_root)
+        result = compass if args.no_write else write_official_compass(
+            compass, args.output_root, chat_repo_root=args.repo_root)
         print(json.dumps(result, sort_keys=True))
         return
 
