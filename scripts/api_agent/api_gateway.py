@@ -477,6 +477,11 @@ def main() -> None:
             raise SystemExit(f"PRE_POST_COST_BOUND_EXCEEDED:{upper}")
         return
     live = not args.dry_run
+    if (live and args.task == "WEEKLY_CALIBRATION_SHADOW"
+            and os.environ.get("GITHUB_WORKFLOW") == "Weekly API Calibration Shadow"
+            and os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+        # Checked before any network call, including the nonbillable model listing.
+        raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
     available = fetch_available_models(os.environ["OPENAI_API_KEY"]) if route and live and os.environ.get("OPENAI_API_KEY") else None
     model, route_evidence = resolve_model_route(task_cfg, available)
     run_cfg = {**task_cfg, "model": model}
@@ -506,10 +511,6 @@ def main() -> None:
         responses = [{"id": "dry-run", "usage": {"input_tokens": 0, "output_tokens": 0}, "output_text": json.dumps(blocked_output("no_api_call", args.task))}]
         output = extract_output(responses[0], args.task)
     else:
-        if (args.task == "WEEKLY_CALIBRATION_SHADOW"
-                and os.environ.get("GITHUB_WORKFLOW") == "Weekly API Calibration Shadow"
-                and os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
-            raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
         if pre_post_upper > hard_stop:

@@ -158,13 +158,10 @@ def test_mm_november_priority_is_limited_to_the_owner_authorized_callers():
     }
     guard = weekly.split("name: Enforce weekly calibration lane and global budgets", 1)[1]
     script = textwrap.dedent(guard.split("run: |\n", 1)[1].split("      - name:", 1)[0])
-    # The lane cap is read from the real policy (owner 2026-12-15: USD 15); the gateway quote and the guards are stubbed.
+    # Owner 2026-12-15: the lane cap (USD 15, policy) and the request quote come from the preceding quote step.
     stub = """
 date() { if [ "$MOCK_MONTH" = fail ]; then return 1; fi; printf '%s' "$MOCK_MONTH"; }
-python() {
-  if [ "$1" = -c ]; then "$REAL_PYTHON" "$@"; return; fi
-  case "$*" in *--quote-only*) printf '1.23456789\n';; *) printf '%s\n' "$*";; esac
-}
+python() { printf '%s\n' "$*"; }
 """
     for month, lane, monthly in (
         ("2026-10", "15.0", "40"), ("2026-11", "5.50", "46"),
@@ -172,9 +169,9 @@ python() {
     ):
         output = subprocess.check_output(
             ["bash", "-e", "-c", stub + script],
-            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin", "REAL_PYTHON": sys.executable},
+            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin", "POLICY_LANE_CAP_USD": "15.0",
+                 "REQUEST_UPPER_USD": "1.23456789"},
             text=True,
-            cwd=ROOT,
         ).splitlines()
         assert len(output) == 2
         assert f"--task WEEKLY_CALIBRATION_SHADOW --cap-usd {lane} --reserve-usd 1.23456789" in output[0]

@@ -165,7 +165,9 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                    "--output-dir", str(root / "out"),
                    "--intended-write-prefix", "research/api_agent/outputs/weekly/"]
             env = {"GITHUB_WORKFLOW": "Weekly API Calibration Shadow", "OPENAI_API_KEY": "mock-key"}
-            with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post:
+            # The model listing is stubbed so the test makes no network call.
+            with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post, \
+                    patch.object(api_gateway, "fetch_available_models", return_value=None) as listing:
                 post.return_value = {"id": "mock-response", "status": "incomplete"}
                 with patch.dict("os.environ", {**env, "GITHUB_RUN_ATTEMPT": "1"}), redirect_stdout(StringIO()):
                     try:
@@ -177,6 +179,7 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "WEEKLY_PAID_ATTEMPT_AMBIGUOUS"):
                         api_gateway.main()
                 self.assertEqual(post.call_count, 1)
+                self.assertEqual(listing.call_count, 1)  # a re-run attempt stops before the model listing too
 
 
 if __name__ == "__main__":

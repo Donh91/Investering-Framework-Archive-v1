@@ -320,18 +320,33 @@ class OwnerDecisionWiringTests(unittest.TestCase):
 
     def test_budget_step_quotes_the_same_request_the_api_step_sends(self):
         text = WORKFLOW.read_text()
-        budget = text.split("name: Enforce weekly calibration lane and global budgets", 1)[1].split("      - name:", 1)[0]
+        quote_step = text.split("      - name: Quote the exact weekly request and read the lane cap", 1)[1].split("      - name:", 1)[0]
+        budget = text.split("      - name: Enforce weekly calibration lane and global budgets", 1)[1].split("      - name:", 1)[0]
         api = text.split("      - name: Run Sol calibration", 1)[1].split("      - name:", 1)[0]
-        quote = re.search(r"api_gateway\.py (.*?) --quote-only", " ".join(budget.split())).group(1)
+        quote = re.search(r"api_gateway\.py (.*?) --quote-only", " ".join(quote_step.split())).group(1)
         call = re.search(r"api_gateway\.py (.*)", " ".join(api.split())).group(1)
         strip_out = lambda s: re.sub(r"--output-dir \S+", "", s).split()
         self.assertEqual(strip_out(quote), strip_out(call))
-        self.assertIn("API_INTELLIGENCE_POLICY_v2.json", budget)
+        self.assertIn("API_INTELLIGENCE_POLICY_v2.json", quote_step)
+        # Assign first, then write the output: a failing quote fails the step (bash -e), skipping budget and API.
+        self.assertIn('request_upper_usd="$(python scripts/api_agent/api_gateway.py', quote_step)
+        self.assertIn("REQUEST_UPPER_USD: ${{ steps.quote.outputs.request_upper_usd }}", budget)
+        self.assertIn("POLICY_LANE_CAP_USD: ${{ steps.quote.outputs.lane_cap_usd }}", budget)
         self.assertNotIn("lane_cap_usd=2.50", budget)
-        self.assertIn('--reserve-usd "$request_upper_usd"', budget)
-        self.assertIn('--new-request-upper-usd "$request_upper_usd"', budget)
-        self.assertLess(text.index("name: Enforce weekly calibration lane and global budgets"),
-                        text.index("name: Run Sol calibration"))
+        self.assertIn('--reserve-usd "$REQUEST_UPPER_USD"', budget)
+        self.assertIn('--new-request-upper-usd "$REQUEST_UPPER_USD"', budget)
+        order = [text.index(n) for n in ("name: Quote the exact weekly request", "name: Enforce weekly calibration lane",
+                                         "name: Run Sol calibration")]
+        self.assertEqual(order, sorted(order))
+
+    def test_quote_step_reads_the_policy_lane_cap(self):
+        text = WORKFLOW.read_text()
+        line = next(l for l in text.splitlines() if l.strip().startswith('lane_cap_usd="$(python -c'))
+        command = line.strip()[len('lane_cap_usd="$('):-2]
+        self.assertTrue(command.startswith("python -c "))
+        code = command[len("python -c "):].strip('"')
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.strip(), "15.0")
 
 
 if __name__ == "__main__":
