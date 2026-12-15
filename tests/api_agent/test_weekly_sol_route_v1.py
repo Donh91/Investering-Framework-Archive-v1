@@ -229,7 +229,7 @@ class GatewayMainTests(unittest.TestCase):
             self.assertGreater(float(run.stdout.strip()), 3.0)
 
     def test_live_run_above_the_cap_is_blocked_before_any_post(self):
-        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="placeholder-not-a-key"):
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"):
             tmp = Path(raw)
             argv = self._files(tmp, _context(1_000_000))
             with mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
@@ -253,7 +253,7 @@ class GatewayMainTests(unittest.TestCase):
 
         prices = {**g.PRICES_PER_MILLION, "gpt-6.3-sol": {"input": 2.0, "output": 10.0}}
         context = _context()
-        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="placeholder-not-a-key"), \
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "PRICES_PER_MILLION", prices), \
                 mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol", "gpt-6.3-sol", "gpt-6.4-sol"]), \
                 mock.patch.object(g, "call_api", side_effect=fake_post):
@@ -278,7 +278,7 @@ class GatewayMainTests(unittest.TestCase):
         self.assertEqual(receipt["status"], "API_OUTPUT_INVALID")
 
     def test_dry_run_reads_no_model_list_and_stays_on_floor(self):
-        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="placeholder-not-a-key"), \
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "fetch_available_models", side_effect=AssertionError("no network in dry run")):
             tmp = Path(raw)
             self._main([*self._files(tmp, _context()), "--dry-run"])
@@ -289,7 +289,7 @@ class GatewayMainTests(unittest.TestCase):
     def test_background_gate_checks_the_resolved_model(self):
         prices = {**g.PRICES_PER_MILLION, "gpt-6.3-sol": {"input": 2.0, "output": 10.0}}
         context = {**_context(), "private_data_included": False, "public_source_only": True, "authority": "ADVISORY_READ_ONLY"}
-        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="placeholder-not-a-key"), \
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "PRICES_PER_MILLION", prices), \
                 mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol", "gpt-6.3-sol"]), \
                 mock.patch.object(g, "call_api", side_effect=AssertionError("no POST")):
