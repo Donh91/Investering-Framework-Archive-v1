@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from scripts.cycle_navigator.prospective_range_bridge import load_bridge
 from scripts.learning.shadow_compass_v2_compare import pair_outcomes as pair_shadow_official_outcomes
+from scripts.master_monday.calibration_memory_v1 import safe_build_calibration_memory
 
 COPENHAGEN = ZoneInfo("Europe/Copenhagen")
 DIRECTOR_TIME_FIELDS = (
@@ -883,6 +884,7 @@ def main() -> None:
         "cycle_navigator_prospective_range": prospective_bridge,
         "deterministic_range_baseline_learning": load_deterministic_range_learning(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"])),
         "compass_learning": load_compass_learning(args.repo_root, start, end),
+        "calibration_memory": safe_build_calibration_memory(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), freeze["window_end_utc"]),
         "selection_rule": "latest eligible row per Europe/Copenhagen local date within frozen local week, deduplicated by timestamp and output hash",
         "handoff_targets": ["RAW_WEEKLY_CALIBRATION", "FORECAST_LEDGER", "MASTER_MONDAY_PREP", "SPECIALIST_REVIEW", "EXPERIMENT_GOVERNANCE_REVIEW"],
         "rules": [
@@ -898,6 +900,7 @@ def main() -> None:
             "Legacy research is a hypothesis prior only and cannot count as prospective evidence.",
             "Experiment learning may report evidence and review candidates but cannot promote rules automatically.",
             "Compass learning is immutable post-maturity calibration evidence. Use it to test recurring forecast errors, not to rewrite prior forecasts or auto-promote thresholds.",
+            "calibration_memory carries this machine's own last four published weekly conclusions and nested 1/2/4-week outcome counts; re-test prior conclusions against newly matured evidence and treat the windows as overlapping, never independent.",
             "Latent or strange hypotheses remain retained without affecting weekly conclusions unless new mature evidence exists.",
             "daily_director_rows remains latest-per-local-day for compatibility; daily_director_intraday_sequence is the compact ex-ante calibration timeline.",
             "The intraday Director sequence is shadow calibration context only and carries no framework-state, model-weight or portfolio authority.",
@@ -922,6 +925,8 @@ def main() -> None:
         "matured_strategic_compass_outcomes": context["compass_learning"]["strategic_outcome_count"],
         "matured_shadow_compass_v2_outcomes": context["compass_learning"]["shadow_v2_outcome_count"],
         "deterministic_range_baseline_scores": context["deterministic_range_baseline_learning"]["score_count"],
+        "calibration_memory_status": context["calibration_memory"].get("status"),
+        "calibration_checkpoint": (context["calibration_memory"].get("checkpoint") or {}).get("kind"),
         "context_hash": context["context_hash"],
     }, sort_keys=True))
 
