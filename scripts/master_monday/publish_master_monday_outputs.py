@@ -11,6 +11,11 @@ def _calibration_memory_module():
     spec=importlib.util.spec_from_file_location('calibration_memory_v1',Path(__file__).with_name('calibration_memory_v1.py'))
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
+def _calibration_cohort_module():
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('calibration_cohort_v1',Path(__file__).with_name('calibration_cohort_v1.py'))
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
 def canon(v:Any)->bytes:return (json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
 def sha(v:Any)->str:return hashlib.sha256(canon(v)).hexdigest()
 def parse_time(value:Any):
@@ -226,8 +231,11 @@ def weekly_section_has_evidence(context:dict[str,Any],section:Any)->bool:
             return (lane.get('contract')=='MASTER_MONDAY_DETERMINISTIC_RANGE_LEARNING_v1'
                     and not lane.get('diagnostics') and rows(lane.get('recent_scores')))
         if key=='calibration_memory':
+            rollups=lane.get('outcome_rollups') if isinstance(lane.get('outcome_rollups'),dict) else {}
+            evaluable=any(isinstance(f,dict) and any(isinstance(c,dict) and c.get('status')=='EVALUABLE' for c in f.values())
+                          for f in rollups.values())
             return (lane.get('contract')=='WEEKLY_CALIBRATION_MEMORY_v1' and lane.get('status')=='AVAILABLE'
-                    and any(isinstance(w,dict) and w.get('status')=='PUBLISHED' for w in lane.get('prior_weeks') or []))
+                    and (evaluable or any(isinstance(w,dict) and w.get('status')=='PUBLISHED' for w in lane.get('prior_weeks') or [])))
         if key=='compass_learning':
             return (lane.get('contract')=='MASTER_MONDAY_COMPASS_LEARNING_INPUT_v1'
                     and not lane.get('diagnostics') and any(rows(lane.get(k)) for k in
@@ -479,6 +487,7 @@ def main():
     # Calibration memory: deterministic, model-independent record of this week's checkpoint and whether it was delivered.
     memory=context.get('calibration_memory') if isinstance(context.get('calibration_memory'),dict) else None
     machine['calibration_memory']=_calibration_memory_module().checkpoint_record(memory,a.api_status,api)
+    machine['calibration_cohort']=_calibration_cohort_module().machine_record(context.get('calibration_cohort'))
     # Narrative/readback only, after all frozen inputs and API analysis are fixed.
     if str(Path.cwd().resolve()) not in sys.path:
         sys.path.insert(0, str(Path.cwd().resolve()))

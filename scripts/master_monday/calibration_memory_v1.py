@@ -9,6 +9,11 @@ weeks. This deterministic builder gives every weekly run:
 - checkpoint: a fixed cadence anchored on ISO 2026-W51: every 4th week a 4-week retrospective, every other week a
   2-week retrospective, and a catch-up retrospective when the last due one was not delivered.
 
+Every row and prior summary passes the calibration cohort gate (calibration_cohort_v1) first: only admitted outcome
+rows are counted, a window that spans a non-admitted week is NOT_EVALUABLE instead of being stitched across the gap,
+and a prior summary counts only when its own build already applied the gate (older summaries carry a hidden
+contribution from the excluded weeks). An empty clean cohort makes the memory NOT_EVALUABLE, never a recalibration.
+
 No model call, no network, no write outside the returned object. Shadow/calibration evidence only: no framework-state,
 model-weight, threshold or portfolio authority. Windows are nested (1W in 2W in 4W) and overlap, so they are never
 independent evidence.
@@ -20,6 +25,16 @@ import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+
+try:  # package import inside the repository; file-path loading in tests falls back to the sibling module
+    from scripts.master_monday.calibration_cohort_v1 import CPH, FAMILY_PRODUCTS, Cohort, prior_summary_admitted, week_tag
+except ModuleNotFoundError:  # pragma: no cover - exercised by spec_from_file_location loaders
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location("calibration_cohort_v1", Path(__file__).with_name("calibration_cohort_v1.py"))
+    _cc = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_cc)
+    CPH, FAMILY_PRODUCTS, Cohort, prior_summary_admitted, week_tag = (_cc.CPH, _cc.FAMILY_PRODUCTS, _cc.Cohort,
+                                                                       _cc.prior_summary_admitted, _cc.week_tag)
 
 CONTRACT = "WEEKLY_CALIBRATION_MEMORY_v1"
 ANCHOR_MONDAY = date(2026, 12, 14)  # Monday of ISO 2026-W51: week_index 0, a 4-week checkpoint
@@ -103,15 +118,26 @@ def load_prior_week(weekly_root: Path, iso_year: int, iso_week: int) -> dict[str
     learning = machine.get("learning_decision_impact") if isinstance(machine.get("learning_decision_impact"), dict) else {}
     memory = machine.get("calibration_memory") if isinstance(machine.get("calibration_memory"), dict) else {}
     cost = receipt.get("estimated_cost_usd")
-    return {
+    delivery = {
         **base,
-        "status": "PUBLISHED",
+        "delivery_status": "PUBLISHED",
         "source_path": str(path),
         "machine_package_file_sha256": hashlib.sha256(raw).hexdigest(),
         "api_status": machine.get("api_status") if isinstance(machine.get("api_status"), str) else None,
         "receipt_status": receipt.get("status") if isinstance(receipt.get("status"), str) else None,
         "model": receipt.get("model") if isinstance(receipt.get("model"), str) else None,
         "estimated_cost_usd": cost if type(cost) in (int, float) else None,
+        "scorecard_status": scorecard.get("status") if isinstance(scorecard.get("status"), str) else None,
+        "retrospective": {k: memory.get(k) for k in ("checkpoint_kind", "window_weeks", "model_verdict_status")
+                          if k in memory} or None,
+    }
+    if not prior_summary_admitted(machine):
+        # Delivery facts only: its conclusions were built from rows the cohort gate now excludes.
+        return {**delivery, "status": "EXCLUDED_FROM_CALIBRATION", "calibration_admission": "EXCLUDED_BUILT_WITHOUT_COHORT_FILTER"}
+    return {
+        **delivery,
+        "status": "PUBLISHED",
+        "calibration_admission": "ADMITTED_BUILT_WITH_COHORT_FILTER",
         "analysis": _clip(machine.get("analysis")),
         "scorecard": {"status": scorecard.get("status"), "summary": _clip(layer.get("research_only_scorecard")),
                       "evidence_keys": _str_list(layer.get("evidence_keys"))},
@@ -121,8 +147,6 @@ def load_prior_week(weekly_root: Path, iso_year: int, iso_week: int) -> dict[str
         "experiment_outcome_counts": {k: counts.get(k) for k in ("matured_outcome_count", "hit_count", "miss_count")
                                       if type(counts.get(k)) is int},
         "learning_decision_impact_status": learning.get("assessment_status"),
-        "retrospective": {k: memory.get(k) for k in ("checkpoint_kind", "window_weeks", "model_verdict_status")
-                          if k in memory} or None,
     }
 
 
@@ -130,14 +154,28 @@ def _empty_cell() -> dict[str, int]:
     return {"n": 0, "correct": 0, "incorrect": 0, "abstained": 0, "other": 0}
 
 
-def outcome_rollups(repo_root: Path, window_end: datetime) -> tuple[dict[str, Any], list[dict[str, str]]]:
-    """Count matured Compass outcomes by family, window, horizon and asset. Counts only; rows stay in compass_learning."""
+def _window_weeks(end: datetime, days: int) -> set[tuple[int, int]]:
+    """The ISO weeks (Europe/Copenhagen) a 1/2/4-week window covers: the end's week and the ones before it."""
+    last = end.astimezone(CPH).date()
+    return {(d.isocalendar().year, d.isocalendar().week) for d in (last - timedelta(days=7 * k) for k in range(days // 7))}
+
+
+def outcome_rollups(repo_root: Path, window_end: datetime, cohort: Any = None) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Count admitted matured Compass outcomes by family, window, horizon and asset. Counts only.
+
+    A window is EVALUABLE only when every calendar week it spans is open for the product and every row maturing in
+    it is admitted; otherwise it is NOT_EVALUABLE and carries no counts (no 2-4 week window across a gap).
+    """
+    cohort = cohort if cohort is not None else Cohort(repo_root)
     starts = {name: window_end - timedelta(days=days) for name, days in WINDOWS}
     earliest = min(starts.values())
     rollups: dict[str, Any] = {}
     diagnostics: list[dict[str, str]] = []
     for family, rel, contract in OUTCOME_FAMILIES:
+        product = FAMILY_PRODUCTS[family]
         table: dict[str, dict[str, dict[str, dict[str, int]]]] = {name: {} for name, _ in WINDOWS}
+        gaps: dict[str, set[str]] = {name: {week_tag(*wk) for wk in _window_weeks(window_end, days)
+                                            if not cohort.week_open(product, *wk)} for name, days in WINDOWS}
         root = repo_root / rel
         for path in sorted(root.rglob("*.json")) if root.is_dir() else []:
             try:
@@ -149,6 +187,13 @@ def outcome_rollups(repo_root: Path, window_end: datetime) -> tuple[dict[str, An
                 continue
             stamp = _utc(value.get("target_observation_at_utc") or value.get("matured_at_utc") or value.get("target_at_utc"))
             if stamp is None or not earliest <= stamp <= window_end:
+                continue
+            admitted, _, yw, status, reasons = cohort.compass_row(family, value)
+            cohort.record("calibration_memory", admitted, product, yw, status, reasons)
+            if not admitted:
+                for name, _ in WINDOWS:
+                    if stamp >= starts[name]:
+                        gaps[name].add(week_tag(*(yw or (None, None))))
                 continue
             horizon = value.get("horizon") if isinstance(value.get("horizon"), str) else "UNKNOWN"
             accuracy = value.get("direction_accuracy") if isinstance(value.get("direction_accuracy"), dict) else {}
@@ -169,13 +214,16 @@ def outcome_rollups(repo_root: Path, window_end: datetime) -> tuple[dict[str, An
                         cell["abstained"] += 1  # a deliberate abstention, not missing evidence
                     else:
                         cell["other"] += 1
-        rollups[family] = table
+        rollups[family] = {name: ({"status": "NOT_EVALUABLE", "reason": "WINDOW_SPANS_NON_ADMITTED_WEEK",
+                                   "non_admitted_weeks": sorted(gaps[name])} if gaps[name]
+                                  else {"status": "EVALUABLE", "horizons": table[name]}) for name, _ in WINDOWS}
     return rollups, diagnostics
 
 
 def _delivered_verdict(week: dict[str, Any]) -> bool:
+    """PRESENT, or deterministically NOT_EVALUABLE (no clean cohort): neither is a missed checkpoint to catch up."""
     retro = week.get("retrospective") or {}
-    return retro.get("checkpoint_kind") in CHECKPOINT_KINDS and retro.get("model_verdict_status") == "PRESENT"
+    return retro.get("checkpoint_kind") in CHECKPOINT_KINDS and retro.get("model_verdict_status") in ("PRESENT", "NOT_EVALUABLE")
 
 
 def checkpoint_for(iso_year: int, iso_week: int, prior: list[dict[str, Any]]) -> dict[str, Any]:
@@ -195,8 +243,8 @@ def checkpoint_for(iso_year: int, iso_week: int, prior: list[dict[str, Any]]) ->
 
 def build_calibration_memory(repo_root: Path, iso_year: int, iso_week: int, window_end_utc: str,
                              weekly_root: Path | None = None,
-                             rollup_loader: Callable[[Path, datetime], tuple[dict[str, Any], list[dict[str, str]]]] = outcome_rollups,
-                             ) -> dict[str, Any]:
+                             rollup_loader: Callable[..., tuple[dict[str, Any], list[dict[str, str]]]] = outcome_rollups,
+                             cohort: Any = None) -> dict[str, Any]:
     weekly_root = weekly_root or repo_root / "research/api_agent/outputs/weekly"
     end = _utc(window_end_utc)
     if end is None:
@@ -206,28 +254,36 @@ def build_calibration_memory(repo_root: Path, iso_year: int, iso_week: int, wind
         source = Path(week["source_path"]) if week.get("source_path") else None
         if source is not None and source.is_relative_to(repo_root):
             week["source_path"] = str(source.relative_to(repo_root))
-    rollups, diagnostics = rollup_loader(repo_root, end)
-    published = [w for w in prior if w["status"] == "PUBLISHED"]
-    costs = [w["estimated_cost_usd"] for w in published if w.get("estimated_cost_usd") is not None]
+    cohort = cohort if cohort is not None else Cohort(repo_root)
+    rollups, diagnostics = rollup_loader(repo_root, end, cohort=cohort)
+    delivered = [w for w in prior if w.get("delivery_status") == "PUBLISHED"]
+    admitted = [w for w in prior if w["status"] == "PUBLISHED"]
+    evaluable = any(isinstance(cell, dict) and cell.get("status") == "EVALUABLE"
+                    for family in rollups.values() if isinstance(family, dict) for cell in family.values())
+    costs = [w["estimated_cost_usd"] for w in delivered if w.get("estimated_cost_usd") is not None]
     memory = {
         "contract": CONTRACT,
         "authority": "SHADOW_CALIBRATION_MEMORY_ONLY",
-        "status": "AVAILABLE" if published else "NO_PRIOR_PUBLISHED_WEEK",
+        "status": "AVAILABLE" if admitted or evaluable else "NOT_EVALUABLE",
+        "reason": None if admitted or evaluable else "CLEAN_COHORT_EMPTY",
         "iso_year": iso_year,
         "iso_week": iso_week,
         "window_end_utc": window_end_utc,
         "checkpoint": checkpoint_for(iso_year, iso_week, prior),
         "prior_weeks": prior,
         "machine_health": {
+            "basis": "delivery facts of every published week, admitted or not; not calibration evidence",
             "weeks_examined": len(prior),
-            "weeks_published": len(published),
-            "weeks_api_success": sum(1 for w in published if w.get("api_status") == "success"),
-            "weeks_scorecard_ready": sum(1 for w in published if (w.get("scorecard") or {}).get("status") == "READY"),
-            "models": [w.get("model") for w in published],
+            "weeks_published": len(delivered),
+            "weeks_admitted_for_calibration": len(admitted),
+            "weeks_api_success": sum(1 for w in delivered if w.get("api_status") == "success"),
+            "weeks_scorecard_ready": sum(1 for w in delivered if w.get("scorecard_status") == "READY"),
+            "models": [w.get("model") for w in delivered],
             "cost_usd_total": round(sum(costs), 6) if costs else 0.0,
         },
         "outcome_rollups": {"windows": [name for name, _ in WINDOWS], "window_end_utc": window_end_utc,
-                            "basis": "matured-at (target observation) time, same rule as compass_learning", **rollups},
+                            "basis": "matured-at (target observation) time, same rule as compass_learning; admitted rows only", **rollups},
+        "cohort": cohort.lane_block("calibration_memory"),
         "diagnostics": diagnostics,
         "rules": [
             "prior_weeks are this machine's own published shadow conclusions: re-test them against newly matured evidence, never defer to them.",
@@ -235,6 +291,8 @@ def build_calibration_memory(repo_root: Path, iso_year: int, iso_week: int, wind
             "Rollup windows are nested and overlapping (1W in 2W in 4W): never count them as independent samples.",
             "Counts are descriptive only: no forecast-skill claim, promotion, threshold or weight change follows from them.",
             "A missing or failed prior week is missing evidence, not a neutral or good week.",
+            "A prior week with status EXCLUDED_FROM_CALIBRATION shows delivery facts only; its conclusions were built from excluded rows.",
+            "A NOT_EVALUABLE window or memory has no clean population: no retrospective skill claim, no recalibration.",
         ],
     }
     memory["memory_sha256"] = hashlib.sha256(_canonical(memory)).hexdigest()
@@ -256,6 +314,8 @@ def model_verdict_status(memory: Any, api_status: str, api: Any) -> str:
     checkpoint = memory.get("checkpoint") if isinstance(memory.get("checkpoint"), dict) else {}
     if not checkpoint.get("due"):
         return "NOT_DUE"
+    if memory.get("status") == "NOT_EVALUABLE":
+        return "NOT_EVALUABLE"
     if api_status != "success" or not isinstance(api, dict):
         return "API_UNAVAILABLE"
     section = api.get("scorecard")

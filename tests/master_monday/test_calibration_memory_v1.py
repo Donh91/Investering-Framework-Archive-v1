@@ -28,7 +28,7 @@ gateway = _load("api_gateway_calibration_memory_test", ROOT / "scripts/api_agent
 publisher = _load("publisher_calibration_memory_test", ROOT / "scripts/master_monday/publish_master_monday_outputs.py")
 
 
-def _machine(year: int, week: int, *, retrospective=None, cost=0.5, api_status="success") -> dict:
+def _machine(year: int, week: int, *, retrospective=None, cost=0.5, api_status="success", cohort=True) -> dict:
     value = {
         "contract": "MASTER_MONDAY_MACHINE_PACKAGE_v1", "iso_year": year, "iso_week": week, "api_status": api_status,
         "api_receipt": {"status": "PASS", "model": "gpt-6.1-terra", "estimated_cost_usd": cost},
@@ -41,6 +41,8 @@ def _machine(year: int, week: int, *, retrospective=None, cost=0.5, api_status="
     }
     if retrospective is not None:
         value["calibration_memory"] = retrospective
+    if cohort:  # built after the calibration cohort gate existed
+        value["calibration_cohort"] = {"contract": "CALIBRATION_COHORT_ELIGIBILITY_v1", "filter_applied": True}
     return value
 
 
@@ -58,8 +60,16 @@ def _outcome(root: Path, family_dir: str, contract: str, name: str, matured: str
                                 "direction_accuracy": acc}))
 
 
-def _no_rollups(repo_root, end):
+def _no_rollups(repo_root, end, cohort=None):
     return {"official": {}, "shadow_v2": {}}, []
+
+
+class _AdmitAll:
+    """Test double: admits every row so the rollup arithmetic is tested on its own (the gate: test_calibration_cohort_v1)."""
+    def compass_row(self, family, value): return True, family, None, "ADMITTED", []
+    def week_open(self, *args): return True
+    def record(self, *args): pass
+    def lane_block(self, lane): return {"status": "EVALUABLE"}
 
 
 class CadenceTests(unittest.TestCase):
@@ -107,6 +117,19 @@ class PriorWeekTests(unittest.TestCase):
         self.assertTrue(week["analysis"].endswith("[truncated]"))
         self.assertLessEqual(len(week["analysis"]), cm.SUMMARY_CHARS + len(" [truncated]"))
 
+    def test_a_summary_built_without_the_cohort_gate_keeps_delivery_facts_only(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            weekly = root / "research/api_agent/outputs/weekly"
+            _write_week(root, 2026, 50, _machine(2026, 50, cohort=False, retrospective={"checkpoint_kind": "WEEKLY"}))
+            week = cm.load_prior_week(weekly, 2026, 50)
+        self.assertEqual((week["status"], week["delivery_status"]), ("EXCLUDED_FROM_CALIBRATION", "PUBLISHED"))
+        self.assertEqual(week["calibration_admission"], "EXCLUDED_BUILT_WITHOUT_COHORT_FILTER")
+        for key in ("analysis", "scorecard", "operational_translation", "experiment_outcome_counts"):
+            self.assertNotIn(key, week)
+        self.assertNotIn("W50 scorecard", json.dumps(week))
+        self.assertEqual((week["model"], week["estimated_cost_usd"], week["retrospective"]), ("gpt-6.1-terra", 0.5, {"checkpoint_kind": "WEEKLY"}))
+
     def test_memory_never_reads_the_current_or_a_later_week(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -136,13 +159,14 @@ class RollupTests(unittest.TestCase):
             _outcome(root, *sh, "f", "2026-12-18T00:00:00Z", "12h", ok, bad)
             (root / off[0] / "junk.json").write_text("{")
             (root / off[0] / "other.json").write_text(json.dumps({"contract": "SOMETHING_ELSE", "horizon": "72h"}))
-            rollups, diagnostics = cm.outcome_rollups(root, cm._utc("2026-12-20T23:00:00Z"))
-        o = rollups["official"]
+            rollups, diagnostics = cm.outcome_rollups(root, cm._utc("2026-12-20T23:00:00Z"), _AdmitAll())
+        o = {name: cell["horizons"] for name, cell in rollups["official"].items()}
+        self.assertTrue(all(cell["status"] == "EVALUABLE" for cell in rollups["official"].values()))
         self.assertEqual(o["1W"], {"72h": {a: {"n": 1, "correct": 1, "incorrect": 0, "abstained": 0, "other": 0} for a in ("btc", "eth")}})
         self.assertEqual(o["2W"]["72h"]["btc"], {"n": 2, "correct": 1, "incorrect": 1, "abstained": 0, "other": 0})
         self.assertEqual(o["4W"]["168h"]["eth"], {"n": 1, "correct": 0, "incorrect": 0, "abstained": 1, "other": 0})
         self.assertEqual(o["4W"]["72h"]["btc"]["n"], 2)
-        self.assertEqual(rollups["shadow_v2"]["1W"]["12h"]["eth"]["incorrect"], 1)
+        self.assertEqual(rollups["shadow_v2"]["1W"]["horizons"]["12h"]["eth"]["incorrect"], 1)
         self.assertEqual(diagnostics, [{"path": f"{off[0]}/junk.json", "reason": "OUTCOME_UNREADABLE"}])
 
 
@@ -165,7 +189,7 @@ class VerdictAndFailSoftTests(unittest.TestCase):
         self.assertEqual((record["checkpoint_kind"], record["window_weeks"], record["model_verdict_status"]), ("CHECKPOINT_2W", 2, "PRESENT"))
 
     def test_memory_failure_degrades_to_an_explicit_lane(self):
-        def boom(repo_root, end):
+        def boom(repo_root, end, cohort=None):
             raise OSError("disk")
         with tempfile.TemporaryDirectory() as raw:
             memory = cm.safe_build_calibration_memory(Path(raw), 2026, 51, "2026-12-20T23:00:00Z", rollup_loader=boom)
@@ -197,7 +221,14 @@ class WiringTests(unittest.TestCase):
         section = {"status": "READY", "summary": "RETROSPECTIVE 4W: x", "evidence_keys": ["calibration_memory"]}
         available = {"calibration_memory": {"contract": cm.CONTRACT, "status": "AVAILABLE", "prior_weeks": [{"status": "PUBLISHED"}]}}
         self.assertTrue(publisher.weekly_section_has_evidence(available, section))
+        evaluable = {"calibration_memory": {"contract": cm.CONTRACT, "status": "AVAILABLE", "prior_weeks": [],
+                                            "outcome_rollups": {"official": {"2W": {"status": "EVALUABLE", "horizons": {}}}}}}
+        self.assertTrue(publisher.weekly_section_has_evidence(evaluable, section))
         for lane in ({"contract": cm.CONTRACT, "status": "NO_PRIOR_PUBLISHED_WEEK", "prior_weeks": [{"status": "MISSING"}]},
+                     {"contract": cm.CONTRACT, "status": "NOT_EVALUABLE", "prior_weeks": [{"status": "EXCLUDED_FROM_CALIBRATION"}],
+                      "outcome_rollups": {"official": {"2W": {"status": "NOT_EVALUABLE"}}}},
+                     {"contract": cm.CONTRACT, "status": "AVAILABLE", "prior_weeks": [{"status": "EXCLUDED_FROM_CALIBRATION"}],
+                      "outcome_rollups": {"official": {"2W": {"status": "NOT_EVALUABLE"}}}},
                      {"contract": cm.CONTRACT, "status": "UNAVAILABLE"}, {"contract": "OTHER", "status": "AVAILABLE"}):
             self.assertFalse(publisher.weekly_section_has_evidence({"calibration_memory": lane}, section))
 
@@ -211,6 +242,14 @@ class RealDataTests(unittest.TestCase):
         self.assertEqual(len(memory["prior_weeks"]), 4)
         self.assertEqual(memory["checkpoint"]["kind"], "CHECKPOINT_4W")
         self.assertEqual(len(memory["memory_sha256"]), 64)
+        # 2026-W51: every prior summary predates the cohort gate and every window spans an excluded week.
+        self.assertEqual((memory["status"], memory["reason"]), ("NOT_EVALUABLE", "CLEAN_COHORT_EMPTY"))
+        self.assertEqual({w["status"] for w in memory["prior_weeks"]}, {"EXCLUDED_FROM_CALIBRATION"})
+        for family in ("official", "shadow_v2"):
+            for name in ("1W", "2W", "4W"):
+                self.assertEqual(memory["outcome_rollups"][family][name]["status"], "NOT_EVALUABLE")
+                self.assertNotIn("horizons", memory["outcome_rollups"][family][name])
+        self.assertEqual(cm.model_verdict_status(memory, "success", {}), "NOT_EVALUABLE")
 
 
 if __name__ == "__main__":

@@ -285,6 +285,11 @@ def check_baseline(repo: Path, weeks: list[tuple[int, int]]) -> dict[str, Any]:
             window = {week_id(y2, w2) for y2, w2 in weeks}
             statuses = {r.get("cn_comparison_status") for r in out.get("recent_scores", [])
                         if week_id(r.get("target_iso_year", 0), r.get("target_iso_week", 0)) in window}
+            # A week the calibration cohort gate excludes has no row; its label is the producer's CN_COMPARISON_* reason.
+            for entry in (out.get("cohort") or {}).get("excluded_weeks", []):
+                if isinstance(entry, dict) and entry.get("week") in window:
+                    statuses |= {r[len("CN_COMPARISON_"):] for r in entry.get("reasons", [])
+                                 if isinstance(r, str) and r.startswith("CN_COMPARISON_")}
             producer = statuses.pop() if len(statuses) == 1 else None
     return {
         "scorer_id": BASELINE,

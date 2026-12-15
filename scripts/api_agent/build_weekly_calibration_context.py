@@ -16,6 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from scripts.cycle_navigator.prospective_range_bridge import load_bridge
 from scripts.learning.shadow_compass_v2_compare import pair_outcomes as pair_shadow_official_outcomes
+from scripts.master_monday.calibration_cohort_v1 import CN_WEEKLY_HORIZON, Cohort
 from scripts.master_monday.calibration_memory_v1 import safe_build_calibration_memory
 
 COPENHAGEN = ZoneInfo("Europe/Copenhagen")
@@ -655,8 +656,14 @@ def cn_weekly_range_comparison(repo_root: Path, iso_year: int, iso_week: int) ->
     return "DEGENERATE_IDENTICAL" if identical else "DISTINCT"
 
 
-def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: int, limit: int = 12) -> dict[str, Any]:
-    """Load only matured deterministic range benchmark scores up to the completed week."""
+def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: int, limit: int = 12,
+                                     cohort: Cohort | None = None) -> dict[str, Any]:
+    """Load only matured deterministic range benchmark scores up to the completed week, admitted weeks only.
+
+    The cohort gate runs before the lookback limit, the count and the CN peer comparison: a non-admitted week leaves
+    a week-level exclusion fact in cohort, never a row, a score or a count.
+    """
+    cohort = cohort or Cohort(repo_root)
     root = repo_root / "05_CYCLE_NAVIGATOR/range_baselines/scores"
     rows: list[dict[str, Any]] = []
     diagnostics: list[dict[str, str]] = []
@@ -676,6 +683,13 @@ def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: 
                 continue
             if (year, week) > (int(iso_year), int(iso_week)):
                 continue
+            admitted, status, reasons = cohort.week_decision("CN_WEEKLY_RANGE", year, week, horizon=CN_WEEKLY_HORIZON)
+            if not admitted:
+                # The comparison label stays visible as a week-level fact (CN repair item 6); the scores do not.
+                reasons = [*reasons, f"CN_COMPARISON_{cn_weekly_range_comparison(repo_root, year, week)}"]
+            cohort.record("deterministic_range_baseline_learning", admitted, "CN_WEEKLY_RANGE", (year, week), status, reasons)
+            if not admitted:
+                continue
             rows.append({
                 "target_iso_year": year,
                 "target_iso_week": week,
@@ -689,25 +703,66 @@ def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: 
     if limit > 0:
         rows = rows[-limit:]
     current = next((row for row in reversed(rows) if (row["target_iso_year"], row["target_iso_week"]) == (int(iso_year), int(iso_week))), None)
+    if current is None:
+        admitted, status, reasons = cohort.week_decision("CN_WEEKLY_RANGE", int(iso_year), int(iso_week), horizon=CN_WEEKLY_HORIZON)
+        current = {"status": "UNAVAILABLE"} if admitted else {"status": "NOT_ADMITTED", "cohort_status": status, "reasons": reasons}
     return {
         "contract": "MASTER_MONDAY_DETERMINISTIC_RANGE_LEARNING_v1",
         "authority": "CALIBRATION_EVIDENCE_ONLY",
-        "current_completed_week_score": current or {"status": "UNAVAILABLE"},
+        "current_completed_week_score": current,
         "recent_scores": rows,
         "score_count": len(rows),
+        "cohort": cohort.lane_block("deterministic_range_baseline_learning"),
         "diagnostics": diagnostics,
         "rules": [
             "This benchmark is independent of the Cycle Navigator LLM forecast for the target week.",
             "Compare containment together with interval width and midpoint error; wide intervals are not automatically better.",
             "Do not auto-promote the deterministic method or replace Official Cycle Navigator ranges from these rows.",
             "No score row exists until the target week is complete.",
+            "Rows exist only for weeks admitted by calibration_cohort; cohort.status NOT_EVALUABLE means no clean week: no range calibration claim and no recalibration.",
             "cn_comparison_status DEGENERATE_IDENTICAL means the Official Cycle Navigator weekly range of that week is this baseline rounded to cents (the offline issuer copies it since W46): a CN-vs-baseline comparison on such rows carries no information and is neither CN skill nor baseline skill.",
         ],
     }
 
 
-def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> dict[str, Any]:
-    """Load already-matured Compass evidence for weekly calibration without rescoring it."""
+def load_latest_range_score(repo_root: Path, iso_year: int, iso_week: int, cohort: Cohort | None = None) -> dict[str, Any]:
+    """The CN range score pointer, only when it scores exactly the completed week and that week is admitted.
+
+    LATEST_RANGE_SCORE.json is "latest written", not "this week" and not "latest good week" (it pointed at 2026-W39 while
+    W46..W51 ran on the fallback). A pointer for another week, or for a non-admitted week, yields its identity and
+    the reason only, never its scores.
+    """
+    cohort = cohort or Cohort(repo_root)
+    path = repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json"
+    expected = f"{int(iso_year):04d}-W{int(iso_week):02d}"
+    try:
+        pointer = load_json(path)
+    except Exception:
+        return {"status": "UNAVAILABLE", "expected_forecast_week": expected}
+    if not isinstance(pointer, dict) or pointer.get("contract") != "CN_LATEST_RANGE_SCORE_POINTER_v1":
+        return {"status": "UNAVAILABLE", "expected_forecast_week": expected}
+    found = pointer.get("forecast_week")
+    if found != expected:
+        return {"status": "WEEK_MISMATCH", "expected_forecast_week": expected,
+                "pointer_forecast_week": found if isinstance(found, str) else None}
+    admitted, status, reasons = cohort.week_decision("CN_WEEKLY_RANGE", int(iso_year), int(iso_week), horizon=CN_WEEKLY_HORIZON)
+    cohort.record("cycle_navigator_range_score", admitted, "CN_WEEKLY_RANGE", (int(iso_year), int(iso_week)), status, reasons)
+    if not admitted:
+        return {"status": "NOT_ADMITTED", "expected_forecast_week": expected, "cohort_status": status, "reasons": reasons}
+    return {**pointer, "cohort_status": "ADMITTED"}
+
+
+def load_compass_learning(repo_root: Path, start: datetime, end: datetime, cohort: Cohort | None = None) -> dict[str, Any]:
+    """Load already-matured Compass evidence for weekly calibration without rescoring it, admitted rows only.
+
+    The cohort gate runs per row before the row is copied, counted or paired with its peer (shadow vs Official).
+    """
+    cohort = cohort or Cohort(repo_root)
+
+    def admit(family: str, lane: str, value: dict[str, Any]) -> bool:
+        admitted, product, yw, status, reasons = cohort.compass_row(family, value)
+        cohort.record(lane, admitted, product, yw, status, reasons)
+        return admitted
     tactical_root = repo_root / "04_MARKET_LEARNING/handlekompas/official/outcomes"
     strategic_root = repo_root / "04_MARKET_LEARNING/handlekompas/strategic/outcomes"
     shadow_root = repo_root / "04_MARKET_LEARNING/handlekompas/shadow_v2/outcomes"
@@ -732,6 +787,8 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
                 diagnostics.append({"path": str(path), "reason": "TACTICAL_OUTCOME_UNREADABLE"})
                 continue
             if value.get("contract") != "OFFICIAL_DAILY_COMPASS_OUTCOME_v1" or not in_window(value):
+                continue
+            if not admit("official", "compass_learning", value):
                 continue
             tactical.append({
                 "compass_id": value.get("compass_id"),
@@ -763,6 +820,8 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
                 continue
             if value.get("contract") != "STRATEGIC_COMPASS_OUTCOME_v1" or not in_window(value):
                 continue
+            if not admit("strategic", "compass_learning", value):
+                continue
             strategic.append({
                 "anchor_id": value.get("anchor_id"),
                 "lane": value.get("lane"),
@@ -785,6 +844,8 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
                 diagnostics.append({"path": str(path), "reason": "SHADOW_COMPASS_OUTCOME_UNREADABLE"})
                 continue
             if value.get("contract") != "SHADOW_COMPASS_V2_OUTCOME_v1" or not in_window(value):
+                continue
+            if not admit("shadow_v2", "compass_learning", value):
                 continue
             shadow.append({
                 "forecast_id": value.get("forecast_id"),
@@ -826,8 +887,10 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
         "shadow_v2_outcome_count": len(shadow),
         "shadow_official_pair_count": shadow_official_comparison["pair_count"],
         "latest_strategic_pointer": latest_strategic,
+        "cohort": cohort.lane_block("compass_learning"),
         "diagnostics": diagnostics,
         "rules": [
+            "Outcome rows exist only when calibration_cohort admits their issuance week, version and horizon and their issuance identity verifies; cohort.status NOT_EVALUABLE means no clean outcome population: no skill claim and no recalibration.",
             "Outcomes are immutable post-maturity evidence; never rewrite the originating forecast.",
             "Do not infer edge from overlapping rows without baseline and serial-correlation caution.",
             "Inspect path/magnitude separately where the outcome contract exposes them.",
@@ -864,6 +927,7 @@ def main() -> None:
     director_context = collect_director_context(args.daily_output_root, start, end)
     target_week = (date.fromisocalendar(int(freeze["iso_year"]), int(freeze["iso_week"]), 1)
                    + timedelta(days=7)).isocalendar()
+    cohort = Cohort(args.repo_root)
     prospective_bridge = load_bridge(args.repo_root, target_year=target_week.year, target_week=target_week.week,
         freeze_at=ts(freeze.get("created_at_utc") or freeze.get("generated_at_utc") or freeze["window_end_utc"]))
     context = {
@@ -880,15 +944,17 @@ def main() -> None:
         "legacy_research_context": load_legacy_context(args.legacy_root),
         "experiment_learning": load_experiment_learning(args.experiment_registry, args.experiment_outcome_root, start, end,
             repo_root=args.repo_root, forecast_root=args.experiment_forecast_root),
-        "cycle_navigator_range_score": load_json(args.repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json") if (args.repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json").exists() else {"status": "UNAVAILABLE"},
+        "cycle_navigator_range_score": load_latest_range_score(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), cohort),
         "cycle_navigator_prospective_range": prospective_bridge,
-        "deterministic_range_baseline_learning": load_deterministic_range_learning(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"])),
-        "compass_learning": load_compass_learning(args.repo_root, start, end),
-        "calibration_memory": safe_build_calibration_memory(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), freeze["window_end_utc"]),
+        "deterministic_range_baseline_learning": load_deterministic_range_learning(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), cohort=cohort),
+        "compass_learning": load_compass_learning(args.repo_root, start, end, cohort),
+        "calibration_memory": safe_build_calibration_memory(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"]), freeze["window_end_utc"], cohort=cohort),
+        "calibration_cohort": None,
         "selection_rule": "latest eligible row per Europe/Copenhagen local date within frozen local week, deduplicated by timestamp and output hash",
         "handoff_targets": ["RAW_WEEKLY_CALIBRATION", "FORECAST_LEDGER", "MASTER_MONDAY_PREP", "SPECIALIST_REVIEW", "EXPERIMENT_GOVERNANCE_REVIEW"],
         "rules": [
             "Do not rewrite frozen forecasts.",
+            "calibration_cohort is the eligibility gate already applied to every calibration lane: only admitted weeks/rows are present. A lane whose cohort status is NOT_EVALUABLE carries no clean evidence; report NOT_EVALUABLE and do not recalibrate. Never treat an excluded, quarantined or pending week as a zero, miss, success, population member or trend point, and never bridge a multi-week window across it.",
             "Consume cycle_navigator_range_score as the append-only correction for previously published prospective ranges and cycle_navigator_prospective_range as the current prospective range bridge when available.",
             "Use deterministic_range_baseline_learning only as a simple independent benchmark for completed-week range calibration; never as an automatic replacement for official ranges.",
             "Separate data quality from market evidence.",
@@ -907,6 +973,7 @@ def main() -> None:
             "No framework-state, model-weight or portfolio authority.",
         ],
     }
+    context["calibration_cohort"] = cohort.summary()
     context["context_hash"] = hashlib.sha256(canonical(context)).hexdigest()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_bytes(canonical(context))
@@ -926,6 +993,8 @@ def main() -> None:
         "matured_shadow_compass_v2_outcomes": context["compass_learning"]["shadow_v2_outcome_count"],
         "deterministic_range_baseline_scores": context["deterministic_range_baseline_learning"]["score_count"],
         "calibration_memory_status": context["calibration_memory"].get("status"),
+        "calibration_cohort_status": context["calibration_cohort"]["status"],
+        "calibration_cohort_lanes": {k: v["status"] for k, v in context["calibration_cohort"]["lanes"].items()},
         "calibration_checkpoint": (context["calibration_memory"].get("checkpoint") or {}).get("kind"),
         "context_hash": context["context_hash"],
     }, sort_keys=True))
