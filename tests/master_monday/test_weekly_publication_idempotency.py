@@ -165,6 +165,13 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                    "--output-dir", str(root / "out"),
                    "--intended-write-prefix", "research/api_agent/outputs/weekly/"]
             env = {"GITHUB_WORKFLOW": "Weekly API Calibration Shadow", "OPENAI_API_KEY": "mock-key"}
+            # As the workflow does: reserve this exact request first, then call with that reservation.
+            quote_cmd = [*cmd[:cmd.index("--output-dir")], "--output-dir", str(root / "quote"),
+                         *cmd[cmd.index("--intended-write-prefix"):], "--quote-only"]
+            reserved = StringIO()
+            with patch.object(sys, "argv", quote_cmd), redirect_stdout(reserved):
+                api_gateway.main()
+            cmd = [*cmd, "--reservation", str(root / "quote/quote.json"), "--reserved-usd", reserved.getvalue().strip()]
             # The model listing is stubbed so the test makes no network call.
             with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post, \
                     patch.object(api_gateway, "fetch_available_models", return_value=None) as listing:

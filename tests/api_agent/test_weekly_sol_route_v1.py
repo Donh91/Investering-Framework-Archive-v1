@@ -1,7 +1,9 @@
 """Owner decision 2026-12-15: weekly analyses on GPT-6.2 Sol High, auto-upgrade to newer priced Sol, USD 15 MM lane.
 
-Covers the model route (newest listed AND priced Sol at or above the floor), the compact weekly wire, the
-no-network quote the budget step reserves, and the pre-POST block at the unchanged USD 3 single-request cap.
+Covers the model route (newest listed AND priced Sol at or above the floor), the lossless compact weekly wire
+(negative controls on the serialized request), the reservation the budget step reserves and the live call must
+match (zero POST on a missing or different binding), the documented upper bound (the calibrated estimate never
+gates), and the pre-POST block at the unchanged USD 3 single-request cap.
 Offline: the OpenAI calls are replaced in-process; no key, no network.
 """
 from __future__ import annotations
@@ -49,9 +51,10 @@ def _canon_sha(value) -> str:
 
 def _task(**override):
     cfg = {"model": "gpt-6.2-sol", "reasoning_effort": "high", "max_output_tokens": 8000, "max_attempts": 1,
-           "allowed_write_prefix": PREFIX, "model_route": dict(ROUTE), "wire_contract": "WEEKLY_WIRE_COMPACT_v1"}
+           "allowed_write_prefix": PREFIX, "model_route": dict(ROUTE), "wire_contract": "WEEKLY_WIRE_COMPACT_v1",
+           "reservation_required": True}
     cfg.update(override)
-    return cfg
+    return {k: v for k, v in cfg.items() if v is not None}
 
 
 def _registry(tmp: Path, **override) -> Path:
@@ -63,12 +66,38 @@ def _registry(tmp: Path, **override) -> Path:
 
 
 def _context(filler_chars: int = 0) -> dict:
-    rows = [{"day": f"2026-12-0{i}", "close": 100.123456789 + i, "sha256": DIGEST,
+    rows = [{"day": f"2026-12-0{i}", "close": 100.123456789 + i, "source_sha256": DIGEST, "instrument": "BTC/USD/1h",
              "source": {"path": "research/api_agent/outputs/daily", "lane": "daily", "n": i}} for i in range(1, 7)]
     context = {"daily_director_count": 6, "daily": rows, "freeze_sha256": DIGEST, "note": "keep me"}
     if filler_chars:
         context["long_notes"] = "lorem ipsum " * (filler_chars // 12)
     return context
+
+
+def _sent_text(context: dict) -> str:
+    """The data text exactly as the gateway puts it into the request."""
+    compact, _ = wire.compact(context)
+    payload = g.build_request(TASK, _task(), "p", compact)
+    return payload["input"][1]["content"][0]["text"]
+
+
+def _sent_context(context: dict) -> dict:
+    """What the model receives, parsed back from the serialized request and decoded, without the wire header."""
+    sent = json.loads(_sent_text(context))["context_data"]
+    decoded = wire.decode_tree(sent) if sent[wire.HEADER]["tables"] else sent  # the header says whether to decode
+    return {k: v for k, v in decoded.items() if k != wire.HEADER}
+
+
+def _restore(decoded: dict, manifest: dict) -> dict:
+    """Put every offloaded provenance value back at its JSON pointer."""
+    out = json.loads(json.dumps(decoded))
+    for item in manifest["offloaded"]:
+        *parents, leaf = item["pointer"].split("/")[1:]
+        node = out
+        for part in parents:
+            node = node[int(part)] if isinstance(node, list) else node[part]
+        node[leaf] = item["value"]
+    return out
 
 
 class RouteTests(unittest.TestCase):
@@ -130,34 +159,107 @@ class RouteTests(unittest.TestCase):
         payload = {"x": "y" * 3100}
         one = g.request_upper_usd("gpt-6.2-sol", payload, _task(max_attempts=1))
         two = g.request_upper_usd("gpt-6.2-sol", payload, _task(max_attempts=2))
-        tokens = g.estimate_input_tokens(payload)
+        tokens = g.input_token_bound(payload)
         self.assertEqual(one, g.estimate_cost("gpt-6.2-sol", tokens, 8000))
         self.assertEqual(two, g.estimate_cost("gpt-6.2-sol", 2 * tokens, 8000 + g.retry_output_token_limit(_task())))
 
 
+class BoundTests(unittest.TestCase):
+    def test_bound_counts_every_utf8_byte_of_the_data_text_plus_the_rest_of_the_request(self):
+        context = {"text": "æøå" * 1000, "hex": DIGEST * 100}
+        payload = g.build_request(TASK, _task(), "p", context)
+        text = payload["input"][1]["content"][0]["text"]
+        rest = json.dumps({**payload, "input": [payload["input"][0], {"role": "user", "content": [{"type": "input_text", "text": ""}]}]},
+                          sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        self.assertEqual(g.input_token_bound(payload), len(text.encode()) + len(rest) + g.INPUT_BOUND_FRAMING_TOKENS)
+        self.assertGreater(len(text.encode()), len(text))  # UTF-8 bytes are counted, not characters
+
+    def test_the_calibrated_estimate_never_gates(self):
+        small, large = _context(), _context(1_000_000)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            for context, estimate, expected in ((small, 10**9, "RESERVED"), (large, 1, "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP")):
+                with self.subTest(expected=expected), mock.patch.object(g, "estimate_input_tokens", return_value=estimate):
+                    (tmp / "context.json").write_text(json.dumps(context))
+                    (tmp / "prompt.txt").write_text("weekly prompt")
+                    argv = ["--task", TASK, "--registry", str(_registry(tmp)), "--prompt-file", str(tmp / "prompt.txt"),
+                            "--context-file", str(tmp / "context.json"), "--output-dir", str(tmp / "q"),
+                            "--intended-write-prefix", PREFIX, "--quote-only"]
+                    with mock.patch.object(sys, "argv", ["api_gateway.py", *argv]), contextlib.redirect_stdout(io.StringIO()), \
+                            contextlib.suppress(SystemExit):
+                        g.main()
+                    self.assertEqual(json.loads((tmp / "q/quote.json").read_text())["status"], expected)
+
+
 class WireTests(unittest.TestCase):
-    def test_wire_is_lossless_except_offloaded_provenance_and_float_rounding(self):
+    """Negative controls on the data text the gateway actually serializes into the request."""
+
+    def test_threshold_comparison_survives_exactly(self):
+        single = {"threshold": 1.0, "observed": 1.0000001}
+        table = [{"threshold": 1.0, "observed": 1.0000001, "n": i} for i in range(6)]
+        context = {"check": single, "checks": table}
+        text = _sent_text(context)
+        self.assertIn("1.0000001", text)
+        sent = _sent_context(context)
+        self.assertGreater(sent["check"]["observed"], sent["check"]["threshold"])
+        self.assertTrue(all(r["observed"] > r["threshold"] for r in sent["checks"]))
+        self.assertEqual(sent, context)
+        self.assertEqual(json.loads(text)["context_data"]["checks"][wire.MARKER], wire.TABLE)
+
+    def test_instrument_and_unlisted_hashes_stay_on_the_wire(self):
+        context = {"instrument": "BTC/USD/1h", "path": "research/a/b.json", "row_signature_sha256": DIGEST,
+                   "source_hashes_first": {"BTC": DIGEST}, "source_path": "research/a/b.json", "freeze_sha256": DIGEST,
+                   "source_sha256": "not-a-digest"}
+        compact, manifest = wire.compact(context)
+        sent = _sent_context(context)
+        self.assertEqual(sent["instrument"], "BTC/USD/1h")
+        self.assertEqual(sent["path"], "research/a/b.json")
+        self.assertEqual(sent["row_signature_sha256"], DIGEST)
+        self.assertEqual(sent["source_hashes_first"], {"BTC": DIGEST})
+        self.assertEqual(sent["source_sha256"], "not-a-digest")
+        self.assertEqual({i["pointer"] for i in manifest["offloaded"]}, {"/source_path", "/freeze_sha256"})
+        self.assertEqual(_restore(sent, manifest), context)
+
+    def test_plain_objects_that_name_the_table_format_do_not_crash_and_survive(self):
+        # Chief's case: a plain object tagged with the old format name and no rows. It is ordinary data now.
+        chief = {"meta": {"encoding": "COLUMNS_v1"}, "rows": [{"a": i} for i in range(5)]}
+        self.assertEqual(_sent_context(chief), chief)
+        self.assertEqual(_sent_context({"encoding": "COLUMNS_v1"}), {"encoding": "COLUMNS_v1"})
+        cases = [
+            {"meta": {wire.MARKER: wire.TABLE}, "rows": [{"a": i} for i in range(5)]},
+            {"meta": {wire.MARKER: wire.TABLE, "constant": {}, "columns": ["a"], "rows": [[1, 2]]}},
+            {"meta": {wire.MARKER: wire.TABLE, "constant": {"a": 1}, "columns": ["a"], "rows": [[2]]}},
+            {"meta": [{wire.MARKER: "x"}] * 5},
+            {"meta": {wire.MARKER: wire.TABLE, "constant": {}, "columns": ["a"], "rows": [[1]]}},
+        ]
+        for context in cases:
+            with self.subTest(context=context):
+                compact, _ = wire.compact(context)
+                self.assertIs(compact[wire.HEADER]["tables"], False)
+                self.assertEqual(compact[wire.HEADER]["how_to_read"], wire.HOW_TO_READ_NO_TABLES)
+                self.assertEqual(_sent_context(context), context)
+
+    def test_values_keep_their_json_type(self):
+        rows = [{"v": 1}, {"v": 1.0}, {"v": True}, {"v": "1"}, {"v": None}]
+        context = {"rows": rows, "same": [{"v": 1.0}] * 5}
+        sent = _sent_context(context)
+        self.assertEqual(json.dumps(sent, sort_keys=True), json.dumps(context, sort_keys=True))
+        self.assertEqual([type(r["v"]) for r in sent["rows"]], [int, float, bool, str, type(None)])
+
+    def test_full_context_is_restored_from_wire_plus_manifest(self):
         context = _context()
         compact, manifest = wire.compact(context)
-        # Every lane key survives; only a top-level digest (provenance, not a lane) is moved to the manifest.
-        self.assertEqual(set(compact), set(context) - {"freeze_sha256"} | {"wire"})
-        self.assertEqual(compact["wire"]["full_context_sha256"], _canon_sha(context))
         self.assertEqual(manifest["full_context_sha256"], _canon_sha(context))
-        body = {k: v for k, v in compact.items() if k != "wire"}
-        self.assertNotIn(DIGEST, json.dumps(body))
-        self.assertNotIn("research/api_agent/outputs/daily", json.dumps(body))
-        expected = wire.offload(context, [])
-        self.assertEqual(wire.decode_tree(body), expected)
-        self.assertEqual(expected["daily"][0]["close"], 101.123)
-        self.assertEqual(expected["note"], "keep me")
-        pointers = {row["pointer"] for row in manifest["offloaded"]}
-        self.assertIn("/freeze_sha256", pointers)
-        self.assertIn("/daily/0/source/path", pointers)
-        table = compact["daily"]
-        self.assertEqual(table["encoding"], "COLUMNS_v1")
-        self.assertEqual(table["constant"], {"source.lane": "daily"})
-        self.assertEqual(table["columns"], ["close", "day", "source.n"])
-        self.assertIs(compact["wire"]["tables"], True)
+        self.assertEqual(compact[wire.HEADER]["full_context_sha256"], _canon_sha(context))
+        self.assertIs(compact[wire.HEADER]["tables"], True)
+        sent = _sent_context(context)
+        self.assertNotIn(DIGEST, json.dumps(sent))
+        self.assertEqual(_canon_sha(_restore(sent, manifest)), _canon_sha(context))
+        self.assertEqual({r["instrument"] for r in sent["daily"]}, {"BTC/USD/1h"})
+
+    def test_header_collision_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "WIRE_HEADER_COLLISION"):
+            wire.compact({wire.HEADER: 1})
 
     def test_tables_are_exact_or_not_used(self):
         self.assertEqual(wire.encode_rows([{"a": 1}, {"a": 1}]), [{"a": 1}, {"a": 1}])
@@ -167,15 +269,8 @@ class WireTests(unittest.TestCase):
         self.assertEqual(wire.encode_rows(marker), marker)
         ragged = [{"a": {"x": 1}}, {"a": 2}, {"b": None}, {"a": {}}, {"a": {"x": {"y": [1]}}}]
         encoded = wire.encode_rows(ragged)
-        self.assertEqual(encoded["encoding"], "COLUMNS_v1")
+        self.assertEqual(encoded[wire.MARKER], wire.TABLE)
         self.assertEqual(wire.decode_rows(encoded), ragged)
-
-    def test_source_data_that_looks_like_a_table_is_sent_unencoded(self):
-        lookalike = {"lane": {"encoding": "COLUMNS_v1", "constant": {}, "columns": [], "rows": []},
-                     "rows": [{"a": i} for i in range(5)]}
-        compact, _ = wire.compact(lookalike)
-        self.assertIs(compact["wire"]["tables"], False)
-        self.assertEqual({k: v for k, v in compact.items() if k != "wire"}, lookalike)
 
 
 @contextlib.contextmanager
@@ -193,6 +288,13 @@ def _env(**values):
                 os.environ[key] = value
 
 
+def _post_ok(sent):
+    def fake_post(api_key, payload, timeout_seconds=180):
+        sent.append((payload, timeout_seconds))
+        return {"id": f"resp-{len(sent)}", "usage": {"input_tokens": 1000, "output_tokens": 50}, "output_text": "{}"}
+    return fake_post
+
+
 class GatewayMainTests(unittest.TestCase):
     def _files(self, tmp: Path, context: dict, **override):
         (tmp / "context.json").write_text(json.dumps(context))
@@ -202,10 +304,36 @@ class GatewayMainTests(unittest.TestCase):
                 "--intended-write-prefix", PREFIX]
 
     def _main(self, argv):
-        with mock.patch.object(sys, "argv", ["api_gateway.py", *argv]), contextlib.redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["api_gateway.py", *argv]), contextlib.redirect_stdout(out):
             g.main()
+        return out.getvalue()
 
-    def test_quote_only_needs_no_key_and_bounds_every_priced_route_candidate(self):
+    def _reserve(self, argv):
+        """Run the quote step the way the workflow does; return the live-call arguments the workflow adds."""
+        quote_argv = [*argv[:argv.index("--output-dir")], "--output-dir", str(Path(argv[argv.index("--output-dir") + 1]).parent / "quote"),
+                      *argv[argv.index("--intended-write-prefix"):], "--quote-only"]
+        reserved = self._main(quote_argv).strip()
+        reservation = Path(quote_argv[quote_argv.index("--output-dir") + 1]) / "quote.json"
+        return ["--reservation", str(reservation), "--reserved-usd", reserved], reservation
+
+    def _blocked(self, argv, reason, tmp):
+        """Live run that must end before any network call: no model listing and no POST."""
+        with _env(OPENAI_API_KEY="mock-key"), \
+                mock.patch.object(g, "fetch_available_models", side_effect=AssertionError("no listing")) as listing, \
+                mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
+                self.assertRaisesRegex(SystemExit, re.escape(reason)):
+            self._main(argv)
+        post.assert_not_called()
+        listing.assert_not_called()
+        receipt = json.loads((tmp / "out/receipt.json").read_text())
+        self.assertEqual((receipt["input_tokens"], receipt["output_tokens"], receipt["estimated_cost_usd"]), (0, 0, 0.0))
+        self.assertEqual((receipt["attempt_count"], receipt["response_ids"]), (0, []))
+        self.assertEqual(receipt["blocked_reason"], reason)
+        self.assertIn(reason, json.loads((tmp / "out/output.json").read_text())["uncertainties"])
+        return receipt
+
+    def test_quote_only_needs_no_key_and_reserves_every_priced_route_candidate(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             env = {k: v for k, v in os.environ.items() if k != "OPENAI_API_KEY"}
@@ -213,61 +341,51 @@ class GatewayMainTests(unittest.TestCase):
                                  capture_output=True, text=True, env=env, cwd=raw)
             self.assertEqual(run.returncode, 0, run.stderr)
             quote = json.loads((tmp / "out/quote.json").read_text())
-            self.assertEqual(sorted(quote["per_model_upper_usd"]), g.route_candidates(ROUTE, g.PRICES_PER_MILLION))
-            self.assertEqual(quote["upper_usd"], max(quote["per_model_upper_usd"].values()))
-            self.assertAlmostEqual(float(run.stdout.strip()), quote["upper_usd"], places=7)
-            self.assertEqual(quote["context_hash"], _canon_sha(_context()))
+            self.assertEqual(quote["contract"], "API_REQUEST_RESERVATION_v1")
+            self.assertEqual(quote["status"], "RESERVED")
+            self.assertEqual(sorted(quote["requests"]), g.route_candidates(ROUTE, g.PRICES_PER_MILLION))
+            self.assertEqual(quote["reserved_usd"], max(r["upper_usd"] for r in quote["requests"].values()))
+            self.assertEqual(run.stdout.strip(), f"{quote['reserved_usd']:.8f}")
+            self.assertEqual(quote["context_sha256"], _canon_sha(_context()))
+            self.assertEqual(quote["bound_method"], "UTF8_BYTES_PLUS_FRAMING_v1")
+            self.assertEqual(quote["bound_basis"]["framing_allowance_basis"], "ENGINEERING_MARGIN_NOT_PROVIDER_PUBLISHED")
+            self.assertEqual(quote["estimate_usd_is"], "CALIBRATED_ESTIMATE_NOT_A_BOUND_NEVER_GATES")
             self.assertFalse((tmp / "out/receipt.json").exists())
 
-    def test_quote_only_fails_closed_above_the_single_request_cap(self):
+    def test_paid_mode_abstains_when_the_documented_upper_is_above_the_cap(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             run = subprocess.run([sys.executable, str(GATEWAY), *self._files(tmp, _context(1_000_000)), "--quote-only"],
                                  capture_output=True, text=True, cwd=raw)
             self.assertNotEqual(run.returncode, 0)
-            self.assertIn("PRE_POST_COST_BOUND_EXCEEDED", run.stderr)
+            self.assertIn("PAID_MODE_ABSTAINS_DOCUMENTED_UPPER_ABOVE_CAP", run.stderr)
             self.assertGreater(float(run.stdout.strip()), 3.0)
+            self.assertEqual(json.loads((tmp / "out/quote.json").read_text())["status"], "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP")
 
-    def test_live_run_above_the_cap_is_blocked_before_any_post(self):
-        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"):
-            tmp = Path(raw)
-            argv = self._files(tmp, _context(1_000_000))
-            with mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
-                    mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
-                    self.assertRaisesRegex(SystemExit, "PRE_POST_COST_BOUND_EXCEEDED"):
-                self._main(argv)
-            post.assert_not_called()
-            receipt = json.loads((tmp / "out/receipt.json").read_text())
-            self.assertEqual(receipt["status"], "BLOCKED_PRE_POST_COST_BOUND")
-            self.assertEqual((receipt["input_tokens"], receipt["output_tokens"], receipt["estimated_cost_usd"]), (0, 0, 0.0))
-            self.assertEqual(receipt["attempt_count"], 0)
-            self.assertGreater(receipt["pre_post_upper_usd"], 3.0)
-            self.assertIn("PRE_POST_COST_BOUND_EXCEEDED", json.loads((tmp / "out/output.json").read_text())["uncertainties"])
-
-    def test_live_run_calls_the_resolved_model_and_binds_full_context(self):
+    def test_live_run_with_its_reservation_calls_the_resolved_model_and_binds_full_context(self):
         sent = []
-
-        def fake_post(api_key, payload, timeout_seconds=180):
-            sent.append((payload, timeout_seconds))
-            return {"id": "resp-1", "usage": {"input_tokens": 1000, "output_tokens": 50}, "output_text": "{}"}
-
         prices = {**g.PRICES_PER_MILLION, "gpt-6.3-sol": {"input": 2.0, "output": 10.0}}
         context = _context()
         with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "PRICES_PER_MILLION", prices), \
                 mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol", "gpt-6.3-sol", "gpt-6.4-sol"]), \
-                mock.patch.object(g, "call_api", side_effect=fake_post):
+                mock.patch.object(g, "call_api", side_effect=_post_ok(sent)):
             tmp = Path(raw)
-            self._main(self._files(tmp, context, request_timeout_seconds=480))
+            argv = self._files(tmp, context, request_timeout_seconds=480)
+            extra, reservation_path = self._reserve(argv)
+            reservation = json.loads(reservation_path.read_text())
+            self._main([*argv, *extra])
             receipt = json.loads((tmp / "out/receipt.json").read_text())
             manifest_bytes = (tmp / "out/wire_manifest.json").read_bytes()
             expected_cost = g.estimate_cost("gpt-6.3-sol", 1000, 50)
         self.assertEqual(len(sent), 1)
         payload, timeout = sent[0]
         self.assertEqual((payload["model"], timeout), ("gpt-6.3-sol", 480))
+        self.assertEqual(g.sha256_bytes(g.canonical_bytes(payload)), reservation["requests"]["gpt-6.3-sol"]["request_sha256"])
         envelope = json.loads(payload["input"][1]["content"][0]["text"])
-        self.assertEqual(envelope["context_data"]["wire"]["contract"], "WEEKLY_WIRE_COMPACT_v1")
-        self.assertNotIn(DIGEST, json.dumps({k: v for k, v in envelope["context_data"].items() if k != "wire"}))
+        self.assertEqual(envelope["context_data"][wire.HEADER]["contract"], "WEEKLY_WIRE_COMPACT_v1")
+        self.assertEqual(receipt["reservation_check"]["result"], "VERIFIED")
+        self.assertEqual(receipt["reservation_check"]["reserved_usd"], reservation["reserved_usd"])
         self.assertEqual(receipt["model"], "gpt-6.3-sol")
         self.assertEqual(receipt["model_route"]["resolved"], "gpt-6.3-sol")
         self.assertEqual(receipt["model_route"]["newer_unpriced"], ["gpt-6.4-sol"])
@@ -276,6 +394,107 @@ class GatewayMainTests(unittest.TestCase):
         self.assertEqual(receipt["wire_manifest_sha256"], hashlib.sha256(manifest_bytes).hexdigest())
         self.assertEqual(receipt["estimated_cost_usd"], expected_cost)
         self.assertEqual(receipt["status"], "API_OUTPUT_INVALID")
+
+    def test_data_changed_after_reservation_is_blocked_even_when_the_new_price_is_under_3(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            argv = self._files(tmp, _context())
+            extra, reservation_path = self._reserve(argv)
+            changed = _context()
+            changed["daily"][0]["close"] = 99.0  # one analytical value differs from what was reserved
+            changed["note"] = "keep me, but longer than before"
+            (tmp / "context.json").write_text(json.dumps(changed))
+            receipt = self._blocked([*argv, *extra], "RESERVATION_MISMATCH:context_sha256", tmp)
+            self.assertEqual(receipt["status"], "BLOCKED_RESERVATION_MISMATCH")
+            self.assertLess(receipt["pre_post_upper_usd"], 3.0)
+            self.assertNotEqual(receipt["pre_post_upper_usd"], json.loads(reservation_path.read_text())["reserved_usd"])
+
+    def test_missing_or_foreign_reservation_is_blocked_with_zero_post(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            argv = self._files(tmp, _context())
+            self.assertEqual(self._blocked(argv, "RESERVATION_MISSING", tmp)["status"], "BLOCKED_RESERVATION_MISSING")
+            extra, reservation_path = self._reserve(argv)
+            reserved = extra[-1]
+            original = reservation_path.read_text()
+
+            def run(reason, *, prompt=None, registry_override=None, reservation_edit=None, reserved_usd=reserved, prices=None):
+                reservation_path.write_text(original)
+                (tmp / "prompt.txt").write_text(prompt or "weekly prompt")
+                live = list(argv)
+                if registry_override:
+                    sub = tmp / "other"
+                    sub.mkdir(exist_ok=True)
+                    live[live.index("--registry") + 1] = str(_registry(sub, **registry_override))
+                if reservation_edit:
+                    value = json.loads(original)
+                    reservation_edit(value)
+                    reservation_path.write_text(json.dumps(value))
+                with mock.patch.object(g, "PRICES_PER_MILLION", prices or g.PRICES_PER_MILLION):
+                    return self._blocked([*live, "--reservation", str(reservation_path), "--reserved-usd", reserved_usd], reason, tmp)
+
+            run("RESERVATION_MISMATCH:prompt_sha256", prompt="a different prompt")
+            run("RESERVATION_MISMATCH:registry_sha256", registry_override={"max_output_tokens": 7000})
+            run("RESERVATION_MISMATCH:pricing_sha256", prices={**g.PRICES_PER_MILLION, "gpt-6.2-sol": {"input": 1.0, "output": 5.0}})
+            run("RESERVATION_MISMATCH:budget_reserved_usd", reserved_usd="0.01")
+            run("RESERVATION_MISMATCH:budget_reserved_usd", reserved_usd="not-a-number")
+            run("RESERVATION_MISMATCH:status", reservation_edit=lambda r: r.update(status="ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP"))
+            run("RESERVATION_MISMATCH:task", reservation_edit=lambda r: r.update(task="WEEKLY_ADVERSARIAL_REVIEW"))
+            run("RESERVATION_MISMATCH:wire_sha256", reservation_edit=lambda r: r.update(wire_sha256="0" * 64))
+            run("RESERVATION_MISMATCH:contract", reservation_edit=lambda r: r.update(contract="API_REQUEST_QUOTE_v1"))
+            reservation_path.write_text("[]")
+            self._blocked([*argv, *extra], "RESERVATION_MISMATCH:unreadable", tmp)
+
+    def test_reserved_request_digest_and_model_must_match_the_post(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            argv = self._files(tmp, _context())
+            extra, reservation_path = self._reserve(argv)
+            original = json.loads(reservation_path.read_text())
+            for reason, edit in (("RESERVATION_MISMATCH:request_sha256", lambda r: r["requests"]["gpt-6.2-sol"].update(request_sha256="0" * 64)),
+                                 ("RESERVATION_MISMATCH:model_not_reserved", lambda r: r.update(requests={})),
+                                 ("RESERVATION_MISMATCH:upper_usd", lambda r: r["requests"]["gpt-6.2-sol"].update(upper_usd=0.001))):
+                with self.subTest(reason):
+                    value = json.loads(json.dumps(original))
+                    edit(value)
+                    reservation_path.write_text(json.dumps(value))
+                    with _env(OPENAI_API_KEY="mock-key"), \
+                            mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
+                            mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
+                            self.assertRaisesRegex(SystemExit, re.escape(reason)):
+                        self._main([*argv, *extra])
+                    post.assert_not_called()
+                    receipt = json.loads((tmp / "out/receipt.json").read_text())
+                    self.assertEqual((receipt["status"], receipt["attempt_count"]), ("BLOCKED_RESERVATION_MISMATCH", 0))
+
+    def test_routed_task_without_reservation_is_blocked_above_the_cap_before_any_post(self):
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"):
+            tmp = Path(raw)
+            argv = self._files(tmp, _context(1_000_000), reservation_required=None)
+            with mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
+                    mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
+                    self.assertRaisesRegex(SystemExit, "PRE_POST_COST_BOUND_EXCEEDED"):
+                self._main(argv)
+            post.assert_not_called()
+            receipt = json.loads((tmp / "out/receipt.json").read_text())
+            self.assertEqual(receipt["status"], "BLOCKED_PRE_POST_COST_BOUND")
+            self.assertEqual((receipt["input_tokens"], receipt["output_tokens"], receipt["attempt_count"]), (0, 0, 0))
+            self.assertGreater(receipt["pre_post_upper_usd"], 3.0)
+            self.assertNotIn("reservation_check", receipt)
+
+    def test_task_without_route_keeps_its_earlier_behaviour(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
+                mock.patch.object(g, "fetch_available_models", side_effect=AssertionError("no listing without a route")), \
+                mock.patch.object(g, "call_api", side_effect=_post_ok(sent)):
+            tmp = Path(raw)
+            self._main(self._files(tmp, _context(400_000), model="gpt-6.1-terra", model_route=None,
+                                   reservation_required=None, wire_contract=None))
+            receipt = json.loads((tmp / "out/receipt.json").read_text())
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(receipt["model"], "gpt-6.1-terra")
+        self.assertNotIn("pre_post_upper_usd", receipt)
+        self.assertNotIn("reservation_check", receipt)
 
     def test_dry_run_reads_no_model_list_and_stays_on_floor(self):
         with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
@@ -286,6 +505,13 @@ class GatewayMainTests(unittest.TestCase):
         self.assertEqual(receipt["model"], "gpt-6.2-sol")
         self.assertEqual(receipt["model_route"]["state"], "AVAILABILITY_UNREAD_FLOOR")
 
+    def test_reservation_cannot_be_combined_with_background_or_be_malformed(self):
+        for override in ({"recoverable_background": True}, {"reservation_required": "yes"}):
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as raw, \
+                    mock.patch.object(g, "call_api", side_effect=AssertionError("no POST")), \
+                    self.assertRaisesRegex(SystemExit, "RESERVATION_CONFIG_INVALID"):
+                self._main(self._files(Path(raw), _context(), **override))
+
     def test_background_gate_checks_the_resolved_model(self):
         prices = {**g.PRICES_PER_MILLION, "gpt-6.3-sol": {"input": 2.0, "output": 10.0}}
         context = {**_context(), "private_data_included": False, "public_source_only": True, "authority": "ADVISORY_READ_ONLY"}
@@ -294,7 +520,7 @@ class GatewayMainTests(unittest.TestCase):
                 mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol", "gpt-6.3-sol"]), \
                 mock.patch.object(g, "call_api", side_effect=AssertionError("no POST")):
             argv = self._files(Path(raw), context, reasoning_effort="max", recoverable_background=True,
-                               public_background_storage_authorized=True)
+                               public_background_storage_authorized=True, reservation_required=None)
             with self.assertRaisesRegex(SystemExit, "BACKGROUND_PUBLIC_SOURCE_OR_OWNER_GATE_FAILED"):
                 self._main(argv)
 
@@ -308,6 +534,10 @@ class OwnerDecisionWiringTests(unittest.TestCase):
                 self.assertEqual(tasks[name]["model_route"], ROUTE)
                 self.assertEqual(g.validate_route(tasks[name]), ROUTE)
         weekly = tasks[TASK]
+        self.assertIs(weekly["reservation_required"], True)
+        for name in ("WEEKLY_ADVERSARIAL_REVIEW", "MASTER_MONDAY_PREP_SHADOW"):
+            self.assertNotIn("reservation_required", tasks[name])  # not claimed: see the PR's per-task wiring table
+        self.assertIs(tasks["MASTER_MONDAY_PREP_SHADOW"]["manual_only"], True)
         self.assertEqual((weekly["max_output_tokens"], weekly["max_attempts"]), (8000, 1))
         self.assertEqual(weekly["wire_contract"], "WEEKLY_WIRE_COMPACT_v1")
         self.assertEqual(weekly["request_timeout_seconds"], 480)
@@ -325,8 +555,13 @@ class OwnerDecisionWiringTests(unittest.TestCase):
         api = text.split("      - name: Run Sol calibration", 1)[1].split("      - name:", 1)[0]
         quote = re.search(r"api_gateway\.py (.*?) --quote-only", " ".join(quote_step.split())).group(1)
         call = re.search(r"api_gateway\.py (.*)", " ".join(api.split())).group(1)
+        reservation = re.search(r"--reservation (\S+) --reserved-usd \"\$RESERVED_USD\"\Z", call)
+        self.assertIsNotNone(reservation, call)
+        quote_dir = re.search(r"--output-dir (\S+)", quote).group(1)
+        self.assertEqual(reservation.group(1), quote_dir + "/quote.json")
+        self.assertIn("RESERVED_USD: ${{ steps.quote.outputs.request_upper_usd }}", api)
         strip_out = lambda s: re.sub(r"--output-dir \S+", "", s).split()
-        self.assertEqual(strip_out(quote), strip_out(call))
+        self.assertEqual(strip_out(quote), strip_out(call[:reservation.start()]))
         self.assertIn("API_INTELLIGENCE_POLICY_v2.json", quote_step)
         # Assign first, then write the output: a failing quote fails the step (bash -e), skipping budget and API.
         self.assertIn('request_upper_usd="$(python scripts/api_agent/api_gateway.py', quote_step)

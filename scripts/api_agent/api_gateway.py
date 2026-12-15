@@ -35,10 +35,18 @@ MODEL_ID = re.compile(r"\Agpt-(\d+)(?:\.(\d+))?-(luna|terra|sol|astra)\Z")
 ROUTE_FAMILIES = {"sol"}
 ROUTE_POLICY = "NEWEST_AVAILABLE_PRICED"
 MODELS_URL = "https://api.openai.com/v1/models"
-# Pre-POST input-token estimate, calibrated on the W50 weekly request (405,576 estimated vs 416,884 billed, 2.7% low)
-# and then raised by PRE_POST_TOKEN_MARGIN. Hex digests tokenize densely, so they count at 2 bytes per token.
+# Pre-POST input-token ESTIMATE, calibrated on the W50 weekly request. It is reported for information only and never
+# gates anything: a calibrated estimate is not an upper bound.
 PRE_POST_TOKEN_MARGIN = 1.15
 PRE_POST_TOKEN_OVERHEAD = 2_000
+# Pre-POST input-token UPPER BOUND, the only figure that gates a paid call. A byte-level BPE tokenizer never emits more
+# tokens than the UTF-8 bytes of the text it encodes, so the bound is: the UTF-8 bytes of the user data text, plus the
+# compact JSON bytes of everything else in the request (instruction, schema, settings), plus a fixed allowance for
+# message-framing tokens the provider adds. The framing allowance is an engineering margin, not a provider-published
+# figure. When the bound prices above the single-request cap, paid mode abstains.
+INPUT_BOUND_METHOD = "UTF8_BYTES_PLUS_FRAMING_v1"
+INPUT_BOUND_FRAMING_TOKENS = 4_096
+RESERVATION_CONTRACT = "API_REQUEST_RESERVATION_v1"
 
 
 def model_version(model: Any) -> tuple[int, int, str] | None:
@@ -101,18 +109,103 @@ def fetch_available_models(api_key: str, timeout_seconds: int = 30) -> list[str]
 
 
 def estimate_input_tokens(payload: dict[str, Any]) -> int:
-    """Conservative pre-POST input-token estimate for a request payload (not an exact count)."""
+    """Calibrated pre-POST input-token ESTIMATE (information only; never a bound and never a gate)."""
     text = json.dumps(payload, sort_keys=True)
     hex_chars = sum(len(m) for m in re.findall(r"[0-9a-f]{32,128}", text))
     raw = hex_chars / 2.0 + (len(text) - hex_chars) / 3.1
     return int(math.ceil(raw * PRE_POST_TOKEN_MARGIN)) + PRE_POST_TOKEN_OVERHEAD
 
 
-def request_upper_usd(model: str, payload: dict[str, Any], task_cfg: dict[str, Any]) -> float:
-    """Upper bound for every POST the gateway may make for this task, priced the way the post-hoc check prices it."""
+def input_token_bound(payload: dict[str, Any]) -> int:
+    """Input-token upper bound under INPUT_BOUND_METHOD (see the comment on INPUT_BOUND_FRAMING_TOKENS)."""
+    texts: list[str] = []
+
+    def frame(node: Any) -> Any:
+        if isinstance(node, dict):
+            if node.get("type") == "input_text" and isinstance(node.get("text"), str):
+                texts.append(node["text"])
+                return {**node, "text": ""}
+            return {k: frame(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [frame(v) for v in node]
+        return node
+
+    frame_json = json.dumps(frame(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return len(frame_json.encode("utf-8")) + sum(len(t.encode("utf-8")) for t in texts) + INPUT_BOUND_FRAMING_TOKENS
+
+
+def _attempts_and_output(task_cfg: dict[str, Any]) -> tuple[int, int]:
     attempts = 1 if task_cfg.get("recoverable_background") is True else api_attempt_limit(task_cfg)
     output_upper = int(task_cfg["max_output_tokens"]) + (retry_output_token_limit(task_cfg) if attempts == 2 else 0)
+    return attempts, output_upper
+
+
+def request_upper_usd(model: str, payload: dict[str, Any], task_cfg: dict[str, Any]) -> float:
+    """Upper bound for every POST the gateway may make for this task, priced the way the post-hoc check prices it."""
+    attempts, output_upper = _attempts_and_output(task_cfg)
+    return estimate_cost(model, attempts * input_token_bound(payload), output_upper)
+
+
+def request_estimate_usd(model: str, payload: dict[str, Any], task_cfg: dict[str, Any]) -> float:
+    """Calibrated estimate of the same, reported next to the bound and never used as one."""
+    attempts, output_upper = _attempts_and_output(task_cfg)
     return estimate_cost(model, attempts * estimate_input_tokens(payload), output_upper)
+
+
+def reservation_bindings(task: str, registry_path: Path, prompt: str, context: Any, wire_contract: Any,
+                         wire_context: Any) -> dict[str, Any]:
+    """What a reservation binds: task, registry and pricing, gateway code, prompt, full and serialized data."""
+    return {"contract": RESERVATION_CONTRACT, "task": task,
+            "registry_sha256": sha256_bytes(registry_path.read_bytes()),
+            "pricing_sha256": sha256_bytes(canonical_bytes(PRICES_PER_MILLION)),
+            "gateway_sha256": sha256_bytes(Path(__file__).read_bytes()),
+            "prompt_sha256": sha256_bytes(prompt.encode()),
+            "context_sha256": sha256_bytes(canonical_bytes(context)),
+            "wire_contract": wire_contract,
+            "wire_sha256": sha256_bytes(canonical_bytes(wire_context)),
+            "bound_method": INPUT_BOUND_METHOD}
+
+
+def reservation_static_failure(reservation_path: Path | None, budget_reserved_usd: str | None,
+                               bindings: dict[str, Any], hard_stop: float) -> tuple[str | None, dict[str, Any] | None]:
+    """(failure reason or None, the reservation) for everything that does not depend on the resolved model."""
+    if reservation_path is None or not reservation_path.is_file():
+        return "RESERVATION_MISSING", None
+    try:
+        reservation = json.loads(reservation_path.read_text())
+    except (OSError, ValueError):
+        return "RESERVATION_MISMATCH:unreadable", None
+    if not isinstance(reservation, dict):
+        return "RESERVATION_MISMATCH:unreadable", None
+    for key, value in bindings.items():
+        if reservation.get(key) != value:
+            return f"RESERVATION_MISMATCH:{key}", reservation
+    reserved = reservation.get("reserved_usd")
+    if reservation.get("status") != "RESERVED":
+        return "RESERVATION_MISMATCH:status", reservation
+    if type(reserved) not in (int, float) or not math.isfinite(reserved) or not 0 < reserved <= hard_stop:
+        return "RESERVATION_MISMATCH:reserved_usd", reservation
+    try:
+        budget = float(budget_reserved_usd) if budget_reserved_usd is not None else None
+    except ValueError:
+        budget = None
+    if budget is None or f"{budget:.8f}" != f"{reserved:.8f}":
+        # The lane and global budget guards must have reserved exactly the amount this reservation states.
+        return "RESERVATION_MISMATCH:budget_reserved_usd", reservation
+    return None, reservation
+
+
+def reservation_request_failure(reservation: dict[str, Any], model: str, request_hash: str, upper: float,
+                                hard_stop: float) -> str | None:
+    """The exact request about to be POSTed must be the one reserved, and still price within the reservation."""
+    entry = (reservation.get("requests") or {}).get(model) if isinstance(reservation.get("requests"), dict) else None
+    if not isinstance(entry, dict):
+        return "RESERVATION_MISMATCH:model_not_reserved"
+    if entry.get("request_sha256") != request_hash:
+        return "RESERVATION_MISMATCH:request_sha256"
+    if upper > reservation["reserved_usd"] or upper > hard_stop or entry.get("upper_usd") != upper:
+        return "RESERVATION_MISMATCH:upper_usd"
+    return None
 
 
 FORBIDDEN_KEYS = {"portfolio_action", "trade_action", "buy", "sell", "position_size", "framework_state_change", "model_weight_change", "canonical_promotion"}
@@ -343,11 +436,13 @@ def build_request(task: str, task_cfg: dict[str, Any], prompt: str, context: dic
     if uses_v62_wire(task_cfg["model"]):
         if task_cfg["reasoning_effort"] not in {"low", "medium", "high", "xhigh", "max"}:
             raise ValueError("GPT_62_REASONING_EFFORT_NOT_ADMITTED")
+        # Compact, UTF-8 serialization: the same JSON value with fewer bytes, so fewer tokens and a tighter bound.
+        data_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return {
             "model": task_cfg["model"], "reasoning": {"effort": task_cfg["reasoning_effort"]},
             "store": False, "max_output_tokens": task_cfg["max_output_tokens"],
             "input": [{"role": "developer", "content": instruction},
-                      {"role": "user", "content": [{"type": "input_text", "text": json.dumps(envelope, sort_keys=True)}]}],
+                      {"role": "user", "content": [{"type": "input_text", "text": data_text}]}],
             "text": {"format": {"type": "json_schema", "name": "framework_shadow_output_v3", "strict": True, "schema": output_schema(task)}},
         }
     return {
@@ -439,7 +534,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", required=True);parser.add_argument("--registry", type=Path, required=True);parser.add_argument("--prompt-file", type=Path, required=True)
     parser.add_argument("--context-file", type=Path, required=True);parser.add_argument("--output-dir", type=Path, required=True);parser.add_argument("--intended-write-prefix", required=True);parser.add_argument("--dry-run", action="store_true");parser.add_argument("--resume-background", action="store_true")
-    parser.add_argument("--quote-only", action="store_true", help="no POST: print the request's conservative USD upper bound and write quote.json")
+    parser.add_argument("--quote-only", action="store_true", help="no POST: write the reservation quote.json for this exact request and print its documented USD upper bound")
+    parser.add_argument("--reservation", type=Path, default=None, help="quote.json from --quote-only; required live for tasks with reservation_required")
+    parser.add_argument("--reserved-usd", default=None, help="the amount the budget guards reserved; must equal the reservation")
     args = parser.parse_args()
     registry = load_registry(args.registry);task_cfg = registry["tasks"].get(args.task)
     if not task_cfg: raise SystemExit("unknown_task")
@@ -448,6 +545,10 @@ def main() -> None:
     prompt = args.prompt_file.read_text();context = json.loads(args.context_file.read_text())
     hard_stop = float(registry["single_run_hard_stop_usd"])
     route = validate_route(task_cfg)
+    background = task_cfg.get("recoverable_background") is True
+    reservation_required = task_cfg.get("reservation_required") is True
+    if task_cfg.get("reservation_required") not in (None, True, False) or (reservation_required and background):
+        raise SystemExit("RESERVATION_CONFIG_INVALID")
     wire_contract = task_cfg.get("wire_contract")
     wire_manifest = None
     if wire_contract is not None:
@@ -461,20 +562,29 @@ def main() -> None:
         wire_context, wire_manifest = wire_module.compact(context)
     else:
         wire_context = context
+    bindings = reservation_bindings(args.task, args.registry, prompt, context, wire_contract, wire_context)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.quote_only:
-        # Budget steps run before the API step and cannot read the model list, so quote the dearest model the route
-        # could resolve to. Whatever the API step then picks costs at most this.
+        # Budget steps run before the API step and cannot read the model list, so reserve every model the route could
+        # resolve to and the dearest of their documented upper bounds. The live call must match one of these requests.
         models = route_candidates(route, PRICES_PER_MILLION) if route else [task_cfg["model"]]
-        uppers = {m: request_upper_usd(m, build_request(args.task, {**task_cfg, "model": m}, prompt, wire_context), task_cfg) for m in models}
-        upper = max(uppers.values())
-        quote = {"contract": "API_REQUEST_QUOTE_v1", "task": args.task, "upper_usd": upper, "per_model_upper_usd": uppers,
-                 "single_run_hard_stop_usd": hard_stop, "estimate": "PRE_POST_CALIBRATED_ESTIMATE_NOT_EXACT_COUNT",
-                 "wire_contract": wire_contract, "context_hash": sha256_bytes(canonical_bytes(context))}
+        requests = {}
+        for m in models:
+            payload = build_request(args.task, {**task_cfg, "model": m}, prompt, wire_context)
+            requests[m] = {"request_sha256": sha256_bytes(canonical_bytes(payload)), "input_token_bound": input_token_bound(payload),
+                           "upper_usd": request_upper_usd(m, payload, task_cfg), "estimate_usd": request_estimate_usd(m, payload, task_cfg)}
+        upper = max(r["upper_usd"] for r in requests.values())
+        status = "RESERVED" if upper <= hard_stop else "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP"
+        quote = {**bindings, "status": status, "reserved_usd": upper, "single_request_cap_usd": hard_stop, "requests": requests,
+                 "bound_basis": {"input": "UTF-8 bytes of the data text + compact JSON bytes of the rest of the request (byte-level BPE: tokens <= bytes)",
+                                 "framing_allowance_tokens": INPUT_BOUND_FRAMING_TOKENS,
+                                 "framing_allowance_basis": "ENGINEERING_MARGIN_NOT_PROVIDER_PUBLISHED",
+                                 "pricing": "estimate_cost: cache-write input rate, long-context rates above 272k, all attempts"},
+                 "estimate_usd_is": "CALIBRATED_ESTIMATE_NOT_A_BOUND_NEVER_GATES"}
         (args.output_dir / "quote.json").write_bytes(canonical_bytes(quote))
         print(f"{upper:.8f}")
-        if upper > hard_stop:
-            raise SystemExit(f"PRE_POST_COST_BOUND_EXCEEDED:{upper}")
+        if status != "RESERVED":
+            raise SystemExit(f"PAID_MODE_ABSTAINS_DOCUMENTED_UPPER_ABOVE_CAP:{upper}")
         return
     live = not args.dry_run
     if (live and args.task == "WEEKLY_CALIBRATION_SHADOW"
@@ -482,11 +592,16 @@ def main() -> None:
             and os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
         # Checked before any network call, including the nonbillable model listing.
         raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
-    available = fetch_available_models(os.environ["OPENAI_API_KEY"]) if route and live and os.environ.get("OPENAI_API_KEY") else None
+    blocked_reason: str | None = None
+    reservation: dict[str, Any] | None = None
+    if live and reservation_required:
+        # Checked before any network call: a missing or foreign reservation never reaches the model listing or a POST.
+        blocked_reason, reservation = reservation_static_failure(args.reservation, args.reserved_usd, bindings, hard_stop)
+    available = (fetch_available_models(os.environ["OPENAI_API_KEY"])
+                 if route and live and blocked_reason is None and os.environ.get("OPENAI_API_KEY") else None)
     model, route_evidence = resolve_model_route(task_cfg, available)
     run_cfg = {**task_cfg, "model": model}
     request_payload = build_request(args.task, run_cfg, prompt, wire_context)
-    background = task_cfg.get("recoverable_background") is True
     if args.resume_background and not background:
         raise SystemExit("BACKGROUND_RECOVERY_NOT_AUTHORIZED")
     if background:
@@ -502,8 +617,8 @@ def main() -> None:
             raise SystemExit("BACKGROUND_PUBLIC_SOURCE_OR_OWNER_GATE_FAILED")
         request_payload = {**request_payload, "background": True, "store": True}
     request_hash = sha256_bytes(canonical_bytes(request_payload))
-    pre_post_upper = request_upper_usd(model, request_payload, run_cfg)
-    pre_post_blocked = False
+    # Only routed tasks carry the documented pre-POST bound; other tasks keep their earlier behaviour.
+    pre_post_upper = request_upper_usd(model, request_payload, run_cfg) if route or reservation_required else None
     responses: list[dict[str, Any]] = []
     errors: list[str] = []
     output: dict[str, Any] | None = None
@@ -513,9 +628,13 @@ def main() -> None:
     else:
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
-        if pre_post_upper > hard_stop:
+        if blocked_reason is None and reservation_required:
+            blocked_reason = reservation_request_failure(reservation, model, request_hash, pre_post_upper, hard_stop)
+        if blocked_reason is None and pre_post_upper is not None and pre_post_upper > hard_stop:
             # Fail closed before any POST: the request could price above the single-request cap.
-            pre_post_blocked = True
+            blocked_reason = "PRE_POST_COST_BOUND_EXCEEDED"
+        if blocked_reason is not None:
+            pass  # Zero POST.
         elif background:
             # Lazy import preserves dynamic source-schema inspections that load
             # api_gateway.py as a standalone module via importlib.
@@ -547,16 +666,28 @@ def main() -> None:
         i, o = usage_of(response);input_tokens += i;output_tokens += o
     cost = estimate_cost(model, input_tokens, output_tokens)
     cost_exceeded = cost > hard_stop
-    accepted = output is not None and not cost_exceeded and not pre_post_blocked
-    if pre_post_blocked:
-        output = blocked_output("PRE_POST_COST_BOUND_EXCEEDED", args.task)
+    accepted = output is not None and not cost_exceeded and blocked_reason is None
+    if blocked_reason is not None:
+        output = blocked_output(blocked_reason, args.task)
     elif cost_exceeded:
         output = blocked_output("SINGLE_RUN_COST_EXCEEDED", args.task)
     elif output is None:
         output = blocked_output("API_OUTPUT_INVALID_AFTER_BOUNDED_RETRY", args.task)
     output_bytes = canonical_bytes(output)
-    status = "BLOCKED_PRE_POST_COST_BOUND" if pre_post_blocked else "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
-    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"], "pre_post_upper_usd": pre_post_upper}
+    if blocked_reason is not None:
+        status = "BLOCKED_PRE_POST_COST_BOUND" if blocked_reason == "PRE_POST_COST_BOUND_EXCEEDED" else "BLOCKED_" + blocked_reason.split(":")[0]
+    else:
+        status = "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
+    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"]}
+    if pre_post_upper is not None:
+        receipt.update({"pre_post_upper_usd": pre_post_upper, "pre_post_bound_method": INPUT_BOUND_METHOD,
+                        "pre_post_estimate_usd": request_estimate_usd(model, request_payload, run_cfg)})
+    if reservation_required and live:
+        receipt["reservation_check"] = {"result": blocked_reason or "VERIFIED",
+                                        "reserved_usd": reservation.get("reserved_usd") if isinstance(reservation, dict) else None,
+                                        "reservation_sha256": sha256_bytes(args.reservation.read_bytes()) if args.reservation and args.reservation.is_file() else None}
+    if blocked_reason is not None:
+        receipt["blocked_reason"] = blocked_reason
     if route_evidence is not None:
         receipt["model_route"] = route_evidence
     if wire_manifest is not None:
@@ -565,8 +696,8 @@ def main() -> None:
         receipt.update({"wire_contract": wire_contract, "wire_context_hash": sha256_bytes(canonical_bytes(wire_context)),
                         "wire_manifest_sha256": sha256_bytes(manifest_bytes)})
     (args.output_dir / "output.json").write_bytes(output_bytes);(args.output_dir / "receipt.json").write_bytes(canonical_bytes(receipt));print(json.dumps(receipt, sort_keys=True))
-    if pre_post_blocked:
-        raise SystemExit(f"PRE_POST_COST_BOUND_EXCEEDED:{pre_post_upper}")
+    if blocked_reason is not None:
+        raise SystemExit(f"{blocked_reason}:{pre_post_upper}" if blocked_reason == "PRE_POST_COST_BOUND_EXCEEDED" else blocked_reason)
     if cost_exceeded:
         raise SystemExit(f"single_run_cost_exceeded:{cost}")
 
