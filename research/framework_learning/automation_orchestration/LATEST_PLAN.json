@@ -9,7 +9,7 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "8d12bf90a171beed5db4514c84dd15380cd527787d606aaeff613257cc96fc60",
+  "fingerprint": "3c776c513f9e44ece2f0496856aef61a8990c0c3ada27df0461bf478c806ac31",
   "fleet": {
     "amber_count": 37,
     "green_count": 169,
@@ -18,7 +18,7 @@
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-15T12:59:36Z",
+  "generated_at_utc": "2026-12-15T23:45:18Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -33,7 +33,12 @@
   "items": [
     {
       "cluster_id": null,
-      "existing_remediation": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "85d1da8fb1762b6310ab",
+        "state": "OBSERVED"
+      },
       "failure_streak": 1,
       "findings": [
         "LATEST_RUN_FAILED"
@@ -53,10 +58,10 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "OPERATIONS_DASHBOARD_STALE_HANDOFF_POINTER_TRUTH",
-        "route": "EVIDENCE",
-        "signature": "dbafb3a6d059c6375c6e",
-        "state": "POST_FIX_OBSERVATION"
+        "finding": "REPEATED_CONSECUTIVE_FAILURES",
+        "route": "CODEX_PR",
+        "signature": "f465ac0ed69d2fe7f10d",
+        "state": "CODEX_READY"
       },
       "failure_streak": 2,
       "findings": [
