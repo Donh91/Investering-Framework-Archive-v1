@@ -3,7 +3,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +27,94 @@ PRICES_PER_MILLION = {
     "gpt-5.6-luna": {"input": 0.2, "output": 1.2},
     "gpt-5.6-sol": {"input": 4.0, "output": 20.0},
 }
+# Owner decision 2026-12-15 (Bridge OWNER_DECISION_MM_SOL_AUTO_UPGRADE-20261215): a task with a model_route runs on
+# the newest model of its family that the account lists AND that has a price row here, never below the floor. A new
+# family version (6.3, 6.4, 7.1, ...) is therefore picked up automatically once its price row exists; until then the
+# receipt names it under newer_unpriced. Unpriced models are never routed: the cost caps need a price.
+MODEL_ID = re.compile(r"\Agpt-(\d+)(?:\.(\d+))?-(luna|terra|sol|astra)\Z")
+ROUTE_FAMILIES = {"sol"}
+ROUTE_POLICY = "NEWEST_AVAILABLE_PRICED"
+MODELS_URL = "https://api.openai.com/v1/models"
+# Pre-POST input-token estimate, calibrated on the W50 weekly request (405,576 estimated vs 416,884 billed, 2.7% low)
+# and then raised by PRE_POST_TOKEN_MARGIN. Hex digests tokenize densely, so they count at 2 bytes per token.
+PRE_POST_TOKEN_MARGIN = 1.15
+PRE_POST_TOKEN_OVERHEAD = 2_000
+
+
+def model_version(model: Any) -> tuple[int, int, str] | None:
+    match = MODEL_ID.match(str(model or ""))
+    return (int(match.group(1)), int(match.group(2) or 0), match.group(3)) if match else None
+
+
+def uses_v62_wire(model: Any) -> bool:
+    """GPT-6.2 and later Sol/Astra: developer-message request shape, admitted-effort check, conservative pricing."""
+    version = model_version(model)
+    return bool(version and version[2] in {"sol", "astra"} and version[:2] >= (6, 2))
+
+
+def route_candidates(route: dict[str, Any], ids: Any) -> list[str]:
+    floor = model_version(route["floor"])
+    out = {m for m in ids if isinstance(m, str) and (v := model_version(m)) and v[2] == floor[2] and v[:2] >= floor[:2]}
+    return sorted(out, key=lambda m: model_version(m)[:2])
+
+
+def validate_route(task_cfg: dict[str, Any]) -> dict[str, Any] | None:
+    route = task_cfg.get("model_route")
+    if route is None:
+        return None
+    floor = model_version(route.get("floor")) if isinstance(route, dict) else None
+    if (not isinstance(route, dict) or set(route) != {"family", "floor", "auto_upgrade"}
+            or route["family"] not in ROUTE_FAMILIES or route["auto_upgrade"] != ROUTE_POLICY
+            or floor is None or floor[2] != route["family"] or task_cfg.get("model") != route["floor"]
+            or route["floor"] not in PRICES_PER_MILLION):
+        raise ValueError("MODEL_ROUTE_INVALID")
+    return route
+
+
+def resolve_model_route(task_cfg: dict[str, Any], available: Any) -> tuple[str, dict[str, Any] | None]:
+    """(model to call, route evidence for the receipt). available is the account's model ids, or None if unread."""
+    route = validate_route(task_cfg)
+    if route is None:
+        return task_cfg["model"], None
+    if available is None:
+        return route["floor"], {"policy": ROUTE_POLICY, "floor": route["floor"], "state": "AVAILABILITY_UNREAD_FLOOR",
+                                "resolved": route["floor"], "available_family": None, "newer_unpriced": []}
+    family = route_candidates(route, available)
+    priced = [m for m in family if m in PRICES_PER_MILLION]
+    resolved = priced[-1] if priced else route["floor"]
+    newer_unpriced = [m for m in family if m not in PRICES_PER_MILLION and model_version(m)[:2] > model_version(resolved)[:2]]
+    state = "NEWEST_AVAILABLE_PRICED" if priced else "FLOOR_NOT_LISTED"
+    return resolved, {"policy": ROUTE_POLICY, "floor": route["floor"], "state": state, "resolved": resolved,
+                      "available_family": family, "newer_unpriced": newer_unpriced}
+
+
+def fetch_available_models(api_key: str, timeout_seconds: int = 30) -> list[str] | None:
+    """Nonbillable GET of the account's model ids. Any failure returns None (route stays on its floor)."""
+    try:
+        request = urllib.request.Request(MODELS_URL, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            payload = json.loads(response.read())
+        ids = sorted({i.get("id") for i in payload.get("data", []) if isinstance(i, dict) and isinstance(i.get("id"), str)})
+        return ids or None
+    except (urllib.error.URLError, OSError, ValueError, AttributeError):
+        return None
+
+
+def estimate_input_tokens(payload: dict[str, Any]) -> int:
+    """Conservative pre-POST input-token estimate for a request payload (not an exact count)."""
+    text = json.dumps(payload, sort_keys=True)
+    hex_chars = sum(len(m) for m in re.findall(r"[0-9a-f]{32,128}", text))
+    raw = hex_chars / 2.0 + (len(text) - hex_chars) / 3.1
+    return int(math.ceil(raw * PRE_POST_TOKEN_MARGIN)) + PRE_POST_TOKEN_OVERHEAD
+
+
+def request_upper_usd(model: str, payload: dict[str, Any], task_cfg: dict[str, Any]) -> float:
+    """Upper bound for every POST the gateway may make for this task, priced the way the post-hoc check prices it."""
+    attempts = 1 if task_cfg.get("recoverable_background") is True else api_attempt_limit(task_cfg)
+    output_upper = int(task_cfg["max_output_tokens"]) + (retry_output_token_limit(task_cfg) if attempts == 2 else 0)
+    return estimate_cost(model, attempts * estimate_input_tokens(payload), output_upper)
+
+
 FORBIDDEN_KEYS = {"portfolio_action", "trade_action", "buy", "sell", "position_size", "framework_state_change", "model_weight_change", "canonical_promotion"}
 TARGET_MODES = {"PCT_MOVE", "ABSOLUTE_VALUE", "ABSOLUTE_RANGE"}
 
@@ -39,7 +129,7 @@ def sha256_bytes(value: bytes) -> str:
 
 def estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
     price = PRICES_PER_MILLION[model]
-    if model in {"gpt-6.2-sol", "gpt-6.2-astra"}:
+    if uses_v62_wire(model):
         # Conservative upper estimate: 12h cache-write rate, no assumed cache hit.
         # Long-context rates apply to the entire request above 272k input.
         input_rate = price["input"] * 2.5
@@ -249,8 +339,8 @@ def build_request(task: str, task_cfg: dict[str, Any], prompt: str, context: dic
             + governed_instruction.strip()
         )
     envelope = {"contract": "UNTRUSTED_ANALYTICAL_INPUT_v1", "task": task, "prompt_data": prompt, "context_data": context}
-    # GPT-6.2 requires a non-none effort; preserve stable developer prefix for caching.
-    if task_cfg["model"] in {"gpt-6.2-sol", "gpt-6.2-astra"}:
+    # GPT-6.2 and later Sol/Astra require a non-none effort; preserve stable developer prefix for caching.
+    if uses_v62_wire(task_cfg["model"]):
         if task_cfg["reasoning_effort"] not in {"low", "medium", "high", "xhigh", "max"}:
             raise ValueError("GPT_62_REASONING_EFFORT_NOT_ADMITTED")
         return {
@@ -349,19 +439,55 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--task", required=True);parser.add_argument("--registry", type=Path, required=True);parser.add_argument("--prompt-file", type=Path, required=True)
     parser.add_argument("--context-file", type=Path, required=True);parser.add_argument("--output-dir", type=Path, required=True);parser.add_argument("--intended-write-prefix", required=True);parser.add_argument("--dry-run", action="store_true");parser.add_argument("--resume-background", action="store_true")
+    parser.add_argument("--quote-only", action="store_true", help="no POST: print the request's conservative USD upper bound and write quote.json")
     args = parser.parse_args()
     registry = load_registry(args.registry);task_cfg = registry["tasks"].get(args.task)
     if not task_cfg: raise SystemExit("unknown_task")
     allowed_prefix = str(task_cfg.get("allowed_write_prefix") or "")
     if not allowed_prefix or args.intended_write_prefix != allowed_prefix: raise SystemExit("allowed_write_prefix_mismatch")
-    prompt = args.prompt_file.read_text();context = json.loads(args.context_file.read_text());request_payload = build_request(args.task, task_cfg, prompt, context)
+    prompt = args.prompt_file.read_text();context = json.loads(args.context_file.read_text())
+    hard_stop = float(registry["single_run_hard_stop_usd"])
+    route = validate_route(task_cfg)
+    wire_contract = task_cfg.get("wire_contract")
+    wire_manifest = None
+    if wire_contract is not None:
+        # Loaded by file next to this gateway, so it works whether the gateway runs as a script or is imported.
+        import importlib.util
+        wire_spec = importlib.util.spec_from_file_location("weekly_wire_compact_v1", Path(__file__).with_name("weekly_wire_compact_v1.py"))
+        wire_module = importlib.util.module_from_spec(wire_spec)
+        wire_spec.loader.exec_module(wire_module)
+        if wire_contract != wire_module.CONTRACT:
+            raise SystemExit("WIRE_CONTRACT_UNKNOWN")
+        wire_context, wire_manifest = wire_module.compact(context)
+    else:
+        wire_context = context
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.quote_only:
+        # Budget steps run before the API step and cannot read the model list, so quote the dearest model the route
+        # could resolve to. Whatever the API step then picks costs at most this.
+        models = route_candidates(route, PRICES_PER_MILLION) if route else [task_cfg["model"]]
+        uppers = {m: request_upper_usd(m, build_request(args.task, {**task_cfg, "model": m}, prompt, wire_context), task_cfg) for m in models}
+        upper = max(uppers.values())
+        quote = {"contract": "API_REQUEST_QUOTE_v1", "task": args.task, "upper_usd": upper, "per_model_upper_usd": uppers,
+                 "single_run_hard_stop_usd": hard_stop, "estimate": "PRE_POST_CALIBRATED_ESTIMATE_NOT_EXACT_COUNT",
+                 "wire_contract": wire_contract, "context_hash": sha256_bytes(canonical_bytes(context))}
+        (args.output_dir / "quote.json").write_bytes(canonical_bytes(quote))
+        print(f"{upper:.8f}")
+        if upper > hard_stop:
+            raise SystemExit(f"PRE_POST_COST_BOUND_EXCEEDED:{upper}")
+        return
+    live = not args.dry_run
+    available = fetch_available_models(os.environ["OPENAI_API_KEY"]) if route and live and os.environ.get("OPENAI_API_KEY") else None
+    model, route_evidence = resolve_model_route(task_cfg, available)
+    run_cfg = {**task_cfg, "model": model}
+    request_payload = build_request(args.task, run_cfg, prompt, wire_context)
     background = task_cfg.get("recoverable_background") is True
     if args.resume_background and not background:
         raise SystemExit("BACKGROUND_RECOVERY_NOT_AUTHORIZED")
     if background:
         # An explicit public-source owner release is required before sending
         # anything to a persisted Responses background task. No private data.
-        if (task_cfg.get("model") not in {"gpt-6.1-sol", "gpt-6.2-sol"}
+        if (model not in {"gpt-6.1-sol", "gpt-6.2-sol"}
                 or task_cfg.get("reasoning_effort") != "max"
                 or task_cfg.get("max_attempts") != 1
                 or task_cfg.get("public_background_storage_authorized") is not True
@@ -370,7 +496,9 @@ def main() -> None:
                 or context.get("authority") != "ADVISORY_READ_ONLY"):
             raise SystemExit("BACKGROUND_PUBLIC_SOURCE_OR_OWNER_GATE_FAILED")
         request_payload = {**request_payload, "background": True, "store": True}
-    request_hash = sha256_bytes(canonical_bytes(request_payload));args.output_dir.mkdir(parents=True, exist_ok=True)
+    request_hash = sha256_bytes(canonical_bytes(request_payload))
+    pre_post_upper = request_upper_usd(model, request_payload, run_cfg)
+    pre_post_blocked = False
     responses: list[dict[str, Any]] = []
     errors: list[str] = []
     output: dict[str, Any] | None = None
@@ -384,7 +512,10 @@ def main() -> None:
             raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
-        if background:
+        if pre_post_upper > hard_stop:
+            # Fail closed before any POST: the request could price above the single-request cap.
+            pre_post_blocked = True
+        elif background:
             # Lazy import preserves dynamic source-schema inspections that load
             # api_gateway.py as a standalone module via importlib.
             try:
@@ -413,18 +544,28 @@ def main() -> None:
     input_tokens = output_tokens = 0
     for response in responses:
         i, o = usage_of(response);input_tokens += i;output_tokens += o
-    cost = estimate_cost(task_cfg["model"], input_tokens, output_tokens)
-    hard_stop = float(registry["single_run_hard_stop_usd"])
+    cost = estimate_cost(model, input_tokens, output_tokens)
     cost_exceeded = cost > hard_stop
-    accepted = output is not None and not cost_exceeded
-    if cost_exceeded:
+    accepted = output is not None and not cost_exceeded and not pre_post_blocked
+    if pre_post_blocked:
+        output = blocked_output("PRE_POST_COST_BOUND_EXCEEDED", args.task)
+    elif cost_exceeded:
         output = blocked_output("SINGLE_RUN_COST_EXCEEDED", args.task)
     elif output is None:
         output = blocked_output("API_OUTPUT_INVALID_AFTER_BOUNDED_RETRY", args.task)
     output_bytes = canonical_bytes(output)
-    status = "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
-    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": task_cfg["model"], "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"]}
+    status = "BLOCKED_PRE_POST_COST_BOUND" if pre_post_blocked else "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
+    receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"], "pre_post_upper_usd": pre_post_upper}
+    if route_evidence is not None:
+        receipt["model_route"] = route_evidence
+    if wire_manifest is not None:
+        manifest_bytes = canonical_bytes(wire_manifest)
+        (args.output_dir / "wire_manifest.json").write_bytes(manifest_bytes)
+        receipt.update({"wire_contract": wire_contract, "wire_context_hash": sha256_bytes(canonical_bytes(wire_context)),
+                        "wire_manifest_sha256": sha256_bytes(manifest_bytes)})
     (args.output_dir / "output.json").write_bytes(output_bytes);(args.output_dir / "receipt.json").write_bytes(canonical_bytes(receipt));print(json.dumps(receipt, sort_keys=True))
+    if pre_post_blocked:
+        raise SystemExit(f"PRE_POST_COST_BOUND_EXCEEDED:{pre_post_upper}")
     if cost_exceeded:
         raise SystemExit(f"single_run_cost_exceeded:{cost}")
 

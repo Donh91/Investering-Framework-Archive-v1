@@ -158,22 +158,27 @@ def test_mm_november_priority_is_limited_to_the_owner_authorized_callers():
     }
     guard = weekly.split("name: Enforce weekly calibration lane and global budgets", 1)[1]
     script = textwrap.dedent(guard.split("run: |\n", 1)[1].split("      - name:", 1)[0])
+    # The lane cap is read from the real policy (owner 2026-12-15: USD 15); the gateway quote and the guards are stubbed.
     stub = """
 date() { if [ "$MOCK_MONTH" = fail ]; then return 1; fi; printf '%s' "$MOCK_MONTH"; }
-python() { printf '%s\n' "$*"; }
+python() {
+  if [ "$1" = -c ]; then "$REAL_PYTHON" "$@"; return; fi
+  case "$*" in *--quote-only*) printf '1.23456789\n';; *) printf '%s\n' "$*";; esac
+}
 """
     for month, lane, monthly in (
-        ("2026-10", "2.50", "40"), ("2026-11", "5.50", "46"),
-        ("2026-12", "2.50", "40"), ("2027-11", "2.50", "40"), ("fail", "2.50", "40"),
+        ("2026-10", "15.0", "40"), ("2026-11", "5.50", "46"),
+        ("2026-12", "15.0", "40"), ("2027-11", "15.0", "40"), ("fail", "15.0", "40"),
     ):
         output = subprocess.check_output(
             ["bash", "-e", "-c", stub + script],
-            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},
+            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin", "REAL_PYTHON": sys.executable},
             text=True,
+            cwd=ROOT,
         ).splitlines()
         assert len(output) == 2
-        assert f"--task WEEKLY_CALIBRATION_SHADOW --cap-usd {lane} --reserve-usd 0.20" in output[0]
-        assert f"--hard-stop-usd {monthly} --reserve-usd 4.0" in output[1]
+        assert f"--task WEEKLY_CALIBRATION_SHADOW --cap-usd {lane} --reserve-usd 1.23456789" in output[0]
+        assert f"--hard-stop-usd {monthly} --reserve-usd 4.0 --new-request-upper-usd 1.23456789" in output[1]
         shadow = subprocess.check_output(
             ["bash", "-e", "-c", stub + 'printf "%s" ' + selector46],
             env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},
