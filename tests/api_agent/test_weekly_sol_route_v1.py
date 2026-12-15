@@ -2,14 +2,18 @@
 
 Covers the model route (newest listed AND priced Sol at or above the floor), the lossless compact weekly wire
 (negative controls on the serialized request), the reservation the budget step reserves and the live call must
-match (zero POST on a missing or different binding), the documented upper bound (the calibrated estimate never
-gates), and the pre-POST block at the unchanged USD 3 single-request cap.
+match (zero POST on a missing or different binding), the exact provider input-token count of the finished request
+for the chosen model (owner option A, weekly calibration only: no inference when the count fails, the request
+changes or the counted upper exceeds the reservation or USD 3), the documented bound (the calibrated estimate never
+gates), and the routed pre-POST block at the unchanged USD 3 single-request cap. Offline: the count endpoint,
+model listing and POST are replaced in-process and any real network call fails the test.
 Offline: the OpenAI calls are replaced in-process; no key, no network.
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -20,6 +24,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -178,7 +183,7 @@ class BoundTests(unittest.TestCase):
         small, large = _context(), _context(1_000_000)
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            for context, estimate, expected in ((small, 10**9, "RESERVED"), (large, 1, "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP")):
+            for context, estimate, expected in ((small, 10**9, "DOCUMENTED_BOUND"), (large, 1, "SINGLE_REQUEST_CAP_PENDING_EXACT_COUNT")):
                 with self.subTest(expected=expected), mock.patch.object(g, "estimate_input_tokens", return_value=estimate):
                     (tmp / "context.json").write_text(json.dumps(context))
                     (tmp / "prompt.txt").write_text("weekly prompt")
@@ -188,7 +193,9 @@ class BoundTests(unittest.TestCase):
                     with mock.patch.object(sys, "argv", ["api_gateway.py", *argv]), contextlib.redirect_stdout(io.StringIO()), \
                             contextlib.suppress(SystemExit):
                         g.main()
-                    self.assertEqual(json.loads((tmp / "q/quote.json").read_text())["status"], expected)
+                    quote = json.loads((tmp / "q/quote.json").read_text())
+                    self.assertEqual((quote["status"], quote["reserved_basis"]), ("RESERVED", expected))
+                    self.assertEqual(quote["reserved_usd"], min(quote["documented_upper_usd"], 3.0))
 
 
 class WireTests(unittest.TestCase):
@@ -296,6 +303,11 @@ def _post_ok(sent):
 
 
 class GatewayMainTests(unittest.TestCase):
+    def setUp(self):
+        no_network = mock.patch.object(g.urllib.request, "urlopen", side_effect=AssertionError("no network in tests"))
+        no_network.start()
+        self.addCleanup(no_network.stop)
+
     def _files(self, tmp: Path, context: dict, **override):
         (tmp / "context.json").write_text(json.dumps(context))
         (tmp / "prompt.txt").write_text("weekly prompt")
@@ -321,11 +333,13 @@ class GatewayMainTests(unittest.TestCase):
         """Live run that must end before any network call: no model listing and no POST."""
         with _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "fetch_available_models", side_effect=AssertionError("no listing")) as listing, \
+                mock.patch.object(g, "count_input_tokens", side_effect=AssertionError("no count")) as count, \
                 mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
                 self.assertRaisesRegex(SystemExit, re.escape(reason)):
             self._main(argv)
         post.assert_not_called()
         listing.assert_not_called()
+        count.assert_not_called()
         receipt = json.loads((tmp / "out/receipt.json").read_text())
         self.assertEqual((receipt["input_tokens"], receipt["output_tokens"], receipt["estimated_cost_usd"]), (0, 0, 0.0))
         self.assertEqual((receipt["attempt_count"], receipt["response_ids"]), (0, []))
@@ -344,7 +358,9 @@ class GatewayMainTests(unittest.TestCase):
             self.assertEqual(quote["contract"], "API_REQUEST_RESERVATION_v1")
             self.assertEqual(quote["status"], "RESERVED")
             self.assertEqual(sorted(quote["requests"]), g.route_candidates(ROUTE, g.PRICES_PER_MILLION))
-            self.assertEqual(quote["reserved_usd"], max(r["upper_usd"] for r in quote["requests"].values()))
+            self.assertEqual(quote["documented_upper_usd"], max(r["upper_usd"] for r in quote["requests"].values()))
+            self.assertEqual(quote["reserved_usd"], quote["documented_upper_usd"])
+            self.assertEqual((quote["reserved_basis"], quote["call_time_gate"]), ("DOCUMENTED_BOUND", "PROVIDER_INPUT_TOKENS_COUNT_v1"))
             self.assertEqual(run.stdout.strip(), f"{quote['reserved_usd']:.8f}")
             self.assertEqual(quote["context_sha256"], _canon_sha(_context()))
             self.assertEqual(quote["bound_method"], "UTF8_BYTES_PLUS_FRAMING_v1")
@@ -352,14 +368,25 @@ class GatewayMainTests(unittest.TestCase):
             self.assertEqual(quote["estimate_usd_is"], "CALIBRATED_ESTIMATE_NOT_A_BOUND_NEVER_GATES")
             self.assertFalse((tmp / "out/receipt.json").exists())
 
-    def test_paid_mode_abstains_when_the_documented_upper_is_above_the_cap(self):
+    def test_above_cap_bound_reserves_the_cap_and_leaves_the_decision_to_the_exact_count(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             run = subprocess.run([sys.executable, str(GATEWAY), *self._files(tmp, _context(1_000_000)), "--quote-only"],
                                  capture_output=True, text=True, cwd=raw)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            quote = json.loads((tmp / "out/quote.json").read_text())
+            self.assertGreater(quote["documented_upper_usd"], 3.0)
+            self.assertEqual((quote["status"], quote["reserved_usd"]), ("RESERVED", 3.0))
+            self.assertEqual(quote["reserved_basis"], "SINGLE_REQUEST_CAP_PENDING_EXACT_COUNT")
+            self.assertEqual(run.stdout.strip(), "3.00000000")
+
+    def test_routed_task_without_reservation_still_abstains_on_the_documented_bound(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            run = subprocess.run([sys.executable, str(GATEWAY), *self._files(tmp, _context(1_000_000), reservation_required=None),
+                                  "--quote-only"], capture_output=True, text=True, cwd=raw)
             self.assertNotEqual(run.returncode, 0)
             self.assertIn("PAID_MODE_ABSTAINS_DOCUMENTED_UPPER_ABOVE_CAP", run.stderr)
-            self.assertGreater(float(run.stdout.strip()), 3.0)
             self.assertEqual(json.loads((tmp / "out/quote.json").read_text())["status"], "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP")
 
     def test_live_run_with_its_reservation_calls_the_resolved_model_and_binds_full_context(self):
@@ -369,6 +396,7 @@ class GatewayMainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"), \
                 mock.patch.object(g, "PRICES_PER_MILLION", prices), \
                 mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol", "gpt-6.3-sol", "gpt-6.4-sol"]), \
+                mock.patch.object(g, "count_input_tokens", return_value=1234) as count, \
                 mock.patch.object(g, "call_api", side_effect=_post_ok(sent)):
             tmp = Path(raw)
             argv = self._files(tmp, context, request_timeout_seconds=480)
@@ -378,12 +406,22 @@ class GatewayMainTests(unittest.TestCase):
             receipt = json.loads((tmp / "out/receipt.json").read_text())
             manifest_bytes = (tmp / "out/wire_manifest.json").read_bytes()
             expected_cost = g.estimate_cost("gpt-6.3-sol", 1000, 50)
+            expected_count_upper = g.estimate_cost("gpt-6.3-sol", 1234, 8000)
         self.assertEqual(len(sent), 1)
         payload, timeout = sent[0]
         self.assertEqual((payload["model"], timeout), ("gpt-6.3-sol", 480))
         self.assertEqual(g.sha256_bytes(g.canonical_bytes(payload)), reservation["requests"]["gpt-6.3-sol"]["request_sha256"])
         envelope = json.loads(payload["input"][1]["content"][0]["text"])
         self.assertEqual(envelope["context_data"][wire.HEADER]["contract"], "WEEKLY_WIRE_COMPACT_v1")
+        self.assertEqual(count.call_count, 1)
+        count_body = count.call_args.args[1]
+        self.assertEqual(count_body["model"], "gpt-6.3-sol")  # counted for the model actually chosen
+        self.assertEqual(count_body, {k: v for k, v in payload.items() if k not in ("max_output_tokens", "store")})
+        self.assertEqual(receipt["token_count"]["input_tokens"], 1234)
+        self.assertEqual(receipt["token_count"]["upper_usd"], expected_count_upper)
+        self.assertEqual(receipt["token_count"]["request_sha256"], receipt["request_hash"])
+        self.assertEqual(receipt["token_count"]["reserved_usd"], reservation["reserved_usd"])
+        self.assertEqual(receipt["token_count"]["billed_input_tokens"], 1000)
         self.assertEqual(receipt["reservation_check"]["result"], "VERIFIED")
         self.assertEqual(receipt["reservation_check"]["reserved_usd"], reservation["reserved_usd"])
         self.assertEqual(receipt["model"], "gpt-6.3-sol")
@@ -452,20 +490,121 @@ class GatewayMainTests(unittest.TestCase):
             extra, reservation_path = self._reserve(argv)
             original = json.loads(reservation_path.read_text())
             for reason, edit in (("RESERVATION_MISMATCH:request_sha256", lambda r: r["requests"]["gpt-6.2-sol"].update(request_sha256="0" * 64)),
-                                 ("RESERVATION_MISMATCH:model_not_reserved", lambda r: r.update(requests={})),
-                                 ("RESERVATION_MISMATCH:upper_usd", lambda r: r["requests"]["gpt-6.2-sol"].update(upper_usd=0.001))):
+                                 ("RESERVATION_MISMATCH:model_not_reserved", lambda r: r.update(requests={}))):
                 with self.subTest(reason):
                     value = json.loads(json.dumps(original))
                     edit(value)
                     reservation_path.write_text(json.dumps(value))
                     with _env(OPENAI_API_KEY="mock-key"), \
                             mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
+                            mock.patch.object(g, "count_input_tokens", side_effect=AssertionError("no count")) as count, \
                             mock.patch.object(g, "call_api", side_effect=AssertionError("POST must not happen")) as post, \
                             self.assertRaisesRegex(SystemExit, re.escape(reason)):
                         self._main([*argv, *extra])
                     post.assert_not_called()
+                    count.assert_not_called()
                     receipt = json.loads((tmp / "out/receipt.json").read_text())
                     self.assertEqual((receipt["status"], receipt["attempt_count"]), ("BLOCKED_RESERVATION_MISMATCH", 0))
+
+    def _counted_run(self, tmp, argv, extra, count):
+        """Live run with a valid reservation; the count stub decides. Returns (receipt, POSTs)."""
+        sent = []
+        with _env(OPENAI_API_KEY="mock-key"), \
+                mock.patch.object(g, "fetch_available_models", return_value=["gpt-6.2-sol"]), \
+                mock.patch.object(g, "count_input_tokens", **count) as counter, \
+                mock.patch.object(g, "call_api", side_effect=_post_ok(sent)), \
+                contextlib.suppress(SystemExit):
+            self._main([*argv, *extra])
+        return json.loads((tmp / "out/receipt.json").read_text()), sent, counter
+
+    def test_no_inference_when_the_count_fails(self):
+        failures = [urllib.error.URLError("down"), TimeoutError("slow"), OSError("reset"),
+                    ValueError("TOKEN_COUNT_RESPONSE_INVALID"), http.client.IncompleteRead(b""), RuntimeError("x")]
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            argv = self._files(tmp, _context())
+            extra, _ = self._reserve(argv)
+            for exc in failures:
+                with self.subTest(exc=type(exc).__name__):
+                    receipt, sent, counter = self._counted_run(tmp, argv, extra, {"side_effect": exc})
+                    self.assertEqual(sent, [])
+                    self.assertEqual(counter.call_count, 1)
+                    self.assertEqual(receipt["status"], "BLOCKED_TOKEN_COUNT")
+                    self.assertEqual(receipt["blocked_reason"], f"TOKEN_COUNT_FAILED:{type(exc).__name__}")
+                    self.assertEqual((receipt["input_tokens"], receipt["attempt_count"]), (0, 0))
+                    self.assertNotIn("input_tokens", receipt["token_count"])
+
+    def test_no_inference_when_the_counted_amount_exceeds_3_or_the_reservation(self):
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            # Large data: the documented bound is above USD 3, so the reservation is the USD 3 cap.
+            argv = self._files(tmp, _context(1_000_000))
+            extra, reservation_path = self._reserve(argv)
+            self.assertEqual(json.loads(reservation_path.read_text())["reserved_usd"], 3.0)
+            above_cap = 290_000  # long-context rates: 290k at 10/M + 8000 at 15/M > USD 3
+            self.assertGreater(g.estimate_cost("gpt-6.2-sol", above_cap, 8000), 3.0)
+            receipt, sent, _ = self._counted_run(tmp, argv, extra, {"return_value": above_cap})
+            self.assertEqual((sent, receipt["blocked_reason"]), ([], "TOKEN_COUNT_UPPER_ABOVE_CAP"))
+            self.assertEqual(receipt["token_count"]["input_tokens"], above_cap)
+            fits = 180_000
+            receipt, sent, _ = self._counted_run(tmp, argv, extra, {"return_value": fits})
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(receipt["token_count"]["upper_usd"], g.estimate_cost("gpt-6.2-sol", fits, 8000))
+            self.assertLessEqual(receipt["token_count"]["upper_usd"], 3.0)
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            # Small data: the reservation is the documented bound, far below USD 3; a count above it is refused.
+            argv = self._files(tmp, _context())
+            extra, reservation_path = self._reserve(argv)
+            reserved = json.loads(reservation_path.read_text())["reserved_usd"]
+            self.assertLess(reserved, 1.0)
+            tokens = 120_000
+            self.assertGreater(g.estimate_cost("gpt-6.2-sol", tokens, 8000), reserved)
+            receipt, sent, _ = self._counted_run(tmp, argv, extra, {"return_value": tokens})
+            self.assertEqual((sent, receipt["blocked_reason"]), ([], "TOKEN_COUNT_UPPER_ABOVE_RESERVATION"))
+
+    def test_no_inference_when_the_request_changes_after_the_count(self):
+        def mutate(api_key, body, timeout_seconds=60):
+            body["input"][1]["content"][0]["text"] += " "  # the counted request object is altered
+            return 1000
+
+        with tempfile.TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            argv = self._files(tmp, _context())
+            extra, _ = self._reserve(argv)
+            receipt, sent, _ = self._counted_run(tmp, argv, extra, {"side_effect": mutate})
+        self.assertEqual((sent, receipt["blocked_reason"]), ([], "REQUEST_CHANGED_AFTER_COUNT"))
+        self.assertEqual(receipt["status"], "BLOCKED_TOKEN_COUNT")
+
+    def test_count_body_rejects_unknown_fields_and_the_count_answer_is_strict(self):
+        payload = g.build_request(TASK, _task(), "p", {"a": 1})
+        self.assertEqual(set(g.token_count_body(payload)), {"model", "input", "reasoning", "text"})
+        with self.assertRaisesRegex(ValueError, "TOKEN_COUNT_FIELD_UNHANDLED:background"):
+            g.token_count_body({**payload, "background": True})
+
+        class Reply:
+            def __init__(self, value): self.value = value
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps(self.value).encode()
+
+        good = {"object": "response.input_tokens", "input_tokens": 4321}
+        bad = [{"object": "response.input_tokens", "input_tokens": 0}, {"object": "response.input_tokens", "input_tokens": True},
+               {"object": "response.input_tokens", "input_tokens": "4321"}, {"object": "response.input_tokens", "input_tokens": 4.0},
+               {"object": "response", "input_tokens": 4321}, {"input_tokens": 4321}, [4321]]
+        seen = []
+
+        def opener(request, timeout):
+            seen.append((request.full_url, request.get_method(), json.loads(request.data), timeout))
+            return Reply(answer)
+
+        with mock.patch.object(g.urllib.request, "urlopen", side_effect=opener):
+            answer = good
+            self.assertEqual(g.count_input_tokens("mock-key", {"model": "gpt-6.2-sol"}), 4321)
+            for answer in bad:
+                with self.subTest(answer=answer), self.assertRaisesRegex(ValueError, "TOKEN_COUNT_RESPONSE_INVALID"):
+                    g.count_input_tokens("mock-key", {"model": "gpt-6.2-sol"})
+        self.assertEqual(seen[0][:3], ("https://api.openai.com/v1/responses/input_tokens", "POST", {"model": "gpt-6.2-sol"}))
 
     def test_routed_task_without_reservation_is_blocked_above_the_cap_before_any_post(self):
         with tempfile.TemporaryDirectory() as raw, _env(OPENAI_API_KEY="mock-key"):
@@ -506,7 +645,7 @@ class GatewayMainTests(unittest.TestCase):
         self.assertEqual(receipt["model_route"]["state"], "AVAILABILITY_UNREAD_FLOOR")
 
     def test_reservation_cannot_be_combined_with_background_or_be_malformed(self):
-        for override in ({"recoverable_background": True}, {"reservation_required": "yes"}):
+        for override in ({"recoverable_background": True}, {"reservation_required": "yes"}, {"max_attempts": 2}):
             with self.subTest(override=override), tempfile.TemporaryDirectory() as raw, \
                     mock.patch.object(g, "call_api", side_effect=AssertionError("no POST")), \
                     self.assertRaisesRegex(SystemExit, "RESERVATION_CONFIG_INVALID"):
@@ -526,18 +665,22 @@ class GatewayMainTests(unittest.TestCase):
 
 
 class OwnerDecisionWiringTests(unittest.TestCase):
-    def test_weekly_tasks_run_sol_62_high_with_the_auto_upgrade_route(self):
+    def test_only_the_weekly_calibration_runs_sol_62_high_with_the_auto_upgrade_route(self):
         tasks = json.loads(REGISTRY.read_text())["tasks"]
-        for name in ("WEEKLY_CALIBRATION_SHADOW", "WEEKLY_ADVERSARIAL_REVIEW", "MASTER_MONDAY_PREP_SHADOW"):
-            with self.subTest(name):
-                self.assertEqual((tasks[name]["model"], tasks[name]["reasoning_effort"]), ("gpt-6.2-sol", "high"))
-                self.assertEqual(tasks[name]["model_route"], ROUTE)
-                self.assertEqual(g.validate_route(tasks[name]), ROUTE)
         weekly = tasks[TASK]
+        self.assertEqual((weekly["model"], weekly["reasoning_effort"]), ("gpt-6.2-sol", "high"))
+        self.assertEqual(weekly["model_route"], ROUTE)
+        self.assertEqual(g.validate_route(weekly), ROUTE)
         self.assertIs(weekly["reservation_required"], True)
-        for name in ("WEEKLY_ADVERSARIAL_REVIEW", "MASTER_MONDAY_PREP_SHADOW"):
-            self.assertNotIn("reservation_required", tasks[name])  # not claimed: see the PR's per-task wiring table
-        self.assertIs(tasks["MASTER_MONDAY_PREP_SHADOW"]["manual_only"], True)
+        # Owner 2026-12-15 (option A): adversarial and MM-prep stay exactly as on main; CN is untouched.
+        self.assertEqual(tasks["WEEKLY_ADVERSARIAL_REVIEW"], {
+            "model": "gpt-6-sol", "reasoning_effort": "high", "max_output_tokens": 3500, "manual_only": False,
+            "outcome_access": True, "allowed_write_prefix": "research/api_agent/outputs/weekly_red_team/"})
+        self.assertEqual(tasks["MASTER_MONDAY_PREP_SHADOW"], {
+            "model": "gpt-6-sol", "reasoning_effort": "high", "max_output_tokens": 4500, "manual_only": True,
+            "outcome_access": True, "allowed_write_prefix": "research/api_agent/outputs/master_monday/"})
+        routed = sorted(name for name, cfg in tasks.items() if "model_route" in cfg or "reservation_required" in cfg)
+        self.assertEqual(routed, [TASK])
         self.assertEqual((weekly["max_output_tokens"], weekly["max_attempts"]), (8000, 1))
         self.assertEqual(weekly["wire_contract"], "WEEKLY_WIRE_COMPACT_v1")
         self.assertEqual(weekly["request_timeout_seconds"], 480)

@@ -173,7 +173,9 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                 api_gateway.main()
             cmd = [*cmd, "--reservation", str(root / "quote/quote.json"), "--reserved-usd", reserved.getvalue().strip()]
             # The model listing is stubbed so the test makes no network call.
+            # The exact input-token count (owner option A) is stubbed too: no network in this test.
             with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post, \
+                    patch.object(api_gateway, "count_input_tokens", return_value=1000) as count, \
                     patch.object(api_gateway, "fetch_available_models", return_value=None) as listing:
                 post.return_value = {"id": "mock-response", "status": "incomplete"}
                 with patch.dict("os.environ", {**env, "GITHUB_RUN_ATTEMPT": "1"}), redirect_stdout(StringIO()):
@@ -187,6 +189,7 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                         api_gateway.main()
                 self.assertEqual(post.call_count, 1)
                 self.assertEqual(listing.call_count, 1)  # a re-run attempt stops before the model listing too
+                self.assertEqual(count.call_count, 1)  # ... and before the token count
 
 
 if __name__ == "__main__":

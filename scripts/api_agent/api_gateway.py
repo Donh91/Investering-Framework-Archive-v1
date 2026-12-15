@@ -47,6 +47,16 @@ PRE_POST_TOKEN_OVERHEAD = 2_000
 INPUT_BOUND_METHOD = "UTF8_BYTES_PLUS_FRAMING_v1"
 INPUT_BOUND_FRAMING_TOKENS = 4_096
 RESERVATION_CONTRACT = "API_REQUEST_RESERVATION_v1"
+# Owner 2026-12-15 (option A, weekly calibration only): a reservation_required task counts the input tokens of the
+# finished request for the model actually chosen with the provider's nonbillable count endpoint, in the API step that
+# already holds the key, and sends nothing unless that exact count prices within the reservation and the USD 3 cap.
+INPUT_TOKENS_URL = "https://api.openai.com/v1/responses/input_tokens"
+COUNT_METHOD = "PROVIDER_INPUT_TOKENS_COUNT_v1"
+# Request fields that carry or shape input and are sent to the count endpoint, and settings that carry no input.
+# Any other request field fails the count closed, so a new input-bearing field can never go uncounted.
+COUNT_FIELDS = frozenset({"model", "input", "instructions", "reasoning", "text", "tools", "tool_choice",
+                          "parallel_tool_calls", "truncation"})
+COUNT_EXCLUDED = frozenset({"max_output_tokens", "store"})
 
 
 def model_version(model: Any) -> tuple[int, int, str] | None:
@@ -195,17 +205,35 @@ def reservation_static_failure(reservation_path: Path | None, budget_reserved_us
     return None, reservation
 
 
-def reservation_request_failure(reservation: dict[str, Any], model: str, request_hash: str, upper: float,
-                                hard_stop: float) -> str | None:
-    """The exact request about to be POSTed must be the one reserved, and still price within the reservation."""
+def reservation_request_failure(reservation: dict[str, Any], model: str, request_hash: str) -> str | None:
+    """The exact request about to be counted and POSTed must be the one reserved for the model actually chosen."""
     entry = (reservation.get("requests") or {}).get(model) if isinstance(reservation.get("requests"), dict) else None
     if not isinstance(entry, dict):
         return "RESERVATION_MISMATCH:model_not_reserved"
     if entry.get("request_sha256") != request_hash:
         return "RESERVATION_MISMATCH:request_sha256"
-    if upper > reservation["reserved_usd"] or upper > hard_stop or entry.get("upper_usd") != upper:
-        return "RESERVATION_MISMATCH:upper_usd"
     return None
+
+
+def token_count_body(payload: dict[str, Any]) -> dict[str, Any]:
+    """The count request for a finished request: every input-bearing field, nothing else; unknown fields fail."""
+    unknown = set(payload) - COUNT_FIELDS - COUNT_EXCLUDED
+    if unknown:
+        raise ValueError("TOKEN_COUNT_FIELD_UNHANDLED:" + ",".join(sorted(unknown)))
+    return {key: payload[key] for key in sorted(payload) if key in COUNT_FIELDS}
+
+
+def count_input_tokens(api_key: str, body: dict[str, Any], timeout_seconds: int = 60) -> int:
+    """Nonbillable exact input-token count from the provider. Raises on any failure or malformed answer."""
+    request = urllib.request.Request(INPUT_TOKENS_URL, data=canonical_bytes(body),
+                                     headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                                     method="POST")
+    with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+        value = json.loads(response.read())
+    tokens = value.get("input_tokens") if isinstance(value, dict) else None
+    if not isinstance(value, dict) or value.get("object") != "response.input_tokens" or type(tokens) is not int or tokens <= 0:
+        raise ValueError("TOKEN_COUNT_RESPONSE_INVALID")
+    return tokens
 
 
 FORBIDDEN_KEYS = {"portfolio_action", "trade_action", "buy", "sell", "position_size", "framework_state_change", "model_weight_change", "canonical_promotion"}
@@ -547,7 +575,9 @@ def main() -> None:
     route = validate_route(task_cfg)
     background = task_cfg.get("recoverable_background") is True
     reservation_required = task_cfg.get("reservation_required") is True
-    if task_cfg.get("reservation_required") not in (None, True, False) or (reservation_required and background):
+    if (task_cfg.get("reservation_required") not in (None, True, False)
+            or (reservation_required and (background or api_attempt_limit(task_cfg) != 1))):
+        # One counted request, one POST: no background task and no retry with a different request.
         raise SystemExit("RESERVATION_CONFIG_INVALID")
     wire_contract = task_cfg.get("wire_contract")
     wire_manifest = None
@@ -574,15 +604,25 @@ def main() -> None:
             requests[m] = {"request_sha256": sha256_bytes(canonical_bytes(payload)), "input_token_bound": input_token_bound(payload),
                            "upper_usd": request_upper_usd(m, payload, task_cfg), "estimate_usd": request_estimate_usd(m, payload, task_cfg)}
         upper = max(r["upper_usd"] for r in requests.values())
-        status = "RESERVED" if upper <= hard_stop else "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP"
-        quote = {**bindings, "status": status, "reserved_usd": upper, "single_request_cap_usd": hard_stop, "requests": requests,
+        if reservation_required:
+            # The budget guards reserve the documented bound, or the USD 3 cap when the bound is above it. The API
+            # step then counts the finished request exactly and sends nothing unless that count fits this amount.
+            reserved, status = min(upper, hard_stop), "RESERVED"
+            basis = "DOCUMENTED_BOUND" if upper <= hard_stop else "SINGLE_REQUEST_CAP_PENDING_EXACT_COUNT"
+        else:
+            reserved = upper
+            status = "RESERVED" if upper <= hard_stop else "ABSTAIN_UPPER_ABOVE_SINGLE_REQUEST_CAP"
+            basis = "DOCUMENTED_BOUND"
+        quote = {**bindings, "status": status, "reserved_usd": reserved, "reserved_basis": basis,
+                 "call_time_gate": COUNT_METHOD if reservation_required else INPUT_BOUND_METHOD,
+                 "documented_upper_usd": upper, "single_request_cap_usd": hard_stop, "requests": requests,
                  "bound_basis": {"input": "UTF-8 bytes of the data text + compact JSON bytes of the rest of the request (byte-level BPE: tokens <= bytes)",
                                  "framing_allowance_tokens": INPUT_BOUND_FRAMING_TOKENS,
                                  "framing_allowance_basis": "ENGINEERING_MARGIN_NOT_PROVIDER_PUBLISHED",
                                  "pricing": "estimate_cost: cache-write input rate, long-context rates above 272k, all attempts"},
                  "estimate_usd_is": "CALIBRATED_ESTIMATE_NOT_A_BOUND_NEVER_GATES"}
         (args.output_dir / "quote.json").write_bytes(canonical_bytes(quote))
-        print(f"{upper:.8f}")
+        print(f"{reserved:.8f}")
         if status != "RESERVED":
             raise SystemExit(f"PAID_MODE_ABSTAINS_DOCUMENTED_UPPER_ABOVE_CAP:{upper}")
         return
@@ -617,8 +657,10 @@ def main() -> None:
             raise SystemExit("BACKGROUND_PUBLIC_SOURCE_OR_OWNER_GATE_FAILED")
         request_payload = {**request_payload, "background": True, "store": True}
     request_hash = sha256_bytes(canonical_bytes(request_payload))
-    # Only routed tasks carry the documented pre-POST bound; other tasks keep their earlier behaviour.
+    # Only routed tasks carry the documented pre-POST bound; other tasks keep their earlier behaviour. For a
+    # reservation_required task the bound is reported, and the exact count below is the gate.
     pre_post_upper = request_upper_usd(model, request_payload, run_cfg) if route or reservation_required else None
+    token_count: dict[str, Any] | None = None
     responses: list[dict[str, Any]] = []
     errors: list[str] = []
     output: dict[str, Any] | None = None
@@ -629,8 +671,32 @@ def main() -> None:
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
         if blocked_reason is None and reservation_required:
-            blocked_reason = reservation_request_failure(reservation, model, request_hash, pre_post_upper, hard_stop)
-        if blocked_reason is None and pre_post_upper is not None and pre_post_upper > hard_stop:
+            blocked_reason = reservation_request_failure(reservation, model, request_hash)
+        if blocked_reason is None and reservation_required:
+            # Exact count of the finished request for the model actually chosen; any failure means no inference.
+            token_count = {"method": COUNT_METHOD, "model": model, "request_sha256": request_hash}
+            try:
+                count_body = token_count_body(request_payload)
+                token_count["count_body_sha256"] = sha256_bytes(canonical_bytes(count_body))
+                counted = count_input_tokens(api_key, count_body)
+            except Exception as exc:  # noqa: BLE001 - any failure of the count means no inference
+                blocked_reason = f"TOKEN_COUNT_FAILED:{type(exc).__name__}"
+                token_count["error"] = f"{type(exc).__name__}:{str(exc)[:200]}"
+            else:
+                attempts, output_upper = _attempts_and_output(run_cfg)
+                counted_upper = estimate_cost(model, attempts * counted, output_upper)
+                token_count.update({"input_tokens": counted, "upper_usd": counted_upper,
+                                    "reserved_usd": reservation["reserved_usd"]})
+                if counted_upper > hard_stop:
+                    blocked_reason = "TOKEN_COUNT_UPPER_ABOVE_CAP"
+                elif counted_upper > reservation["reserved_usd"]:
+                    blocked_reason = "TOKEN_COUNT_UPPER_ABOVE_RESERVATION"
+                elif (sha256_bytes(canonical_bytes(request_payload)) != request_hash
+                      or sha256_bytes(canonical_bytes(count_body)) != token_count["count_body_sha256"]
+                      or count_body.get("model") != model):
+                    # The request that would be POSTed must be byte-for-byte the one that was counted and reserved.
+                    blocked_reason = "REQUEST_CHANGED_AFTER_COUNT"
+        if blocked_reason is None and not reservation_required and pre_post_upper is not None and pre_post_upper > hard_stop:
             # Fail closed before any POST: the request could price above the single-request cap.
             blocked_reason = "PRE_POST_COST_BOUND_EXCEEDED"
         if blocked_reason is not None:
@@ -665,6 +731,8 @@ def main() -> None:
     for response in responses:
         i, o = usage_of(response);input_tokens += i;output_tokens += o
     cost = estimate_cost(model, input_tokens, output_tokens)
+    if token_count is not None and responses:
+        token_count["billed_input_tokens"] = input_tokens  # evidence: provider count versus billed usage
     cost_exceeded = cost > hard_stop
     accepted = output is not None and not cost_exceeded and blocked_reason is None
     if blocked_reason is not None:
@@ -675,7 +743,9 @@ def main() -> None:
         output = blocked_output("API_OUTPUT_INVALID_AFTER_BOUNDED_RETRY", args.task)
     output_bytes = canonical_bytes(output)
     if blocked_reason is not None:
-        status = "BLOCKED_PRE_POST_COST_BOUND" if blocked_reason == "PRE_POST_COST_BOUND_EXCEEDED" else "BLOCKED_" + blocked_reason.split(":")[0]
+        status = ("BLOCKED_PRE_POST_COST_BOUND" if blocked_reason == "PRE_POST_COST_BOUND_EXCEEDED"
+                  else "BLOCKED_TOKEN_COUNT" if blocked_reason.startswith(("TOKEN_COUNT", "REQUEST_CHANGED"))
+                  else "BLOCKED_" + blocked_reason.split(":")[0])
     else:
         status = "COST_EXCEEDED" if cost_exceeded else ("PASS" if accepted else "API_OUTPUT_INVALID")
     receipt = {"contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash, "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()), "output_hash": sha256_bytes(output_bytes), "response_id": responses[-1].get("id") if responses else None, "response_ids": [r.get("id") for r in responses], "attempt_count": len(responses), "input_tokens": input_tokens, "output_tokens": output_tokens, "estimated_cost_usd": cost, "created_unix": int(time.time()), "status": status, "parse_errors": errors, "allowed_write_prefix": allowed_prefix, "intended_write_prefix": args.intended_write_prefix, "forecast_candidate_count": len(output.get("forecast_candidates", [])), "untrusted_input_envelope": True, "authority": registry["authority"]}
@@ -686,6 +756,8 @@ def main() -> None:
         receipt["reservation_check"] = {"result": blocked_reason or "VERIFIED",
                                         "reserved_usd": reservation.get("reserved_usd") if isinstance(reservation, dict) else None,
                                         "reservation_sha256": sha256_bytes(args.reservation.read_bytes()) if args.reservation and args.reservation.is_file() else None}
+    if token_count is not None:
+        receipt["token_count"] = token_count
     if blocked_reason is not None:
         receipt["blocked_reason"] = blocked_reason
     if route_evidence is not None:

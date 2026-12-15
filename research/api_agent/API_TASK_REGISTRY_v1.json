@@ -37,13 +37,12 @@
       "governed_instruction": "In the same single response, return scorecard and operational_translation independently. Each is a qualitative shadow-only section with status READY or UNAVAILABLE, nonempty summary, and unique evidence_keys naming only supplied context lanes. For scorecard report observed calibration errors, baseline comparisons, uncertainty and missingness; do not invent counts or scores. For translation describe research hypotheses and falsifiers only, not actions, phase/rotation authority, targets, thresholds or state changes. If evidence is insufficient return UNAVAILABLE and explain why. No extra call."
     },
     "WEEKLY_ADVERSARIAL_REVIEW": {
-      "model": "gpt-6.2-sol",
+      "model": "gpt-6-sol",
       "reasoning_effort": "high",
       "max_output_tokens": 3500,
       "manual_only": false,
       "outcome_access": true,
-      "allowed_write_prefix": "research/api_agent/outputs/weekly_red_team/",
-      "model_route": {"family": "sol", "floor": "gpt-6.2-sol", "auto_upgrade": "NEWEST_AVAILABLE_PRICED"}
+      "allowed_write_prefix": "research/api_agent/outputs/weekly_red_team/"
     },
     "MONTHLY_LEARNING_ANALYST": {
       "model": "gpt-6-sol",
@@ -70,13 +69,12 @@
       "allowed_write_prefix": "05_CYCLE_NAVIGATOR/weekly/"
     },
     "MASTER_MONDAY_PREP_SHADOW": {
-      "model": "gpt-6.2-sol",
+      "model": "gpt-6-sol",
       "reasoning_effort": "high",
       "max_output_tokens": 4500,
       "manual_only": true,
       "outcome_access": true,
-      "allowed_write_prefix": "research/api_agent/outputs/master_monday/",
-      "model_route": {"family": "sol", "floor": "gpt-6.2-sol", "auto_upgrade": "NEWEST_AVAILABLE_PRICED"}
+      "allowed_write_prefix": "research/api_agent/outputs/master_monday/"
     },
     "DEEP_RESEARCH_MANUAL": {
       "model": "gpt-6-sol",

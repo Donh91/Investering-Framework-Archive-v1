@@ -100,8 +100,7 @@ class ApiIntelligenceV2Tests(unittest.TestCase):
         self.assertEqual(registry['tasks']['DAILY_CONFLICT_REVIEW']['model'],
                          registry['model_refresh']['latest_verified_ids']['terra'])
         self.assertEqual(registry['tasks']['DAILY_CONFLICT_REVIEW']['model'], 'gpt-6.1-terra')
-        # Owner 2026-12-15: weekly analyses on Sol 6.2 High with the auto-upgrade route.
-        self.assertEqual(registry['tasks']['WEEKLY_ADVERSARIAL_REVIEW']['model'], 'gpt-6.2-sol')
+        self.assertEqual(registry['tasks']['WEEKLY_ADVERSARIAL_REVIEW']['model'], 'gpt-6-sol')
         self.assertEqual(registry['monthly_hard_stop_usd'], 40.0)
         self.assertEqual(registry['single_run_hard_stop_usd'], 3.0)
         self.assertEqual(registry['tasks']['SENIOR_REPAIR_AUDIT']['model'], 'gpt-6.1-sol')

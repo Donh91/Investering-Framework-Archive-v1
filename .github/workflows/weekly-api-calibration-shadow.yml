@@ -206,8 +206,8 @@ jobs:
         run: |
           # Owner 2026-12-15: Sol 6.2 High (auto-upgrade to a newer priced Sol), USD 15 monthly lane in the policy.
           lane_cap_usd="$(python -c "import json;print(json.load(open('research/api_agent/API_INTELLIGENCE_POLICY_v2.json'))['lane_caps_usd']['WEEKLY_CALIBRATION_SHADOW'])")"
-          # No-network reservation for this exact request: documented upper bound on the dearest model the route may pick.
-          # Paid mode abstains (step fails, nothing is sent) when that bound prices above USD 3.
+          # No-network, no-key reservation for this exact request: the documented bound, or USD 3 when the bound is above it.
+          # The API step counts the finished request exactly and sends nothing unless that count fits this reservation.
           request_upper_usd="$(python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/quote --intended-write-prefix research/api_agent/outputs/weekly/ --quote-only)"
           echo "lane_cap_usd=$lane_cap_usd" >> "$GITHUB_OUTPUT"
           echo "request_upper_usd=$request_upper_usd" >> "$GITHUB_OUTPUT"
@@ -241,7 +241,8 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           RESERVED_USD: ${{ steps.quote.outputs.request_upper_usd }}
-        # The gateway sends nothing unless this exact request, model, prompt and data match the reservation the budget step reserved.
+        # Sends nothing unless this exact request, model, prompt and data match the reservation the budget step reserved
+        # and the provider's exact input-token count of that request prices within it and within USD 3.
         run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/ --reservation runtime/weekly-calibration/quote/quote.json --reserved-usd "$RESERVED_USD"
       - name: Write zero-cost no-eligible-input receipt
         if: steps.eligibility.outputs.eligible != 'true'
