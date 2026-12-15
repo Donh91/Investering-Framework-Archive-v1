@@ -231,13 +231,20 @@ jobs:
         run: |
           mkdir -p runtime/weekly-calibration/output
           python - <<'PY'
-          import hashlib,json,time
+          import hashlib,json,sys,time
           from pathlib import Path
+          sys.path.insert(0,'scripts/api_agent');import api_gateway as g
           c=json.loads(Path('runtime/weekly-calibration/context.json').read_text())
           task=json.loads(Path('research/api_agent/API_TASK_REGISTRY_v1.json').read_text())['tasks']['WEEKLY_CALIBRATION_SHADOW']
+          # Fail closed: the receipt may only name a route the gateway itself would admit.
+          m,e=task.get('model'),task.get('reasoning_effort')
+          if not isinstance(m,str) or m not in g.PRICES_PER_MILLION: raise SystemExit('WEEKLY_SKIP_MODEL_NOT_ADMITTED')
+          if not isinstance(e,str) or e not in {'low','medium','high','xhigh','max'}: raise SystemExit('WEEKLY_SKIP_EFFORT_NOT_ADMITTED')
+          r=g.build_request('WEEKLY_CALIBRATION_SHADOW',task,'',c)
+          if (r['model'],r['reasoning']['effort'])!=(m,e): raise SystemExit('WEEKLY_SKIP_ROUTE_MISMATCH')
           raw=lambda v:(json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
           out={'status':'BLOCKED','summary':'Weekly calibration skipped because no eligible Daily Director rows were present in the frozen week.','evidence_for':[],'evidence_against':[],'uncertainties':['SKIPPED_NO_ELIGIBLE_INPUT'],'hypotheses':[],'forecast_candidates':[]}
-          receipt={'contract':'API_AGENT_RECEIPT_v3','task':'WEEKLY_CALIBRATION_SHADOW','model':task['model'],'reasoning_effort':task['reasoning_effort'],'context_hash':hashlib.sha256(raw(c)).hexdigest(),'prompt_hash':None,'output_hash':hashlib.sha256(raw(out)).hexdigest(),'response_id':None,'input_tokens':0,'output_tokens':0,'estimated_cost_usd':0.0,'created_unix':int(time.time()),'status':'SKIPPED_NO_ELIGIBLE_INPUT','authority':{'portfolio_action':False,'framework_state_change':False,'model_weight_change':False,'canonical_promotion':False}}
+          receipt={'contract':'API_AGENT_RECEIPT_v3','task':'WEEKLY_CALIBRATION_SHADOW','model':m,'reasoning_effort':e,'context_hash':hashlib.sha256(raw(c)).hexdigest(),'prompt_hash':None,'output_hash':hashlib.sha256(raw(out)).hexdigest(),'response_id':None,'input_tokens':0,'output_tokens':0,'estimated_cost_usd':0.0,'created_unix':int(time.time()),'status':'SKIPPED_NO_ELIGIBLE_INPUT','authority':{'portfolio_action':False,'framework_state_change':False,'model_weight_change':False,'canonical_promotion':False}}
           Path('runtime/weekly-calibration/output/output.json').write_bytes(raw(out));Path('runtime/weekly-calibration/output/receipt.json').write_bytes(raw(receipt))
           PY
       - name: Record API result
