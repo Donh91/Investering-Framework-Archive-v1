@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-14T06:49:58Z",
+  "generated_at_utc": "2026-12-15T13:08:11Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,13 +13,34 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": null,
+  "luna_triage": {
+    "evidence_against": [
+      "Only one recent failure is reported (failure_streak=1); there is no evidence of a persistent failure pattern.",
+      "No supplied evidence identifies a shared dependency failure or a code defect."
+    ],
+    "evidence_for": [
+      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846; finding: LATEST_RUN_FAILED).",
+      "The workflow is scheduled and targets DIRECT_MAIN in the framework-main-writer group."
+    ],
+    "forecast_candidates": [],
+    "hypotheses": [
+      "Failure class is undetermined from the supplied summary; a transient execution failure is possible, but cannot be distinguished from missing evidence, dependency failure, or a code defect.",
+      "Have the existing framework-main-writer owner inspect the failed run first."
+    ],
+    "status": "DEGRADED",
+    "summary": "One current automation failure is reported for cycle-navigator-weekly-publication.yml. Treat as an isolated, unclassified failure\u2014not evidence of a persistent issue. The existing framework-main-writer owner should inspect the run.",
+    "uncertainties": [
+      "No job or step logs, error message, exit code, or failure details were supplied.",
+      "No dependency health evidence or prior-run history beyond a single recent failure was supplied.",
+      "The supplied data does not identify a more specific existing individual owner."
+    ]
+  },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
+  "plan_fingerprint": "8d12bf90a171beed5db4514c84dd15380cd527787d606aaeff613257cc96fc60",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 0,
-    "luna_triage_count": 0,
+    "existing_remediation_count": 1,
+    "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -29,5 +50,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-14T06:36:10.162899Z"
+  "source_health_generated_at_utc": "2026-12-15T12:54:03.850624Z"
 }

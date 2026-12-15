@@ -1,24 +1,24 @@
 # Automation Production Health
-Status: **AMBER**
-Generated: `2026-12-14T06:36:10.162899Z`
+Status: **RED**
+Generated: `2026-12-15T12:54:03.850624Z`
 Workflows: 208 local / 237 registered
 Scheduled: 58
 Writers: 68
-GREEN / AMBER / RED: 191 / 17 / 0
+GREEN / AMBER / RED: 169 / 37 / 2
 
 ## Workflow matrix
 | Workflow | Lifecycle | Schedule | Writer | Last conclusion | Last run | Status | Findings |
 |---|---|---:|---:|---|---|---|---|
-| `adaptive-decision-miss-validation.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T10:13:40Z | **AMBER** | SCHEDULE_STALE |
+| `adaptive-decision-miss-validation.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T10:57:44Z | **AMBER** | SCHEDULE_STALE |
 | `adaptive-evidence-gap-gate.yml` | `ACTIVE` | no | no | success | 2026-11-28T02:22:52Z | **GREEN** | None |
-| `adaptive-evidence-gap.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T09:48:26Z | **AMBER** | SCHEDULE_STALE |
+| `adaptive-evidence-gap.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T10:16:06Z | **AMBER** | SCHEDULE_STALE |
 | `adaptive-gap-validation-gate.yml` | `ACTIVE` | no | no | success | 2026-11-28T02:22:52Z | **GREEN** | None |
-| `adaptive-rotation-cadence.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T02:28:30Z | **GREEN** | None |
+| `adaptive-rotation-cadence.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T19:19:52Z | **AMBER** | SCHEDULE_STALE |
 | `alpha-arc-live-replay.yml` | `ACTIVE` | no | no | success | 2026-09-16T19:33:35Z | **GREEN** | None |
 | `alpha-e3-launch-window-shadow.yml` | `ACTIVE` | no | no | none | none | **GREEN** | None |
-| `alpha-proof-supervisor.yml` | `ACTIVE` | no | no | success | 2026-12-14T03:59:45Z | **GREEN** | None |
-| `alpha-shadow04-prospective.yml` | `ACTIVE` | yes | no | success | 2026-12-14T01:58:48Z | **GREEN** | None |
-| `api-agent-gateway-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T19:04:19Z | **GREEN** | None |
+| `alpha-proof-supervisor.yml` | `ACTIVE` | no | no | success | 2026-12-14T19:36:42Z | **GREEN** | None |
+| `alpha-shadow04-prospective.yml` | `ACTIVE` | yes | no | success | 2026-12-14T17:35:24Z | **AMBER** | SCHEDULE_STALE |
+| `api-agent-gateway-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
 | `askr-forensic-replay.yml` | `ACTIVE` | no | no | skipped | 2026-12-09T08:20:20Z | **GREEN** | None |
 | `askr-launch-sentinel.yml` | `RETIRED` | no | no | cancelled | 2026-09-18T19:11:54Z | **GREEN** | None |
 | `astra-landing-zone-gate.yml` | `ACTIVE` | no | no | success | 2026-10-15T21:04:57Z | **GREEN** | None |
@@ -27,15 +27,15 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `auto-trading-e2-compiler-reliability.yml` | `ACTIVE` | no | no | success | 2026-09-14T10:39:09Z | **GREEN** | None |
 | `auto-trading-e2-reproducibility.yml` | `ACTIVE` | no | no | success | 2026-09-13T22:46:04Z | **GREEN** | None |
 | `automation-health-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-12-08T15:16:52Z | **GREEN** | None |
-| `automation-production-health-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:52:30Z | **GREEN** | None |
-| `automation-production-health.yml` | `ACTIVE` | yes | yes | in_progress | 2026-12-14T06:35:16Z | **GREEN** | None |
+| `automation-production-health-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `automation-production-health.yml` | `ACTIVE` | yes | yes | in_progress | 2026-12-15T12:52:51Z | **GREEN** | None |
 | `autonomous-research-governance-gate.yml` | `ACTIVE` | no | no | success | 2026-12-03T16:24:21Z | **GREEN** | None |
-| `autonomous-research-governance-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T21:59:57Z | **GREEN** | None |
-| `backtest-engine-foundation.yml` | `ACTIVE` | no | no | success | 2026-12-13T21:39:53Z | **GREEN** | None |
+| `autonomous-research-governance-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T02:20:47Z | **AMBER** | SCHEDULE_STALE |
+| `backtest-engine-foundation.yml` | `ACTIVE` | no | no | success | 2026-12-14T08:47:18Z | **GREEN** | None |
 | `backtest-readiness-contracts.yml` | `ACTIVE` | no | no | success | 2026-12-13T19:16:10Z | **GREEN** | None |
-| `backtest-wave1-2-foundation.yml` | `ACTIVE` | no | no | success | 2026-12-13T21:39:53Z | **GREEN** | None |
+| `backtest-wave1-2-foundation.yml` | `ACTIVE` | no | no | success | 2026-12-14T08:47:18Z | **GREEN** | None |
 | `backtest-wave1-3-authority-lineage.yml` | `ACTIVE` | no | no | success | 2026-07-28T16:15:15Z | **GREEN** | None |
-| `backtest-wave1-4-prospective.yml` | `ACTIVE` | yes | no | success | 2026-12-13T06:34:14Z | **AMBER** | SCHEDULE_STALE |
+| `backtest-wave1-4-prospective.yml` | `ACTIVE` | yes | no | success | 2026-12-14T06:41:39Z | **AMBER** | SCHEDULE_STALE |
 | `binance-spot-owner-manual.yml` | `ACTIVE` | no | no | success | 2026-08-01T19:31:36Z | **GREEN** | None |
 | `binance-usdm-owner-manual.yml` | `ACTIVE` | no | no | success | 2026-07-31T20:51:59Z | **GREEN** | None |
 | `buildwithclaude-shadow-evidence-ledger.yml` | `ACTIVE` | no | no | success | 2026-09-02T16:22:23Z | **GREEN** | None |
@@ -45,52 +45,52 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `cfgi-recovery-launch-trigger.yml` | `RETIRED` | no | no | skipped | 2026-10-02T06:26:39Z | **GREEN** | None |
 | `cfgi-v3-launch-receipt-publish.yml` | `ACTIVE` | no | yes | success | 2026-08-23T07:24:14Z | **GREEN** | None |
 | `cn-precision-learning-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-11-28T08:39:57Z | **GREEN** | None |
-| `cn-site-v2-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:00:10Z | **GREEN** | None |
+| `cn-site-v2-gate.yml` | `ACTIVE` | no | no | success | 2026-12-14T19:11:16Z | **GREEN** | None |
 | `cn-v2-edge-freeze-ci.yml` | `ACTIVE` | no | no | success | 2026-12-13T11:43:08Z | **GREEN** | None |
 | `codex-intake-dispatch.yml` | `ACTIVE` | no | no | success | 2026-12-08T14:11:37Z | **GREEN** | None |
-| `compass-event-refresh.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:20:02Z | **AMBER** | SCHEDULE_STALE |
-| `compass-outcomes.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T02:05:40Z | **GREEN** | None |
+| `compass-event-refresh.yml` | `ACTIVE` | yes | yes | in_progress | 2026-12-15T12:51:36Z | **AMBER** | SCHEDULE_STALE |
+| `compass-outcomes.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T17:49:05Z | **AMBER** | SCHEDULE_STALE |
 | `compass-production-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-12-09T03:40:23Z | **GREEN** | None |
-| `compass-schedule-watchdog.yml` | `ACTIVE` | yes | no | success | 2026-12-13T23:02:19Z | **GREEN** | None |
-| `continuity-learning-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:52:30Z | **GREEN** | None |
-| `continuity-learning-maintenance.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T09:46:14Z | **AMBER** | SCHEDULE_STALE |
+| `compass-schedule-watchdog.yml` | `ACTIVE` | yes | no | success | 2026-12-15T03:59:19Z | **AMBER** | SCHEDULE_STALE |
+| `continuity-learning-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `continuity-learning-maintenance.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T10:13:37Z | **AMBER** | SCHEDULE_STALE |
 | `cowork-historical-altseason-bundle-gate.yml` | `ACTIVE` | no | no | success | 2026-08-21T09:47:00Z | **GREEN** | None |
 | `cowork-historical-altseason-bundle-receipt.yml` | `ACTIVE` | no | yes | success | 2026-08-21T09:47:59Z | **GREEN** | None |
 | `cowork-historical-altseason-bundle.yml` | `ACTIVE` | no | no | success | 2026-08-21T09:47:47Z | **GREEN** | None |
 | `cre-shadow-tests.yml` | `ACTIVE` | no | no | success | 2026-12-08T18:39:34Z | **GREEN** | None |
 | `cross-repo-agent-context-gate.yml` | `ACTIVE` | no | no | success | 2026-12-04T09:51:56Z | **GREEN** | None |
 | `cycle-navigator-autonomous-calibration-gate.yml` | `ACTIVE` | no | no | success | 2026-12-03T16:24:21Z | **GREEN** | None |
-| `cycle-navigator-autonomous-calibration-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T20:52:14Z | **GREEN** | None |
-| `cycle-navigator-internal-precision.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T22:54:20Z | **GREEN** | None |
-| `cycle-navigator-pages.yml` | `ACTIVE` | no | no | success | 2026-12-14T06:24:05Z | **GREEN** | None |
+| `cycle-navigator-autonomous-calibration-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:50:01Z | **GREEN** | None |
+| `cycle-navigator-internal-precision.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T06:41:08Z | **GREEN** | None |
+| `cycle-navigator-pages.yml` | `ACTIVE` | no | no | queued | 2026-12-15T12:54:46Z | **GREEN** | None |
 | `cycle-navigator-precision-hardening-once.yml` | `ACTIVE` | no | no | failure | 2026-09-14T14:33:59Z | **GREEN** | None |
 | `cycle-navigator-precision-hardening-v2-once.yml` | `ACTIVE` | no | no | failure | 2026-09-14T14:36:54Z | **GREEN** | None |
 | `cycle-navigator-precision-hardening-v3-once.yml` | `ACTIVE` | no | no | success | 2026-09-14T14:38:47Z | **GREEN** | None |
-| `cycle-navigator-precision-learning-supervisor.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T23:16:29Z | **GREEN** | None |
-| `cycle-navigator-public-contract-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:00:10Z | **GREEN** | None |
-| `cycle-navigator-weekly-publication.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T21:43:01Z | **GREEN** | None |
-| `daily-capture-architecture-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T06:59:05Z | **GREEN** | None |
-| `daily-compass.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:22:51Z | **GREEN** | None |
-| `daily-director-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T05:18:12Z | **GREEN** | None |
+| `cycle-navigator-precision-learning-supervisor.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T07:03:16Z | **GREEN** | None |
+| `cycle-navigator-public-contract-gate.yml` | `ACTIVE` | no | no | success | 2026-12-14T19:11:16Z | **GREEN** | None |
+| `cycle-navigator-weekly-publication.yml` | `ACTIVE` | yes | yes | failure | 2026-12-15T04:55:44Z | **RED** | LATEST_RUN_FAILED |
+| `daily-capture-architecture-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `daily-compass.yml` | `ACTIVE` | yes | yes | in_progress | 2026-12-15T12:54:40Z | **AMBER** | SCHEDULE_STALE |
+| `daily-director-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T11:40:30Z | **GREEN** | None |
 | `daily-machine-throughput-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T19:00:43Z | **GREEN** | None |
-| `daily-machine-throughput.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T10:19:39Z | **AMBER** | SCHEDULE_STALE |
-| `daily-raw-owner-capture.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:29:57Z | **GREEN** | None |
-| `daily-settled-etf-calibration.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T22:45:14Z | **GREEN** | None |
-| `daily-slow-cycle-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T20:17:51Z | **GREEN** | None |
-| `daily-stablecoin-liquidity.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T21:57:30Z | **GREEN** | None |
-| `data-architecture-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:52:30Z | **GREEN** | None |
+| `daily-machine-throughput.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T11:03:31Z | **AMBER** | SCHEDULE_STALE |
+| `daily-raw-owner-capture.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:28:33Z | **GREEN** | None |
+| `daily-settled-etf-calibration.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:28:57Z | **GREEN** | None |
+| `daily-slow-cycle-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T23:19:00Z | **AMBER** | SCHEDULE_STALE |
+| `daily-stablecoin-liquidity.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T02:14:14Z | **AMBER** | SCHEDULE_STALE |
+| `data-architecture-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
 | `data-terminal-shadow-manual.yml` | `ACTIVE` | no | no | success | 2026-12-12T20:35:41Z | **GREEN** | None |
 | `dataset-registry-gate.yml` | `ACTIVE` | no | no | success | 2026-09-04T23:12:36Z | **GREEN** | None |
 | `edge001-t2-registry.yml` | `ACTIVE` | no | yes | success | 2026-10-07T19:38:36Z | **AMBER** | RECOVERING_AFTER_RECENT_FAILURES |
 | `entry-signal-ledger-gate.yml` | `ACTIVE` | no | no | success | 2026-12-09T10:28:52Z | **GREEN** | None |
-| `entry-signal-ledger.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:09:24Z | **AMBER** | SCHEDULE_STALE |
-| `ethbtc-persistence-lifecycle.yml` | `ACTIVE` | no | yes | success | 2026-12-14T05:20:40Z | **GREEN** | None |
+| `entry-signal-ledger.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:40:43Z | **AMBER** | SCHEDULE_STALE |
+| `ethbtc-persistence-lifecycle.yml` | `ACTIVE` | no | yes | success | 2026-12-15T11:45:52Z | **GREEN** | None |
 | `evidence-closure-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T20:35:41Z | **GREEN** | None |
 | `evidence-lifecycle-observability-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
-| `evidence-lifecycle-store-health.yml` | `ACTIVE` | yes | no | success | 2026-12-13T19:07:21Z | **GREEN** | None |
-| `experiment-lifecycle-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T19:04:19Z | **GREEN** | None |
+| `evidence-lifecycle-store-health.yml` | `ACTIVE` | yes | no | success | 2026-12-14T20:55:57Z | **AMBER** | SCHEDULE_STALE |
+| `experiment-lifecycle-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
 | `experiment-receipt-sync-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-12-12T12:34:21Z | **GREEN** | None |
-| `external-alpha-registry-gate.yml` | `ACTIVE` | yes | no | success | 2026-12-07T19:11:33Z | **GREEN** | None |
+| `external-alpha-registry-gate.yml` | `ACTIVE` | yes | no | success | 2026-12-15T01:32:26Z | **GREEN** | None |
 | `fetch_btc_d_cmc_free.yml` | `ACTIVE` | no | no | success | 2026-07-12T00:09:38Z | **GREEN** | None |
 | `forecast-exact-settlement-owner-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T11:43:29Z | **GREEN** | None |
 | `forecast-materialization-census-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
@@ -99,12 +99,12 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `forecast-settlement-accountability-gate.yml` | `ACTIVE` | no | no | success | 2026-11-15T10:21:17Z | **GREEN** | None |
 | `forecast-skill-study-v132-gate.yml` | `ACTIVE` | no | no | success | 2026-11-15T10:21:17Z | **GREEN** | None |
 | `forecast-source-temporal-provenance-gate.yml` | `ACTIVE` | no | no | success | 2026-11-28T02:22:52Z | **GREEN** | None |
-| `framework-intelligence-phase1-live-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T21:58:00Z | **GREEN** | None |
-| `framework-learning-operations.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T16:08:34Z | **GREEN** | None |
-| `framework-learning-supervisor.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T18:20:08Z | **GREEN** | None |
-| `framework-metronome.yml` | `ACTIVE` | yes | no | waiting | 2026-12-14T06:28:35Z | **GREEN** | None |
-| `full-architecture-1to7-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:52:30Z | **GREEN** | None |
-| `hcel-o1-independent-verify.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
+| `framework-intelligence-phase1-live-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T05:20:19Z | **GREEN** | None |
+| `framework-learning-operations.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T17:38:05Z | **AMBER** | SCHEDULE_STALE |
+| `framework-learning-supervisor.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T05:36:07Z | **GREEN** | None |
+| `framework-metronome.yml` | `ACTIVE` | yes | no | waiting | 2026-12-15T12:48:15Z | **AMBER** | SCHEDULE_STALE |
+| `full-architecture-1to7-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `hcel-o1-independent-verify.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
 | `historical-altseason-cfgi-enrichment.yml` | `RETIRED` | no | no | failure | 2026-08-23T05:18:07Z | **GREEN** | None |
 | `historical-altseason-cfgi-publish.yml` | `ACTIVE` | no | yes | success | 2026-08-21T08:08:20Z | **GREEN** | None |
 | `historical-altseason-cfgi-reservation.yml` | `RETIRED` | no | no | success | 2026-10-02T07:07:51Z | **GREEN** | None |
@@ -117,7 +117,7 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `historical-altseason-lab-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:50:18Z | **GREEN** | None |
 | `historical-altseason-throughput-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
 | `historical-research-vault-gate.yml` | `ACTIVE` | no | no | failure | 2026-11-07T16:01:22Z | **GREEN** | None |
-| `hourly-sequence-capture.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:07:41Z | **AMBER** | HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H |
+| `hourly-sequence-capture.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:39:15Z | **AMBER** | HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H |
 | `intraday-execution-gate.yml` | `ACTIVE` | no | no | success | 2026-12-10T09:17:50Z | **GREEN** | None |
 | `intraday-execution-research.yml` | `ACTIVE` | no | yes | success | 2026-08-31T00:03:54Z | **GREEN** | None |
 | `ironflow-task2-source-pilot.yml` | `ACTIVE` | no | no | success | 2026-11-11T12:44:41Z | **GREEN** | None |
@@ -125,8 +125,8 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `mar_wp04c4_gate.yml` | `ACTIVE` | no | no | success | 2026-07-31T01:41:02Z | **GREEN** | None |
 | `market-owner-chain-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-12-10T10:37:12Z | **GREEN** | None |
 | `master-monday-precision-repair-once.yml` | `ACTIVE` | no | no | success | 2026-09-14T14:30:57Z | **GREEN** | None |
-| `master-monday-preflight-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T06:59:05Z | **GREEN** | None |
-| `master-monday-remaining-gaps.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T17:53:31Z | **GREEN** | None |
+| `master-monday-preflight-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `master-monday-remaining-gaps.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T23:54:12Z | **GREEN** | None |
 | `meme-alpha-clean-g3-core.yml` | `ACTIVE` | no | no | success | 2026-10-21T07:33:07Z | **GREEN** | None |
 | `meme-alpha-ian-g2g3-research.yml` | `ACTIVE` | no | no | success | 2026-09-15T19:12:27Z | **GREEN** | None |
 | `meme-alpha-moonshot-cohort-gate.yml` | `ACTIVE` | no | no | success | 2026-09-16T13:06:33Z | **GREEN** | None |
@@ -143,19 +143,19 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `meme-alpha-runtime-gate.yml` | `ACTIVE` | no | no | success | 2026-12-08T18:34:09Z | **GREEN** | None |
 | `meme-alpha-trenches-point-in-time.yml` | `ACTIVE` | no | no | success | 2026-11-08T10:33:23Z | **GREEN** | None |
 | `monthly-ai-learning-council-bootstrap-once.yml` | `ACTIVE` | no | no | success | 2026-09-03T06:03:59Z | **GREEN** | None |
-| `monthly-ai-learning-council-gate.yml` | `ACTIVE` | no | no | success | 2026-12-08T14:29:27Z | **GREEN** | None |
-| `monthly-ai-learning-council.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T19:56:47Z | **GREEN** | None |
-| `native-handlekompas.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:20:00Z | **GREEN** | None |
-| `native-market-recovery.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T06:28:32Z | **GREEN** | None |
-| `native-ota-research-readback.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T15:03:13Z | **GREEN** | None |
+| `monthly-ai-learning-council-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `monthly-ai-learning-council.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T22:42:15Z | **AMBER** | SCHEDULE_STALE |
+| `native-handlekompas.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:51:34Z | **GREEN** | None |
+| `native-market-recovery.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:27:02Z | **AMBER** | SCHEDULE_STALE |
+| `native-ota-research-readback.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T16:22:49Z | **AMBER** | SCHEDULE_STALE |
 | `okx-swap-owner-manual.yml` | `ACTIVE` | no | no | success | 2026-07-31T20:51:59Z | **GREEN** | None |
 | `operations-dashboard-gate.yml` | `ACTIVE` | no | no | success | 2026-12-12T07:59:34Z | **GREEN** | None |
-| `operations-dashboard.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T19:46:57Z | **GREEN** | None |
+| `operations-dashboard.yml` | `ACTIVE` | yes | yes | failure | 2026-12-14T22:08:23Z | **RED** | LATEST_RUN_FAILED, REPEATED_CONSECUTIVE_FAILURES, SCHEDULE_STALE |
 | `operations-recovery-launch-once.yml` | `ACTIVE` | no | no | success | 2026-08-31T16:26:39Z | **GREEN** | None |
-| `owner-astra-maeve-task2-20261117.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
-| `owner-astra-mission.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `owner-astra-research-program-20261116.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
-| `owner-bound-daily-director-manual.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
+| `owner-astra-maeve-task2-20261117.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `owner-astra-mission.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `owner-astra-research-program-20261116.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `owner-bound-daily-director-manual.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
 | `pdf-inspector-ingestion.yml` | `ACTIVE` | no | no | success | 2026-08-02T18:16:02Z | **GREEN** | None |
 | `pdlt-bootstrap-once.yml` | `EXPECTED_BLOCK` | no | no | skipped | 2026-08-10T15:36:07Z | **AMBER** | EXPECTED_BLOCK |
 | `pdlt-daily-census.yml` | `EXPECTED_BLOCK` | no | no | success | 2026-09-01T23:35:24Z | **AMBER** | EXPECTED_BLOCK |
@@ -164,62 +164,65 @@ GREEN / AMBER / RED: 191 / 17 / 0
 | `pdlt-runtime-gate.yml` | `ACTIVE` | no | no | success | 2026-12-08T18:34:09Z | **GREEN** | None |
 | `pdlt-v1-1.yml` | `ACTIVE` | no | no | success | 2026-12-08T18:34:09Z | **GREEN** | None |
 | `phase4-no-hindsight-replay.yml` | `ACTIVE` | no | no | success | 2026-08-23T17:53:27Z | **GREEN** | None |
-| `provider-budget-readback.yml` | `ACTIVE` | no | yes | success | 2026-12-14T04:23:33Z | **GREEN** | None |
+| `provider-budget-readback.yml` | `ACTIVE` | no | yes | success | 2026-12-15T10:48:34Z | **GREEN** | None |
 | `pullback-learning-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
-| `pullback-learning-ledger.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T18:32:25Z | **AMBER** | SCHEDULE_STALE |
+| `pullback-learning-ledger.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T05:44:27Z | **AMBER** | SCHEDULE_STALE |
 | `remediation-maturation-gate.yml` | `ACTIVE` | no | no | success | 2026-12-10T11:44:46Z | **GREEN** | None |
-| `remediation-maturation.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T19:32:55Z | **GREEN** | None |
-| `research-execution-coordinator.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T23:42:57Z | **GREEN** | None |
-| `research-governance-smoke.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
-| `research-lab-cn-reconstructed-baseline.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `research-lab-etf-decision-value-crosswalk.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `research-lab-etf-pit-edge-replay.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `research-lab-m6-episode-power.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `research-lab-m6-spar-comparator.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
-| `research-lab-m6-t4-7d.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `research-lab-sol-dispatch.yml` | `ACTIVE` | no | yes | skipped | 2026-12-14T04:19:25Z | **GREEN** | None |
-| `research-owner-breadth-daily.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T21:39:03Z | **GREEN** | None |
-| `research-owner-btcd-daily.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T22:10:49Z | **GREEN** | None |
+| `remediation-maturation.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T21:42:34Z | **AMBER** | SCHEDULE_STALE |
+| `research-execution-coordinator.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T04:57:28Z | **GREEN** | None |
+| `research-governance-smoke.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-cn-reconstructed-baseline.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-etf-decision-value-crosswalk.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-etf-pit-edge-replay.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-m6-episode-power.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-m6-spar-comparator.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-m6-t4-7d.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-lab-sol-dispatch.yml` | `ACTIVE` | no | yes | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `research-owner-breadth-daily.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T01:46:46Z | **AMBER** | SCHEDULE_STALE |
+| `research-owner-btcd-daily.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T02:34:48Z | **AMBER** | SCHEDULE_STALE |
 | `research-parallel-lanes-skill-ci.yml` | `ACTIVE` | no | no | success | 2026-11-30T11:38:08Z | **GREEN** | None |
 | `research-s5-derivatives-crowding-v1.yml` | `ACTIVE` | no | no | success | 2026-11-05T11:01:27Z | **GREEN** | None |
-| `rich-breadth-checkpoint.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T01:05:42Z | **GREEN** | None |
+| `rich-breadth-checkpoint.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T12:40:25Z | **AMBER** | SCHEDULE_STALE |
 | `round3-contract-freeze-gate.yml` | `ACTIVE` | no | no | success | 2026-09-13T09:52:24Z | **GREEN** | None |
 | `round3-v2-materialization.yml` | `ACTIVE` | no | no | success | 2026-08-23T13:17:33Z | **GREEN** | None |
-| `s1-executor.yml` | `ACTIVE` | no | no | success | 2026-12-14T05:48:39Z | **GREEN** | None |
-| `s1-tick-brief.yml` | `ACTIVE` | yes | no | in_progress | 2026-12-14T06:32:17Z | **AMBER** | SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE |
-| `sequential-research-queue.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T22:56:49Z | **GREEN** | None |
-| `shadow-admission-ai-decider.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T08:59:50Z | **GREEN** | None |
+| `s1-executor.yml` | `ACTIVE` | no | no | success | 2026-12-15T12:50:34Z | **GREEN** | None |
+| `s1-tick-brief.yml` | `ACTIVE` | yes | no | success | 2026-12-15T12:50:18Z | **AMBER** | SCHEDULE_STALE, SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE |
+| `sequential-research-queue.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:50:28Z | **GREEN** | None |
+| `shadow-admission-ai-decider.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T14:56:09Z | **GREEN** | None |
 | `shadow-compass-v2-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-12-08T10:35:33Z | **GREEN** | None |
-| `shadow-compass-v2.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T22:57:25Z | **GREEN** | None |
+| `shadow-compass-v2.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:52:10Z | **AMBER** | SCHEDULE_STALE |
 | `shadow-registry-autonomous-portfolio-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
-| `shadow-registry-autonomous-portfolio-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T21:01:01Z | **GREEN** | None |
-| `shadow-registry-gate.yml` | `ACTIVE` | no | no | success | 2026-12-08T12:26:42Z | **GREEN** | None |
-| `shadow-registry-weekly.yml` | `ACTIVE` | yes | no | success | 2026-12-07T20:10:25Z | **GREEN** | None |
-| `shared-row-prospective-evidence-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T02:39:44Z | **GREEN** | None |
+| `shadow-registry-autonomous-portfolio-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T04:03:47Z | **GREEN** | None |
+| `shadow-registry-gate.yml` | `ACTIVE` | no | no | action_required | 2026-12-15T02:39:39Z | **GREEN** | None |
+| `shadow-registry-weekly.yml` | `ACTIVE` | yes | no | success | 2026-12-15T02:37:35Z | **GREEN** | None |
+| `shared-row-prospective-evidence-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T23:31:08Z | **AMBER** | SCHEDULE_STALE |
 | `shared-row-tournament-research-gate.yml` | `ACTIVE` | no | no | success | 2026-11-25T19:18:15Z | **GREEN** | None |
-| `shared-row-tournament-weekly.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T20:45:40Z | **GREEN** | None |
-| `situation-room-daily-static.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T22:51:17Z | **GREEN** | None |
+| `shared-row-tournament-weekly.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:37:08Z | **GREEN** | None |
+| `situation-room-daily-static.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:37:53Z | **GREEN** | None |
 | `situation-room-owner-live-gate.yml` | `ACTIVE` | no | no | failure | 2026-12-10T18:05:19Z | **GREEN** | None |
-| `situation-room-shadow-bridge.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T23:03:17Z | **GREEN** | None |
+| `situation-room-shadow-bridge.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T03:59:09Z | **GREEN** | None |
 | `situation-room-static-bootstrap.yml` | `ACTIVE` | no | no | success | 2026-11-14T10:28:02Z | **GREEN** | None |
 | `source-provenance-recovery-gate.yml` | `ACTIVE` | no | no | success | 2026-10-02T06:48:23Z | **GREEN** | None |
-| `source-provenance-recovery-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-13T21:08:07Z | **GREEN** | None |
+| `source-provenance-recovery-loop.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T01:05:42Z | **AMBER** | SCHEDULE_STALE |
 | `specialist-architecture-gate.yml` | `ACTIVE` | no | no | success | 2026-08-23T11:29:50Z | **GREEN** | None |
-| `storage-health-gate.yml` | `ACTIVE` | no | no | success | 2026-12-13T22:52:30Z | **GREEN** | None |
-| `sunday-market-close-and-cfgi.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T01:15:09Z | **AMBER** | RECOVERING_AFTER_RECENT_FAILURES, SCHEDULE_STALE |
+| `storage-health-gate.yml` | `ACTIVE` | no | no | success | 2026-12-15T11:48:39Z | **GREEN** | None |
+| `sunday-market-close-and-cfgi.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T15:28:35Z | **AMBER** | RECOVERING_AFTER_RECENT_FAILURES |
 | `top100-breadth-owner-manual.yml` | `ACTIVE` | no | no | success | 2026-12-12T20:35:41Z | **GREEN** | None |
 | `typesafe_jev_alpha_blind_replay.yml` | `ACTIVE` | no | no | success | 2026-09-19T12:49:17Z | **GREEN** | None |
 | `typesafe_jev_sanitized_smoke.yml` | `ACTIVE` | no | no | success | 2026-09-19T10:13:02Z | **GREEN** | None |
 | `typesafe_jev_stress_token_benchmark.yml` | `ACTIVE` | no | no | success | 2026-09-24T21:59:23Z | **GREEN** | None |
-| `unified-experimental-lifecycle-adjudication.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T21:32:43Z | **GREEN** | None |
+| `unified-experimental-lifecycle-adjudication.yml` | `ACTIVE` | yes | yes | success | 2026-12-15T04:42:01Z | **GREEN** | None |
 | `validate_m3_forward_ledger.yml` | `ACTIVE` | no | no | none | none | **GREEN** | None |
-| `vault-recovery-attest.yml` | `ACTIVE` | no | no | skipped | 2026-12-14T04:19:24Z | **GREEN** | None |
-| `weekly-api-calibration-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T01:46:44Z | **GREEN** | None |
-| `weekly-raw-calibration-bridge.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T10:04:42Z | **AMBER** | SCHEDULE_STALE |
-| `weekly-sol-adversarial-review.yml` | `ACTIVE` | yes | yes | success | 2026-12-07T15:10:29Z | **GREEN** | None |
+| `vault-recovery-attest.yml` | `ACTIVE` | no | no | skipped | 2026-12-15T12:46:08Z | **GREEN** | None |
+| `weekly-api-calibration-shadow.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T16:18:02Z | **GREEN** | None |
+| `weekly-raw-calibration-bridge.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T15:56:46Z | **GREEN** | None |
+| `weekly-sol-adversarial-review.yml` | `ACTIVE` | yes | yes | success | 2026-12-14T20:45:48Z | **GREEN** | None |
 
 ## Blockers
-- None
+- cycle-navigator-weekly-publication.yml:LATEST_RUN_FAILED
+- operations-dashboard.yml:LATEST_RUN_FAILED
+- operations-dashboard.yml:REPEATED_CONSECUTIVE_FAILURES
+- operations-dashboard.yml:SCHEDULE_STALE
 
 ## Warnings
 - REGISTERED_WITHOUT_LOCAL_FILE:2026-10-08-compass-source-scoped-release.yml
@@ -253,19 +256,39 @@ GREEN / AMBER / RED: 191 / 17 / 0
 - REGISTERED_WITHOUT_LOCAL_FILE:zero-manual-feed-graduation.yml
 - adaptive-decision-miss-validation.yml:SCHEDULE_STALE
 - adaptive-evidence-gap.yml:SCHEDULE_STALE
+- adaptive-rotation-cadence.yml:SCHEDULE_STALE
+- alpha-shadow04-prospective.yml:SCHEDULE_STALE
+- autonomous-research-governance-loop.yml:SCHEDULE_STALE
 - backtest-wave1-4-prospective.yml:SCHEDULE_STALE
 - compass-event-refresh.yml:SCHEDULE_STALE
+- compass-outcomes.yml:SCHEDULE_STALE
+- compass-schedule-watchdog.yml:SCHEDULE_STALE
 - continuity-learning-maintenance.yml:SCHEDULE_STALE
+- daily-compass.yml:SCHEDULE_STALE
 - daily-machine-throughput.yml:SCHEDULE_STALE
+- daily-slow-cycle-shadow.yml:SCHEDULE_STALE
+- daily-stablecoin-liquidity.yml:SCHEDULE_STALE
 - edge001-t2-registry.yml:RECOVERING_AFTER_RECENT_FAILURES
 - entry-signal-ledger.yml:SCHEDULE_STALE
+- evidence-lifecycle-store-health.yml:SCHEDULE_STALE
+- framework-learning-operations.yml:SCHEDULE_STALE
+- framework-metronome.yml:SCHEDULE_STALE
 - hourly-sequence-capture.yml:HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H
+- monthly-ai-learning-council.yml:SCHEDULE_STALE
+- native-market-recovery.yml:SCHEDULE_STALE
+- native-ota-research-readback.yml:SCHEDULE_STALE
 - pdlt-bootstrap-once.yml:EXPECTED_BLOCK
 - pdlt-daily-census.yml:EXPECTED_BLOCK
 - pdlt-discovery-once.yml:EXPECTED_BLOCK
 - pdlt-maturation.yml:EXPECTED_BLOCK
 - pullback-learning-ledger.yml:SCHEDULE_STALE
+- remediation-maturation.yml:SCHEDULE_STALE
+- research-owner-breadth-daily.yml:SCHEDULE_STALE
+- research-owner-btcd-daily.yml:SCHEDULE_STALE
+- rich-breadth-checkpoint.yml:SCHEDULE_STALE
+- s1-tick-brief.yml:SCHEDULE_STALE
 - s1-tick-brief.yml:SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE
+- shadow-compass-v2.yml:SCHEDULE_STALE
+- shared-row-prospective-evidence-loop.yml:SCHEDULE_STALE
+- source-provenance-recovery-loop.yml:SCHEDULE_STALE
 - sunday-market-close-and-cfgi.yml:RECOVERING_AFTER_RECENT_FAILURES
-- sunday-market-close-and-cfgi.yml:SCHEDULE_STALE
-- weekly-raw-calibration-bridge.yml:SCHEDULE_STALE
