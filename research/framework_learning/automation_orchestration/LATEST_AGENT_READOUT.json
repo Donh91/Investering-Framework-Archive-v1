@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-16T00:50:51Z",
+  "generated_at_utc": "2026-12-16T08:02:48Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,27 +15,29 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Only one recent failure is reported, with a failure streak of 1; there is no evidence of a persistent or recurring defect.",
-      "No job-level logs, error message, dependency status, or failing step are supplied to identify a shared dependency or code defect."
+      "Only one recent failure is reported (failure_streak=1, recent_failure_count=1); there is no evidence of a persistent pattern.",
+      "No error logs, failed step, dependency status, or execution details are supplied to identify a transient cause, shared dependency failure, or code defect."
     ],
     "evidence_for": [
       "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846).",
-      "The existing remediation record is OBSERVED with route OBSERVE; no further remediation state is supplied."
+      "An existing remediation record is already OBSERVED with route OBSERVE; no new remediation authority is indicated.",
+      "The supplied existing writer group is framework-main-writer."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Most likely classification: unclassified execution failure; transient noise is possible, but cannot be distinguished from missing evidence or a defect with the supplied data.",
-      "No evidence supports attributing this failure to a shared dependency or a code defect."
+      "Treat as an isolated execution failure pending run-level evidence; it may be transient, but that is not established.",
+      "Failure class remains undetermined because the failed step and logs are missing."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited to one failed run. Keep the existing OBSERVED/OBSERVE state; the existing framework-main-writer owner should inspect the run details next. Do not create duplicate remediation.",
+    "summary": "One workflow has a single reported latest-run failure. Batch as an isolated, unclassified execution failure rather than evidence of a persistent defect. The existing framework-main-writer group should inspect the run details next; preserve the existing OBSERVED remediation state.",
     "uncertainties": [
-      "The failing job and step, error output, and runner status are not provided.",
-      "Dependency health and whether the workflow succeeds on a subsequent run are unknown."
+      "Failed step, error message, and job logs were not supplied.",
+      "No dependency-health evidence or comparison with other workflows is supplied.",
+      "A single failure does not establish whether the cause is transient or persistent."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "7bd80097358a7b6e105ea2e0fd1b5aa00d04e453d602abb8ce81639723862ac7",
+  "plan_fingerprint": "b25c2c351e7768bf77521c2ae5ef617f65690e6b94bb3a7c91f241b3a6992fdb",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 1,
@@ -49,5 +51,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-16T00:36:24.933965Z"
+  "source_health_generated_at_utc": "2026-12-16T07:45:36.013562Z"
 }

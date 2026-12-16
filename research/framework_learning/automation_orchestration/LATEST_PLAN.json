@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "7bd80097358a7b6e105ea2e0fd1b5aa00d04e453d602abb8ce81639723862ac7",
+  "fingerprint": "b25c2c351e7768bf77521c2ae5ef617f65690e6b94bb3a7c91f241b3a6992fdb",
   "fleet": {
-    "amber_count": 34,
-    "green_count": 172,
+    "amber_count": 18,
+    "green_count": 188,
     "red_count": 2,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-16T00:42:12Z",
+  "generated_at_utc": "2026-12-16T07:53:49Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -41,7 +41,8 @@
       },
       "failure_streak": 1,
       "findings": [
-        "LATEST_RUN_FAILED"
+        "LATEST_RUN_FAILED",
+        "SCHEDULE_STALE"
       ],
       "latest_head_sha": "bed2e88fcd222c21f7a20684ba201bf750d07e8b",
       "latest_run_id": 49596410442,
@@ -93,6 +94,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-16T00:36:24.933965Z",
+  "source_health_generated_at_utc": "2026-12-16T07:45:36.013562Z",
   "source_health_status": "RED"
 }
