@@ -117,3 +117,45 @@ def demo_held_publisher(repo, file, allowed, checked, archive):
     return {"publication_state":"DEFERRED", "push_permitted":False,
             "follow_on_permitted":False, "payload_sha256":sha256(patch).hexdigest(),
             "release_authorized":False}
+
+
+def path_entry(repo, tree, path):
+    """Return exact Git mode/type/blob for one literal path (empty means absent)."""
+    return git(repo, "ls-tree", "-z", tree, "--", ":(literal)" + path)
+
+
+def rebase_deferral(repo, manifest, payload, allowed, expected_main):
+    """Local rehearsal only. No ref/index mutation; returns a rebased tree, not authority."""
+    if revision(repo, "HEAD") != expected_main:
+        raise ValueError("MAIN_HEAD_DRIFT")
+    if not isinstance(manifest, dict):
+        raise ValueError("MANIFEST_MISMATCH")
+    if not isinstance(payload, bytes) or not 0 < len(payload) <= LIMIT:
+        raise ValueError("PAYLOAD_SIZE")
+    if sha256(payload).hexdigest() != manifest.get("payload_sha256"):
+        raise ValueError("PAYLOAD_HASH_MISMATCH")
+    base = manifest.get("base_tree")
+    # Independently re-derive the original envelope before using its paths.
+    if inspect(repo, base, payload, allowed) != manifest:
+        raise ValueError("MANIFEST_MISMATCH")
+    current = revision(repo, "HEAD^{tree}")
+    paths = manifest["paths"]
+    for path in paths:
+        if path_entry(repo, base, path) != path_entry(repo, current, path):
+            raise ValueError("DEFERRED_PATH_PREIMAGE_CHANGED")
+    rebased = inspect(repo, current, payload, allowed)
+    if rebased["paths"] != paths:
+        raise ValueError("REBASED_PATH_SET_CHANGED")
+    # Both original and rebased output trees live in temporary object stores,
+    # not the main repository. Compare derived per-path postimages in each sandbox.
+    def postimages(tree):
+        with sandbox(repo) as env:
+            git(repo, "read-tree", tree, env=env)
+            git(repo, "apply", "--cached", "--binary", "--whitespace=nowarn", "-", env=env, data=payload)
+            return [git(repo, "ls-files", "--stage", "-z", "--", ":(literal)" + path, env=env) for path in paths]
+    if postimages(base) != postimages(current):
+        raise ValueError("DEFERRED_POSTIMAGE_CHANGED")
+    if revision(repo, "HEAD") != expected_main:
+        raise ValueError("MAIN_HEAD_DRIFT")
+    return {"publication_state": "REHEARSAL_REBASED", "expected_main": expected_main,
+            "rebased": rebased, "push_permitted": False, "release_authorized": False}

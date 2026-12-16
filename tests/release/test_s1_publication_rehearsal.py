@@ -60,6 +60,60 @@ class Envelope(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NON_REGULAR"):
             capture(self.r, self.allowed | {"link"})
 
+
+    def _after_release(self, path, value):
+        manifest, payload = capture(self.r, self.allowed)
+        git(self.r, "reset", "--hard", "HEAD")
+        (self.r / path).write_bytes(value)
+        git(self.r, "add", path)
+        git(self.r, "commit", "-qm", "publisher-independent update")
+        return manifest, payload, _fixture.revision(self.r, "HEAD")
+
+    def test_deferred_replay_keeps_new_main_and_does_not_publish(self):
+        manifest, payload, head = self._after_release("independent", b"unrelated")
+        before = (self.r / ".git/index").read_bytes()
+        result = _fixture.rebase_deferral(self.r, manifest, payload, self.allowed, head)
+        self.assertEqual(result["publication_state"], "REHEARSAL_REBASED")
+        self.assertNotEqual(result["rebased"]["expected_tree"], manifest["expected_tree"])
+        self.assertEqual(result["rebased"]["paths"], ["added", "tracked"])
+        self.assertFalse(result["push_permitted"])
+        self.assertFalse(result["release_authorized"])
+        self.assertEqual(_fixture.revision(self.r, "HEAD"), head)
+        self.assertEqual((self.r / ".git/index").read_bytes(), before)
+        self.assertEqual((self.r / "independent").read_bytes(), b"unrelated")
+
+    def test_deferred_replay_stops_on_modified_or_new_path(self):
+        manifest, payload, head = self._after_release("tracked", b"new owner data")
+        for path, current_head in (("tracked", head), ("added", None)):
+            if current_head is None:
+                git(self.r, "reset", "--hard", head + "^")
+                (self.r / path).write_bytes(b"new owner data")
+                git(self.r, "add", path)
+                git(self.r, "commit", "-qm", "new path")
+                current_head = _fixture.revision(self.r, "HEAD")
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, "DEFERRED_PATH_PREIMAGE_CHANGED"):
+                    _fixture.rebase_deferral(self.r, manifest, payload, self.allowed, current_head)
+
+    def test_deferred_replay_rejects_stale_sha_even_with_same_tree(self):
+        manifest, payload, head = self._after_release("other", b"x")
+        tree = _fixture.revision(self.r, "HEAD^{tree}")
+        git(self.r, "commit", "--allow-empty", "-qm", "same tree, different head")
+        self.assertEqual(_fixture.revision(self.r, "HEAD^{tree}"), tree)
+        with self.assertRaisesRegex(ValueError, "MAIN_HEAD_DRIFT"):
+            _fixture.rebase_deferral(self.r, manifest, payload, self.allowed, head)
+
+    def test_deferred_replay_rederives_manifest_and_payload(self):
+        manifest, payload, head = self._after_release("other", b"x")
+        for row, body, error in (
+            ({**manifest, "paths": ["added"]}, payload, "MANIFEST_MISMATCH"),
+            (manifest, payload + b"x", "PAYLOAD_HASH_MISMATCH"),
+        ):
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(ValueError, error):
+                    _fixture.rebase_deferral(self.r, row, body, self.allowed, head)
+
+
 class HeldWorkflowRehearsal(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
