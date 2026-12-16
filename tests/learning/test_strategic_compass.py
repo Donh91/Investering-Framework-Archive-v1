@@ -39,7 +39,7 @@ def seal_official(repo,relative):
         "compass_sha256":source["compass_sha256"]})
 
 
-def fixture_repo(tmp_path: Path, *, month=True, cycle_direction="UP") -> Path:
+def fixture_repo(tmp_path: Path, *, month=True, cycle_direction="UP", cn_status="READY") -> Path:
     compass_rel = "04_MARKET_LEARNING/handlekompas/official/daily/2026/09/30/CMP-test.json"
     write(tmp_path / compass_rel, {
         "compass_id": "CMP-test",
@@ -72,18 +72,36 @@ def fixture_repo(tmp_path: Path, *, month=True, cycle_direction="UP") -> Path:
     cn_rel = "05_CYCLE_NAVIGATOR/weekly/2026/W40"
     write(tmp_path / cn_rel / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json", {
         "contract":"CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1",
-        "status": "READY", "issue_number": 28, "public_issue_number": 27,
+        "status": cn_status, "issue_number": 28, "public_issue_number": 27,
         "decision_projection": projection,
     })
     write(tmp_path / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json", {
         "contract":"CYCLE_NAVIGATOR_DELIVERY_POINTER_v1",
         "week_dir": cn_rel, "machine_package_sha256": hashlib.sha256((tmp_path/cn_rel/"CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").read_bytes()).hexdigest(),
-        "iso_year": 2026, "iso_week": 40,"issue_number":28,"public_issue_number":27,"status":"READY",
+        "iso_year": 2026, "iso_week": 40,"issue_number":28,"public_issue_number":27,"status":cn_status,
     })
     return tmp_path
 
 
 class StrategicCompassTests(unittest.TestCase):
+    def test_unqualified_cn_status_does_not_confirm_either_thesis(self):
+        now = datetime(2026, 9, 30, 12, tzinfo=timezone.utc)
+        for status, expected in (
+            ("READY", "ON_TRACK"),
+            ("UNKNOWN", "DATA_DEGRADED"),
+            (None, "DATA_DEGRADED"),
+            ("DEGRADED", "DATA_DEGRADED"),
+            ("BLOCKED", "DATA_DEGRADED"),
+        ):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as td:
+                repo = fixture_repo(Path(td), cn_status=status)
+                result = materialize(repo, now)
+                anchor = json.loads((repo / result["anchor_path"]).read_text())
+                for key in ("strategic_21_30d", "cycle_4_8w"):
+                    self.assertEqual(anchor[key]["thesis_state"], expected, key)
+                    self.assertEqual(anchor[key]["direction"], "UP", key)
+                self.assertFalse(anchor["authority"]["portfolio_execution"])
+
     def test_strategic_rejects_unbound_long_horizon_and_official_source(self):
         now=datetime(2026,9,30,12,tzinfo=timezone.utc)
         for target in ("cn","official","week"):

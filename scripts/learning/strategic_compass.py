@@ -91,7 +91,7 @@ def cn_projection(machine: Mapping[str, Any], key: str) -> dict[str, Any]:
 
 
 def thesis_state(direction: str, source_status: str) -> str:
-    if source_status in {"DEGRADED", "BLOCKED"} or direction == "UNAVAILABLE":
+    if source_status in {"DEGRADED", "BLOCKED", "UNKNOWN"} or direction == "UNAVAILABLE":
         return "DATA_DEGRADED"
     return "ON_TRACK"
 
