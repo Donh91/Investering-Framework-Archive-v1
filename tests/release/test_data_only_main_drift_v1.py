@@ -28,6 +28,7 @@ CONTRACT = B.CONTRACT_FILE
 ACTION_LOOP, TICK = "00_FMOS/S1/ACTION_LOOP.md", "00_FMOS/S1/TICK.md"
 STATES, DECISIONS = "00_FMOS/S1/STEWARD_STATES.md", "00_FMOS/S1_DECISIONS/README.md"
 MANIFEST, OBSERVER, LEGACY = B.OBSERVER_MANIFEST, B.OBSERVER_BOOTSTRAP, B.LEGACY_BOOTSTRAP
+DROP = object()                                           # contract_with(): remove the key
 BASE_FILES = {
     "AGENTS.md": "rules\n", "scripts/governance/gate.py": "GATE = 1\n",
     "data/a.json": "{\"a\": 1}\n", "data/b.json": "{\"b\": 1}\n",
@@ -308,6 +309,109 @@ class RuntimeBindings(Fixture):
         self.assertStop(out, "RUNTIME_BINDING_MISMATCH")
         self.assertEqual(out["runtime_mismatches"], ["contract:x"])
 
+    # review 606c7c5a, finding 2: the switch the diagnostic checks is the canonical one, with no way to swap it
+    def test_the_canonical_switch_cannot_be_swapped(self):
+        self.assertEqual(D.PINS_PATH, B.SWITCH)
+        with self.assertRaises(TypeError):
+            D.revalidate(self.repo.path, head=self.head, reviewed_main=self.m0, current_main=self.m0, pins_path=PINS)
+        # the reviewer's case: a wrong pin in the canonical switch, and a correct copy elsewhere in the same tree
+        good = self.repo.git("show", f"{self.head}:{PINS}")
+        bad = json.loads(good)
+        bad["pins"]["AGENTS.md"] = "1" * 40
+        head = self.pr_commit({PINS: json.dumps(bad, indent=1) + "\n", "data/alt_switch.json": good})
+        for current in (self.m0, self.main_commit({"data/a.json": "{\"a\": 2}\n"})):
+            with self.subTest(drift=current != self.m0):
+                out = self.run_tool(head=head, current=current)
+                self.assertStop(out, "PINS_MISMATCH")
+                self.assertEqual(out["pin_mismatches"], ["AGENTS.md"])
+
+    def test_a_contract_that_names_another_lane_switch_stops(self):
+        contract = json.loads(self.repo.git("show", f"{self.head}:{CONTRACT}"))
+        alt = self.repo.git("show", f"{self.head}:{PINS}") + "\n"
+        contract.update(lane_switch_path="data/alt_switch.json", lane_switch_blob=B.git_blob_text(alt))
+        head = self.pr_commit({"data/alt_switch.json": alt, CONTRACT: json.dumps(contract, indent=1) + "\n"})
+        out = self.run_tool(head=head, current=self.m0)
+        self.assertStop(out, "RUNTIME_BINDING_MISMATCH")
+        self.assertIn("contract:lane_switch_path", out["runtime_mismatches"])
+
+    # review 606c7c5a, finding 3: a contract field of the wrong type is a STOP receipt, never an exception
+    def contract_with(self, **fields):
+        contract = json.loads(self.repo.git("show", f"{self.head}:{CONTRACT}"))
+        for key, value in fields.items():
+            if value is DROP:
+                contract.pop(key)
+            else:
+                contract[key] = value
+        return self.pr_commit({CONTRACT: json.dumps(contract, indent=1) + "\n"})
+
+    def test_contract_fields_of_the_wrong_type_stop_with_a_receipt(self):
+        cases = {"rubric_blobs as a list": {"rubric_blobs": [STATES]}, "a rubric blob as a number": {"rubric_blobs": {STATES: 1}},
+                 "decisions_blobs as a list": {"decisions_blobs": [DECISIONS]},
+                 "a decision blob as null": {"decisions_blobs": {DECISIONS: None}}, "tick_path as a number": {"tick_path": 1},
+                 "lane_switch_path as a list": {"lane_switch_path": []}, "no bootstrap_path": {"bootstrap_path": DROP}}
+        cur = self.main_commit({"data/a.json": "{\"a\": 2}\n"})
+        for name, fields in cases.items():
+            with self.subTest(case=name):
+                head = self.contract_with(**fields)
+                for current in (self.m0, cur):
+                    self.assertStop(self.run_tool(head=head, current=current), "RUNTIME_CONTRACT_UNREADABLE")
+
+    def test_no_contract_value_of_any_type_raises(self):
+        contract = json.loads(self.repo.git("show", f"{self.head}:{CONTRACT}"))
+        for key in sorted(contract):
+            for value in (DROP, None, 1, "x", ["x"], {"k": 1}):
+                with self.subTest(key=key, value=value):
+                    out = self.run_tool(head=self.contract_with(**{key: value}), current=self.m0)
+                    self.assertEqual(out["status"], "STOP", out)
+                    self.assertIn(out["reason"], ("RUNTIME_CONTRACT_UNREADABLE", "RUNTIME_BINDING_MISMATCH"))
+
+    def test_an_unexpected_error_inside_pin_check_is_a_structured_stop(self):
+        with mock.patch.object(D, "pin_check", side_effect=AttributeError("boom")):
+            self.assertStop(self.run_tool(current=self.m0), "RUNTIME_CONTRACT_UNREADABLE")
+
+
+class DataClassification(Fixture):
+    """Review 606c7c5a, finding 1: T3's path rule is reused unchanged, but it does not name every kind of source. On top
+    of it, a drift path is data only when it has one of the types bots write to main, sits in no hidden directory and
+    is no agent-instruction or build-config file. Anything else is unclassified and stops."""
+
+    def assertUnclassified(self, path, evidence=False):
+        self.repo.git("checkout", "--quiet", "main")
+        self.repo.git("reset", "--quiet", "--hard", self.m0)
+        cur = self.main_commit({path: "x\n"})
+        out = self.run_tool(current=cur, evidence=self.evidence(cur) if evidence else None)
+        self.assertStop(out, "UNCLASSIFIED_PATH_IN_DRIFT")
+        self.assertEqual(out["unclassified_paths"], [path])
+
+    def test_source_types_t3_does_not_name_are_not_data(self):
+        for path in ("web/app.ts", "web/App.tsx", "ui/x.jsx", "lib/x.cjs", "svc/main.go", "src/lib.rs", "db/q.sql",
+                     "site/index.html", "site/s.css", "tools/x.ps1", "tools/x.rb", "data/Makefile", "data/Dockerfile",
+                     "data/notes.txt", "data/x.parquet"):
+            with self.subTest(path=path):
+                self.assertFalse(B.code_drift_path(path))            # T3 reads it as data and stays unchanged
+                self.assertUnclassified(path)
+
+    def test_the_reviewers_ts_case_stops_even_with_bound_evidence(self):
+        self.assertFalse(B.code_drift_path("web/app.ts"))                   # T3 still reads it as data
+        self.assertUnclassified("web/app.ts", evidence=True)
+
+    def test_hidden_paths_and_instruction_or_build_files_are_not_data(self):
+        for path in (".claude/settings.json", "data/.cache/x.json", "research/AGENTS.md", "CLAUDE.md", "docs/GEMINI.md",
+                     "web/package.json", "web/package-lock.json", "tsconfig.json", "web/tsconfig.base.json"):
+            with self.subTest(path=path):
+                self.assertUnclassified(path)
+
+    def test_the_data_types_bots_write_are_data(self):
+        # measured on main, 2026-11-16 to 2026-12-16: bots wrote only .json, .jsonl, .gz (with .tar.gz), .csv and .md
+        self.assertEqual(D.DATA_SUFFIXES, (".json", ".jsonl", ".csv", ".md", ".gz"))
+        files = {"research/x.json": "{}\n", "research/x.jsonl": "{}\n", "data/x.csv": "a\n", "LATEST_HANDOFF.md": "# h\n",
+                 "data/x.json.gz": "z\n", "03_DAILY_CAPTURE_LOGS/raw/anchor-1.tar.gz": "z\n"}
+        cur = self.main_commit(files)
+        out = self.run_tool(current=cur)
+        self.assertEqual(out["status"], "MERGE_TREE_COMPUTED_UNTESTED", out)
+        self.assertEqual(out["unclassified_paths"], [])
+        self.assertEqual(self.run_tool(current=cur, evidence=self.evidence(cur))["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND")
+
 
 class TestEvidence(Fixture):
     """Negative controls: test evidence counts only when it is bound to this head, this base and this computed tree."""
@@ -519,6 +623,13 @@ class Cli(Fixture):
         p = self.cli("--head", self.head, "--reviewed-main", self.m0, "--current-main", cur)
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertEqual(json.loads(p.stdout)["status"], "MERGE_TREE_COMPUTED_UNTESTED")
+
+    def test_the_switch_path_is_not_an_option(self):
+        # review 606c7c5a, finding 2: --pins-path let a non-canonical switch stand in for the one S1 runs on
+        p = self.cli("--head", self.head, "--reviewed-main", self.m0, "--current-main", self.m0, "--pins-path", "data/x.json")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("unrecognized arguments", p.stderr)
+        self.assertEqual(p.stdout, "")
 
     def test_stop_exits_two(self):
         cur = self.main_commit({"scripts/x.py": "x\n"})

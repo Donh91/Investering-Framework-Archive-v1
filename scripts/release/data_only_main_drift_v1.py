@@ -22,12 +22,17 @@ The structural checks (a STOP names the first that fails):
 - stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
   and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
   those change how the reviewed code is checked out;
+- stricter than T3, whose suffix list does not name every kind of source (`.ts`, `.go`, `.html`, ...): every drift
+  path must be data under this tool's own rule (`_is_data_path`). Its suffix is one of DATA_SUFFIXES, the types bots
+  write to main; no component of it is hidden; and it is no agent-instruction or build-config file. Anything else is
+  UNCLASSIFIED_PATH_IN_DRIFT. T3 itself is unchanged;
 - the drift touches no path the PR changed (no overlap, even when the bytes agree);
 - `git merge-tree` of head and current main is clean; the merged tree differs from the head by exactly the drift
   paths, and from the current main by exactly the PR's paths;
-- every lane pin in the head's switch file names the same tree or blob in the merged tree, and S1's own pin_check
-  passes on the merged tree: the switch, the runtime contract chain (action loop, tick, lane switch), the rubric
-  and decisions blobs, and the observer chain, all read from that tree.
+- every lane pin in the head's canonical switch (PINS_PATH, the file S1 runs on; not an option) names the same tree
+  or blob in the merged tree, and S1's own pin_check passes on the merged tree: the switch, the runtime contract
+  chain (action loop, tick, lane switch), the rubric and decisions blobs, and the observer chain, all read from that
+  tree. A contract that names another lane switch, or a contract field of the wrong type, stops with a receipt.
 
 Computed is not tested, and bound is not verified. When the structural checks pass, the tree is computed
 (`merge_tree_computed`). Test evidence (S1_MERGED_TREE_TEST_EVIDENCE_v1, a JSON file) is then bound
@@ -66,6 +71,7 @@ from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule and S1's pin che
     LEGACY_BOOTSTRAP,
     OBSERVER_BOOTSTRAP,
     OBSERVER_MANIFEST,
+    SWITCH,
     changed_between,
     code_drift_path,
     pin_check,
@@ -80,9 +86,15 @@ ANALYSIS_MAX_DRIFT_FILES = 5000
 
 CONTRACT = "S1_DATA_ONLY_MAIN_DRIFT_v1"
 EVIDENCE_CONTRACT = "S1_MERGED_TREE_TEST_EVIDENCE_v1"
-PINS_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
+PINS_PATH = SWITCH                                  # the canonical lane switch S1 runs on; deliberately not an option
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SPECIAL_MODES = {"100755", "120000", "160000"}      # executable, symlink, gitlink: never "data", whatever the path
+# The tool's own data rule, on top of T3. Measured on main from 2026-11-16 to 2026-12-16: the bots wrote only these
+# types (.json 66173, .jsonl 554, .gz 493 including daily .tar.gz anchors, .csv 440, .md 362); .py, .yml and .mjs came
+# only with merged PRs. Any other type in the drift is unclassified, not data.
+DATA_SUFFIXES = (".json", ".jsonl", ".csv", ".md", ".gz")
+NOT_DATA_NAMES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md", "package.json", "package-lock.json", "jsconfig.json",
+                            "deno.json", "composer.json"})   # agent instructions and build config, whatever the folder
 NOTE = ("Evidence only, not a release route: under the current rules a moved main still stops the owner-gated "
         "release (MAIN_MOVED_REVALIDATE), and sha=<head> protects the head, not main.")
 EVIDENCE_LIMITS = ("Binding only, not verified full CI: the tool checks that the evidence names this head, reviewed "
@@ -125,6 +137,19 @@ def _special_mode_paths(root, base, tip):
     return sorted(out)
 
 
+def _is_data_path(path):
+    """True only for a path that is data under this tool's rule: a DATA_SUFFIXES type, no hidden component, and no
+    agent-instruction or build-config name. Everything else is unclassified."""
+    parts = path.split("/") if isinstance(path, str) and path else [""]
+    name = parts[-1]
+    return (name.endswith(DATA_SUFFIXES) and not any(p.startswith(".") or not p for p in parts)
+            and name not in NOT_DATA_NAMES and not (name.startswith("tsconfig") and name.endswith(".json")))
+
+
+def _str_map(value):
+    return isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+
+
 def _names(root, a, b):
     got = _git(root, "diff", "--name-only", "--no-renames", "-z", a, b)
     return None if got.returncode != 0 else sorted(n for n in got.stdout.split("\0") if n)
@@ -140,45 +165,56 @@ def _text(root, tree, path):
     return got.stdout if got.returncode == 0 else None
 
 
-def _lane_pins(root, head, tree, pins_path):
-    """(pins, mismatched paths): the head's lane pins against `tree`. pins is None when unreadable."""
-    raw = _text(root, head, pins_path)
+def _lane_pins(root, head, tree):
+    """(pins, mismatched paths): the head's lane pins, from the canonical switch, against `tree`. pins is None when
+    unreadable."""
+    raw = _text(root, head, PINS_PATH)
     try:
         pins = json.loads(raw)["pins"] if raw is not None else None
     except (ValueError, KeyError, TypeError):
         pins = None
-    if not isinstance(pins, dict) or not pins or not all(isinstance(k, str) and isinstance(v, str) for k, v in pins.items()):
+    if not pins or not _str_map(pins):
         return None, []
     return pins, [path for path, want in sorted(pins.items()) if _object(root, tree, path) != want]
 
 
-def _runtime(root, tree, pins_path):
-    """S1's own pin_check over `tree`, with every input read from that tree as the tick brief reads it from main.
-    None when an input is unreadable."""
+CONTRACT_PATH_FIELDS = ("bootstrap_path", "action_loop_path", "tick_path", "lane_switch_path")
+
+
+def _runtime(root, tree):
+    """S1's own pin_check over `tree`, with every input read from that tree as the tick brief reads it from main: the
+    canonical switch and the runtime contract. None when an input is unreadable or of the wrong type; pin_check only
+    ever sees the types the tick brief's own files have."""
     try:
-        switch = json.loads(_text(root, tree, pins_path))
+        switch = json.loads(_text(root, tree, PINS_PATH))
         contract = json.loads(_text(root, tree, CONTRACT_FILE))
     except (TypeError, ValueError):
         return None
-    if not isinstance(switch, dict) or not isinstance(contract, dict) or not isinstance(contract.get("bootstrap_path"), str):
+    observer_mode = isinstance(contract, dict) and contract.get("chat_task") == "OBSERVER"
+    if (not isinstance(switch, dict) or not _str_map(switch.get("pins")) or not isinstance(contract, dict)
+            or not all(isinstance(contract.get(k), str) and contract[k] for k in CONTRACT_PATH_FIELDS)
+            or not _str_map(contract.get("rubric_blobs"))
+            or (observer_mode and not _str_map(contract.get("decisions_blobs")))):
         return None
     bootstrap = _text(root, tree, contract["bootstrap_path"])
     manifest = observer = None
+    wanted = set(switch["pins"]) | {CONTRACT_FILE, contract["action_loop_path"], contract["lane_switch_path"],
+                                    contract["tick_path"]} | set(contract["rubric_blobs"])
+    if observer_mode:
+        manifest, observer = _text(root, tree, OBSERVER_MANIFEST), _text(root, tree, OBSERVER_BOOTSTRAP)
+        wanted |= {LEGACY_BOOTSTRAP, OBSERVER_MANIFEST, OBSERVER_BOOTSTRAP} | set(contract["decisions_blobs"])
+        if manifest is None or observer is None:
+            return None
+    if bootstrap is None:
+        return None
+    actual = {p: _object(root, tree, p) for p in sorted(wanted)}
     try:
-        wanted = set(switch.get("pins") or {}) | {CONTRACT_FILE, contract.get("action_loop_path"),
-                                                  contract.get("lane_switch_path"), contract.get("tick_path")}
-        wanted |= set(contract.get("rubric_blobs") or {})
-        if contract.get("chat_task") == "OBSERVER":
-            manifest, observer = _text(root, tree, OBSERVER_MANIFEST), _text(root, tree, OBSERVER_BOOTSTRAP)
-            wanted |= {LEGACY_BOOTSTRAP, OBSERVER_MANIFEST, OBSERVER_BOOTSTRAP} | set(contract.get("decisions_blobs") or {})
-    except TypeError:                                                   # a list of objects where names belong
+        result = dict(pin_check(switch, contract, actual, bootstrap, manifest, observer))
+    except (AttributeError, KeyError, TypeError, ValueError):            # never an exception instead of a receipt
         return None
-    if bootstrap is None or (contract.get("chat_task") == "OBSERVER" and (manifest is None or observer is None)):
-        return None
-    if not all(isinstance(p, str) for p in wanted if p):
-        return None
-    actual = {p: _object(root, tree, p) for p in sorted(p for p in wanted if p)}
-    return pin_check(switch, contract, actual, bootstrap, manifest, observer)
+    if contract["lane_switch_path"] != PINS_PATH:                         # the chain must name the switch S1 runs on
+        result.update(ok=False, mismatch=["contract:lane_switch_path"] + list(result.get("mismatch") or []))
+    return result
 
 
 def _evidence(root, path, *, head, reviewed_main, current_main, tree):
@@ -217,11 +253,11 @@ def _evidence(root, path, *, head, reviewed_main, current_main, tree):
     return None, tested, digest
 
 
-def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_PATH, test_evidence=None):
+def revalidate(repo_root, *, head, reviewed_main, current_main, test_evidence=None):
     out = {"contract": CONTRACT, "status": "STOP", "reason": None, "head": head, "reviewed_main": reviewed_main,
            "current_main": current_main, "drift_commits": None, "drift_paths": None, "drift_paths_sha256": None,
            "drift_beyond_t3_file_cap": None, "merge_base": None, "code_paths": [], "git_control_paths": [],
-           "special_mode_paths": [], "pr_paths": None, "overlap": [], "pins_checked": 0, "pin_mismatches": [],
+           "special_mode_paths": [], "unclassified_paths": [], "pr_paths": None, "overlap": [], "pins_checked": 0, "pin_mismatches": [],
            "runtime_contract_blob": None, "runtime_mismatches": [], "merge_tree_computed": None,
            "test_evidence_bound": False, "tested_commit": None, "test_evidence_status": "NOT_EVALUATED",
            "test_evidence_sha256": None, "test_evidence_limits": EVIDENCE_LIMITS, "full_ci_verified": False,
@@ -233,13 +269,13 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
 
     def bindings(tree):
         """The lane pins of the head and S1's runtime pin_check, both against `tree`. A STOP reason or None."""
-        pins, mismatches = _lane_pins(repo_root, head, tree, pins_path)
+        pins, mismatches = _lane_pins(repo_root, head, tree)
         if pins is None:
             return "PINS_UNREADABLE"
         out.update(pins_checked=len(pins), pin_mismatches=mismatches)
         if mismatches:
             return "PINS_MISMATCH"
-        runtime = _runtime(repo_root, tree, pins_path)
+        runtime = _runtime(repo_root, tree)
         if runtime is None:
             return "RUNTIME_CONTRACT_UNREADABLE"
         out.update(runtime_contract_blob=runtime.get("contract_blob"), runtime_mismatches=list(runtime.get("mismatch") or []))
@@ -298,6 +334,9 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
         return stop("DRIFT_UNREADABLE")
     if special:
         return stop("SPECIAL_MODE_IN_DRIFT", special_mode_paths=special)
+    unclassified = [p for p in drift if not _is_data_path(p)]
+    if unclassified:
+        return stop("UNCLASSIFIED_PATH_IN_DRIFT", unclassified_paths=unclassified)
 
     pr_paths = changed_between(repo_root, reviewed_main, head)
     if pr_paths is None:
@@ -347,11 +386,10 @@ def main(argv=None):
     ap.add_argument("--head", required=True)
     ap.add_argument("--reviewed-main", required=True)
     ap.add_argument("--current-main", required=True)
-    ap.add_argument("--pins-path", default=PINS_PATH)
     ap.add_argument("--test-evidence", default=None, help=f"{EVIDENCE_CONTRACT} JSON file for the computed merge tree")
     a = ap.parse_args(argv)
     out = revalidate(a.repo_root, head=a.head, reviewed_main=a.reviewed_main, current_main=a.current_main,
-                     pins_path=a.pins_path, test_evidence=a.test_evidence)
+                     test_evidence=a.test_evidence)
     print(json.dumps(out, indent=1, sort_keys=True))
     return EXIT.get(out["status"], 2)
 
