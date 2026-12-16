@@ -22,10 +22,11 @@ The structural checks (a STOP names the first that fails):
 - stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
   and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
   those change how the reviewed code is checked out;
-- stricter than T3, whose suffix list does not name every kind of source (`.ts`, `.go`, `.html`, ...): every drift
-  path must be data under this tool's own rule (`_is_data_path`). Its suffix is one of DATA_SUFFIXES, the types bots
-  write to main; no component of it is hidden; and it is no agent-instruction or build-config file. Anything else is
-  UNCLASSIFIED_PATH_IN_DRIFT. T3 itself is unchanged;
+- stricter than T3, whose suffix list does not name every kind of source (`.ts`, `.go`, `.html`, ...) and which
+  cannot tell data from an input that steers a run: every drift path must be data under this tool's own rule
+  (`_is_data_path`), which denies by default. A path is data only when it is the concrete output path of a producer
+  documented in DATA_PRODUCERS; a `.json` suffix is not enough (API_TASK_REGISTRY_v1.json steers the weekly API
+  calibration). Anything else is UNCLASSIFIED_PATH_IN_DRIFT. T3 itself is unchanged;
 - the drift touches no path the PR changed (no overlap, even when the bytes agree);
 - `git merge-tree` of head and current main is clean; the merged tree differs from the head by exactly the drift
   paths, and from the current main by exactly the PR's paths;
@@ -89,12 +90,21 @@ EVIDENCE_CONTRACT = "S1_MERGED_TREE_TEST_EVIDENCE_v1"
 PINS_PATH = SWITCH                                  # the canonical lane switch S1 runs on; deliberately not an option
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SPECIAL_MODES = {"100755", "120000", "160000"}      # executable, symlink, gitlink: never "data", whatever the path
-# The tool's own data rule, on top of T3. Measured on main from 2026-11-16 to 2026-12-16: the bots wrote only these
-# types (.json 66173, .jsonl 554, .gz 493 including daily .tar.gz anchors, .csv 440, .md 362); .py, .yml and .mjs came
-# only with merged PRs. Any other type in the drift is unclassified, not data.
-DATA_SUFFIXES = (".json", ".jsonl", ".csv", ".md", ".gz")
-NOT_DATA_NAMES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md", "package.json", "package-lock.json", "jsconfig.json",
-                            "deno.json", "composer.json"})   # agent instructions and build config, whatever the folder
+# The tool's own data rule, on top of T3, and it denies by default. Neither T3's rule nor a file type tells data from
+# an input that steers a run: research/api_agent/API_TASK_REGISTRY_v1.json is .json, and the weekly API calibration
+# runs from it (--registry). So a drift path is data only when it is the concrete output path of a producer documented
+# here: the workflow that commits it, the script that names it, and that name as a pattern, never the whole folder.
+# Anything else is UNCLASSIFIED_PATH_IN_DRIFT. A new producer is a reviewed change with its own test.
+DATA_PRODUCERS = (
+    {"producer": "Daily Live Anchor Capture",
+     # --output-root 03_DAILY_CAPTURE_LOGS/captures --run-id "gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}", then
+     # git add 03_DAILY_CAPTURE_LOGS/captures and commit "data: log live anchor <run id>" (e.g. ea92161d)
+     "workflow": ".github/workflows/daily-raw-owner-capture.yml",
+     # <output-root>/%Y/%m/%d/%H%M%S_<run-id>.json, one new file per run. The same script also rewrites
+     # captures/LATEST.json, a pointer that gates read by name: not this pattern, so not data here.
+     "writer": "scripts/daily_capture/build_capture_index.py",
+     "path": re.compile(r"03_DAILY_CAPTURE_LOGS/captures/[0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{6}_gh-[0-9]+-[0-9]+\.json")},
+)
 NOTE = ("Evidence only, not a release route: under the current rules a moved main still stops the owner-gated "
         "release (MAIN_MOVED_REVALIDATE), and sha=<head> protects the head, not main.")
 EVIDENCE_LIMITS = ("Binding only, not verified full CI: the tool checks that the evidence names this head, reviewed "
@@ -138,12 +148,9 @@ def _special_mode_paths(root, base, tip):
 
 
 def _is_data_path(path):
-    """True only for a path that is data under this tool's rule: a DATA_SUFFIXES type, no hidden component, and no
-    agent-instruction or build-config name. Everything else is unclassified."""
-    parts = path.split("/") if isinstance(path, str) and path else [""]
-    name = parts[-1]
-    return (name.endswith(DATA_SUFFIXES) and not any(p.startswith(".") or not p for p in parts)
-            and name not in NOT_DATA_NAMES and not (name.startswith("tsconfig") and name.endswith(".json")))
+    """True only for the whole path of a documented producer's output (DATA_PRODUCERS); everything else is
+    unclassified. ASCII digits only, and no prefix, suffix or trailing newline around the match."""
+    return isinstance(path, str) and any(p["path"].fullmatch(path) for p in DATA_PRODUCERS)
 
 
 def _str_map(value):
