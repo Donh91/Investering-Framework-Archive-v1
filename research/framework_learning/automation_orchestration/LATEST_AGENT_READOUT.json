@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-15T23:57:07Z",
+  "generated_at_utc": "2026-12-16T00:50:51Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,27 +15,27 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "No run logs, error message, failed step, or dependency status were supplied, so a shared dependency failure or code defect is not evidenced.",
-      "The single recorded failure does not establish that the issue is transient."
+      "Only one recent failure is reported, with a failure streak of 1; there is no evidence of a persistent or recurring defect.",
+      "No job-level logs, error message, dependency status, or failing step are supplied to identify a shared dependency or code defect."
     ],
     "evidence_for": [
-      "Workflow cycle-navigator-weekly-publication.yml has one latest-run failure (run 49466894846) and a failure streak of 1.",
-      "The existing remediation is already OBSERVED with route OBSERVE; no further remediation authority is indicated."
+      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846).",
+      "The existing remediation record is OBSERVED with route OBSERVE; no further remediation state is supplied."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Most likely classification: unclassified execution failure with insufficient evidence to distinguish transient noise from a dependency issue or code defect.",
-      "The issue appears isolated in the supplied data, but persistence cannot be assessed from one failure."
+      "Most likely classification: unclassified execution failure; transient noise is possible, but cannot be distinguished from missing evidence or a defect with the supplied data.",
+      "No evidence supports attributing this failure to a shared dependency or a code defect."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited to one failed run. The existing framework-main-writer owner should inspect the run\u2019s logs and failed step next. Keep the current remediation state OBSERVED; do not duplicate remediation.",
+    "summary": "Triage is limited to one failed run. Keep the existing OBSERVED/OBSERVE state; the existing framework-main-writer owner should inspect the run details next. Do not create duplicate remediation.",
     "uncertainties": [
-      "Failure cause and failed workflow step are unknown.",
-      "No evidence was supplied about subsequent runs, dependencies, or whether the failure recurs."
+      "The failing job and step, error output, and runner status are not provided.",
+      "Dependency health and whether the workflow succeeds on a subsequent run are unknown."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "3c776c513f9e44ece2f0496856aef61a8990c0c3ada27df0461bf478c806ac31",
+  "plan_fingerprint": "7bd80097358a7b6e105ea2e0fd1b5aa00d04e453d602abb8ce81639723862ac7",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 1,
@@ -49,5 +49,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-15T12:54:03.850624Z"
+  "source_health_generated_at_utc": "2026-12-16T00:36:24.933965Z"
 }
