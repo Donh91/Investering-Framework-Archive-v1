@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-15T13:08:11Z",
+  "generated_at_utc": "2026-12-15T23:57:07Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,28 +15,27 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Only one recent failure is reported (failure_streak=1); there is no evidence of a persistent failure pattern.",
-      "No supplied evidence identifies a shared dependency failure or a code defect."
+      "No run logs, error message, failed step, or dependency status were supplied, so a shared dependency failure or code defect is not evidenced.",
+      "The single recorded failure does not establish that the issue is transient."
     ],
     "evidence_for": [
-      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846; finding: LATEST_RUN_FAILED).",
-      "The workflow is scheduled and targets DIRECT_MAIN in the framework-main-writer group."
+      "Workflow cycle-navigator-weekly-publication.yml has one latest-run failure (run 49466894846) and a failure streak of 1.",
+      "The existing remediation is already OBSERVED with route OBSERVE; no further remediation authority is indicated."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Failure class is undetermined from the supplied summary; a transient execution failure is possible, but cannot be distinguished from missing evidence, dependency failure, or a code defect.",
-      "Have the existing framework-main-writer owner inspect the failed run first."
+      "Most likely classification: unclassified execution failure with insufficient evidence to distinguish transient noise from a dependency issue or code defect.",
+      "The issue appears isolated in the supplied data, but persistence cannot be assessed from one failure."
     ],
     "status": "DEGRADED",
-    "summary": "One current automation failure is reported for cycle-navigator-weekly-publication.yml. Treat as an isolated, unclassified failure\u2014not evidence of a persistent issue. The existing framework-main-writer owner should inspect the run.",
+    "summary": "Triage is limited to one failed run. The existing framework-main-writer owner should inspect the run\u2019s logs and failed step next. Keep the current remediation state OBSERVED; do not duplicate remediation.",
     "uncertainties": [
-      "No job or step logs, error message, exit code, or failure details were supplied.",
-      "No dependency health evidence or prior-run history beyond a single recent failure was supplied.",
-      "The supplied data does not identify a more specific existing individual owner."
+      "Failure cause and failed workflow step are unknown.",
+      "No evidence was supplied about subsequent runs, dependencies, or whether the failure recurs."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "8d12bf90a171beed5db4514c84dd15380cd527787d606aaeff613257cc96fc60",
+  "plan_fingerprint": "3c776c513f9e44ece2f0496856aef61a8990c0c3ada27df0461bf478c806ac31",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 1,
