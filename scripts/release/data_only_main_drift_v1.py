@@ -1,0 +1,164 @@
+"""S1_DATA_ONLY_MAIN_DRIFT_v1: revalidate an approved exact head after main moved by data only.
+
+A release that was reviewed and tested against one main must not be blocked forever because bots keep adding data
+to main. It must not be waved through either. This tool answers one question from local git objects alone:
+
+    Would merging the exact reviewed head into the current main change anything but data that the review did
+    not see?
+
+It reuses the path rule and the limits that TICK.md T3 already applies to S1 lane merges (`code_drift_path`,
+`changed_between`, `DRIFT_MAX_COMMITS`, `DRIFT_MAX_FILES` in scripts/governance/s1_tick_brief_v1.py), so "data
+only" means exactly what it already means for the lane.
+
+DATA_ONLY_DRIFT_REVALIDATED needs every one of these:
+- all three SHAs are well formed and present as commits in the local repository (the caller fetches them);
+- the head contains the reviewed main, and the current main descends from the reviewed main;
+- the drift (reviewed main -> current main) is within the T3 limits and touches no code path;
+- the drift touches no path the PR changed (no overlap, even when the bytes agree);
+- `git merge-tree` of head and current main is clean, and the merged tree differs from the head by the drift paths
+  and nothing else;
+- every pin in the head's lane switch file names the same tree or blob in the merged tree.
+
+Anything else is STOP with one reason. The result never authorizes a release: `release_authorized` is always False.
+It is evidence for the existing owner-gated route, which still merges with `sha=<head>`.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+_GOV = Path(__file__).resolve().parents[1] / "governance"
+if str(_GOV) not in sys.path:
+    sys.path.insert(0, str(_GOV))
+from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule, reused unchanged)
+    DRIFT_MAX_COMMITS,
+    DRIFT_MAX_FILES,
+    changed_between,
+    code_drift_path,
+)
+
+CONTRACT = "S1_DATA_ONLY_MAIN_DRIFT_v1"
+PINS_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
+SHA40 = re.compile(r"[0-9a-f]{40}\Z")
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+
+def _is_commit(root, sha):
+    return _git(root, "cat-file", "-e", f"{sha}^{{commit}}").returncode == 0
+
+
+def _is_ancestor(root, older, newer):
+    """True, False, or None when git cannot tell."""
+    rc = _git(root, "merge-base", "--is-ancestor", older, newer).returncode
+    return {0: True, 1: False}.get(rc)
+
+
+def _digest(paths):
+    return hashlib.sha256("".join(p + "\n" for p in sorted(paths)).encode()).hexdigest()
+
+
+def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_PATH):
+    out = {"contract": CONTRACT, "status": "STOP", "reason": None, "head": head, "reviewed_main": reviewed_main,
+           "current_main": current_main, "drift_commits": None, "drift_paths": None, "drift_paths_sha256": None,
+           "code_paths": [], "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [],
+           "release_authorized": False,
+           "note": "Evidence only. The owner-gated route decides and still merges with sha=<head>."}
+
+    def stop(reason, **extra):
+        out.update(extra, status="STOP", reason=reason)
+        return out
+
+    shas = {"HEAD": head, "REVIEWED_MAIN": reviewed_main, "CURRENT_MAIN": current_main}
+    for name, sha in shas.items():
+        if not isinstance(sha, str) or not SHA40.fullmatch(sha):
+            return stop(f"INVALID_SHA_{name}")
+    for name, sha in shas.items():
+        if not _is_commit(repo_root, sha):
+            return stop(f"OBJECT_MISSING_{name}")
+    if _is_ancestor(repo_root, reviewed_main, head) is not True:
+        return stop("HEAD_NOT_ON_REVIEWED_MAIN")
+    if current_main == reviewed_main:
+        out.update(status="NO_DRIFT", drift_commits=0, drift_paths=[], drift_paths_sha256=_digest([]))
+        return out
+    if _is_ancestor(repo_root, reviewed_main, current_main) is not True:
+        return stop("MAIN_NOT_AHEAD")
+
+    count = _git(repo_root, "rev-list", "--count", f"{reviewed_main}..{current_main}")
+    if count.returncode != 0 or not count.stdout.strip().isdigit():
+        return stop("DRIFT_UNREADABLE")
+    out["drift_commits"] = int(count.stdout.strip())
+    if out["drift_commits"] > DRIFT_MAX_COMMITS:
+        return stop("DRIFT_TOO_LARGE")
+    drift = changed_between(repo_root, reviewed_main, current_main)
+    if drift is None:
+        return stop("DRIFT_UNREADABLE")
+    drift = sorted(drift)
+    out.update(drift_paths=drift, drift_paths_sha256=_digest(drift))
+    if len(drift) >= DRIFT_MAX_FILES:
+        return stop("DRIFT_TOO_LARGE")
+    code = [p for p in drift if code_drift_path(p)]
+    if code:
+        return stop("SOURCE_CHANGED", code_paths=code)
+
+    pr_paths = changed_between(repo_root, reviewed_main, head)
+    if pr_paths is None:
+        return stop("PR_PATHS_UNREADABLE")
+    overlap = sorted(set(drift) & set(pr_paths))
+    if overlap:
+        return stop("DRIFT_OVERLAPS_PR", overlap=overlap)
+
+    merged = _git(repo_root, "merge-tree", "--write-tree", "--no-messages", head, current_main)
+    tree = merged.stdout.strip().split("\n", 1)[0] if merged.stdout else ""
+    if merged.returncode != 0 or not SHA40.fullmatch(tree):
+        return stop("MERGE_CONFLICT" if merged.returncode == 1 else "MERGE_UNREADABLE")
+    out["merge_tree"] = tree
+    changed = _git(repo_root, "diff", "--name-only", "--no-renames", "-z", head, tree)
+    if changed.returncode != 0:
+        return stop("MERGE_UNREADABLE")
+    if sorted(n for n in changed.stdout.split("\0") if n) != drift:
+        return stop("MERGE_CHANGES_MORE_THAN_DRIFT")
+
+    raw = _git(repo_root, "show", f"{head}:{pins_path}")
+    try:
+        pins = json.loads(raw.stdout)["pins"] if raw.returncode == 0 else None
+    except (ValueError, KeyError, TypeError):
+        pins = None
+    if not isinstance(pins, dict) or not pins or not all(isinstance(k, str) and isinstance(v, str) for k, v in pins.items()):
+        return stop("PINS_UNREADABLE")
+    mismatches = []
+    for path, want in sorted(pins.items()):
+        got = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{tree}:{path}")
+        if got.returncode != 0 or got.stdout.strip() != want:
+            mismatches.append(path)
+    out["pins_checked"] = len(pins)
+    if mismatches:
+        return stop("PINS_MISMATCH", pin_mismatches=mismatches)
+
+    out.update(status="DATA_ONLY_DRIFT_REVALIDATED", reason=None)
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    ap.add_argument("--repo-root", default=".")
+    ap.add_argument("--head", required=True)
+    ap.add_argument("--reviewed-main", required=True)
+    ap.add_argument("--current-main", required=True)
+    ap.add_argument("--pins-path", default=PINS_PATH)
+    a = ap.parse_args(argv)
+    out = revalidate(a.repo_root, head=a.head, reviewed_main=a.reviewed_main, current_main=a.current_main, pins_path=a.pins_path)
+    print(json.dumps(out, indent=1, sort_keys=True))
+    return 0 if out["status"] in ("DATA_ONLY_DRIFT_REVALIDATED", "NO_DRIFT") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
