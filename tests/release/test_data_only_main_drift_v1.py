@@ -123,10 +123,24 @@ class Revalidated(Fixture):
         want = hashlib.sha256("".join(p + "\n" for p in sorted(out["drift_paths"])).encode()).hexdigest()
         self.assertEqual(out["drift_paths_sha256"], want)
 
-    def test_the_tool_reuses_the_tick_t3_path_rule_and_limits(self):
+    def test_the_tool_reuses_the_tick_t3_path_rule_and_commit_limit(self):
         self.assertIs(D.code_drift_path, B.code_drift_path)
         self.assertIs(D.changed_between, B.changed_between)
-        self.assertEqual((D.DRIFT_MAX_COMMITS, D.DRIFT_MAX_FILES), (B.DRIFT_MAX_COMMITS, B.DRIFT_MAX_FILES))
+        self.assertEqual(D.DRIFT_MAX_COMMITS, B.DRIFT_MAX_COMMITS)
+        # the file cap is the release's own: T3's 300 is a REST readability limit of the brief, not a safety rule
+        self.assertEqual(D.T3_MAX_FILES, B.DRIFT_MAX_FILES)
+        self.assertGreater(D.RELEASE_MAX_DRIFT_FILES, B.DRIFT_MAX_FILES)
+
+    def test_small_drift_needs_no_merged_tree_tests(self):
+        cur = self.main_commit({"data/a.json": "{\"a\": 2}\n"})
+        self.assertIs(self.run_tool(current=cur)["requires_merged_tree_tests"], False)
+
+    def test_drift_beyond_the_t3_file_cap_is_revalidated_but_requires_merged_tree_tests(self):
+        # one real bot commit changed 940 files at once (framework-api-agent, 2026-12-16 07:12Z)
+        cur = self.main_commit({f"data/bulk/{i}.json": "{}\n" for i in range(B.DRIFT_MAX_FILES + 100)})
+        out = self.run_tool(current=cur)
+        self.assertEqual(out["status"], "DATA_ONLY_DRIFT_REVALIDATED", out["reason"])
+        self.assertIs(out["requires_merged_tree_tests"], True)
 
 
 class Stops(Fixture):
@@ -224,8 +238,11 @@ class Stops(Fixture):
         self.assertStop(self.run_tool(current=cur), "DRIFT_TOO_LARGE")
 
     def test_too_many_files_stop(self):
-        cur = self.main_commit({f"data/many/{i}.json": "{}\n" for i in range(B.DRIFT_MAX_FILES)})
-        self.assertStop(self.run_tool(current=cur), "DRIFT_TOO_LARGE")
+        with mock.patch.object(D, "RELEASE_MAX_DRIFT_FILES", 40):
+            cur = self.main_commit({f"data/many/{i}.json": "{}\n" for i in range(40)})
+            self.assertStop(self.run_tool(current=cur), "DRIFT_TOO_LARGE")
+            cur = self.main_commit({"data/many/0.json": "{\"x\": 1}\n"})       # still 40 paths in the net drift
+            self.assertStop(self.run_tool(current=cur), "DRIFT_TOO_LARGE")
 
     def test_malformed_or_missing_shas_stop(self):
         cur = self.main_commit({"data/a.json": "{\"a\": 7}\n"})

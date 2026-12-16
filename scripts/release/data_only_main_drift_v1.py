@@ -6,15 +6,16 @@ to main. It must not be waved through either. This tool answers one question fro
     Would merging the exact reviewed head into the current main change anything but data that the review did
     not see?
 
-It reuses the path rule and the limits that TICK.md T3 already applies to S1 lane merges (`code_drift_path`,
-`changed_between`, `DRIFT_MAX_COMMITS`, `DRIFT_MAX_FILES` in scripts/governance/s1_tick_brief_v1.py), so "data
-only" means exactly what it already means for the lane.
+It reuses the path rule and the commit limit that TICK.md T3 already applies to S1 lane merges (`code_drift_path`,
+`changed_between`, `DRIFT_MAX_COMMITS` in scripts/governance/s1_tick_brief_v1.py), so "data only" means at least
+what it already means for the lane. The file cap is this tool's own (RELEASE_MAX_DRIFT_FILES, see below).
 
 DATA_ONLY_DRIFT_REVALIDATED needs every one of these:
 - all three SHAs are well formed and present as commits in the local repository (the caller fetches them);
 - the head contains the reviewed main, and the current main descends from the reviewed main;
 - the reviewed main is the one merge base of head and current main (the merge uses exactly the base the review saw);
-- the drift (reviewed main -> current main) is within the T3 limits and touches no code path;
+- the drift (reviewed main -> current main) has at most T3's 100 commits and fewer than RELEASE_MAX_DRIFT_FILES
+  paths, and touches no code path under T3's rule; above T3's 300 files the receipt sets requires_merged_tree_tests;
 - stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
   and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
   those change how the reviewed code is checked out;
@@ -42,10 +43,16 @@ if str(_GOV) not in sys.path:
     sys.path.insert(0, str(_GOV))
 from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule, reused unchanged)
     DRIFT_MAX_COMMITS,
-    DRIFT_MAX_FILES,
     changed_between,
     code_drift_path,
 )
+from s1_tick_brief_v1 import DRIFT_MAX_FILES as T3_MAX_FILES  # noqa: E402
+
+# T3's 300-file cap is a readability limit of the brief's REST reads ("beyond these the drift is unreadable"), not a
+# safety rule; here every path is read locally and checked one by one, and the merge identity is exact. One real bot
+# commit changed 940 files at once (framework-api-agent, 2026-12-16 07:12Z), so the T3 cap would close every window
+# within minutes. The release cap only bounds the receipt; above the T3 cap the receipt demands tests on the merge tree.
+RELEASE_MAX_DRIFT_FILES = 5000
 
 CONTRACT = "S1_DATA_ONLY_MAIN_DRIFT_v1"
 PINS_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
@@ -96,7 +103,8 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     out = {"contract": CONTRACT, "status": "STOP", "reason": None, "head": head, "reviewed_main": reviewed_main,
            "current_main": current_main, "drift_commits": None, "drift_paths": None, "drift_paths_sha256": None,
            "merge_base": None, "code_paths": [], "git_control_paths": [], "special_mode_paths": [], "pr_paths": None,
-           "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [], "release_authorized": False,
+           "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [], "requires_merged_tree_tests": False,
+           "release_authorized": False,
            "note": "Evidence only. The owner-gated route decides and still merges with sha=<head>."}
 
     def stop(reason, **extra):
@@ -133,8 +141,8 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     if drift is None:
         return stop("DRIFT_UNREADABLE")
     drift = sorted(drift)
-    out.update(drift_paths=drift, drift_paths_sha256=_digest(drift))
-    if len(drift) >= DRIFT_MAX_FILES:
+    out.update(drift_paths=drift, drift_paths_sha256=_digest(drift), requires_merged_tree_tests=len(drift) >= T3_MAX_FILES)
+    if len(drift) >= RELEASE_MAX_DRIFT_FILES:
         return stop("DRIFT_TOO_LARGE")
     code = [p for p in drift if code_drift_path(p)]
     if code:
