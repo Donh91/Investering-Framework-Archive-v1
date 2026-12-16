@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-16T15:48:30Z",
+  "generated_at_utc": "2026-12-16T23:25:00Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,28 +13,7 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": {
-    "evidence_against": [
-      "Only one recent failure is supplied (failure_streak 1; recent_failure_count 1), so persistence is not established.",
-      "No run logs, error message, job or step outcome, dependency status, or comparison with earlier runs is supplied; a dependency failure or code defect cannot be identified."
-    ],
-    "evidence_for": [
-      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846).",
-      "Existing remediation is already OBSERVED with route OBSERVE; retain that state and avoid creating duplicate remediation."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "Failure class is undetermined from the supplied evidence. A transient execution failure is possible, but there is not enough evidence to distinguish it from missing evidence, a shared dependency issue, or a code-defect candidate.",
-      "The existing owner framework-main-writer should inspect the failed run and its logs next."
-    ],
-    "status": "DEGRADED",
-    "summary": "Triage one failed scheduled workflow. Persistence and root cause are unconfirmed. Keep the existing OBSERVED remediation state; the framework-main-writer is the next existing owner to inspect the run.",
-    "uncertainties": [
-      "The failing job or step and its error details are not provided.",
-      "Dependency health and whether other workflows were affected are unknown.",
-      "No prior-run outcomes are supplied to establish a recurring failure."
-    ]
-  },
+  "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
   "plan_fingerprint": "0b9f5502f03ac3c1e75d6136d36a0730a0a5571a96b8fe356a4b990b7af87391",
   "routing_summary": {
@@ -50,5 +29,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-16T15:31:55.056479Z"
+  "source_health_generated_at_utc": "2026-12-16T23:10:44.588094Z"
 }
