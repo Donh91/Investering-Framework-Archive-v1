@@ -194,6 +194,29 @@ class VerdictAndFailSoftTests(unittest.TestCase):
         record = cm.checkpoint_record(self._memory(), "success", good)
         self.assertEqual((record["checkpoint_kind"], record["window_weeks"], record["model_verdict_status"]), ("CHECKPOINT_2W", 2, "PRESENT"))
 
+    def test_due_verdict_requires_a_body_beyond_the_population_heading(self):
+        memory = self._memory(rows=1)
+        prefix = "RETROSPECTIVE 2W n=1:"
+        cases = (
+            ("blank", prefix, "MISSING"),
+            ("whitespace", prefix + " \t\n  ", "MISSING"),
+            ("markdown_heading_only", prefix + "\n## Sammenligning", "MISSING"),
+            ("setext_heading_only", prefix + "\nSammenligning\n---", "MISSING"),
+            ("secondary_label_only", prefix + "\n**Konklusion:**", "MISSING"),
+            ("markup_only", prefix + "\n***", "MISSING"),
+            ("inline_body", prefix + " The baseline disproved the original breadth claim.", "PRESENT"),
+            ("heading_then_body", prefix + "\n### Kontrol\n- Baseline slog hypotesen", "PRESENT"),
+            ("label_then_body", prefix + "\n**Konklusion:**\nBaseline slog hypotesen", "PRESENT"),
+            ("wrong_n", "RETROSPECTIVE 2W n=2: The baseline disproved the original breadth claim.", "MISSING"),
+        )
+        for case, summary, expected in cases:
+            with self.subTest(case=case):
+                api = {"scorecard": {"status": "READY", "summary": summary, "evidence_keys": ["calibration_memory"]}}
+                self.assertEqual(cm.model_verdict_status(memory, "success", api), expected)
+                record = cm.checkpoint_record(memory, "success", api)
+                self.assertEqual(record["evaluation_completed"], expected == "PRESENT")
+                self.assertEqual(cm.checkpoint_completed({"retrospective": record}), expected == "PRESENT")
+
     def test_memory_failure_degrades_to_an_explicit_lane(self):
         def boom(repo_root, end, cohort=None):
             raise OSError("disk")

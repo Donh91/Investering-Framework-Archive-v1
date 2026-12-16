@@ -362,6 +362,25 @@ def safe_build_calibration_memory(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"contract": CONTRACT, "status": "UNAVAILABLE", "reason": f"BUILD_FAILED:{type(exc).__name__}:{str(exc)[:200]}"}
 
 
+def _has_retrospective_body(body: str) -> bool:
+    """Accept narrative or a bullet, not whitespace, a Markdown heading or a bare label."""
+    lines = body.splitlines()
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not line:
+            continue
+        marker = line.split(maxsplit=1)[0]
+        if len(marker) <= 6 and set(marker) == {"#"}:  # ATX heading
+            continue
+        underline = lines[i + 1].strip() if i + 1 < len(lines) else ""
+        if set(underline) in ({"="}, {"-"}):  # Setext heading
+            continue
+        plain = line.strip("*_`~ \t")
+        if not plain.endswith(":") and any(char.isalpha() for char in plain):
+            return True
+    return False
+
+
 def model_verdict_status(memory: Any, api_status: str, api: Any) -> str:
     """Whether the model delivered the due retrospective in its scorecard section."""
     if not isinstance(memory, dict) or memory.get("contract") != CONTRACT:
@@ -383,7 +402,9 @@ def model_verdict_status(memory: Any, api_status: str, api: Any) -> str:
     summary = section.get("summary")
     refs = section.get("evidence_keys")
     prefix = f"{VERDICT_PREFIX} {checkpoint.get('window_weeks')}W n={rows}:"
-    if isinstance(summary, str) and summary.lstrip().startswith(prefix) and isinstance(refs, list) and "calibration_memory" in refs:
+    text = summary.lstrip() if isinstance(summary, str) else ""
+    if (text.startswith(prefix) and _has_retrospective_body(text[len(prefix):])
+            and isinstance(refs, list) and "calibration_memory" in refs):
         return "PRESENT"
     return "MISSING"
 
