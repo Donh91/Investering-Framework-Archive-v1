@@ -1,31 +1,50 @@
 """S1_DATA_ONLY_MAIN_DRIFT_v1: revalidate an approved exact head after main moved by data only.
 
-A release that was reviewed and tested against one main must not be blocked forever because bots keep adding data
-to main. It must not be waved through either. This tool answers one question from local git objects alone:
+An analysis tool, not a release route. Under the current rules a moved main still stops the owner-gated release
+(MAIN_MOVED_REVALIDATE in scripts/governance/s1_general_release_evidence_v1.py), whatever this tool says; `sha=<head>`
+protects the PR head, not main. A lasting exception needs its own reviewed rule change (Chief, 2026-12-16). The tool
+answers one question from local git objects alone:
 
     Would merging the exact reviewed head into the current main change anything but data that the review did
-    not see?
+    not see, and is the test evidence given for it bound to that exact merged tree?
 
 It reuses the path rule and the commit limit that TICK.md T3 already applies to S1 lane merges (`code_drift_path`,
 `changed_between`, `DRIFT_MAX_COMMITS` in scripts/governance/s1_tick_brief_v1.py), so "data only" means at least
-what it already means for the lane. The file cap is this tool's own (RELEASE_MAX_DRIFT_FILES, see below).
+what it already means for the lane, and it checks the S1 runtime with S1's own `pin_check`. T3's 300-file cap stays
+as it is; ANALYSIS_MAX_DRIFT_FILES only bounds what this tool will analyse.
 
-DATA_ONLY_DRIFT_REVALIDATED needs every one of these:
+The structural checks (a STOP names the first that fails):
 - all three SHAs are well formed and present as commits in the local repository (the caller fetches them);
 - the head contains the reviewed main, and the current main descends from the reviewed main;
 - the reviewed main is the one merge base of head and current main (the merge uses exactly the base the review saw);
-- the drift (reviewed main -> current main) has at most T3's 100 commits and fewer than RELEASE_MAX_DRIFT_FILES
-  paths, and touches no code path under T3's rule; above T3's 300 files the receipt sets requires_merged_tree_tests;
+- the drift (reviewed main -> current main) has at most T3's 100 commits and fewer than ANALYSIS_MAX_DRIFT_FILES
+  paths, and touches no code path under T3's rule;
 - stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
   and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
   those change how the reviewed code is checked out;
 - the drift touches no path the PR changed (no overlap, even when the bytes agree);
 - `git merge-tree` of head and current main is clean; the merged tree differs from the head by exactly the drift
   paths, and from the current main by exactly the PR's paths;
-- every pin in the head's lane switch file names the same tree or blob in the merged tree.
+- every lane pin in the head's switch file names the same tree or blob in the merged tree, and S1's own pin_check
+  passes on the merged tree: the switch, the runtime contract chain (action loop, tick, lane switch), the rubric
+  and decisions blobs, and the observer chain, all read from that tree.
 
-Anything else is STOP with one reason. The result never authorizes a release: `release_authorized` is always False.
-It is evidence for the existing owner-gated route, which still merges with `sha=<head>`.
+Computed is not tested, and bound is not verified. When the structural checks pass, the tree is computed
+(`merge_tree_computed`). Test evidence (S1_MERGED_TREE_TEST_EVIDENCE_v1, a JSON file) is then bound
+(`test_evidence_bound`, status BOUND_NOT_VERIFIED) when it names this head, this reviewed main, this current main
+and this computed tree, and its `tested_commit` is a commit in the repository whose tree is the computed tree and
+whose parents are exactly the head and the current main (a plain `git merge` of the two, or GitHub's pull-request
+merge commit). Its result must be PASS with failed == errors == 0 and passed > 0. Every drift needs it: the number of
+drift files does not tell whether data changes what tests see.
+
+Binding is all the tool checks. It cannot tell who issued the evidence, which command ran or whether the full suite
+ran, and it does not re-run anything: the evidence is only as good as the run that wrote it. `full_ci_verified` is
+therefore always False and `test_evidence_limits` says so in every receipt. A release that needs tests on the merged
+tree needs authenticated CI on that exact tree, not this receipt.
+
+Statuses: DATA_ONLY_DRIFT_EVIDENCE_BOUND (exit 0), NO_DRIFT (exit 0; the head tree's bindings are still checked),
+MERGE_TREE_COMPUTED_UNTESTED (exit 3, no evidence given), STOP with one reason (exit 2). `full_ci_verified` and
+`release_authorized` are always False.
 """
 from __future__ import annotations
 
@@ -41,23 +60,35 @@ sys.dont_write_bytecode = True
 _GOV = Path(__file__).resolve().parents[1] / "governance"
 if str(_GOV) not in sys.path:
     sys.path.insert(0, str(_GOV))
-from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule, reused unchanged)
+from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule and S1's pin check, reused unchanged)
+    CONTRACT_FILE,
     DRIFT_MAX_COMMITS,
+    LEGACY_BOOTSTRAP,
+    OBSERVER_BOOTSTRAP,
+    OBSERVER_MANIFEST,
     changed_between,
     code_drift_path,
+    pin_check,
+    strict_loads,
 )
 from s1_tick_brief_v1 import DRIFT_MAX_FILES as T3_MAX_FILES  # noqa: E402
 
-# T3's 300-file cap is a readability limit of the brief's REST reads ("beyond these the drift is unreadable"), not a
-# safety rule; here every path is read locally and checked one by one, and the merge identity is exact. One real bot
-# commit changed 940 files at once (framework-api-agent, 2026-12-16 07:12Z), so the T3 cap would close every window
-# within minutes. The release cap only bounds the receipt; above the T3 cap the receipt demands tests on the merge tree.
-RELEASE_MAX_DRIFT_FILES = 5000
+# How much drift this tool will analyse. Not a release limit and not a change to T3, whose 300 stays a readability
+# limit of the brief's REST reads. One real bot commit changed 940 files at once (framework-api-agent,
+# 2026-12-16 07:12Z); here every path is read locally and checked one by one.
+ANALYSIS_MAX_DRIFT_FILES = 5000
 
 CONTRACT = "S1_DATA_ONLY_MAIN_DRIFT_v1"
+EVIDENCE_CONTRACT = "S1_MERGED_TREE_TEST_EVIDENCE_v1"
 PINS_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
 SPECIAL_MODES = {"100755", "120000", "160000"}      # executable, symlink, gitlink: never "data", whatever the path
+NOTE = ("Evidence only, not a release route: under the current rules a moved main still stops the owner-gated "
+        "release (MAIN_MOVED_REVALIDATE), and sha=<head> protects the head, not main.")
+EVIDENCE_LIMITS = ("Binding only, not verified full CI: the tool checks that the evidence names this head, reviewed "
+                   "main, current main and computed tree, and that tested_commit holds that tree with the head and "
+                   "the current main as parents. It does not check who issued the evidence, which command ran, or "
+                   "whether the full suite ran.")
 
 
 def _git(root, *args):
@@ -99,17 +130,123 @@ def _names(root, a, b):
     return None if got.returncode != 0 else sorted(n for n in got.stdout.split("\0") if n)
 
 
-def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_PATH):
+def _object(root, tree, path):
+    got = _git(root, "rev-parse", "--verify", "--quiet", f"{tree}:{path}")
+    return got.stdout.strip() if got.returncode == 0 else None
+
+
+def _text(root, tree, path):
+    got = _git(root, "show", f"{tree}:{path}")
+    return got.stdout if got.returncode == 0 else None
+
+
+def _lane_pins(root, head, tree, pins_path):
+    """(pins, mismatched paths): the head's lane pins against `tree`. pins is None when unreadable."""
+    raw = _text(root, head, pins_path)
+    try:
+        pins = json.loads(raw)["pins"] if raw is not None else None
+    except (ValueError, KeyError, TypeError):
+        pins = None
+    if not isinstance(pins, dict) or not pins or not all(isinstance(k, str) and isinstance(v, str) for k, v in pins.items()):
+        return None, []
+    return pins, [path for path, want in sorted(pins.items()) if _object(root, tree, path) != want]
+
+
+def _runtime(root, tree, pins_path):
+    """S1's own pin_check over `tree`, with every input read from that tree as the tick brief reads it from main.
+    None when an input is unreadable."""
+    try:
+        switch = json.loads(_text(root, tree, pins_path))
+        contract = json.loads(_text(root, tree, CONTRACT_FILE))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(switch, dict) or not isinstance(contract, dict) or not isinstance(contract.get("bootstrap_path"), str):
+        return None
+    bootstrap = _text(root, tree, contract["bootstrap_path"])
+    manifest = observer = None
+    try:
+        wanted = set(switch.get("pins") or {}) | {CONTRACT_FILE, contract.get("action_loop_path"),
+                                                  contract.get("lane_switch_path"), contract.get("tick_path")}
+        wanted |= set(contract.get("rubric_blobs") or {})
+        if contract.get("chat_task") == "OBSERVER":
+            manifest, observer = _text(root, tree, OBSERVER_MANIFEST), _text(root, tree, OBSERVER_BOOTSTRAP)
+            wanted |= {LEGACY_BOOTSTRAP, OBSERVER_MANIFEST, OBSERVER_BOOTSTRAP} | set(contract.get("decisions_blobs") or {})
+    except TypeError:                                                   # a list of objects where names belong
+        return None
+    if bootstrap is None or (contract.get("chat_task") == "OBSERVER" and (manifest is None or observer is None)):
+        return None
+    if not all(isinstance(p, str) for p in wanted if p):
+        return None
+    actual = {p: _object(root, tree, p) for p in sorted(p for p in wanted if p)}
+    return pin_check(switch, contract, actual, bootstrap, manifest, observer)
+
+
+def _evidence(root, path, *, head, reviewed_main, current_main, tree):
+    """(reason or None, tested_commit, sha256 of the file): the evidence must be bound to exactly these four values."""
+    try:
+        data = Path(path).read_bytes()
+        doc = strict_loads(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, TypeError):
+        return "TEST_EVIDENCE_UNREADABLE", None, None
+    digest = hashlib.sha256(data).hexdigest()
+    is_count = lambda v: type(v) is int and v >= 0                      # a bool is not a count
+    keys = ("head", "reviewed_main", "current_main", "merge_tree", "tested_commit")
+    if (not isinstance(doc, dict) or doc.get("contract") != EVIDENCE_CONTRACT
+            or not all(isinstance(doc.get(k), str) and SHA40.fullmatch(doc[k]) for k in keys)
+            or not isinstance(doc.get("command"), str) or not doc["command"].strip()
+            or not isinstance(doc.get("result"), str)
+            or not all(is_count(doc.get(k)) for k in ("passed", "failed", "errors"))):
+        return "TEST_EVIDENCE_UNREADABLE", None, digest
+    if doc["head"] != head:
+        return "TEST_EVIDENCE_WRONG_HEAD", None, digest
+    if doc["reviewed_main"] != reviewed_main or doc["current_main"] != current_main:
+        return "TEST_EVIDENCE_WRONG_BASE", None, digest
+    if doc["merge_tree"] != tree:
+        return "TEST_EVIDENCE_OTHER_TREE", None, digest
+    tested = doc["tested_commit"]
+    if not _is_commit(root, tested):
+        return "TEST_EVIDENCE_COMMIT_MISSING", None, digest
+    got = _git(root, "rev-parse", "--verify", "--quiet", f"{tested}^{{tree}}")
+    if got.returncode != 0 or got.stdout.strip() != tree:
+        return "TEST_EVIDENCE_OTHER_TREE", None, digest
+    parents = _git(root, "rev-list", "--parents", "-n", "1", tested)
+    if parents.returncode != 0 or sorted(parents.stdout.split()[1:]) != sorted([head, current_main]):
+        return "TEST_EVIDENCE_NOT_A_MERGE_OF_HEAD_AND_MAIN", None, digest
+    if doc["result"] != "PASS" or doc["failed"] or doc["errors"] or not doc["passed"]:
+        return "TEST_EVIDENCE_NOT_PASSING", None, digest
+    return None, tested, digest
+
+
+def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_PATH, test_evidence=None):
     out = {"contract": CONTRACT, "status": "STOP", "reason": None, "head": head, "reviewed_main": reviewed_main,
            "current_main": current_main, "drift_commits": None, "drift_paths": None, "drift_paths_sha256": None,
-           "merge_base": None, "code_paths": [], "git_control_paths": [], "special_mode_paths": [], "pr_paths": None,
-           "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [], "requires_merged_tree_tests": False,
-           "release_authorized": False,
-           "note": "Evidence only. The owner-gated route decides and still merges with sha=<head>."}
+           "drift_beyond_t3_file_cap": None, "merge_base": None, "code_paths": [], "git_control_paths": [],
+           "special_mode_paths": [], "pr_paths": None, "overlap": [], "pins_checked": 0, "pin_mismatches": [],
+           "runtime_contract_blob": None, "runtime_mismatches": [], "merge_tree_computed": None,
+           "test_evidence_bound": False, "tested_commit": None, "test_evidence_status": "NOT_EVALUATED",
+           "test_evidence_sha256": None, "test_evidence_limits": EVIDENCE_LIMITS, "full_ci_verified": False,
+           "release_authorized": False, "note": NOTE}
 
     def stop(reason, **extra):
-        out.update(extra, status="STOP", reason=reason)
+        out.update(extra, status="STOP", reason=reason, test_evidence_bound=False, tested_commit=None)
         return out
+
+    def bindings(tree):
+        """The lane pins of the head and S1's runtime pin_check, both against `tree`. A STOP reason or None."""
+        pins, mismatches = _lane_pins(repo_root, head, tree, pins_path)
+        if pins is None:
+            return "PINS_UNREADABLE"
+        out.update(pins_checked=len(pins), pin_mismatches=mismatches)
+        if mismatches:
+            return "PINS_MISMATCH"
+        runtime = _runtime(repo_root, tree, pins_path)
+        if runtime is None:
+            return "RUNTIME_CONTRACT_UNREADABLE"
+        out.update(runtime_contract_blob=runtime.get("contract_blob"), runtime_mismatches=list(runtime.get("mismatch") or []))
+        if runtime.get("ok") is not True:
+            out["runtime_mismatches"] = out["runtime_mismatches"] or ["pin_check:not_ok"]
+            return "RUNTIME_BINDING_MISMATCH"
+        return None
 
     shas = {"HEAD": head, "REVIEWED_MAIN": reviewed_main, "CURRENT_MAIN": current_main}
     for name, sha in shas.items():
@@ -121,7 +258,13 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     if _is_ancestor(repo_root, reviewed_main, head) is not True:
         return stop("HEAD_NOT_ON_REVIEWED_MAIN")
     if current_main == reviewed_main:
-        out.update(status="NO_DRIFT", drift_commits=0, drift_paths=[], drift_paths_sha256=_digest([]))
+        # the existing route applies (main unchanged); the head tree is what would land, so its bindings are checked
+        tree = _git(repo_root, "rev-parse", f"{head}^{{tree}}").stdout.strip()
+        out.update(drift_commits=0, drift_paths=[], drift_paths_sha256=_digest([]), merge_tree_computed=tree)
+        reason = bindings(tree)
+        if reason:
+            return stop(reason)
+        out["status"] = "NO_DRIFT"
         return out
     if _is_ancestor(repo_root, reviewed_main, current_main) is not True:
         return stop("MAIN_NOT_AHEAD")
@@ -141,8 +284,8 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     if drift is None:
         return stop("DRIFT_UNREADABLE")
     drift = sorted(drift)
-    out.update(drift_paths=drift, drift_paths_sha256=_digest(drift), requires_merged_tree_tests=len(drift) >= T3_MAX_FILES)
-    if len(drift) >= RELEASE_MAX_DRIFT_FILES:
+    out.update(drift_paths=drift, drift_paths_sha256=_digest(drift), drift_beyond_t3_file_cap=len(drift) >= T3_MAX_FILES)
+    if len(drift) >= ANALYSIS_MAX_DRIFT_FILES:
         return stop("DRIFT_TOO_LARGE")
     code = [p for p in drift if code_drift_path(p)]
     if code:
@@ -169,7 +312,7 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     tree = merged.stdout.strip().split("\n", 1)[0] if merged.stdout else ""
     if merged.returncode != 0 or not SHA40.fullmatch(tree):
         return stop("MERGE_CONFLICT" if merged.returncode == 1 else "MERGE_UNREADABLE")
-    out["merge_tree"] = tree
+    out["merge_tree_computed"] = tree
     vs_head, vs_main = _names(repo_root, head, tree), _names(repo_root, current_main, tree)
     if vs_head is None or vs_main is None:
         return stop("MERGE_UNREADABLE")
@@ -177,25 +320,25 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
         return stop("MERGE_CHANGES_MORE_THAN_DRIFT")
     if vs_main != pr_paths:
         return stop("MERGE_CHANGES_MORE_THAN_PR")
+    reason = bindings(tree)
+    if reason:
+        return stop(reason)
 
-    raw = _git(repo_root, "show", f"{head}:{pins_path}")
-    try:
-        pins = json.loads(raw.stdout)["pins"] if raw.returncode == 0 else None
-    except (ValueError, KeyError, TypeError):
-        pins = None
-    if not isinstance(pins, dict) or not pins or not all(isinstance(k, str) and isinstance(v, str) for k, v in pins.items()):
-        return stop("PINS_UNREADABLE")
-    mismatches = []
-    for path, want in sorted(pins.items()):
-        got = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{tree}:{path}")
-        if got.returncode != 0 or got.stdout.strip() != want:
-            mismatches.append(path)
-    out["pins_checked"] = len(pins)
-    if mismatches:
-        return stop("PINS_MISMATCH", pin_mismatches=mismatches)
-
-    out.update(status="DATA_ONLY_DRIFT_REVALIDATED", reason=None)
+    if test_evidence is None:
+        out.update(status="MERGE_TREE_COMPUTED_UNTESTED", reason="TEST_EVIDENCE_MISSING", test_evidence_status="MISSING")
+        return out
+    reason, tested, digest = _evidence(repo_root, test_evidence, head=head, reviewed_main=reviewed_main,
+                                       current_main=current_main, tree=tree)
+    out["test_evidence_sha256"] = digest
+    if reason:
+        out["test_evidence_status"] = "REJECTED"
+        return stop(reason)
+    out.update(status="DATA_ONLY_DRIFT_EVIDENCE_BOUND", reason=None, test_evidence_bound=True, tested_commit=tested,
+               test_evidence_status="BOUND_NOT_VERIFIED")
     return out
+
+
+EXIT = {"DATA_ONLY_DRIFT_EVIDENCE_BOUND": 0, "NO_DRIFT": 0, "MERGE_TREE_COMPUTED_UNTESTED": 3}
 
 
 def main(argv=None):
@@ -205,10 +348,12 @@ def main(argv=None):
     ap.add_argument("--reviewed-main", required=True)
     ap.add_argument("--current-main", required=True)
     ap.add_argument("--pins-path", default=PINS_PATH)
+    ap.add_argument("--test-evidence", default=None, help=f"{EVIDENCE_CONTRACT} JSON file for the computed merge tree")
     a = ap.parse_args(argv)
-    out = revalidate(a.repo_root, head=a.head, reviewed_main=a.reviewed_main, current_main=a.current_main, pins_path=a.pins_path)
+    out = revalidate(a.repo_root, head=a.head, reviewed_main=a.reviewed_main, current_main=a.current_main,
+                     pins_path=a.pins_path, test_evidence=a.test_evidence)
     print(json.dumps(out, indent=1, sort_keys=True))
-    return 0 if out["status"] in ("DATA_ONLY_DRIFT_REVALIDATED", "NO_DRIFT") else 2
+    return EXIT.get(out["status"], 2)
 
 
 if __name__ == "__main__":
