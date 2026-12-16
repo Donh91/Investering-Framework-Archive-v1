@@ -1,7 +1,20 @@
 from pathlib import Path
 import tempfile
 import unittest
-from _s1_publication_rehearsal import CONFIG, RehearsalEvidence, capture, demo_held_publisher, verify, git
+from runpy import run_path
+from types import SimpleNamespace
+
+# The repository's native test runner uses pytest importlib mode and
+# deliberately does not add each test directory to sys.path.
+_fixture = SimpleNamespace(
+    **run_path(str(Path(__file__).with_name("_s1_publication_rehearsal.py")))
+)
+CONFIG = _fixture.CONFIG
+RehearsalEvidence = _fixture.RehearsalEvidence
+capture = _fixture.capture
+demo_held_publisher = _fixture.demo_held_publisher
+verify = _fixture.verify
+git = _fixture.git
 
 class Envelope(unittest.TestCase):
     def setUp(self):
