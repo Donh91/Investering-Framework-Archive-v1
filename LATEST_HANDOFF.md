@@ -1,7 +1,7 @@
 # LATEST HANDOFF
 
-Generated: 2026-12-16T10:13:55.433994Z
-Hash: `ccbcf0f025561cab488de00fe2c96a7b9d8a6bca183790bc283fd7ca0eb340f5`
+Generated: 2026-12-16T15:36:08.224882Z
+Hash: `06b9bd829284bc40007b93362dc40775c0030a49b5ae14dd484863ee3267a856`
 
 - **latest_capture**: `03_DAILY_CAPTURE_LOGS/captures/LATEST.json`
 - **latest_director_output**: `research/api_agent/outputs/daily/2026/12/16/095752/DAILY_DIRECTOR_OUTPUT.json`
@@ -14,7 +14,7 @@ Hash: `ccbcf0f025561cab488de00fe2c96a7b9d8a6bca183790bc283fd7ca0eb340f5`
 - **remediation_queue**: `research/remediation/LATEST_REMEDIATION_QUEUE.json`
 - **codex_ready_tasks**: `research/remediation/LATEST_CODEX_READY_TASKS.json`
 
-Open incidents: 18 of 181 incident files
+Open incidents: 19 of 182 incident files
 Resolved incidents with valid receipts: 163
 Invalid incident resolution receipts: 0
 Pending forecast candidates: 346 distinct actionable
