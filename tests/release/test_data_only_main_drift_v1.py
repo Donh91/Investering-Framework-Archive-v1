@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
@@ -96,6 +97,11 @@ class Revalidated(Fixture):
         # the merged tree differs from the reviewed head by the drift paths and nothing else
         diff = self.repo.git("diff", "--name-only", "--no-renames", self.head, out["merge_tree"]).split("\n")
         self.assertEqual(diff, ["data/a.json"])
+        # ... and differs from the current main by exactly the PR's own paths: nothing of main is lost
+        self.assertEqual(out["pr_paths"], [PINS, "scripts/governance/gate.py"])
+        back = self.repo.git("diff", "--name-only", "--no-renames", cur, out["merge_tree"]).split("\n")
+        self.assertEqual(sorted(back), out["pr_paths"])
+        self.assertEqual(out["merge_base"], self.m0)
         self.assertEqual(out["pins_checked"], 2)
         self.assertIs(out["release_authorized"], False)
 
@@ -157,6 +163,59 @@ class Stops(Fixture):
         cur = self.main_commit({"data/a.json": "{\"a\": 6}\n"})
         # the review named `newer` as its main, but the head was only synced to m0
         self.assertStop(self.run_tool(reviewed=newer, current=cur), "HEAD_NOT_ON_REVIEWED_MAIN")
+
+    def test_a_head_synced_past_the_reviewed_main_stops(self):
+        # main moves twice; the head is synced to the first move, but the receipt still names m0 as the reviewed main.
+        # The second move reverts the first, so the net drift m0 -> current never shows data/c.json.
+        m1 = self.main_commit({"data/c.json": "{\"c\": 1}\n"})
+        self.repo.git("checkout", "--quiet", "pr")
+        self.repo.git("merge", "--quiet", "--no-edit", m1)
+        head = self.repo.git("rev-parse", "HEAD")
+        cur = self.main_commit({"data/c.json": None, "data/a.json": "{\"a\": 11}\n"})
+        out = self.run_tool(head=head, current=cur)
+        self.assertStop(out, "REVIEWED_MAIN_NOT_MERGE_BASE")
+        self.assertEqual(out["merge_base"], m1)
+
+    def test_executables_symlinks_and_submodules_in_the_drift_stop(self):
+        # TICK T3 reads paths only; a data path can still carry an extensionless executable, a link or a gitlink
+        r = self.repo
+        cases = {
+            "executable": lambda: (r.write({"data/tool": "#!/bin/sh\necho hi\n"}), (r.path / "data/tool").chmod(0o755)),
+            "symlink": lambda: os.symlink("../scripts/governance/gate.py", r.path / "data/link"),
+            "gitlink": lambda: r.git("update-index", "--add", "--cacheinfo", f"160000,{self.m0},data/sub"),
+        }
+        for name, make in cases.items():
+            with self.subTest(kind=name):
+                r.git("checkout", "--quiet", "main")
+                r.git("reset", "--quiet", "--hard", self.m0)
+                make()
+                if name != "gitlink":
+                    r.git("add", "-A")
+                r.git("commit", "--quiet", "-m", f"drift {name}")
+                cur = r.git("rev-parse", "HEAD")
+                out = self.run_tool(current=cur)
+                self.assertStop(out, "SPECIAL_MODE_IN_DRIFT")
+                self.assertEqual(len(out["special_mode_paths"]), 1)
+
+    def test_git_control_files_in_the_drift_stop(self):
+        # .gitattributes can change how code is checked out (eol, filters); .gitmodules adds code from elsewhere
+        for path in (".gitattributes", "data/.gitattributes", ".gitmodules", "research/.gitignore"):
+            with self.subTest(path=path):
+                self.repo.git("checkout", "--quiet", "main")
+                self.repo.git("reset", "--quiet", "--hard", self.m0)
+                cur = self.main_commit({path: "* text eol=crlf\n"})
+                out = self.run_tool(current=cur)
+                self.assertStop(out, "GIT_CONTROL_FILE_IN_DRIFT")
+                self.assertEqual(out["git_control_paths"], [path])
+
+    def test_a_merge_that_does_not_keep_all_of_main_stops(self):
+        # implied by the checks before it; kept so a change in git's merge behaviour fails closed
+        cur = self.main_commit({"data/a.json": "{\"a\": 12}\n"})
+        real = D._names
+        with mock.patch.object(D, "_names", side_effect=lambda root, a, b: real(root, a, b) + (["data/lost.json"] if a == cur else [])):
+            self.assertStop(self.run_tool(current=cur), "MERGE_CHANGES_MORE_THAN_PR")
+        with mock.patch.object(D, "_names", side_effect=lambda root, a, b: real(root, a, b) + (["data/extra.json"] if a == self.head else [])):
+            self.assertStop(self.run_tool(current=cur), "MERGE_CHANGES_MORE_THAN_DRIFT")
 
     def test_too_many_commits_stop(self):
         self.repo.git("checkout", "--quiet", "main")

@@ -13,10 +13,14 @@ only" means exactly what it already means for the lane.
 DATA_ONLY_DRIFT_REVALIDATED needs every one of these:
 - all three SHAs are well formed and present as commits in the local repository (the caller fetches them);
 - the head contains the reviewed main, and the current main descends from the reviewed main;
+- the reviewed main is the one merge base of head and current main (the merge uses exactly the base the review saw);
 - the drift (reviewed main -> current main) is within the T3 limits and touches no code path;
+- stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
+  and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
+  those change how the reviewed code is checked out;
 - the drift touches no path the PR changed (no overlap, even when the bytes agree);
-- `git merge-tree` of head and current main is clean, and the merged tree differs from the head by the drift paths
-  and nothing else;
+- `git merge-tree` of head and current main is clean; the merged tree differs from the head by exactly the drift
+  paths, and from the current main by exactly the PR's paths;
 - every pin in the head's lane switch file names the same tree or blob in the merged tree.
 
 Anything else is STOP with one reason. The result never authorizes a release: `release_authorized` is always False.
@@ -46,6 +50,7 @@ from s1_tick_brief_v1 import (  # noqa: E402  (the TICK T3 rule, reused unchange
 CONTRACT = "S1_DATA_ONLY_MAIN_DRIFT_v1"
 PINS_PATH = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
 SHA40 = re.compile(r"[0-9a-f]{40}\Z")
+SPECIAL_MODES = {"100755", "120000", "160000"}      # executable, symlink, gitlink: never "data", whatever the path
 
 
 def _git(root, *args):
@@ -66,11 +71,32 @@ def _digest(paths):
     return hashlib.sha256("".join(p + "\n" for p in sorted(paths)).encode()).hexdigest()
 
 
+def _special_mode_paths(root, base, tip):
+    """Paths whose entry is an executable, a symlink or a gitlink before or after base -> tip. None when unreadable."""
+    raw = _git(root, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", base, tip)
+    if raw.returncode != 0:
+        return None
+    fields = raw.stdout.split("\0")
+    out = []
+    for meta, path in zip(fields[0::2], fields[1::2]):
+        parts = meta.lstrip(":").split()
+        if len(parts) < 2 or not path:
+            return None
+        if parts[0] in SPECIAL_MODES or parts[1] in SPECIAL_MODES:
+            out.append(path)
+    return sorted(out)
+
+
+def _names(root, a, b):
+    got = _git(root, "diff", "--name-only", "--no-renames", "-z", a, b)
+    return None if got.returncode != 0 else sorted(n for n in got.stdout.split("\0") if n)
+
+
 def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_PATH):
     out = {"contract": CONTRACT, "status": "STOP", "reason": None, "head": head, "reviewed_main": reviewed_main,
            "current_main": current_main, "drift_commits": None, "drift_paths": None, "drift_paths_sha256": None,
-           "code_paths": [], "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [],
-           "release_authorized": False,
+           "merge_base": None, "code_paths": [], "git_control_paths": [], "special_mode_paths": [], "pr_paths": None,
+           "overlap": [], "merge_tree": None, "pins_checked": 0, "pin_mismatches": [], "release_authorized": False,
            "note": "Evidence only. The owner-gated route decides and still merges with sha=<head>."}
 
     def stop(reason, **extra):
@@ -91,6 +117,11 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
         return out
     if _is_ancestor(repo_root, reviewed_main, current_main) is not True:
         return stop("MAIN_NOT_AHEAD")
+    bases = _git(repo_root, "merge-base", "--all", head, current_main)
+    found = bases.stdout.split() if bases.returncode == 0 else []
+    out["merge_base"] = found[0] if len(found) == 1 else None
+    if found != [reviewed_main]:
+        return stop("REVIEWED_MAIN_NOT_MERGE_BASE")
 
     count = _git(repo_root, "rev-list", "--count", f"{reviewed_main}..{current_main}")
     if count.returncode != 0 or not count.stdout.strip().isdigit():
@@ -108,10 +139,20 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     code = [p for p in drift if code_drift_path(p)]
     if code:
         return stop("SOURCE_CHANGED", code_paths=code)
+    control = [p for p in drift if p.rsplit("/", 1)[-1].startswith(".git")]
+    if control:
+        return stop("GIT_CONTROL_FILE_IN_DRIFT", git_control_paths=control)
+    special = _special_mode_paths(repo_root, reviewed_main, current_main)
+    if special is None:
+        return stop("DRIFT_UNREADABLE")
+    if special:
+        return stop("SPECIAL_MODE_IN_DRIFT", special_mode_paths=special)
 
     pr_paths = changed_between(repo_root, reviewed_main, head)
     if pr_paths is None:
         return stop("PR_PATHS_UNREADABLE")
+    pr_paths = sorted(pr_paths)
+    out["pr_paths"] = pr_paths
     overlap = sorted(set(drift) & set(pr_paths))
     if overlap:
         return stop("DRIFT_OVERLAPS_PR", overlap=overlap)
@@ -121,11 +162,13 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, pins_path=PINS_P
     if merged.returncode != 0 or not SHA40.fullmatch(tree):
         return stop("MERGE_CONFLICT" if merged.returncode == 1 else "MERGE_UNREADABLE")
     out["merge_tree"] = tree
-    changed = _git(repo_root, "diff", "--name-only", "--no-renames", "-z", head, tree)
-    if changed.returncode != 0:
+    vs_head, vs_main = _names(repo_root, head, tree), _names(repo_root, current_main, tree)
+    if vs_head is None or vs_main is None:
         return stop("MERGE_UNREADABLE")
-    if sorted(n for n in changed.stdout.split("\0") if n) != drift:
+    if vs_head != drift:
         return stop("MERGE_CHANGES_MORE_THAN_DRIFT")
+    if vs_main != pr_paths:
+        return stop("MERGE_CHANGES_MORE_THAN_PR")
 
     raw = _git(repo_root, "show", f"{head}:{pins_path}")
     try:
