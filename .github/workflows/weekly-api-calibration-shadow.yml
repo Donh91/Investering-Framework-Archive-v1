@@ -330,6 +330,10 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.freeze.result == 'success' && needs.freeze.outputs.skip == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # actions: read lists this run's artifacts, so a missing calibration artifact is proven absent, never assumed.
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -339,9 +343,32 @@ jobs:
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
+        id: download
+        # A failed download is observed, not fatal: only a verified absence below resumes, anything else stops.
+        continue-on-error: true
         with:
           name: weekly-calibration-${{ github.run_id }}
           path: runtime/weekly-calibration
+      - name: Recover a lost calibration artifact from the verified freeze (no inference)
+        id: recover
+        if: steps.download.outcome == 'failure'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEEK_DIR: ${{ needs.freeze.outputs.week_dir }}
+          FREEZE_COMMIT: ${{ needs.freeze.outputs.freeze_commit }}
+          CALIBRATION_RESULT: ${{ needs.calibration.result }}
+        # Resumes only when this run's artifact listing proves zero artifacts of that name; an access, network or
+        # listing error or an artifact that exists but did not download stops here. Binds run id, week, the run's own
+        # freeze commit and hashes, re-reads main, and rebuilds the context with the existing builder at the freeze
+        # revision. No AI call, no receipt, no zero cost: analysis unavailable, prior usage unknown and unreconciled.
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          python scripts/master_monday/weekly_artifact_recovery_v1.py prepare \
+            --repo-root . --ref origin/main --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --week-dir "$WEEK_DIR" --freeze-commit "$FREEZE_COMMIT" \
+            --calibration-result "$CALIBRATION_RESULT" --output-dir runtime/weekly-calibration --build-in-place
       - name: One publication per week and per run
         shell: bash
         env:
@@ -354,6 +381,7 @@ jobs:
             --force-reissue "${FORCE_REISSUE}" \
             --publish-guard --run-id "$GITHUB_RUN_ID"
       - name: Publish analysis, translation and API-failure-safe delivery
+        if: steps.download.outcome == 'success'
         run: |
           WEEK_DIR='${{ needs.freeze.outputs.week_dir }}'; STATUS=$(cat runtime/weekly-calibration/api_status.txt 2>/dev/null || echo failure)
           OUT="research/api_agent/outputs/weekly/${WEEK_DIR#research/master_monday_preflight/frozen/}"
@@ -362,7 +390,18 @@ jobs:
           # The write-ahead marker leaves main only in this commit, and only for this run's matching published receipt.
           python scripts/api_agent/weekly_offer_selector_v1.py release-marker --week "${OUT#research/api_agent/outputs/weekly/}" --run-id "$GITHUB_RUN_ID" --api-receipt runtime/weekly-calibration/output/receipt.json | tee runtime/marker_release.txt
           echo "$OUT" > runtime/publish_output_dir.txt
+      - name: Publish the deterministic report from the recovered freeze
+        if: steps.recover.outcome == 'success'
+        # The write-ahead marker, if any, stays on main byte for byte and keeps holding its reserved exposure.
+        run: |
+          WEEK_DIR='${{ needs.freeze.outputs.week_dir }}'
+          OUT="research/api_agent/outputs/weekly/${WEEK_DIR#research/master_monday_preflight/frozen/}"
+          python scripts/master_monday/publish_master_monday_outputs.py --freeze runtime/weekly-calibration/WEEKLY_EVIDENCE_FREEZE.json --preflight runtime/weekly-calibration/MASTER_MONDAY_GAP_FILL_PACKAGE.json --context runtime/weekly-calibration/context.json --api-status artifact_lost --artifact-recovery runtime/weekly-calibration/ARTIFACT_RECOVERY.json --output-dir "$OUT"
+          cp "$OUT/MASTER_MONDAY_DELIVERY_POINTER.json" research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json
+          echo "marker_release=NOT_CALLED_ARTIFACT_RECOVERY" > runtime/marker_release.txt
+          echo "$OUT" > runtime/publish_output_dir.txt
       - name: Commit publication
+        if: steps.download.outcome == 'success'
         run: |
           git config user.name framework-api-agent
           git config user.email framework-api-agent@users.noreply.github.com
@@ -379,6 +418,30 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           # A released marker must be gone from main; a kept marker keeps holding its reserved exposure.
           if grep -q '^marker_release=RELEASED' runtime/marker_release.txt && git cat-file -e "origin/main:$(cat runtime/publish_output_dir.txt)/INFERENCE_WRITE_AHEAD_RECEIPT.json" 2>/dev/null; then exit 1; fi
+      - name: Commit the recovered publication after fresh-main rechecks
+        if: steps.recover.outcome == 'success'
+        shell: bash
+        # At most one publication: fresh main is re-read before the rebase and again after it, right before the push.
+        # A moved freeze, freeze pointer or marker, a publication of this week or a newer week refuses.
+        run: |
+          set -euo pipefail
+          RECORD=runtime/weekly-calibration/ARTIFACT_RECOVERY.json
+          RECHECK="python scripts/master_monday/weekly_artifact_recovery_v1.py"
+          git config user.name framework-api-agent
+          git config user.email framework-api-agent@users.noreply.github.com
+          git add research/api_agent/outputs/weekly
+          git commit -m "ai: publish weekly calibration ${GITHUB_RUN_ID}"
+          pushed=false
+          for attempt in 1 2 3; do
+            git rebase --abort 2>/dev/null || true
+            git fetch origin main
+            $RECHECK recheck --record "$RECORD" --ref origin/main --phase fresh-main
+            if git rebase origin/main && $RECHECK recheck --record "$RECORD" --ref origin/main --phase pre-push && git push origin HEAD:main; then pushed=true; break; fi
+            sleep $((attempt*5))
+          done
+          [ "$pushed" = true ]
+          git fetch origin main
+          $RECHECK recheck --record "$RECORD" --ref origin/main --phase after-push
       - name: File-level publication readback
         run: |
           python - <<'PY'

@@ -122,7 +122,7 @@ def budget_receipt(value: dict) -> dict:
     if value.get("contract") != "MASTER_MONDAY_MACHINE_PACKAGE_v1":
         return value
     receipt = value.get("api_receipt")
-    if not receipt and isinstance(receipt, (dict, type(None))) and value.get("api_status") in {"failure", "skipped", "no_inference"}:
+    if not receipt and isinstance(receipt, (dict, type(None))) and value.get("api_status") in {"failure", "skipped", "no_inference", "artifact_lost"}:
         # This package supplies no priced receipt. Existing liability accounting
         # remains authoritative for an unresolved transport or interrupted call.
         return value
