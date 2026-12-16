@@ -19,6 +19,9 @@ def publish(root: Path, week: str = "W46") -> None:
     p = root / "research/api_agent/outputs/weekly/2026" / week / "MASTER_MONDAY_DELIVERY_POINTER.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("{}")
+    # A published week whose receipt is cost-final (reconciled provider usage): the only kind a force may reissue.
+    (p.parent / "MASTER_MONDAY_MACHINE_PACKAGE.json").write_text(
+        '{"api_receipt": {"status": "PASS", "usage_reconciliation": {"result": "RECONCILED"}}}')
 
 
 class IdempotencyDecisionTest(unittest.TestCase):

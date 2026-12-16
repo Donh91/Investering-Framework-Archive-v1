@@ -200,58 +200,94 @@ jobs:
           print(f"daily_director_count={int(value.get('daily_director_count',0))}")
           PY
           grep '^eligible=' runtime/weekly-calibration/eligibility.txt >> "$GITHUB_OUTPUT"
-      - name: Quote the exact weekly request and read the lane cap
-        id: quote
+      - name: Select one priced offer within the weekly lane and global budgets
+        id: select
         if: steps.eligibility.outputs.eligible == 'true'
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        # Nonbillable and never an inference: quotes, both budget fences and exact provider token counts.
+        # Sol first. Terra only after a Sol refusal proven before any POST: a valid exact count above the USD 3
+        # cap, or clean budget evidence refusing only the size of Sol's reservation. Unknown or conflicting
+        # spend, a failed count, drift, a refused Terra or an unapproved cohort means NO_INFERENCE.
         run: |
           set -euo pipefail
           # Owner 2026-12-15: Sol 6.2 High (auto-upgrade to a newer priced Sol), USD 15 monthly lane in the policy.
           lane_cap_usd="$(python -c "import json;print(json.load(open('research/api_agent/API_INTELLIGENCE_POLICY_v2.json'))['lane_caps_usd']['WEEKLY_CALIBRATION_SHADOW'])")"
-          if [ "$(date -u +%Y-%m)" = 2026-11 ]; then lane_cap_usd=5.50; fi
-          # Fail unresolved weekly budget evidence before even materializing the quote.
-          python scripts/api_agent/check_api_lane_budget.py \
-            --receipt-root research/api_agent/outputs \
-            --task WEEKLY_CALIBRATION_SHADOW \
-            --cap-usd "$lane_cap_usd" \
-            --reserve-usd 0
-          # No-network, no-key reservation for this exact request: the documented bound, or USD 3 when the bound is above it.
-          # The API step counts the finished request exactly and sends nothing unless that count fits this reservation.
-          request_upper_usd="$(python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/quote --intended-write-prefix research/api_agent/outputs/weekly/ --quote-only)"
-          echo "lane_cap_usd=$lane_cap_usd" >> "$GITHUB_OUTPUT"
-          echo "request_upper_usd=$request_upper_usd" >> "$GITHUB_OUTPUT"
-      - name: Enforce weekly calibration lane and global budgets
-        if: steps.eligibility.outputs.eligible == 'true'
-        env:
-          POLICY_LANE_CAP_USD: ${{ steps.quote.outputs.lane_cap_usd }}
-          REQUEST_UPPER_USD: ${{ steps.quote.outputs.request_upper_usd }}
-        run: |
-          lane_cap_usd="$POLICY_LANE_CAP_USD"
           monthly_hard_stop_usd=40
           if [ "$(date -u +%Y-%m)" = 2026-11 ]; then
             lane_cap_usd=5.50
             monthly_hard_stop_usd=46
           fi
-          python scripts/api_agent/check_api_lane_budget.py \
-            --receipt-root research/api_agent/outputs \
-            --task WEEKLY_CALIBRATION_SHADOW \
-            --cap-usd "$lane_cap_usd" \
-            --reserve-usd "$REQUEST_UPPER_USD"
-          python scripts/api_agent/check_monthly_cost_guard.py \
-            --receipt-root research/api_agent/outputs \
-            --pending-ledger-root runtime/api-cost-ledger \
-            --hard-stop-usd "$monthly_hard_stop_usd" \
-            --reserve-usd 4.0 \
-            --new-request-upper-usd "$REQUEST_UPPER_USD"
-      - name: Run Sol calibration
+          python scripts/api_agent/weekly_offer_selector_v1.py select \
+            --registry research/api_agent/API_TASK_REGISTRY_v1.json \
+            --prompt-file runtime/weekly-calibration/prompt.txt \
+            --context-file runtime/weekly-calibration/context.json \
+            --freeze-file runtime/weekly-calibration/WEEKLY_EVIDENCE_FREEZE.json \
+            --output-dir runtime/weekly-calibration/offer \
+            --lane-cap-usd "$lane_cap_usd" \
+            --monthly-hard-stop-usd "$monthly_hard_stop_usd" | tee -a "$GITHUB_OUTPUT"
+      - name: Commit the durable inference write-ahead marker on main
+        id: marker
+        if: steps.select.outputs.decision == 'PRIMARY' || steps.select.outputs.decision == 'FALLBACK'
+        shell: bash
+        env:
+          FORCE_REISSUE: ${{ (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.force_reissue) || false }}
+        # Before any POST the reserved exposure is held on main, where every later budget check reads it. Both
+        # fences are re-checked against current main. No durable marker, no inference.
+        run: |
+          set -euo pipefail
+          git config user.name framework-api-agent
+          git config user.email framework-api-agent@users.noreply.github.com
+          wt="$RUNNER_TEMP/main-writer"
+          pushed=false
+          for attempt in 1 2 3; do
+            git fetch origin main
+            rm -rf "$wt"
+            git worktree prune
+            git worktree add --detach "$wt" origin/main
+            python scripts/api_agent/weekly_offer_selector_v1.py marker \
+              --decision runtime/weekly-calibration/offer/OFFER_DECISION.json \
+              --repo-root "$wt" \
+              --force-reissue "$FORCE_REISSUE" > runtime/weekly-calibration/marker.txt
+            git -C "$wt" add research/api_agent/outputs/weekly
+            git -C "$wt" commit -m "cost: weekly inference write-ahead ${GITHUB_RUN_ID}"
+            if git -C "$wt" push origin HEAD:main; then pushed=true; break; fi
+            sleep $((attempt*5))
+          done
+          [ "$pushed" = true ]
+          git fetch origin main
+          git merge-base --is-ancestor "$(git -C "$wt" rev-parse HEAD)" origin/main
+          marker="$(sed -n 's/^marker=//p' runtime/weekly-calibration/marker.txt)"
+          test -n "$marker"
+          [ "$(git cat-file -p "origin/main:$marker" | sha256sum | cut -d' ' -f1)" = "$(sha256sum "$wt/$marker" | cut -d' ' -f1)" ]
+          cat runtime/weekly-calibration/marker.txt >> "$GITHUB_OUTPUT"
+      - name: Run the one selected weekly inference
         id: api
-        if: steps.eligibility.outputs.eligible == 'true'
+        if: steps.marker.outcome == 'success'
         continue-on-error: true
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          RESERVED_USD: ${{ steps.quote.outputs.request_upper_usd }}
-        # Sends nothing unless this exact request, model, prompt and data match the reservation the budget step reserved
-        # and the provider's exact input-token count of that request prices within it and within USD 3.
-        run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/ --reservation runtime/weekly-calibration/quote/quote.json --reserved-usd "$RESERVED_USD"
+          OFFER: ${{ steps.select.outputs.offer }}
+          RESERVATION: ${{ steps.select.outputs.reservation }}
+          RESERVED_USD: ${{ steps.select.outputs.reserved_usd }}
+        # Sends nothing unless the offer, exact request, model, prompt and data match the selector's decision and
+        # the reservation both fences reserved, and the provider's exact input-token count fits it and USD 3.
+        # One POST at most: no retry, no second offer, no transport retry.
+        run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/ --offer "$OFFER" --offer-decision runtime/weekly-calibration/offer/OFFER_DECISION.json --reservation "$RESERVATION" --reserved-usd "$RESERVED_USD"
+      - name: Write zero-cost no-inference receipt
+        if: ${{ !cancelled() && steps.eligibility.outputs.eligible == 'true' && steps.api.outcome == 'skipped' }}
+        env:
+          SELECT_REASON: ${{ steps.select.outputs.reason }}
+          MARKER_OUTCOME: ${{ steps.marker.outcome }}
+        run: |
+          reason="${SELECT_REASON:-OFFER_SELECTION_FAILED}"
+          if [ "$MARKER_OUTCOME" = failure ]; then reason=WRITE_AHEAD_MARKER_REFUSED_OR_NOT_DURABLE; fi
+          python scripts/api_agent/weekly_offer_selector_v1.py no-inference \
+            --registry research/api_agent/API_TASK_REGISTRY_v1.json \
+            --context-file runtime/weekly-calibration/context.json \
+            --output-dir runtime/weekly-calibration/output \
+            --reason "$reason"
       - name: Write zero-cost no-eligible-input receipt
         if: steps.eligibility.outputs.eligible != 'true'
         run: |
@@ -274,8 +310,14 @@ jobs:
           Path('runtime/weekly-calibration/output/output.json').write_bytes(raw(out));Path('runtime/weekly-calibration/output/receipt.json').write_bytes(raw(receipt))
           PY
       - name: Record API result
+        if: ${{ !cancelled() }}
+        env:
+          ELIGIBLE: ${{ steps.eligibility.outputs.eligible }}
+          API_OUTCOME: ${{ steps.api.outcome }}
+        # Freeze, report and calibration are separate status steps: a skipped API step is NO_INFERENCE, never a failure.
         run: |
-          if [[ "${{ steps.eligibility.outputs.eligible }}" != "true" ]]; then echo skipped > runtime/weekly-calibration/api_status.txt; else echo '${{ steps.api.outcome }}' > runtime/weekly-calibration/api_status.txt; fi
+          if [[ "$ELIGIBLE" != "true" ]]; then status=skipped; elif [[ "$API_OUTCOME" == "skipped" || -z "$API_OUTCOME" ]]; then status=no_inference; else status="$API_OUTCOME"; fi
+          echo "$status" > runtime/weekly-calibration/api_status.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -300,12 +342,25 @@ jobs:
         with:
           name: weekly-calibration-${{ github.run_id }}
           path: runtime/weekly-calibration
+      - name: One publication per week and per run
+        shell: bash
+        env:
+          WEEK_DIR: ${{ needs.freeze.outputs.week_dir }}
+          FORCE_REISSUE: ${{ (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.force_reissue) || false }}
+        run: |
+          set -euo pipefail
+          python scripts/master_monday/weekly_publication_idempotency.py \
+            --week-dir "$WEEK_DIR" \
+            --force-reissue "${FORCE_REISSUE}" \
+            --publish-guard --run-id "$GITHUB_RUN_ID"
       - name: Publish analysis, translation and API-failure-safe delivery
         run: |
           WEEK_DIR='${{ needs.freeze.outputs.week_dir }}'; STATUS=$(cat runtime/weekly-calibration/api_status.txt 2>/dev/null || echo failure)
           OUT="research/api_agent/outputs/weekly/${WEEK_DIR#research/master_monday_preflight/frozen/}"
-          python scripts/master_monday/publish_master_monday_outputs.py --freeze "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" --preflight "$WEEK_DIR/MASTER_MONDAY_GAP_FILL_PACKAGE.json" --context runtime/weekly-calibration/context.json --api-output runtime/weekly-calibration/output/output.json --api-receipt runtime/weekly-calibration/output/receipt.json --api-status "$STATUS" --output-dir "$OUT"
+          python scripts/master_monday/publish_master_monday_outputs.py --freeze "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" --preflight "$WEEK_DIR/MASTER_MONDAY_GAP_FILL_PACKAGE.json" --context runtime/weekly-calibration/context.json --api-output runtime/weekly-calibration/output/output.json --api-receipt runtime/weekly-calibration/output/receipt.json --api-status "$STATUS" --inference-decision runtime/weekly-calibration/offer/OFFER_DECISION.json --output-dir "$OUT"
           cp "$OUT/MASTER_MONDAY_DELIVERY_POINTER.json" research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json
+          # The write-ahead marker leaves main only in this commit, and only for this run's matching published receipt.
+          python scripts/api_agent/weekly_offer_selector_v1.py release-marker --week "${OUT#research/api_agent/outputs/weekly/}" --run-id "$GITHUB_RUN_ID" --api-receipt runtime/weekly-calibration/output/receipt.json | tee runtime/marker_release.txt
           echo "$OUT" > runtime/publish_output_dir.txt
       - name: Commit publication
         run: |
@@ -322,6 +377,8 @@ jobs:
           [ "$pushed" = true ]
           git fetch origin main
           git merge-base --is-ancestor HEAD origin/main
+          # A released marker must be gone from main; a kept marker keeps holding its reserved exposure.
+          if grep -q '^marker_release=RELEASED' runtime/marker_release.txt && git cat-file -e "origin/main:$(cat runtime/publish_output_dir.txt)/INFERENCE_WRITE_AHEAD_RECEIPT.json" 2>/dev/null; then exit 1; fi
       - name: File-level publication readback
         run: |
           python - <<'PY'

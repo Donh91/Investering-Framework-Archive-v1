@@ -164,7 +164,7 @@ def request_estimate_usd(model: str, payload: dict[str, Any], task_cfg: dict[str
 
 def reservation_bindings(task: str, registry_path: Path, prompt: str, context: Any, wire_contract: Any,
                          wire_context: Any) -> dict[str, Any]:
-    """What a reservation binds: task, registry and pricing, gateway code, prompt, full and serialized data."""
+    """What a reservation binds: task, registry and pricing, gateway code, prompt, full and serialized data (BINDING_KEYS)."""
     return {"contract": RESERVATION_CONTRACT, "task": task,
             "registry_sha256": sha256_bytes(registry_path.read_bytes()),
             "pricing_sha256": sha256_bytes(canonical_bytes(PRICES_PER_MILLION)),
@@ -213,6 +213,92 @@ def reservation_request_failure(reservation: dict[str, Any], model: str, request
     if entry.get("request_sha256") != request_hash:
         return "RESERVATION_MISMATCH:request_sha256"
     return None
+
+
+BINDING_KEYS = ("contract", "task", "registry_sha256", "pricing_sha256", "gateway_sha256", "prompt_sha256",
+                "context_sha256", "wire_contract", "wire_sha256", "bound_method")
+OFFERS = ("primary", "fallback")
+EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"})
+COUNT_RECEIPT_CONTRACT = "WEEKLY_OFFER_COUNT_v1"
+OFFER_DECISION_CONTRACT = "WEEKLY_OFFER_DECISION_v1"
+# The only ways the primary offer may be refused in favour of the fallback, both proven before any primary POST.
+FALLBACK_TRIGGERS = frozenset({"PRIMARY_COUNT_ABOVE_SINGLE_REQUEST_CAP", "PRIMARY_RESERVATION_ABOVE_REMAINING_BUDGET"})
+
+
+def offer_task_config(task_cfg: dict[str, Any], offer: str) -> dict[str, Any]:
+    """The task configuration for one offer. The fallback is a separate, fixed model with its own effort and output."""
+    if offer == "primary":
+        return {k: v for k, v in task_cfg.items() if k != "fallback_offer"}
+    fallback = task_cfg.get("fallback_offer")
+    if (offer != "fallback" or task_cfg.get("reservation_required") is not True or not isinstance(fallback, dict)
+            or set(fallback) != {"name", "model", "reasoning_effort", "max_output_tokens"}
+            or not isinstance(fallback["name"], str) or not fallback["name"]
+            or fallback["model"] not in PRICES_PER_MILLION or model_version(fallback["model"]) is None
+            or fallback["reasoning_effort"] not in EFFORTS
+            or type(fallback["max_output_tokens"]) is not int or fallback["max_output_tokens"] <= 0):
+        raise SystemExit("FALLBACK_OFFER_INVALID")
+    cfg = {k: v for k, v in task_cfg.items() if k not in ("model_route", "fallback_offer")}
+    cfg.update(model=fallback["model"], reasoning_effort=fallback["reasoning_effort"],
+               max_output_tokens=fallback["max_output_tokens"])
+    return cfg
+
+
+def load_offer_decision(path: Path | None) -> dict[str, Any] | None:
+    try:
+        decision = json.loads(path.read_text()) if path is not None else None
+    except (OSError, ValueError):
+        return None
+    return decision if isinstance(decision, dict) and decision.get("contract") == OFFER_DECISION_CONTRACT else None
+
+
+def offer_decision_failure(path: Path | None, bindings: dict[str, Any], reservation_path: Path | None,
+                           offer: str = "fallback") -> str | None:
+    """The live offer must be the one the pre-inference decision chose; a fallback also needs proof the primary was
+    refused before any POST."""
+    decision = load_offer_decision(path)
+    if decision is None:
+        return "OFFER_DECISION_MISSING"
+    primary = decision.get("primary") if isinstance(decision.get("primary"), dict) else {}
+    chosen = decision.get("chosen") if isinstance(decision.get("chosen"), dict) else {}
+    if decision.get("decision") != offer.upper() or chosen.get("offer") != offer:
+        return "OFFER_DECISION_NOT_FALLBACK" if offer == "fallback" else "OFFER_DECISION_NOT_PRIMARY"
+    if offer == "fallback" and (primary.get("post_attempted") is not False or primary.get("trigger") not in FALLBACK_TRIGGERS):
+        return "OFFER_DECISION_PRIMARY_NOT_PROVEN_UNSENT"
+    if decision.get("bindings") != {k: bindings.get(k) for k in BINDING_KEYS}:
+        return "OFFER_DECISION_BINDING_MISMATCH"
+    try:
+        reserved = sha256_bytes(reservation_path.read_bytes()) if reservation_path is not None else None
+    except OSError:
+        reserved = None
+    if reserved is None or chosen.get("reservation_sha256") != reserved:
+        return "OFFER_DECISION_RESERVATION_MISMATCH"
+    return None
+
+
+def exact_count(api_key: str, payload: dict[str, Any], model: str, run_cfg: dict[str, Any], reservation: dict[str, Any],
+                hard_stop: float, request_hash: str) -> tuple[str | None, dict[str, Any]]:
+    """(block reason or None, token_count evidence) for the provider's exact input count of the finished request."""
+    token_count: dict[str, Any] = {"method": COUNT_METHOD, "model": model, "request_sha256": request_hash}
+    try:
+        count_body = token_count_body(payload)
+        token_count["count_body_sha256"] = sha256_bytes(canonical_bytes(count_body))
+        counted = count_input_tokens(api_key, count_body)
+    except Exception as exc:  # noqa: BLE001 - any failure of the count means no inference
+        token_count["error"] = f"{type(exc).__name__}:{str(exc)[:200]}"
+        return f"TOKEN_COUNT_FAILED:{type(exc).__name__}", token_count
+    attempts, output_upper = _attempts_and_output(run_cfg)
+    counted_upper = estimate_cost(model, attempts * counted, output_upper)
+    token_count.update({"input_tokens": counted, "upper_usd": counted_upper, "reserved_usd": reservation["reserved_usd"]})
+    if counted_upper > hard_stop:
+        return "TOKEN_COUNT_UPPER_ABOVE_CAP", token_count
+    if counted_upper > reservation["reserved_usd"]:
+        return "TOKEN_COUNT_UPPER_ABOVE_RESERVATION", token_count
+    if (sha256_bytes(canonical_bytes(payload)) != request_hash
+            or sha256_bytes(canonical_bytes(count_body)) != token_count["count_body_sha256"]
+            or count_body.get("model") != model):
+        # The request that would be POSTed must be byte-for-byte the one that was counted and reserved.
+        return "REQUEST_CHANGED_AFTER_COUNT", token_count
+    return None, token_count
 
 
 def token_count_body(payload: dict[str, Any]) -> dict[str, Any]:
@@ -643,9 +729,15 @@ def main() -> None:
     parser.add_argument("--quote-only", action="store_true", help="no POST: write the reservation quote.json for this exact request and print its documented USD upper bound")
     parser.add_argument("--reservation", type=Path, default=None, help="quote.json from --quote-only; required live for tasks with reservation_required")
     parser.add_argument("--reserved-usd", default=None, help="the amount the budget guards reserved; must equal the reservation")
+    parser.add_argument("--offer", choices=OFFERS, default="primary", help="primary route, or the task's separate fallback_offer")
+    parser.add_argument("--count-only", action="store_true", help="nonbillable: verify the reservation, count the exact request, write count.json; never POST")
+    parser.add_argument("--offer-decision", type=Path, default=None, help="the selector's pre-inference decision; required for a live fallback")
     args = parser.parse_args()
     registry = load_registry(args.registry);task_cfg = registry["tasks"].get(args.task)
     if not task_cfg: raise SystemExit("unknown_task")
+    if (args.offer != "primary" or args.count_only) and task_cfg.get("reservation_required") is not True:
+        raise SystemExit("OFFER_REQUIRES_RESERVATION_TASK")
+    task_cfg = offer_task_config(task_cfg, args.offer)
     allowed_prefix = str(task_cfg.get("allowed_write_prefix") or "")
     if not allowed_prefix or args.intended_write_prefix != allowed_prefix: raise SystemExit("allowed_write_prefix_mismatch")
     prompt = args.prompt_file.read_text();context = json.loads(args.context_file.read_text())
@@ -671,6 +763,8 @@ def main() -> None:
     else:
         wire_context = context
     bindings = reservation_bindings(args.task, args.registry, prompt, context, wire_contract, wire_context)
+    if reservation_required:
+        bindings["offer"] = args.offer  # a reservation for one offer can never be spent by the other
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.quote_only:
         # Budget steps run before the API step and cannot read the model list, so reserve every model the route could
@@ -704,6 +798,32 @@ def main() -> None:
         if status != "RESERVED":
             raise SystemExit(f"PAID_MODE_ABSTAINS_DOCUMENTED_UPPER_ABOVE_CAP:{upper}")
         return
+    if args.count_only:
+        # Nonbillable decision input for the offer selector: the same static reservation check, model listing, request
+        # and exact provider count as a live run, then stop. This path has no POST and writes no gateway receipt.
+        api_key = os.environ.get("OPENAI_API_KEY")
+        blocked, reservation = reservation_static_failure(args.reservation, args.reserved_usd, bindings, hard_stop)
+        available = fetch_available_models(api_key) if route and api_key and blocked is None else None
+        model, route_evidence = resolve_model_route(task_cfg, available)
+        count_cfg = {**task_cfg, "model": model}  # the same request a live run would build for the resolved model
+        payload = build_request(args.task, count_cfg, prompt, wire_context)
+        request_hash = sha256_bytes(canonical_bytes(payload))
+        token_count = None
+        if blocked is None:
+            blocked = reservation_request_failure(reservation, model, request_hash)
+        if blocked is None and not api_key:
+            blocked = "TOKEN_COUNT_FAILED:OPENAI_API_KEY_missing"
+        if blocked is None:
+            blocked, token_count = exact_count(api_key, payload, model, count_cfg, reservation, hard_stop, request_hash)
+        result = {"contract": COUNT_RECEIPT_CONTRACT, "task": args.task, "offer": args.offer, "model": model,
+                  "request_sha256": request_hash, "result": blocked or "FITS", "post_attempted": False,
+                  "reserved_usd": reservation.get("reserved_usd") if isinstance(reservation, dict) else None,
+                  "reservation_sha256": sha256_bytes(args.reservation.read_bytes()) if args.reservation and args.reservation.is_file() else None,
+                  "single_request_cap_usd": hard_stop, "token_count": token_count, "model_route": route_evidence,
+                  "bindings": bindings}
+        (args.output_dir / "count.json").write_bytes(canonical_bytes(result))
+        print(result["result"])
+        return
     live = not args.dry_run
     if (live and args.task == "WEEKLY_CALIBRATION_SHADOW"
             and os.environ.get("GITHUB_WORKFLOW") == "Weekly API Calibration Shadow"
@@ -715,6 +835,10 @@ def main() -> None:
     if live and reservation_required:
         # Checked before any network call: a missing or foreign reservation never reaches the model listing or a POST.
         blocked_reason, reservation = reservation_static_failure(args.reservation, args.reserved_usd, bindings, hard_stop)
+        if blocked_reason is None and (args.offer == "fallback" or args.offer_decision is not None):
+            # Before any network call: the fallback may only follow a decision proving the primary was never sent,
+            # and a given decision must name this offer, this source and this reservation.
+            blocked_reason = offer_decision_failure(args.offer_decision, bindings, args.reservation, args.offer)
     available = (fetch_available_models(os.environ["OPENAI_API_KEY"])
                  if route and live and blocked_reason is None and os.environ.get("OPENAI_API_KEY") else None)
     model, route_evidence = resolve_model_route(task_cfg, available)
@@ -751,30 +875,14 @@ def main() -> None:
         if not api_key: raise SystemExit("OPENAI_API_KEY_missing")
         if blocked_reason is None and reservation_required:
             blocked_reason = reservation_request_failure(reservation, model, request_hash)
+        if blocked_reason is None and reservation_required and args.offer_decision is not None:
+            chosen = (load_offer_decision(args.offer_decision) or {}).get("chosen") or {}
+            if chosen.get("request_sha256") != request_hash or chosen.get("model") != model:
+                # The decision counted one exact request; a different model or request is never sent in its place.
+                blocked_reason = "OFFER_DECISION_REQUEST_MISMATCH"
         if blocked_reason is None and reservation_required:
             # Exact count of the finished request for the model actually chosen; any failure means no inference.
-            token_count = {"method": COUNT_METHOD, "model": model, "request_sha256": request_hash}
-            try:
-                count_body = token_count_body(request_payload)
-                token_count["count_body_sha256"] = sha256_bytes(canonical_bytes(count_body))
-                counted = count_input_tokens(api_key, count_body)
-            except Exception as exc:  # noqa: BLE001 - any failure of the count means no inference
-                blocked_reason = f"TOKEN_COUNT_FAILED:{type(exc).__name__}"
-                token_count["error"] = f"{type(exc).__name__}:{str(exc)[:200]}"
-            else:
-                attempts, output_upper = _attempts_and_output(run_cfg)
-                counted_upper = estimate_cost(model, attempts * counted, output_upper)
-                token_count.update({"input_tokens": counted, "upper_usd": counted_upper,
-                                    "reserved_usd": reservation["reserved_usd"]})
-                if counted_upper > hard_stop:
-                    blocked_reason = "TOKEN_COUNT_UPPER_ABOVE_CAP"
-                elif counted_upper > reservation["reserved_usd"]:
-                    blocked_reason = "TOKEN_COUNT_UPPER_ABOVE_RESERVATION"
-                elif (sha256_bytes(canonical_bytes(request_payload)) != request_hash
-                      or sha256_bytes(canonical_bytes(count_body)) != token_count["count_body_sha256"]
-                      or count_body.get("model") != model):
-                    # The request that would be POSTed must be byte-for-byte the one that was counted and reserved.
-                    blocked_reason = "REQUEST_CHANGED_AFTER_COUNT"
+            blocked_reason, token_count = exact_count(api_key, request_payload, model, run_cfg, reservation, hard_stop, request_hash)
         if blocked_reason is None and not reservation_required and pre_post_upper is not None and pre_post_upper > hard_stop:
             # Fail closed before any POST: the request could price above the single-request cap.
             blocked_reason = "PRE_POST_COST_BOUND_EXCEEDED"
@@ -806,7 +914,7 @@ def main() -> None:
                     in_flight_output = blocked_output("POST_IN_FLIGHT_NO_RESPONSE", args.task)
                     (args.output_dir / "output.json").write_bytes(canonical_bytes(in_flight_output))
                     (args.output_dir / "receipt.json").write_bytes(canonical_bytes({
-                        "contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model,
+                        "contract": "API_AGENT_RECEIPT_v3", "task": args.task, "model": model, "offer": args.offer,
                         "reasoning_effort": task_cfg["reasoning_effort"], "request_hash": request_hash,
                         "context_hash": sha256_bytes(canonical_bytes(context)), "prompt_hash": sha256_bytes(prompt.encode()),
                         "output_hash": sha256_bytes(canonical_bytes(in_flight_output)), "response_id": None, "response_ids": [],
@@ -885,6 +993,8 @@ def main() -> None:
     if pre_post_upper is not None:
         receipt.update({"pre_post_upper_usd": pre_post_upper, "pre_post_bound_method": INPUT_BOUND_METHOD,
                         "pre_post_estimate_usd": request_estimate_usd(model, request_payload, run_cfg)})
+    if reservation_required:
+        receipt["offer"] = args.offer
     if reservation_required and live:
         receipt["reservation_check"] = {"result": reservation_result,
                                         "reserved_usd": reservation.get("reserved_usd") if isinstance(reservation, dict) else None,

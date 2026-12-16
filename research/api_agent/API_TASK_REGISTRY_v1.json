@@ -34,6 +34,7 @@
       "model_route": {"family": "sol", "floor": "gpt-6.2-sol", "auto_upgrade": "NEWEST_AVAILABLE_PRICED"},
       "wire_contract": "WEEKLY_WIRE_COMPACT_v1",
       "reservation_required": true,
+      "fallback_offer": {"name": "TERRA", "model": "gpt-6.1-terra", "reasoning_effort": "medium", "max_output_tokens": 3000},
       "governed_instruction": "In the same single response, return scorecard and operational_translation independently. Each is a qualitative shadow-only section with status READY or UNAVAILABLE, nonempty summary, and unique evidence_keys naming only supplied context lanes. For scorecard report observed calibration errors, baseline comparisons, uncertainty and missingness; do not invent counts or scores. For translation describe research hypotheses and falsifiers only, not actions, phase/rotation authority, targets, thresholds or state changes. If evidence is insufficient return UNAVAILABLE and explain why. No extra call."
     },
     "WEEKLY_ADVERSARIAL_REVIEW": {

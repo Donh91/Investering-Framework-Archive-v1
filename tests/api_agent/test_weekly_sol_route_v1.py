@@ -691,30 +691,25 @@ class OwnerDecisionWiringTests(unittest.TestCase):
         self.assertEqual(policy["lane_caps_usd"][TASK], 15.0)
         self.assertEqual((registry["monthly_hard_stop_usd"], registry["single_run_hard_stop_usd"]), (40, 3))
 
-    def test_budget_step_quotes_the_same_request_the_api_step_sends(self):
+    def test_selector_quotes_counts_and_reserves_the_same_request_the_api_step_sends(self):
         text = WORKFLOW.read_text()
-        quote_step = text.split("      - name: Quote the exact weekly request and read the lane cap", 1)[1].split("      - name:", 1)[0]
-        budget = text.split("      - name: Enforce weekly calibration lane and global budgets", 1)[1].split("      - name:", 1)[0]
-        api = text.split("      - name: Run Sol calibration", 1)[1].split("      - name:", 1)[0]
-        quote = re.search(r"api_gateway\.py (.*?) --quote-only", " ".join(quote_step.split())).group(1)
-        call = re.search(r"api_gateway\.py (.*)", " ".join(api.split())).group(1)
-        reservation = re.search(r"--reservation (\S+) --reserved-usd \"\$RESERVED_USD\"\Z", call)
-        self.assertIsNotNone(reservation, call)
-        quote_dir = re.search(r"--output-dir (\S+)", quote).group(1)
-        self.assertEqual(reservation.group(1), quote_dir + "/quote.json")
-        self.assertIn("RESERVED_USD: ${{ steps.quote.outputs.request_upper_usd }}", api)
-        strip_out = lambda s: re.sub(r"--output-dir \S+", "", s).split()
-        self.assertEqual(strip_out(quote), strip_out(call[:reservation.start()]))
-        self.assertIn("API_INTELLIGENCE_POLICY_v2.json", quote_step)
-        # Assign first, then write the output: a failing quote fails the step (bash -e), skipping budget and API.
-        self.assertIn('request_upper_usd="$(python scripts/api_agent/api_gateway.py', quote_step)
-        self.assertIn("REQUEST_UPPER_USD: ${{ steps.quote.outputs.request_upper_usd }}", budget)
-        self.assertIn("POLICY_LANE_CAP_USD: ${{ steps.quote.outputs.lane_cap_usd }}", budget)
-        self.assertNotIn("lane_cap_usd=2.50", budget)
-        self.assertIn('--reserve-usd "$REQUEST_UPPER_USD"', budget)
-        self.assertIn('--new-request-upper-usd "$REQUEST_UPPER_USD"', budget)
-        order = [text.index(n) for n in ("name: Quote the exact weekly request", "name: Enforce weekly calibration lane",
-                                         "name: Run Sol calibration")]
+        step = lambda name: text.split("      - name: " + name, 1)[1].split("      - name:", 1)[0]
+        select = " ".join(step("Select one priced offer within the weekly lane and global budgets").split())
+        api = step("Run the one selected weekly inference")
+        call = " ".join(api.split())
+        for flag in ("--registry", "--prompt-file", "--context-file"):
+            self.assertEqual(re.search(flag + r" (\S+)", select).group(1), re.search(flag + r" (\S+)", call).group(1), flag)
+        self.assertIn("--intended-write-prefix research/api_agent/outputs/weekly/", call)
+        self.assertTrue(call.endswith('--offer "$OFFER" --offer-decision runtime/weekly-calibration/offer/OFFER_DECISION.json '
+                                      '--reservation "$RESERVATION" --reserved-usd "$RESERVED_USD"'), call)
+        for env in ("OFFER: ${{ steps.select.outputs.offer }}", "RESERVATION: ${{ steps.select.outputs.reservation }}",
+                    "RESERVED_USD: ${{ steps.select.outputs.reserved_usd }}"):
+            self.assertIn(env, api)
+        self.assertIn("if: steps.marker.outcome == 'success'", api)
+        self.assertIn("API_INTELLIGENCE_POLICY_v2.json", select)
+        self.assertIn("set -euo pipefail", select)
+        order = [text.index(n) for n in ("name: Select one priced offer", "name: Commit the durable inference write-ahead marker",
+                                         "name: Run the one selected weekly inference")]
         self.assertEqual(order, sorted(order))
 
     def test_quote_step_reads_the_policy_lane_cap(self):
