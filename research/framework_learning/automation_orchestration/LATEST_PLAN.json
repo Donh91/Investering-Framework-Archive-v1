@@ -1,7 +1,7 @@
 {
   "agent_calls": {
     "astra_required": false,
-    "luna_required": false,
+    "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
     "sol_6_1_required": false
@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "b25c2c351e7768bf77521c2ae5ef617f65690e6b94bb3a7c91f241b3a6992fdb",
+  "fingerprint": "0b9f5502f03ac3c1e75d6136d36a0730a0a5571a96b8fe356a4b990b7af87391",
   "fleet": {
-    "amber_count": 18,
-    "green_count": 188,
-    "red_count": 2,
+    "amber_count": 24,
+    "green_count": 183,
+    "red_count": 1,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-16T14:48:36Z",
+  "generated_at_utc": "2026-12-16T15:37:38Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -31,31 +31,6 @@
     "no_repository_write_authority_for_models": true
   },
   "items": [
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "SCHEDULE_STALE",
-        "route": "CODEX_PR",
-        "signature": "87dd1c301c89b280d678",
-        "state": "CODEX_READY"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED",
-        "SCHEDULE_STALE"
-      ],
-      "latest_head_sha": "bed2e88fcd222c21f7a20684ba201bf750d07e8b",
-      "latest_run_id": 49596410442,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/49596410442",
-      "model_lane": "NONE",
-      "openai_enabled": true,
-      "recent_failure_count": 1,
-      "route": "FOLLOW_EXISTING_REMEDIATION",
-      "scheduled": true,
-      "workflow": "adaptive-decision-miss-validation.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    },
     {
       "cluster_id": null,
       "existing_remediation": {
@@ -81,10 +56,10 @@
       "writer_group": "framework-main-writer"
     }
   ],
-  "material_delta": false,
+  "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 0,
     "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -94,6 +69,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-16T07:45:36.013562Z",
+  "source_health_generated_at_utc": "2026-12-16T15:31:55.056479Z",
   "source_health_status": "RED"
 }
