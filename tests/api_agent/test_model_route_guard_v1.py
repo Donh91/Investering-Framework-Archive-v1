@@ -460,6 +460,26 @@ class ReviewFindingsTest(SyntheticBase):
             src = self.tree(tmp, price_source=PRICE_TABLE_TEMPLATE % ("1", "0.5"))
             self.assertEqual(guard.evaluate(SITE_DIRECT, "m-cur", today=TODAY, sources=src)["verdict"], "ALLOW")
 
+    def test_unrepresentable_integer_rates_fail_before_the_transport(self):
+        # An integer AST literal can exceed float range. The existing gateway estimator
+        # cannot divide such a rate into a finite invoice, even with one token.
+        giant = "1" + ("0" * 400)
+        payload = {"model": "m-cur", "input": "fixture"}
+        orig = canonical_sha(payload)
+        for inp, out in ((giant, "0.5"), ("0.1", giant)):
+            with self.subTest(field="input" if inp == giant else "output"):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = synthetic_tree(Path(tmp), price_source=PRICE_TABLE_TEMPLATE % (inp, out))
+                    stream = io.StringIO()
+                    d = guard.guard_post(SITE_DIRECT, payload, mode="WARN", today=TODAY, root=root, stream=stream)
+                    self.assertEqual((d["verdict"], d["action"], d["reasons"]),
+                                     ("BLOCK", "WARN", [guard.INVALID_PRICING_PROFILE]))
+                    self.assertEqual(len(stream.getvalue().splitlines()), 1)
+                    with self.assertRaises(guard.ModelRouteBlocked) as ctx:
+                        guard.guard_post(SITE_DIRECT, payload, mode="ENFORCE", today=TODAY, root=root, stream=io.StringIO())
+                    self.assertEqual(ctx.exception.decision["reasons"], [guard.INVALID_PRICING_PROFILE])
+        self.assertEqual(canonical_sha(payload), orig)
+
     def test_missing_rate_is_still_no_pricing_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self.tree(tmp, price_source="PRICES_PER_MILLION = {'m-cur': {'output': 0.5}}\n")

@@ -175,9 +175,11 @@ def _price_problem(price: Any) -> str | None:
         rate = price[key]
         if type(rate) not in (int, float):  # exact types: bool is an int subclass
             return INVALID_PRICING_PROFILE
-        if isinstance(rate, float) and not math.isfinite(rate):
-            return INVALID_PRICING_PROFILE
-        if rate <= 0:
+        try:
+            if not math.isfinite(rate) or rate <= 0:
+                return INVALID_PRICING_PROFILE
+        except OverflowError:
+            # Arbitrary-size int literals can overflow the gateway's float arithmetic.
             return INVALID_PRICING_PROFILE
     return None
 
