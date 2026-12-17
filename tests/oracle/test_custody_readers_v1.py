@@ -11,6 +11,7 @@ SYNTHETIC fixtures only; socket connect and DNS are tripwired.
 """
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
@@ -579,7 +580,19 @@ class BoundaryTests(unittest.TestCase):
                          "scripts/learning/forecast_settlement_price_owner.py"):
             source = (ROOT / existing).read_text()
             for module in NEW_MODULES:
+                if (existing, module) == ("scripts/learning/strategic_compass_outcomes.py", "custody_readers_v1"):
+                    # R4 native entrypoint (Chief #2479/7815265184): exactly one lazy import, only inside
+                    # _native_cli_custody, reached only with CN_ORACLE_RECEIPT_FOLLOWUP exactly "1" in the
+                    # exact job (default-off no-import proof: test_native_cli_custody_v1).
+                    lazy = "        from scripts.oracle.custody_readers_v1 import consumer_custody"
+                    self.assertEqual([line for line in source.splitlines() if module in line], [lazy], existing)
+                    self.assertIn(lazy.strip(), inspect.getsource(scm._native_cli_custody))
+                    continue
                 self.assertNotIn(module, source, existing)
+        # The R2/R3 caller (Chief #2479/7814720341) is imported by the producer CLI only lazily, under the switch.
+        producer = (ROOT / "scripts/oracle/settlement_producer_v1.py").read_text().splitlines()
+        self.assertEqual([line for line in producer if "import" in line and "production_runner_v1" in line],
+                         ["        from scripts.oracle.production_runner_v1 import run"])
 
     def test_every_new_custody_code_is_recorded_by_the_existing_consumer(self):
         for code in ("ORACLE_CUSTODY_API_BUDGET_EXHAUSTED", "ORACLE_CUSTODY_API_RESPONSE_INVALID",

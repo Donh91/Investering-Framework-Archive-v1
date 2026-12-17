@@ -855,9 +855,56 @@ def _native_receipt_followup(repo, now, *, authenticated_custody=None):
         return []
 
 
-def main(*, authenticated_custody=None) -> None:
-    # Only the original-price-owner runner can supply this reviewed dependency.
-    # No CLI, environment, filesystem, or network fallback to an authority.
+def _native_cli_custody(repo, now):
+    """Construct only the existing owner's verifier in its exact native job.
+
+    Environment values select a reviewed transport, never settlement authority.
+    Keep the read budget and attempt policy fixed; no fallback to unpinned data.
+    Return None on a refused optional lane, leaving legacy maturity untouched.
+    """
+    env = os.environ
+    if now.utcoffset() is None or now > datetime.now(timezone.utc):
+        print('ORACLE_CUSTODY_NATIVE_CLOCK_REFUSED', file=sys.stderr)
+        return None
+    if not (env.get('CN_ORACLE_RECEIPT_FOLLOWUP') == '1'
+            and env.get('GITHUB_ACTIONS') == 'true'
+            and env.get('GITHUB_REPOSITORY') == CN_RECEIPT_REPO
+            and env.get('GITHUB_WORKFLOW') == 'Official Compass Outcomes'
+            and env.get('GITHUB_WORKFLOW_REF') == CN_RECEIPT_REPO + '/.github/workflows/compass-outcomes.yml@refs/heads/main'
+            and env.get('GITHUB_REF') == 'refs/heads/main'
+            and env.get('GITHUB_JOB') == 'mature'
+            and env.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')
+            and env.get('GITHUB_RUN_ATTEMPT') == '1'
+            and re.fullmatch(r'[1-9][0-9]*', env.get('GITHUB_RUN_ID', ''))
+            and re.fullmatch(r'[0-9a-f]{40}', env.get('GITHUB_SHA', ''))
+            and env.get('GITHUB_WORKSPACE')):
+        print('ORACLE_CUSTODY_NATIVE_CONTEXT_REFUSED', file=sys.stderr)
+        return None
+    try:
+        workspace = Path(env['GITHUB_WORKSPACE']).resolve(strict=True)
+    except (OSError, RuntimeError):
+        print('ORACLE_CUSTODY_NATIVE_CONTEXT_REFUSED', file=sys.stderr)
+        return None
+    if workspace != repo:
+        print('ORACLE_CUSTODY_NATIVE_CONTEXT_REFUSED', file=sys.stderr)
+        return None
+    try:
+        from scripts.oracle.custody_readers_v1 import consumer_custody
+        reader = consumer_custody(repo, event_sha=env['GITHUB_SHA'], max_reads=60)
+        if reader.api is None:
+            print('ORACLE_CUSTODY_SNAPSHOT_REFUSED', file=sys.stderr)
+            return None
+        return reader
+    except Exception as exc:
+        # Optional integration failure must not stop legacy outcome maturity.
+        # Never echo exception payloads, environment or remote bodies.
+        print('ORACLE_CUSTODY_NATIVE_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
+        return None
+
+
+def main(*, authenticated_custody=None, native_cli=False) -> None:
+    # The explicit script entrypoint may construct the reviewed owner transport.
+    # The verifier still decides authority; imported callers retain their injected seam.
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path.cwd())
     ap.add_argument("--now-utc")
@@ -882,7 +929,14 @@ def main(*, authenticated_custody=None) -> None:
     # Receipt-driven followup has its own default-off owner switch, independent
     # of new-issuance opt-in. No historical weekly glob in the native job.
     # Retain explicit diagnostic pins without granting publication authority.
-    followup = _native_receipt_followup(repo, now, authenticated_custody=authenticated_custody)
+    reader = None
+    if native_cli and authenticated_custody is None and os.environ.get('CN_ORACLE_RECEIPT_FOLLOWUP') == '1':
+        reader = _native_cli_custody(repo, now)
+        followup = [] if reader is None else _native_receipt_followup(repo, now, authenticated_custody=reader)
+        if reader is not None:
+            print(reader.summary(), file=sys.stderr)
+    else:
+        followup = _native_receipt_followup(repo, now, authenticated_custody=authenticated_custody)
     if args.followup_freeze:
         explicit = run_exact_targets(repo, now, followup_freezes=args.followup_freeze)
         known = {row.get("target_key") for row in followup}
@@ -893,4 +947,4 @@ def main(*, authenticated_custody=None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main(native_cli=True)
