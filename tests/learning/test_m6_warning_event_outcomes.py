@@ -316,4 +316,98 @@ class M6PositivePriceTests(unittest.TestCase):
  def test_valid_close_matures(self):
   h=self.case(100); self.assertEqual(h['maturity_state'],'MATURED');self.assertFalse(h['BTC']['adverse_barriers']['-10.0']['touched'])
 
+
+class M6ShadowPublicationTests(unittest.TestCase):
+    cutoff="2026-10-06T16:14:15Z"
+    now=M.parse("2026-10-09T00:00:00Z")
+
+    def setUp(self):
+        import hashlib,subprocess
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve()
+        self.vintage=self.root/M.LEGACY_INDEX
+        self.vintage.parent.mkdir(parents=True)
+        self.vintage.write_bytes(b'{"synthetic_legacy":true}\n')
+        self.original=self.vintage.read_bytes()
+        def git(*args):
+            return subprocess.check_output(["git","-C",str(self.root),*args],stderr=subprocess.DEVNULL).decode().strip()
+        git("init","-q")
+        git("add",M.LEGACY_INDEX.as_posix())
+        git("-c","user.name=M6 Test","-c","user.email=m6@example.invalid","-c","commit.gpgsign=false","commit","-qm","fixture")
+        self.contract={"contract":"M6_SHADOW_CUTOVER_v1","registered_at_utc":"2026-10-05T00:00:00Z","cutoff_utc":self.cutoff,
+                       "legacy_commit":git("rev-parse","HEAD"),"legacy_blob":git("rev-parse",f"HEAD:{M.LEGACY_INDEX.as_posix()}"),
+                       "legacy_sha256":hashlib.sha256(self.original).hexdigest()}
+        self.manifest=self.root/"manifest.json"
+        self.output=self.root/M.SHADOW_OUTPUT
+        for key,clock in (("old","2026-10-06T16:14:14.999999Z"),("cut",self.cutoff),("new","2026-10-06T16:14:16Z")):
+            x=self.root/M.FREEZES/f"CMP-{key}.json";x.parent.mkdir(parents=True,exist_ok=True)
+            x.write_text(json.dumps({"contract":M.FREEZE_CONTRACT,"data_status":"OK","compass_id":f"CMP-{key}",
+                "issued_at_utc":clock,"market_reference":{"btc_usdt":100.0,"eth_usdt":100.0,"observation_open_utc":"2026-10-06T15:00:00Z"},
+                "protection_tracker":{"contract":M.PROTECTION_CONTRACT,"data_quality":"OK","pullback_risk_state":"HIGH"}}))
+    def digest(self):
+        import hashlib
+        self.manifest.write_text(json.dumps(self.contract))
+        return hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+
+    def test_default_cli_preserves_legacy_recomputation_contract(self):
+        import subprocess,sys
+        out=self.root/"legacy-default.json"
+        subprocess.run([sys.executable,str(ROOT/"scripts/learning/m6_warning_event_outcomes.py"),
+            "--repo-root",str(self.root),"--output",str(out),"--now-utc",M.z(self.now)],check=True,capture_output=True)
+        doc=json.loads(out.read_text())
+        self.assertEqual(doc,M.build(self.root,self.now,legacy=True))
+        self.assertEqual(doc["integrity_revision"],"v1.3_SOURCE_DATA_STATUS_OK_ONLY")
+        self.assertEqual(doc["event_count"],3)
+
+    def test_half_open_cutoff_preserves_episode_identity_and_reads_no_old_tape(self):
+        from unittest.mock import patch
+        actual=M.load_tape
+        times=[]
+        def tape(root,start,end):
+            times.append(start)
+            return actual(root,start,end)
+        with patch.object(M,"load_tape",side_effect=tape):
+            report=M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertEqual(times,[M.parse(self.cutoff),M.parse("2026-10-06T16:14:16Z")])
+        self.assertEqual([x["compass_id"] for x in report["events"]],["CMP-cut","CMP-new"])
+        self.assertEqual([x["independent_family_weight"] for x in report["events"]],[0.0,0.0])
+        self.assertEqual(report["provisional_independent_family_count"],0)
+        self.assertEqual(self.vintage.read_bytes(),self.original)
+        manifest=json.loads(self.output.read_text())
+        self.assertFalse(manifest["release_authority"])
+        self.assertEqual(manifest["binding"]["legacy_blob"],self.contract["legacy_blob"])
+
+    def test_manifest_digest_pin_and_future_cutoff_fail_closed(self):
+        for key,value in (("legacy_blob","a"*40),("legacy_sha256","b"*64),("legacy_commit","c"*40),("cutoff_utc","2099-01-01T00:00:00Z")):
+            old=self.contract[key];self.contract[key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+            self.contract[key]=old
+        self.digest()
+        with self.assertRaisesRegex(ValueError,"SHADOW_MANIFEST_DIGEST_MISMATCH"):
+            M.publish_shadow(self.root,self.now,self.manifest,"0"*64,self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_reject_canonical_overwrite_and_shadow_symlink(self):
+        digest=self.digest()
+        with self.assertRaises(ValueError):
+            M.publish_shadow(self.root,self.now,self.manifest,digest,self.vintage)
+        self.output.parent.mkdir()
+        self.output.symlink_to(self.vintage)
+        with self.assertRaises(ValueError):
+            M.publish_shadow(self.root,self.now,self.manifest,digest,self.output)
+        self.output.unlink()
+        M.publish_shadow(self.root,self.now,self.manifest,digest,self.output)
+        with self.assertRaises(ValueError):
+            M.publish_shadow(self.root,self.now,self.manifest,digest,self.output)
+        self.assertEqual(self.vintage.read_bytes(),self.original)
+
+    def test_binding_reads_committed_vintage_not_mutable_worktree(self):
+        digest=self.digest()
+        self.vintage.write_bytes(b"later legacy publication")
+        report=M.publish_shadow(self.root,self.now,self.manifest,digest,self.output)
+        self.assertEqual(report["integrity_revision"],M.INTEGRITY_REVISION)
+        self.assertEqual(self.vintage.read_bytes(),b"later legacy publication")
+
 if __name__=="__main__":unittest.main()
