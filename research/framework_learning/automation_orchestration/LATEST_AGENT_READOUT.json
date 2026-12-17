@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-17T11:28:20Z",
+  "generated_at_utc": "2026-12-17T20:56:14Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,13 +13,36 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": null,
+  "luna_triage": {
+    "evidence_against": [
+      "Each workflow has only one reported recent failure and a failure streak of 1; there is no supplied evidence of recurrence.",
+      "The failures occurred on different head SHAs, so the supplied data does not establish a shared change, dependency, or code defect.",
+      "No job-level logs, error messages, or dependency health details are supplied."
+    ],
+    "evidence_for": [
+      "Both scheduled workflows report LATEST_RUN_FAILED.",
+      "Both workflows use the framework-main-writer group, but shared ownership alone does not establish a shared cause.",
+      "The cycle-navigator-weekly-publication workflow has an existing OBSERVED remediation entry; its state should be respected rather than duplicated."
+    ],
+    "forecast_candidates": [],
+    "hypotheses": [
+      "Both failures are currently unclassified execution failures; transient execution noise is possible, but cannot be distinguished from missing evidence or a defect without run details.",
+      "A shared dependency issue is not supported by the supplied evidence."
+    ],
+    "status": "DEGRADED",
+    "summary": "Triage the two isolated failures separately; there is not enough evidence to identify a root cause or batch them as a shared incident. The existing framework-main-writer owner should inspect the failed runs. Preserve the cycle-navigator workflow's existing OBSERVED remediation state.",
+    "uncertainties": [
+      "Missing failed-job logs, step names, and error messages for both runs.",
+      "No evidence about retries, runner or service health, or whether subsequent scheduled runs succeeded.",
+      "No supplied dependency status or code-change details to assess a shared dependency or likely code defect."
+    ]
+  },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "0b9f5502f03ac3c1e75d6136d36a0730a0a5571a96b8fe356a4b990b7af87391",
+  "plan_fingerprint": "578ee181f8dadf07df000f72eb4eaf3b3f80fc54af5df7a5a418a1a55be51561",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
-    "luna_triage_count": 1,
+    "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -29,5 +52,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-17T11:08:35.971702Z"
+  "source_health_generated_at_utc": "2026-12-17T20:41:54.751874Z"
 }

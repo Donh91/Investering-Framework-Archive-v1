@@ -1,7 +1,7 @@
 {
   "agent_calls": {
     "astra_required": false,
-    "luna_required": false,
+    "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
     "sol_6_1_required": false
@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "0b9f5502f03ac3c1e75d6136d36a0730a0a5571a96b8fe356a4b990b7af87391",
+  "fingerprint": "578ee181f8dadf07df000f72eb4eaf3b3f80fc54af5df7a5a418a1a55be51561",
   "fleet": {
-    "amber_count": 10,
-    "green_count": 197,
-    "red_count": 1,
+    "amber_count": 8,
+    "green_count": 198,
+    "red_count": 2,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-17T11:15:49Z",
+  "generated_at_utc": "2026-12-17T20:47:09Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -54,13 +54,32 @@
       "workflow": "cycle-navigator-weekly-publication.yml",
       "write_target_class": "DIRECT_MAIN",
       "writer_group": "framework-main-writer"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": null,
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "682d7af15b00ce812e2dde5a971cd5174b3c8875",
+      "latest_run_id": 50072764419,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50072764419",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 1,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "daily-settled-etf-calibration.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
     }
   ],
-  "material_delta": false,
+  "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
-    "luna_triage_count": 1,
+    "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -69,6 +88,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-17T11:08:35.971702Z",
+  "source_health_generated_at_utc": "2026-12-17T20:41:54.751874Z",
   "source_health_status": "RED"
 }
