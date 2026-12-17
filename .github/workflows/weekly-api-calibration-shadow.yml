@@ -271,10 +271,12 @@ jobs:
           OFFER: ${{ steps.select.outputs.offer }}
           RESERVATION: ${{ steps.select.outputs.reservation }}
           RESERVED_USD: ${{ steps.select.outputs.reserved_usd }}
+          MARKER: ${{ steps.marker.outputs.marker }}
         # Sends nothing unless the offer, exact request, model, prompt and data match the selector's decision and
         # the reservation both fences reserved, and the provider's exact input-token count fits it and USD 3.
+        # The decision must also be this run's and byte for byte the one the marker read back on main holds.
         # One POST at most: no retry, no second offer, no transport retry.
-        run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/ --offer "$OFFER" --offer-decision runtime/weekly-calibration/offer/OFFER_DECISION.json --reservation "$RESERVATION" --reserved-usd "$RESERVED_USD"
+        run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/ --offer "$OFFER" --offer-decision runtime/weekly-calibration/offer/OFFER_DECISION.json --reservation "$RESERVATION" --reserved-usd "$RESERVED_USD" --write-ahead-marker "$RUNNER_TEMP/main-writer/$MARKER"
       - name: Write zero-cost no-inference receipt
         if: ${{ !cancelled() && steps.eligibility.outputs.eligible == 'true' && steps.api.outcome == 'skipped' }}
         env:

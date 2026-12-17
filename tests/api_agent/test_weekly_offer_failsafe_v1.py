@@ -30,6 +30,7 @@ REGISTRY = ROOT / "research/api_agent/API_TASK_REGISTRY_v1.json"
 WORKFLOW = ROOT / ".github/workflows/weekly-api-calibration-shadow.yml"
 TASK = "WEEKLY_CALIBRATION_SHADOW"
 WEEK_DIR = "research/master_monday_preflight/frozen/2026/W51"
+FREEZE_SHA = "ab" * 32
 COHORT = {"contract": "CALIBRATION_COHORT_ELIGIBILITY_v1", "status": "APPLIED", "filter_applied": True,
           "lanes": {"compass_learning": {"status": "EVALUABLE", "admitted_row_count": 3}}}
 for path in (str(SCRIPTS), str(SCRIPTS / "master_monday")):
@@ -80,9 +81,10 @@ class Fixture:
         self.prompt.write_text("weekly prompt")
         self.context = self.run / "context.json"
         self.context.write_text(json.dumps(context if context is not None else
-                                           {"daily_director_count": 6, "calibration_cohort": COHORT, "note": "w51"}))
+                                           {"daily_director_count": 6, "calibration_cohort": COHORT, "note": "w51",
+                                            "freeze_sha256": FREEZE_SHA}))
         self.freeze = self.run / "freeze.json"
-        self.freeze.write_text(json.dumps({"iso_year": 2026, "iso_week": 51, "freeze_sha256": "ab" * 32}))
+        self.freeze.write_text(json.dumps({"iso_year": 2026, "iso_week": 51, "freeze_sha256": FREEZE_SHA}))
         self.offer = self.run / "offer"
         self.pending = tmp / "no-pending-root"
 
@@ -128,6 +130,8 @@ class SelectorBase(unittest.TestCase):
             self.addCleanup(p.stop)
         for key in ("GITHUB_ACTIONS", "GITHUB_RUN_ATTEMPT", "GITHUB_RUN_ID", "GITHUB_WORKFLOW"):
             os.environ.pop(key, None)
+        # One run: the selector, the marker and the live gateway all see the same run id and first attempt.
+        os.environ.update({"GITHUB_RUN_ID": "777", "GITHUB_RUN_ATTEMPT": "1"})
         self.post = mock.patch.object(self.g, "call_api", side_effect=AssertionError("POST must not happen"))
         self.post_mock = self.post.start()
         self.addCleanup(self.post.stop)
@@ -152,13 +156,34 @@ class SelectorBase(unittest.TestCase):
         self.assertTrue(ok, reason)
         return json.loads((out_dir / "quote.json").read_text())["reserved_usd"]
 
-    def live(self, f: Fixture, offer: str, reservation: Path, reserved: str, decision: Path | None, sent: list):
+    def bind_marker(self, decision: Path, run_id="777", run_attempt="1", **override) -> Path:
+        """A durable write-ahead marker exactly as the selector's marker step writes it, bound to these decision bytes.
+        Keyword overrides replace single durable_write_ahead fields, to isolate each binding."""
+        raw = decision.read_bytes()
+        d = json.loads(raw)
+        chosen = d.get("chosen") if isinstance(d.get("chosen"), dict) else {}
+        ahead = {"contract": "WEEKLY_INFERENCE_WRITE_AHEAD_v1", "week": d.get("week"), "run_id": run_id,
+                 "run_attempt": run_attempt, "freeze_sha256": d.get("freeze_sha256"),
+                 "decision_sha256": hashlib.sha256(raw).hexdigest(), "reservation_sha256": chosen.get("reservation_sha256")}
+        ahead.update(override)
+        path = self.tmp / f"marker-{len(list(self.tmp.iterdir()))}.json"
+        path.write_bytes(_canon({"contract": "API_AGENT_RECEIPT_v3", "task": TASK, "model": chosen.get("model"),
+                                 "offer": chosen.get("offer"), "request_hash": chosen.get("request_sha256"),
+                                 "status": "BLOCKED_USAGE_UNRECONCILED", "durable_write_ahead": ahead}))
+        return path
+
+    def live(self, f: Fixture, offer: str, reservation: Path, reserved: str, decision: Path | None, sent: list,
+             marker: Path | str | None = "bound"):
         out = self.tmp / f"api-{offer}-{len(list(self.tmp.iterdir()))}"
         argv = ["--task", TASK, "--registry", f.registry, "--prompt-file", f.prompt, "--context-file", f.context,
                 "--output-dir", out, "--intended-write-prefix", "research/api_agent/outputs/weekly/", "--offer", offer,
                 "--reservation", reservation, "--reserved-usd", reserved]
         if decision is not None:
             argv += ["--offer-decision", decision]
+        if marker == "bound":
+            marker = self.bind_marker(decision) if decision is not None and decision.is_file() else None
+        if marker is not None:
+            argv += ["--write-ahead-marker", marker]
         counter, _ = _counter()
         with mock.patch.object(self.g, "count_input_tokens", side_effect=counter), \
                 mock.patch.object(self.g, "call_api", side_effect=_post_ok(sent)):
@@ -319,7 +344,7 @@ class LiveGatewayTests(SelectorBase):
         }
         for reason, value in tampered.items():
             with self.subTest(reason.strip()):
-                bad = self.tmp / "decision.json"
+                bad = f.offer / "tampered.json"
                 if value is not None:
                     bad.write_text(json.dumps(value))
                 sent: list = []
@@ -365,7 +390,8 @@ class LiveGatewayTests(SelectorBase):
         argv = ["--task", TASK, "--registry", f.registry, "--prompt-file", f.prompt, "--context-file", f.context,
                 "--output-dir", out, "--intended-write-prefix", "research/api_agent/outputs/weekly/",
                 "--reservation", chosen["reservation_path"], "--reserved-usd", chosen["reserved_usd"],
-                "--offer-decision", f.offer / "OFFER_DECISION.json"]
+                "--offer-decision", f.offer / "OFFER_DECISION.json",
+                "--write-ahead-marker", self.bind_marker(f.offer / "OFFER_DECISION.json")]
         counter, _ = _counter()
         with mock.patch.object(self.g, "count_input_tokens", side_effect=counter), \
                 mock.patch.object(self.g, "call_api", side_effect=boom):
@@ -373,6 +399,151 @@ class LiveGatewayTests(SelectorBase):
         receipt = json.loads((out / "receipt.json").read_text())
         self.assertEqual(len(attempts), 1)
         self.assertEqual(receipt["usage_reconciliation"]["held_exposure_usd"], float(chosen["reserved_usd"]))
+
+
+class LiveBoundaryBindingTests(SelectorBase):
+    """Archive #2492/7786582610 fix 1 (review #212/7786119141): at the live boundary the decision must be this run's,
+    its primary refusal must be substantively proven, and it must be the exact decision the durable marker holds.
+    Each failure sends nothing and costs nothing; the one-fallback and held-liability controls stay positive."""
+
+    def fixture(self, **kw) -> Fixture:
+        return Fixture(Path(tempfile.mkdtemp(dir=self.tmp)), **kw)  # several independent weeks in one test
+
+    def _size_only(self):
+        f = self.fixture()
+        sol, terra = self.reserve_of(f, "primary"), self.reserve_of(f, "fallback")
+        d = self.select(f, lane=f"{(sol + terra) / 2:.8f}")["decision"]
+        self.assertEqual(d["primary"]["trigger"], "PRIMARY_RESERVATION_ABOVE_REMAINING_BUDGET")
+        return f, d
+
+    def _refused(self, f, d, value, expected, offer="fallback", marker="bound", env=None):
+        path = f.offer / "tampered.json"
+        path.write_bytes(_canon(value))
+        chosen = d["chosen"]
+        sent: list = []
+        with mock.patch.dict(os.environ, env or {}):
+            receipt = self.live(f, offer, Path(chosen["reservation_path"]), chosen["reserved_usd"], path, sent, marker=marker)
+        self.assertEqual(sent, [])
+        self.assertEqual(receipt["blocked_reason"], expected)
+        self.assertEqual(receipt["estimated_cost_usd"], 0.0)
+
+    def test_both_admitted_fallback_triggers_still_post_exactly_once(self):
+        for name, make in (("count above cap", lambda: self._fallback_count()), ("size only", self._size_only)):
+            with self.subTest(name):
+                f, d = make()
+                chosen = d["chosen"]
+                sent: list = []
+                receipt = self.live(f, "fallback", Path(chosen["reservation_path"]), chosen["reserved_usd"],
+                                    f.offer / "OFFER_DECISION.json", sent)
+                self.assertEqual((len(sent), receipt["offer"], receipt["request_hash"]), (1, "fallback", chosen["request_sha256"]))
+
+    def _fallback_count(self):
+        f = self.fixture()
+        return f, self.select(f, count=_counter(sol_tokens=5_000_000))["decision"]
+
+    def test_a_count_trigger_without_its_substantive_primary_proof_sends_nothing(self):
+        f, d = self._fallback_count()
+        p = d["primary"]
+        count_path = f.offer / "primary/count.json"
+        count = json.loads(count_path.read_text())
+        cases = {
+            "count digest removed": {**d, "primary": {k: v for k, v in p.items() if k != "count_sha256"}},
+            "count result rewritten": {**d, "primary": {**p, "count_result": "FITS"}},
+            "count digest foreign": {**d, "primary": {**p, "count_sha256": "0" * 64}},
+            "primary fence removed": {**d, "primary": {k: v for k, v in p.items() if k != "fence"}},
+            "primary fence not passed": {**d, "primary": {**p, "fence": {**p["fence"], "status": "BLOCKED"}}},
+            "primary reservation removed": {**d, "primary": {k: v for k, v in p.items() if k != "reservation_sha256"}},
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                self._refused(f, d, value, "OFFER_DECISION_PRIMARY_EVIDENCE_MISSING")
+        # The count file itself must prove the refusal: priced at or under the cap, errored, sent, or another request.
+        tc = count["token_count"]
+        for name, changed in {
+            "count at the cap": {**count, "token_count": {**tc, "upper_usd": count["single_request_cap_usd"]}},
+            "count errored": {**count, "token_count": {**tc, "error": "OSError:x"}},
+            "count posted": {**count, "post_attempted": True},
+            "count for another request": {**count, "request_sha256": "0" * 64},
+            "count for another reservation": {**count, "reservation_sha256": "0" * 64},
+            "count for other bindings": {**count, "bindings": {**count["bindings"], "context_sha256": "0" * 64}},
+        }.items():
+            with self.subTest(name):
+                count_path.write_bytes(_canon(changed))
+                digest = hashlib.sha256(count_path.read_bytes()).hexdigest()
+                self._refused(f, d, {**d, "primary": {**p, "count_sha256": digest}}, "OFFER_DECISION_PRIMARY_EVIDENCE_MISSING")
+
+    def test_a_size_only_trigger_without_its_clean_fence_proof_sends_nothing(self):
+        f, d = self._size_only()
+        p = d["primary"]
+        fence = p["fence"]
+        unclean = [dict(r) for r in fence["guards"]]
+        blocked = next(r for r in unclean if not r["passed"])
+        blocked["clean_evidence"] = False
+        cases = {
+            "fence removed": {**d, "primary": {k: v for k, v in p.items() if k != "fence"}},
+            "fence passed": {**d, "primary": {**p, "fence": {**fence, "status": "PASS"}}},
+            "refusal not clean": {**d, "primary": {**p, "fence": {**fence, "guards": unclean}}},
+            "a guard missing": {**d, "primary": {**p, "fence": {**fence, "guards": fence["guards"][:1]}}},
+            "another reserve": {**d, "primary": {**p, "fence": {**fence, "reserve_usd": 0.01}}},
+            "primary was counted": {**d, "primary": {**p, "count_result": "TOKEN_COUNT_UPPER_ABOVE_CAP"}},
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                self._refused(f, d, value, "OFFER_DECISION_PRIMARY_EVIDENCE_MISSING")
+
+    def test_a_stale_or_foreign_run_decision_is_never_replayed(self):
+        for offer, make in (("fallback", self._fallback_count), ("primary", lambda: (lambda f: (f, self.select(f)["decision"]))(self.fixture()))):
+            f, d = make()
+            for name, env in {"later run": {"GITHUB_RUN_ID": "778"}, "rerun attempt": {"GITHUB_RUN_ATTEMPT": "2"},
+                              "no run": {"GITHUB_RUN_ID": ""}}.items():
+                with self.subTest(offer=offer, case=name):
+                    path = f.offer / "tampered.json"
+                    path.write_bytes(_canon(d))
+                    marker = self.bind_marker(path, run_id=env.get("GITHUB_RUN_ID", "777"),
+                                              run_attempt=env.get("GITHUB_RUN_ATTEMPT", "1"))
+                    self._refused(f, d, d, "OFFER_DECISION_RUN_MISMATCH", offer=offer, marker=marker, env=env)
+            with self.subTest(offer=offer, case="another freeze"):
+                self._refused(f, d, {**d, "freeze_sha256": "cd" * 32}, "OFFER_DECISION_FREEZE_MISMATCH", offer=offer)
+
+    def test_the_decision_must_be_the_one_the_durable_marker_holds(self):
+        for offer, make in (("fallback", self._fallback_count), ("primary", lambda: (lambda f: (f, self.select(f)["decision"]))(self.fixture()))):
+            f, d = make()
+            path = f.offer / "tampered.json"
+            path.write_bytes(_canon(d))
+            junk = self.tmp / "junk-marker.json"
+            junk.write_text("{not json")
+            cases = {
+                "WRITE_AHEAD_MARKER_MISSING": [None, junk],
+                "WRITE_AHEAD_MARKER_MISMATCH": [
+                    self.bind_marker(path, run_id="778"), self.bind_marker(path, run_attempt="2"),
+                    self.bind_marker(path, freeze_sha256="cd" * 32), self.bind_marker(path, week="2026/W52"),
+                    self.bind_marker(path, reservation_sha256="0" * 64), self.bind_marker(path, decision_sha256="0" * 64),
+                    self.bind_marker(path, contract="OTHER")],
+            }
+            for expected, markers in cases.items():
+                for i, marker in enumerate(markers):
+                    with self.subTest(offer=offer, expected=expected, case=i):
+                        self._refused(f, d, d, expected, offer=offer, marker=marker)
+            with self.subTest(offer=offer, case="decision changed after the marker"):
+                marker = self.bind_marker(path)
+                self._refused(f, d, {**d, "reasons": d["reasons"] + ["EDITED_AFTER_MARKER"]},
+                              "WRITE_AHEAD_MARKER_MISMATCH", offer=offer, marker=marker)
+
+    def test_the_real_marker_step_output_is_what_the_gateway_admits(self):
+        for offer, make in (("fallback", self._fallback_count), ("primary", lambda: (lambda f: (f, self.select(f)["decision"]))(self.fixture()))):
+            with self.subTest(offer):
+                f, d = make()
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.sel.main(["marker", "--decision", str(f.offer / "OFFER_DECISION.json"), "--repo-root", str(f.root),
+                                   "--pending-ledger-root", str(f.pending), "--force-reissue", "false"])
+                marker = f.week() / "INFERENCE_WRITE_AHEAD_RECEIPT.json"
+                chosen = d["chosen"]
+                sent: list = []
+                receipt = self.live(f, offer, Path(chosen["reservation_path"]), chosen["reserved_usd"],
+                                    f.offer / "OFFER_DECISION.json", sent, marker=marker)
+                self.assertEqual((len(sent), receipt["offer"]), (1, offer))
+                self.assertEqual(receipt["usage_reconciliation"]["result"], "RECONCILED")
 
 
 class MarkerTests(SelectorBase):
@@ -588,6 +759,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("--force", marker.replace("--force-reissue", ""))
         api = self.step(names[2])
         self.assertIn("if: steps.marker.outcome == 'success'", api)
+        # The live gateway reads this run's marker from the same main worktree the marker step read back.
+        self.assertIn('wt="$RUNNER_TEMP/main-writer"', marker)
+        self.assertIn("MARKER: ${{ steps.marker.outputs.marker }}", api)
+        self.assertIn('--write-ahead-marker "$RUNNER_TEMP/main-writer/$MARKER"', " ".join(api.split()))
         self.assertIn("continue-on-error: true", api)
         self.assertIn("if: ${{ !cancelled() && steps.eligibility.outputs.eligible == 'true' && steps.api.outcome == 'skipped' }}",
                       self.step(names[3]))

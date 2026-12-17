@@ -221,6 +221,7 @@ OFFERS = ("primary", "fallback")
 EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max"})
 COUNT_RECEIPT_CONTRACT = "WEEKLY_OFFER_COUNT_v1"
 OFFER_DECISION_CONTRACT = "WEEKLY_OFFER_DECISION_v1"
+WRITE_AHEAD_CONTRACT = "WEEKLY_INFERENCE_WRITE_AHEAD_v1"
 # The only ways the primary offer may be refused in favour of the fallback, both proven before any primary POST.
 FALLBACK_TRIGGERS = frozenset({"PRIMARY_COUNT_ABOVE_SINGLE_REQUEST_CAP", "PRIMARY_RESERVATION_ABOVE_REMAINING_BUDGET"})
 
@@ -251,10 +252,101 @@ def load_offer_decision(path: Path | None) -> dict[str, Any] | None:
     return decision if isinstance(decision, dict) and decision.get("contract") == OFFER_DECISION_CONTRACT else None
 
 
+def _hex64(value: Any) -> bool:
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def _finite(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _same_usd(value: Any, usd: float) -> bool:
+    """The decision prints a reservation to 8 decimals; the fence rows keep the unrounded float."""
+    return _finite(value) and abs(value - usd) <= 1e-8
+
+
+def primary_refusal_failure(decision: dict[str, Any], decision_path: Path) -> str | None:
+    """A fallback needs the primary refusal itself, not only its trigger name: for a cap refusal the selector's own
+    nonbillable count file (by digest) pricing this exact primary request above the cap; for a size refusal both
+    clean fence rows for this primary reservation. The primary is never counted when its reservation was refused."""
+    missing = "OFFER_DECISION_PRIMARY_EVIDENCE_MISSING"
+    primary = decision.get("primary") if isinstance(decision.get("primary"), dict) else {}
+    fence = primary.get("fence") if isinstance(primary.get("fence"), dict) else {}
+    reserved = primary.get("reserved_usd")
+    try:
+        reserved_usd = float(reserved) if isinstance(reserved, str) else None
+    except ValueError:
+        reserved_usd = None
+    if reserved_usd is None or not math.isfinite(reserved_usd) or not _hex64(primary.get("reservation_sha256")):
+        return missing
+    if primary.get("trigger") == "PRIMARY_COUNT_ABOVE_SINGLE_REQUEST_CAP":
+        if (fence.get("status") != "PASS" or primary.get("count_result") != "TOKEN_COUNT_UPPER_ABOVE_CAP"
+                or not _hex64(primary.get("count_sha256"))):
+            return missing
+        try:
+            raw = (decision_path.parent / "primary" / "count.json").read_bytes()
+            count = json.loads(raw)
+        except (OSError, ValueError):
+            return missing
+        tc = count.get("token_count") if isinstance(count, dict) else None
+        cap = count.get("single_request_cap_usd") if isinstance(count, dict) else None
+        count_bindings = count.get("bindings") if isinstance(count, dict) and isinstance(count.get("bindings"), dict) else {}
+        if (sha256_bytes(raw) != primary["count_sha256"] or count.get("contract") != COUNT_RECEIPT_CONTRACT
+                or count.get("offer") != "primary" or count.get("post_attempted") is not False
+                or count.get("result") != "TOKEN_COUNT_UPPER_ABOVE_CAP"
+                or count.get("reservation_sha256") != primary["reservation_sha256"]
+                or count.get("request_sha256") != primary.get("request_sha256") or count.get("model") != primary.get("model")
+                or {k: count_bindings.get(k) for k in BINDING_KEYS} != decision.get("bindings")
+                or not isinstance(tc, dict) or "error" in tc or type(tc.get("input_tokens")) is not int
+                or tc["input_tokens"] <= 0 or not _finite(tc.get("upper_usd")) or not _finite(cap) or tc["upper_usd"] <= cap):
+            return missing
+        return None
+    rows = fence.get("guards")
+    if ("count_result" in primary or primary.get("count_sha256") is not None or fence.get("status") != "SIZE_ONLY"
+            or not isinstance(rows, list) or len(rows) != 2 or not all(isinstance(r, dict) for r in rows)
+            or sorted(r.get("guard") for r in rows) != ["lane", "monthly"]
+            or not _same_usd(fence.get("reserve_usd"), reserved_usd)
+            or not all(_same_usd(r.get("reserve_usd"), reserved_usd) for r in rows)
+            or all(r.get("passed") is True for r in rows)):
+        return missing
+    for r in rows:
+        result = r.get("result") if isinstance(r.get("result"), dict) else {}
+        refused_cleanly = (r.get("clean_evidence") is True and result.get("status") == "BLOCKED"
+                           and result.get("cost_evidence_errors") == [])
+        if not (r.get("passed") is True or refused_cleanly):
+            return missing
+    return None
+
+
+def write_ahead_failure(marker_path: Path | None, decision_path: Path, decision: dict[str, Any]) -> str | None:
+    """The decision must be byte for byte the one the durable write-ahead marker on main holds for this run, week,
+    freeze, reservation and exact request; a decision changed after the marker is never sent."""
+    try:
+        marker = json.loads(marker_path.read_text()) if marker_path is not None else None
+    except (OSError, ValueError):
+        marker = None
+    ahead = marker.get("durable_write_ahead") if isinstance(marker, dict) else None
+    if not isinstance(ahead, dict):
+        return "WRITE_AHEAD_MARKER_MISSING"
+    chosen = decision.get("chosen") if isinstance(decision.get("chosen"), dict) else {}
+    try:
+        decision_sha = sha256_bytes(decision_path.read_bytes())
+    except OSError:
+        decision_sha = None
+    expected = {"contract": WRITE_AHEAD_CONTRACT, "week": decision.get("week"), "run_id": decision.get("run_id"),
+                "run_attempt": decision.get("run_attempt"), "freeze_sha256": decision.get("freeze_sha256"),
+                "decision_sha256": decision_sha, "reservation_sha256": chosen.get("reservation_sha256")}
+    if (decision_sha is None or any(ahead.get(k) != v for k, v in expected.items())
+            or marker.get("request_hash") != chosen.get("request_sha256") or marker.get("model") != chosen.get("model")
+            or marker.get("offer") != chosen.get("offer")):
+        return "WRITE_AHEAD_MARKER_MISMATCH"
+    return None
+
+
 def offer_decision_failure(path: Path | None, bindings: dict[str, Any], reservation_path: Path | None,
-                           offer: str = "fallback") -> str | None:
-    """The live offer must be the one the pre-inference decision chose; a fallback also needs proof the primary was
-    refused before any POST."""
+                           offer: str = "fallback", context: Any = None, marker_path: Path | None = None) -> str | None:
+    """The live offer must be the one the pre-inference decision chose, in this run, for this freeze, and held by the
+    durable write-ahead marker; a fallback also needs substantive proof the primary was refused before any POST."""
     decision = load_offer_decision(path)
     if decision is None:
         return "OFFER_DECISION_MISSING"
@@ -272,7 +364,16 @@ def offer_decision_failure(path: Path | None, bindings: dict[str, Any], reservat
         reserved = None
     if reserved is None or chosen.get("reservation_sha256") != reserved:
         return "OFFER_DECISION_RESERVATION_MISMATCH"
-    return None
+    if offer == "fallback" and (reason := primary_refusal_failure(decision, path)) is not None:
+        return reason
+    run_id, run_attempt = os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_RUN_ATTEMPT")
+    if not run_id or not run_attempt or decision.get("run_id") != run_id or decision.get("run_attempt") != run_attempt:
+        # A decision from another run or attempt is a stale replay, whatever it says.
+        return "OFFER_DECISION_RUN_MISMATCH"
+    if not _hex64(decision.get("freeze_sha256")) or not isinstance(context, dict) \
+            or context.get("freeze_sha256") != decision["freeze_sha256"]:
+        return "OFFER_DECISION_FREEZE_MISMATCH"
+    return write_ahead_failure(marker_path, path, decision)
 
 
 def exact_count(api_key: str, payload: dict[str, Any], model: str, run_cfg: dict[str, Any], reservation: dict[str, Any],
@@ -732,6 +833,8 @@ def main() -> None:
     parser.add_argument("--offer", choices=OFFERS, default="primary", help="primary route, or the task's separate fallback_offer")
     parser.add_argument("--count-only", action="store_true", help="nonbillable: verify the reservation, count the exact request, write count.json; never POST")
     parser.add_argument("--offer-decision", type=Path, default=None, help="the selector's pre-inference decision; required for a live fallback")
+    parser.add_argument("--write-ahead-marker", type=Path, default=None,
+                        help="this run's durable write-ahead marker as read back on main; required live with --offer-decision")
     args = parser.parse_args()
     registry = load_registry(args.registry);task_cfg = registry["tasks"].get(args.task)
     if not task_cfg: raise SystemExit("unknown_task")
@@ -838,7 +941,8 @@ def main() -> None:
         if blocked_reason is None and (args.offer == "fallback" or args.offer_decision is not None):
             # Before any network call: the fallback may only follow a decision proving the primary was never sent,
             # and a given decision must name this offer, this source and this reservation.
-            blocked_reason = offer_decision_failure(args.offer_decision, bindings, args.reservation, args.offer)
+            blocked_reason = offer_decision_failure(args.offer_decision, bindings, args.reservation, args.offer,
+                                                    context=context, marker_path=args.write_ahead_marker)
     available = (fetch_available_models(os.environ["OPENAI_API_KEY"])
                  if route and live and blocked_reason is None and os.environ.get("OPENAI_API_KEY") else None)
     model, route_evidence = resolve_model_route(task_cfg, available)

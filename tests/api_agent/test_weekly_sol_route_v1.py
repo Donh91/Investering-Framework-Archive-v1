@@ -719,9 +719,10 @@ class OwnerDecisionWiringTests(unittest.TestCase):
             self.assertEqual(re.search(flag + r" (\S+)", select).group(1), re.search(flag + r" (\S+)", call).group(1), flag)
         self.assertIn("--intended-write-prefix research/api_agent/outputs/weekly/", call)
         self.assertTrue(call.endswith('--offer "$OFFER" --offer-decision runtime/weekly-calibration/offer/OFFER_DECISION.json '
-                                      '--reservation "$RESERVATION" --reserved-usd "$RESERVED_USD"'), call)
+                                      '--reservation "$RESERVATION" --reserved-usd "$RESERVED_USD" '
+                                      '--write-ahead-marker "$RUNNER_TEMP/main-writer/$MARKER"'), call)
         for env in ("OFFER: ${{ steps.select.outputs.offer }}", "RESERVATION: ${{ steps.select.outputs.reservation }}",
-                    "RESERVED_USD: ${{ steps.select.outputs.reserved_usd }}"):
+                    "RESERVED_USD: ${{ steps.select.outputs.reserved_usd }}", "MARKER: ${{ steps.marker.outputs.marker }}"):
             self.assertIn(env, api)
         self.assertIn("if: steps.marker.outcome == 'success'", api)
         self.assertIn("API_INTELLIGENCE_POLICY_v2.json", select)
