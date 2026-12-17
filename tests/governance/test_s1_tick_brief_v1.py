@@ -14,6 +14,7 @@ import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +134,31 @@ def top(brief):
 
 
 class CleanWorld(unittest.TestCase):
+    def test_root_verdict_shadow_preserves_decision(self):
+        brief = brief_of()
+        _, expected = B.render_issue(brief)
+        body, actual = B.render_issue(B.with_root_verdict_shadow(brief))
+        self.assertEqual(actual, expected)
+        self.assertEqual(B.decision_of(body), actual)
+        shadow = B.parse_body(body)["root_verdict"]
+        self.assertEqual(shadow["next_action"], "NONE")
+        self.assertEqual(shadow["preconditions"]["execution_authority"]["state"], "FAIL")
+        self.assertNotIn("root_verdict", brief)
+
+    def test_root_verdict_shadow_does_not_consume_authoritative_body_budget(self):
+        brief = brief_of()
+        plain = B.render(brief)
+        wrapped = B.with_root_verdict_shadow(brief)
+        self.assertIn("root_verdict", B.parse_body(B.render(wrapped)))
+        with patch.object(B, "MAX_BODY", len(plain)):
+            self.assertEqual(B.render(wrapped), plain)
+
+    def test_root_verdict_shadow_failure_preserves_brief(self):
+        brief = brief_of()
+        with patch("s1_root_verdict_v1.build_root_verdict", side_effect=ValueError("test")), patch("builtins.print") as log:
+            self.assertIs(B.with_root_verdict_shadow(brief), brief)
+        log.assert_called_once_with("S1_ROOT_VERDICT_SHADOW OMITTED")
+
     def test_clean_pr_is_the_one_next_action(self):
         b = brief_of()
         self.assertEqual(b["lane"]["state"], "ON")
