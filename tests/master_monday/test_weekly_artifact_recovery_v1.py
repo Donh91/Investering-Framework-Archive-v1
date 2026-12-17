@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -605,6 +606,84 @@ class RecheckTests(Base):
         git(self.repo.root, "merge", "-q", "--ff-only", "publish")
         shutil.rmtree(self.repo.runtime)
         self.refused("WEEK_ALREADY_PUBLISHED", self.prepare, record["freeze_commit"])
+
+
+class RecoveryFrozenInputsTests(Base):
+    """Archive #2492/7786582610 fix 2 (review #212/7786119141 finding 2): a recovered report is built only from inputs
+    bound to the frozen week. The mutable LATEST learning packet and shadow-admission decision are explicitly omitted,
+    so two recoveries of the same freeze give identical substantive content however those files change after it.
+    Current-time readback (creation time, C5 readback, consumer receipt) stays separate and labelled."""
+
+    LEARNING = "research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json"
+    SHADOW = "research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json"
+    SUBSTANTIVE = ("MASTER_MONDAY_CALIBRATION_SCORECARD.json", "MASTER_MONDAY_OPERATIONAL_TRANSLATION.json",
+                   "MASTER_MONDAY_SHADOW_ADMISSION.json", "MASTER_MONDAY_LEARNING_DECISION_IMPACT.json",
+                   "MASTER_MONDAY_REPORT.md")
+    READBACK = ("created_at_utc", "c5_context", "consumer_receipt", "package_sha256")
+
+    def setUp(self):
+        super().setUp()
+        self.cwd = self.tmp / "publisher-cwd"
+        self.cwd.mkdir()
+        self.latest(version="at-freeze", status="NOT_YET_DECIDED")
+
+    def latest(self, version: str, status: str) -> None:
+        for rel, value in ((self.LEARNING, {"contract": "MASTER_MONDAY_LEARNING_PACKET_v1", "generated_at_utc": "2026-12-01T00:00:00Z",
+                                            "contradictions": [f"post-freeze {version}"], "strengthened": [version]}),
+                           (self.SHADOW, {"contract": "SHADOW_ADMISSION_AI_DECISION_v1", "overall_status": status,
+                                         "candidate_decisions": [{"id": version}], "master_monday_summary": version})):
+            path = self.cwd / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(canon(value))
+
+    def publish(self, out: Path, *argv: str) -> dict:
+        pub = importlib.import_module("scripts.master_monday.publish_master_monday_outputs")
+        week = self.repo.root / WEEK_DIR
+        args = ["publish", "--freeze", str(week / "WEEKLY_EVIDENCE_FREEZE.json"),
+                "--preflight", str(week / "MASTER_MONDAY_GAP_FILL_PACKAGE.json"),
+                "--context", str(self.repo.runtime / "context.json"), "--output-dir", str(out), *argv]
+        done = subprocess.CompletedProcess([], 0)
+        home = Path.cwd()
+        with mock.patch.object(sys, "argv", args), mock.patch.object(pub.subprocess, "run", return_value=done) as run:
+            os.chdir(self.cwd)  # the publisher reads its LATEST files relative to the working directory, as in Actions
+            try:
+                pub.main()
+            finally:
+                os.chdir(home)
+        self.assertEqual(run.call_count, 2)  # only the two existing local consumer-receipt scripts; no AI call
+        return json.loads((out / "MASTER_MONDAY_MACHINE_PACKAGE.json").read_text())
+
+    def recover(self):
+        commit = self.repo.freeze()
+        self.repo.marker()
+        self.prepare(commit)
+        return ("--api-status", "artifact_lost", "--artifact-recovery", str(self.repo.runtime / "ARTIFACT_RECOVERY.json"))
+
+    def test_two_recoveries_of_one_freeze_are_identical_after_post_freeze_latest_drift(self):
+        argv = self.recover()
+        first = self.publish(self.tmp / "out-1", *argv)
+        self.latest(version="after-freeze", status="ADMITTED_AFTER_FREEZE")
+        second = self.publish(self.tmp / "out-2", *argv)
+        for name in self.SUBSTANTIVE:
+            with self.subTest(name):
+                self.assertEqual((self.tmp / "out-1" / name).read_bytes(), (self.tmp / "out-2" / name).read_bytes())
+        strip = lambda m: {k: v for k, v in m.items() if k not in self.READBACK}
+        self.assertEqual(strip(first), strip(second))
+        self.assertEqual(first["shadow_admission"]["decision"]["overall_status"], "OMITTED_UNBOUND_TO_FREEZE_IN_RECOVERY")
+        self.assertEqual(first["learning_decision_impact"]["assessment_status"], "OMITTED_UNBOUND_TO_FREEZE_IN_RECOVERY")
+        self.assertIs(first["learning_decision_impact"]["learning_input_present"], False)
+        self.assertNotIn("post-freeze", json.dumps(strip(first)))
+        self.assertEqual(sorted(first["readback_not_bound_to_freeze"]), sorted(self.READBACK))
+        self.assertEqual(first["analysis"], {"status": "UNAVAILABLE_ARTIFACT_LOST"})
+        self.assertEqual(first["api_receipt"], {})
+
+    def test_the_normal_path_still_reports_the_current_learning_and_shadow_decision(self):
+        argv = self.recover()
+        del argv  # a normal publication: the artifact exists (here an API failure), no recovery record
+        machine = self.publish(self.tmp / "out-normal", "--api-status", "failure")
+        self.assertEqual(machine["shadow_admission"]["decision"]["overall_status"], "NOT_YET_DECIDED")
+        self.assertIs(machine["learning_decision_impact"]["learning_input_present"], True)
+        self.assertNotIn("readback_not_bound_to_freeze", machine)
 
 
 class WorkflowTests(unittest.TestCase):

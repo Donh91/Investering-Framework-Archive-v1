@@ -337,6 +337,22 @@ def artifact_recovery_record(path:Path|None,freeze:dict[str,Any],context:dict[st
         raise ValueError('ARTIFACT_RECOVERY_RECORD_NOT_BOUND')
     return record
 
+SHADOW_ADMISSION_PATH=Path('research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json')
+RECOVERY_OMITTED='OMITTED_UNBOUND_TO_FREEZE_IN_RECOVERY'
+# Current-time readback in a recovered package: never part of its substantive, freeze-bound content.
+RECOVERY_READBACK_FIELDS=('c5_context','consumer_receipt','created_at_utc','package_sha256')
+
+def supplemental_inputs(recovery:dict[str,Any]|None,learning_path:Path,shadow_path:Path)->tuple[dict[str,Any]|None,dict[str,Any]]:
+    """The learning packet and the shadow-admission decision are mutable LATEST files, not part of the freeze. A
+    recovered report uses only inputs bound to the frozen week, so it omits both explicitly instead of reading
+    whatever they hold at recovery time. The normal publication path is unchanged."""
+    if recovery is not None:
+        return None,{'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':RECOVERY_OMITTED,'candidate_decisions':[],
+                     'master_monday_summary':'Not included: this report was recovered from the frozen week, and the current shadow-admission decision is not bound to that freeze.'}
+    learning=load(learning_path) if learning_path.exists() else None
+    shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
+    return learning,shadow
+
 def status_steps(freeze:dict[str,Any],api_status:str,receipt:dict[str,Any])->dict[str,str]:
     """Freeze, report and calibration are separate facts: a published report never implies an AI calibration."""
     calibration={'success':'AI_ANALYSIS_DELIVERED','no_inference':'NO_INFERENCE','skipped':'SKIPPED_NO_ELIGIBLE_INPUT','artifact_lost':'AI_ANALYSIS_UNAVAILABLE_ARTIFACT_LOST'}.get(api_status,'AI_ANALYSIS_UNAVAILABLE_API_FAILURE')
@@ -495,8 +511,11 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--inference-decision',type=Path);ap.add_argument('--artifact-recovery',type=Path);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'));a=ap.parse_args()
     freeze=load(a.freeze);preflight=load(a.preflight);context=load(a.context);api=load(a.api_output) if a.api_output and a.api_output.exists() else {};receipt=load(a.api_receipt) if a.api_receipt and a.api_receipt.exists() else {}
     recovery=artifact_recovery_record(a.artifact_recovery,freeze,context,a.api_status,receipt,api)
-    learning=load(a.learning_packet) if a.learning_packet.exists() else None
+    learning,shadow=supplemental_inputs(recovery,a.learning_packet,SHADOW_ADMISSION_PATH)
     learning_impact=build_learning_decision_impact(context,learning,receipt,int(freeze['iso_year']),int(freeze['iso_week']))
+    if recovery is not None:
+        learning_impact={**learning_impact,'assessment_status':RECOVERY_OMITTED,
+                         'reason':'Learning packet omitted: a recovered report uses only inputs bound to the frozen week.'}
     analysis=api.get('analysis') or api.get('calibration') or api.get('summary') or {'status':'UNAVAILABLE_NO_INFERENCE' if a.api_status=='no_inference' else 'UNAVAILABLE_ARTIFACT_LOST' if a.api_status=='artifact_lost' else 'UNAVAILABLE_API_FAILURE' if a.api_status!='success' else 'UNAVAILABLE_NOT_PRODUCED'}
     decision=inference_decision_record(a.inference_decision)
     steps=status_steps(freeze,a.api_status,receipt)
@@ -506,12 +525,11 @@ def main():
         scorecard={'status':'DEGRADED','experiment_registry_status':'UNVERIFIED',
                    'matured_outcome_count':None,'analysis_layer':{},'operational_translation_layer':{},
                    'reason':'Calibration context and freeze identity mismatch.'}
-    shadow_path=Path('research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json')
-    shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
     shadow_reporting={'mode':'REPORT_AFTER_DECISION_NO_APPROVAL_PROMPT','human_confirmation_required':False,'decision':shadow}
     machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':a.api_status,'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'inference_decision':decision,'status_steps':steps,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
     if recovery is not None:
         machine['artifact_recovery']=recovery
+        machine['readback_not_bound_to_freeze']=list(RECOVERY_READBACK_FIELDS)
     # Narrative/readback only, after all frozen inputs and API analysis are fixed.
     if str(Path.cwd().resolve()) not in sys.path:
         sys.path.insert(0, str(Path.cwd().resolve()))
