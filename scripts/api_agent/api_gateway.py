@@ -244,12 +244,20 @@ def offer_task_config(task_cfg: dict[str, Any], offer: str) -> dict[str, Any]:
     return cfg
 
 
-def load_offer_decision(path: Path | None) -> dict[str, Any] | None:
+def _read_offer_snapshot(path: Path | None) -> tuple[dict[str, Any], str] | None:
     try:
-        decision = json.loads(path.read_text()) if path is not None else None
+        raw = path.read_bytes() if path is not None else None
+        decision = json.loads(raw.decode("utf-8")) if raw is not None else None
     except (OSError, ValueError):
         return None
-    return decision if isinstance(decision, dict) and decision.get("contract") == OFFER_DECISION_CONTRACT else None
+    if isinstance(decision, dict) and decision.get("contract") == OFFER_DECISION_CONTRACT:
+        return decision, sha256_bytes(raw)
+    return None
+
+
+def load_offer_decision(path: Path | None) -> dict[str, Any] | None:
+    snapshot = _read_offer_snapshot(path)
+    return snapshot[0] if snapshot is not None else None
 
 
 def _hex64(value: Any) -> bool:
@@ -318,7 +326,7 @@ def primary_refusal_failure(decision: dict[str, Any], decision_path: Path) -> st
     return None
 
 
-def write_ahead_failure(marker_path: Path | None, decision_path: Path, decision: dict[str, Any]) -> str | None:
+def write_ahead_failure(marker_path: Path | None, decision_sha: str, decision: dict[str, Any]) -> str | None:
     """The decision must be byte for byte the one the durable write-ahead marker on main holds for this run, week,
     freeze, reservation and exact request; a decision changed after the marker is never sent."""
     try:
@@ -329,14 +337,10 @@ def write_ahead_failure(marker_path: Path | None, decision_path: Path, decision:
     if not isinstance(ahead, dict):
         return "WRITE_AHEAD_MARKER_MISSING"
     chosen = decision.get("chosen") if isinstance(decision.get("chosen"), dict) else {}
-    try:
-        decision_sha = sha256_bytes(decision_path.read_bytes())
-    except OSError:
-        decision_sha = None
     expected = {"contract": WRITE_AHEAD_CONTRACT, "week": decision.get("week"), "run_id": decision.get("run_id"),
                 "run_attempt": decision.get("run_attempt"), "freeze_sha256": decision.get("freeze_sha256"),
                 "decision_sha256": decision_sha, "reservation_sha256": chosen.get("reservation_sha256")}
-    if (decision_sha is None or any(ahead.get(k) != v for k, v in expected.items())
+    if (not _hex64(decision_sha) or any(ahead.get(k) != v for k, v in expected.items())
             or marker.get("request_hash") != chosen.get("request_sha256") or marker.get("model") != chosen.get("model")
             or marker.get("offer") != chosen.get("offer")):
         return "WRITE_AHEAD_MARKER_MISMATCH"
@@ -345,11 +349,15 @@ def write_ahead_failure(marker_path: Path | None, decision_path: Path, decision:
 
 def offer_decision_failure(path: Path | None, bindings: dict[str, Any], reservation_path: Path | None,
                            offer: str = "fallback", context: Any = None, marker_path: Path | None = None) -> str | None:
-    """The live offer must be the one the pre-inference decision chose, in this run, for this freeze, and held by the
-    durable write-ahead marker; a fallback also needs substantive proof the primary was refused before any POST."""
-    decision = load_offer_decision(path)
-    if decision is None:
+    return _offer_snapshot_failure(path, _read_offer_snapshot(path), bindings, reservation_path,
+                                   offer, context, marker_path)
+
+
+def _offer_snapshot_failure(path, snapshot, bindings, reservation_path, offer, context, marker_path):
+    """Check the approved digest and the request model from one immutable in-memory read."""
+    if snapshot is None or path is None:
         return "OFFER_DECISION_MISSING"
+    decision, decision_sha = snapshot
     primary = decision.get("primary") if isinstance(decision.get("primary"), dict) else {}
     chosen = decision.get("chosen") if isinstance(decision.get("chosen"), dict) else {}
     if decision.get("decision") != offer.upper() or chosen.get("offer") != offer:
@@ -373,7 +381,7 @@ def offer_decision_failure(path: Path | None, bindings: dict[str, Any], reservat
     if not _hex64(decision.get("freeze_sha256")) or not isinstance(context, dict) \
             or context.get("freeze_sha256") != decision["freeze_sha256"]:
         return "OFFER_DECISION_FREEZE_MISMATCH"
-    return write_ahead_failure(marker_path, path, decision)
+    return write_ahead_failure(marker_path, decision_sha, decision)
 
 
 def exact_count(api_key: str, payload: dict[str, Any], model: str, run_cfg: dict[str, Any], reservation: dict[str, Any],
@@ -935,14 +943,16 @@ def main() -> None:
         raise SystemExit("WEEKLY_PAID_ATTEMPT_AMBIGUOUS_RECONCILE_ORIGINAL_RUN")
     blocked_reason: str | None = None
     reservation: dict[str, Any] | None = None
+    offer_snapshot: tuple[dict[str, Any], str] | None = None
     if live and reservation_required:
         # Checked before any network call: a missing or foreign reservation never reaches the model listing or a POST.
         blocked_reason, reservation = reservation_static_failure(args.reservation, args.reserved_usd, bindings, hard_stop)
         if blocked_reason is None and (args.offer == "fallback" or args.offer_decision is not None):
             # Before any network call: the fallback may only follow a decision proving the primary was never sent,
             # and a given decision must name this offer, this source and this reservation.
-            blocked_reason = offer_decision_failure(args.offer_decision, bindings, args.reservation, args.offer,
-                                                    context=context, marker_path=args.write_ahead_marker)
+            offer_snapshot = _read_offer_snapshot(args.offer_decision)
+            blocked_reason = _offer_snapshot_failure(args.offer_decision, offer_snapshot, bindings, args.reservation,
+                                                      args.offer, context, args.write_ahead_marker)
     available = (fetch_available_models(os.environ["OPENAI_API_KEY"])
                  if route and live and blocked_reason is None and os.environ.get("OPENAI_API_KEY") else None)
     model, route_evidence = resolve_model_route(task_cfg, available)
@@ -980,7 +990,7 @@ def main() -> None:
         if blocked_reason is None and reservation_required:
             blocked_reason = reservation_request_failure(reservation, model, request_hash)
         if blocked_reason is None and reservation_required and args.offer_decision is not None:
-            chosen = (load_offer_decision(args.offer_decision) or {}).get("chosen") or {}
+            chosen = offer_snapshot[0].get("chosen", {}) if offer_snapshot else {}
             if chosen.get("request_sha256") != request_hash or chosen.get("model") != model:
                 # The decision counted one exact request; a different model or request is never sent in its place.
                 blocked_reason = "OFFER_DECISION_REQUEST_MISMATCH"

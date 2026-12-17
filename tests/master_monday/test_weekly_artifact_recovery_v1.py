@@ -612,14 +612,19 @@ class RecoveryFrozenInputsTests(Base):
     """Archive #2492/7786582610 fix 2 (review #212/7786119141 finding 2): a recovered report is built only from inputs
     bound to the frozen week. The mutable LATEST learning packet and shadow-admission decision are explicitly omitted,
     so two recoveries of the same freeze give identical substantive content however those files change after it.
-    Current-time readback (creation time, C5 readback, consumer receipt) stays separate and labelled."""
+    Current-time readback (creation time, C5 readback, consumer receipt) stays separate and labelled.
+
+    The two consumer-receipt commands are mocked here, so these tests prove parity of the substantive projections and
+    of the report outside its one operational receipt line; they do not claim byte parity of a published report."""
 
     LEARNING = "research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json"
     SHADOW = "research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json"
     SUBSTANTIVE = ("MASTER_MONDAY_CALIBRATION_SCORECARD.json", "MASTER_MONDAY_OPERATIONAL_TRANSLATION.json",
-                   "MASTER_MONDAY_SHADOW_ADMISSION.json", "MASTER_MONDAY_LEARNING_DECISION_IMPACT.json",
-                   "MASTER_MONDAY_REPORT.md")
+                   "MASTER_MONDAY_SHADOW_ADMISSION.json", "MASTER_MONDAY_LEARNING_DECISION_IMPACT.json")
     READBACK = ("created_at_utc", "c5_context", "consumer_receipt", "package_sha256")
+    RECEIPT_LINE = "Consumer receipt: **"  # the report's one operational line; it reads the consumer receipt
+    POINTER_READBACK = ("consumer_receipt_status", "consumer_receipt_state", "machine_package_sha256",
+                        "machine_package_path", "report_path")
 
     def setUp(self):
         super().setUp()
@@ -636,22 +641,43 @@ class RecoveryFrozenInputsTests(Base):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(canon(value))
 
-    def publish(self, out: Path, *argv: str) -> dict:
+    def publish(self, out: Path, *argv: str, receipt_status: str | None = None) -> dict:
+        """Run the publisher with its two consumer-receipt commands mocked. With receipt_status, the mocked receipt
+        command writes a consumer receipt of that status into the machine package, as the real one does."""
         pub = importlib.import_module("scripts.master_monday.publish_master_monday_outputs")
         week = self.repo.root / WEEK_DIR
         args = ["publish", "--freeze", str(week / "WEEKLY_EVIDENCE_FREEZE.json"),
                 "--preflight", str(week / "MASTER_MONDAY_GAP_FILL_PACKAGE.json"),
                 "--context", str(self.repo.runtime / "context.json"), "--output-dir", str(out), *argv]
-        done = subprocess.CompletedProcess([], 0)
+
+        def run_local(cmd, **kw):
+            if receipt_status is not None and "scripts/orchestration/consumer_receipt.py" in cmd:
+                target = Path(cmd[cmd.index("--target") + 1])
+                machine = json.loads(target.read_text())
+                machine["consumer_receipt"] = {"status": receipt_status, "consumption_state":
+                                               "VERIFIED" if receipt_status == "PASS" else "DEGRADED"}
+                target.write_bytes(canon(machine))
+            return subprocess.CompletedProcess(cmd, 0)
+
         home = Path.cwd()
-        with mock.patch.object(sys, "argv", args), mock.patch.object(pub.subprocess, "run", return_value=done) as run:
+        with mock.patch.object(sys, "argv", args), mock.patch.object(pub.subprocess, "run", side_effect=run_local) as run:
             os.chdir(self.cwd)  # the publisher reads its LATEST files relative to the working directory, as in Actions
             try:
                 pub.main()
             finally:
                 os.chdir(home)
-        self.assertEqual(run.call_count, 2)  # only the two existing local consumer-receipt scripts; no AI call
+        # Only the two existing local consumer-receipt scripts run; no model call and no further publication.
+        self.assertEqual([c.args[0][1] for c in run.call_args_list],
+                         ["scripts/orchestration/build_framework_handoff_manifest.py",
+                          "scripts/orchestration/consumer_receipt.py"])
         return json.loads((out / "MASTER_MONDAY_MACHINE_PACKAGE.json").read_text())
+
+    def report_parts(self, out: Path) -> tuple[list[str], list[str]]:
+        """The report split into its substantive lines and its operational consumer-receipt line."""
+        lines = (out / "MASTER_MONDAY_REPORT.md").read_text().splitlines()
+        receipt = [line for line in lines if line.startswith(self.RECEIPT_LINE)]
+        self.assertEqual(len(receipt), 1)
+        return [line for line in lines if not line.startswith(self.RECEIPT_LINE)], receipt
 
     def recover(self):
         commit = self.repo.freeze()
@@ -667,6 +693,7 @@ class RecoveryFrozenInputsTests(Base):
         for name in self.SUBSTANTIVE:
             with self.subTest(name):
                 self.assertEqual((self.tmp / "out-1" / name).read_bytes(), (self.tmp / "out-2" / name).read_bytes())
+        self.assertEqual(self.report_parts(self.tmp / "out-1")[0], self.report_parts(self.tmp / "out-2")[0])
         strip = lambda m: {k: v for k, v in m.items() if k not in self.READBACK}
         self.assertEqual(strip(first), strip(second))
         self.assertEqual(first["shadow_admission"]["decision"]["overall_status"], "OMITTED_UNBOUND_TO_FREEZE_IN_RECOVERY")
@@ -676,6 +703,37 @@ class RecoveryFrozenInputsTests(Base):
         self.assertEqual(sorted(first["readback_not_bound_to_freeze"]), sorted(self.READBACK))
         self.assertEqual(first["analysis"], {"status": "UNAVAILABLE_ARTIFACT_LOST"})
         self.assertEqual(first["api_receipt"], {})
+
+    def test_a_pass_or_partial_consumer_receipt_changes_only_the_separated_receipt_readback(self):
+        """Archive #2492/7817284842 (2): the receipt can turn the human report from PASS to PARTIAL; the substantive
+        projections, the report outside its receipt line and the freeze identity stay the same, with no model call."""
+        argv = self.recover()
+        freeze = json.loads((self.repo.root / WEEK_DIR / "WEEKLY_EVIDENCE_FREEZE.json").read_text())
+        runs = {}
+        for status in ("PASS", "PARTIAL"):
+            out = self.tmp / f"out-{status}"
+            machine = self.publish(out, *argv, receipt_status=status)
+            pointer = json.loads((out / "MASTER_MONDAY_DELIVERY_POINTER.json").read_text())
+            body, receipt = self.report_parts(out)
+            runs[status] = (out, machine, pointer, body, receipt)
+            with self.subTest(status):
+                self.assertEqual(machine["consumer_receipt"]["status"], status)
+                self.assertEqual(receipt, [f"{self.RECEIPT_LINE}{status}**"])
+                self.assertEqual((pointer["consumer_receipt_status"], pointer["status"]), (status, "DEGRADED"))
+                self.assertEqual((machine["freeze_sha256"], pointer["freeze_sha256"]),
+                                 (freeze["freeze_sha256"], freeze["freeze_sha256"]))
+                self.assertEqual((machine["api_receipt"], machine["analysis"]), ({}, {"status": "UNAVAILABLE_ARTIFACT_LOST"}))
+                self.assertEqual(sorted(machine["readback_not_bound_to_freeze"]), sorted(self.READBACK))
+        (out_a, m_a, p_a, body_a, rc_a), (out_b, m_b, p_b, body_b, rc_b) = runs["PASS"], runs["PARTIAL"]
+        self.assertNotEqual(rc_a, rc_b)  # the operational line does vary ...
+        self.assertEqual(body_a, body_b)  # ... and nothing else in the report does
+        for name in self.SUBSTANTIVE:
+            with self.subTest(name):
+                self.assertEqual((out_a / name).read_bytes(), (out_b / name).read_bytes())
+        strip = lambda m: {k: v for k, v in m.items() if k not in self.READBACK}
+        self.assertEqual(strip(m_a), strip(m_b))
+        keep = lambda p: {k: v for k, v in p.items() if k not in self.POINTER_READBACK}
+        self.assertEqual(keep(p_a), keep(p_b))
 
     def test_the_normal_path_still_reports_the_current_learning_and_shadow_decision(self):
         argv = self.recover()

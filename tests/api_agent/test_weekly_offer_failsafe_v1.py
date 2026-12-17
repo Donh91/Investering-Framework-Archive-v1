@@ -546,6 +546,43 @@ class LiveBoundaryBindingTests(SelectorBase):
                 self.assertEqual(receipt["usage_reconciliation"]["result"], "RECONCILED")
 
 
+    def test_the_live_entrypoint_reads_the_decision_once_and_posts_only_for_its_marker(self):
+        """Archive #2492/7817284842 (1): parse, marker digest and the final request/model check bind to one read of
+        the decision file; a correct marker gives exactly one POST, a mismatched marker none."""
+        real_bytes, real_text = Path.read_bytes, Path.read_text
+        for offer, make in (("fallback", self._fallback_count), ("primary", lambda: (lambda f: (f, self.select(f)["decision"]))(self.fixture()))):
+            f, d = make()
+            path = f.offer / "OFFER_DECISION.json"
+            chosen = d["chosen"]
+            for name, marker, posts in (("bound", self.bind_marker(path), 1),
+                                        ("mismatched", self.bind_marker(path, decision_sha256="0" * 64), 0)):
+                with self.subTest(offer=offer, marker=name):
+                    reads: list = []
+
+                    def counting_bytes(p, *a, **k):
+                        if Path(p) == path:
+                            reads.append("bytes")
+                        return real_bytes(p, *a, **k)
+
+                    def counting_text(p, *a, **k):
+                        if Path(p) == path:
+                            reads.append("text")
+                        return real_text(p, *a, **k)
+
+                    sent: list = []
+                    with mock.patch.object(Path, "read_bytes", counting_bytes), \
+                            mock.patch.object(Path, "read_text", counting_text):
+                        receipt = self.live(f, offer, Path(chosen["reservation_path"]), chosen["reserved_usd"], path,
+                                            sent, marker=marker)
+                    self.assertEqual(len(reads), 1, reads)
+                    self.assertEqual(len(sent), posts)
+                    if posts:
+                        self.assertEqual((receipt["offer"], receipt["request_hash"]), (offer, chosen["request_sha256"]))
+                    else:
+                        self.assertEqual(receipt["blocked_reason"], "WRITE_AHEAD_MARKER_MISMATCH")
+                        self.assertEqual(receipt["estimated_cost_usd"], 0.0)
+
+
 class MarkerTests(SelectorBase):
     def _marker(self, f: Fixture, run_id="777", force="false"):
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": "1"}):
