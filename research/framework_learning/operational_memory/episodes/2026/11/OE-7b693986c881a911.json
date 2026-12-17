@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/api_agent/API_TASK_REGISTRY_v1.json",
+    "scripts/api_agent/api_gateway.py",
+    "scripts/master_monday/publish_master_monday_outputs.py",
+    "tests/api_agent/test_api_gateway.py",
+    "tests/master_monday/test_weekly_precision_regressions.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-7b693986c881a911",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "M4: weekly shadow scorecard and translation in one existing API call (#2398)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/api_agent/API_TASK_REGISTRY_v1.json": "53f0d31326893def00a641a2406c8852de5a2025",
+    "scripts/api_agent/api_gateway.py": "83c24862d7b6fd1e16bb102c7d79500bd955ccac",
+    "scripts/master_monday/publish_master_monday_outputs.py": "866767da5a629784ab1d4074197866cc05bda6dd",
+    "tests/api_agent/test_api_gateway.py": "8937b4d7e0b289f82a1b4cdff1ef6cc98d8ac485",
+    "tests/master_monday/test_weekly_precision_regressions.py": "519e13f986953799e106ae22a6d3192fd5614bbe"
+  },
+  "source_commit_sha": "7b693986c881a911005c1a60566da019bc9fa78d",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-28T22:26:44+01:00",
+  "task_class": "API_AGENT",
+  "task_summary": "M4: weekly shadow scorecard and translation in one existing API call (#2398)"
+}

@@ -7,7 +7,8 @@
   const seen = new WeakSet();
   const navLinks = Array.from(document.querySelectorAll('.journey-nav a'));
   const watchedSections = navLinks
-    .map((link) => document.querySelector(link.getAttribute('href'))?.closest('section'))
+    // /legacy/ rebases in-page links to "./legacy/#id"; only the hash is a valid selector.
+    .map((link) => { const id = (link.hash || '').slice(1); return id ? document.getElementById(id)?.closest('section') : null; })
     .filter(Boolean);
 
   root.classList.add('motion-ready');
@@ -119,7 +120,7 @@
       }
       const id = current.querySelector('[id]')?.id;
       navLinks.forEach((link) => {
-        const active = link.getAttribute('href') === `#${id}`;
+        const active = link.hash === `#${id}`;
         link.classList.toggle('is-current', active);
         if (active) link.setAttribute('aria-current', 'true');
         else link.removeAttribute('aria-current');

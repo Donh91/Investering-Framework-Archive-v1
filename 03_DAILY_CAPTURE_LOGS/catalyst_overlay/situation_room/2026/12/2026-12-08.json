@@ -1,0 +1,199 @@
+{
+  "authority": "RESEARCH_ONLY_NON_CANONICAL",
+  "canonical_effect": false,
+  "collection_route": "SITUATION_ROOM_STATIC_DATED_OWNER_v1",
+  "contract": "SITUATION_ROOM_DAILY_OWNER_v1",
+  "current_unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-08T19:32:25Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-08T06:00:22.111000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 128714,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:26Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:27Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "52c24d863a3ee8082b4560d9b674c54ecc229367aa5882838e98ad506b86ade6",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-08"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "December hike priced, 2027 projections now set the test for rates \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-08",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ],
+  "daily_result": "MATERIAL_CATALYSTS_FOUND",
+  "detection_time_utc": "2026-12-08T19:32:25Z",
+  "events": [
+    {
+      "affected_framework_lanes": [
+        "MACRO_RISK",
+        "BTC",
+        "ETH",
+        "LEVERAGE"
+      ],
+      "catalyst_subtype": "MACRO_OR_GEOPOLITICAL_SHOCK",
+      "causal_authority": "NONE",
+      "classification": "SYSTEMIC",
+      "confidence": "HIGH_PRIMARY_SOURCE",
+      "detection_time_utc": "2026-12-08T19:32:25Z",
+      "event_family_id": "EVF_53e2948d230e8187",
+      "event_id": "EVT_2e6de715b7ab7dffbd9a",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-07T15:30:00Z",
+      "expected_duration": "DAYS_TO_WEEKS",
+      "source_receipts": [
+        {
+          "bytes": 66789,
+          "error_class": null,
+          "fetched_at_utc": "2026-12-08T19:32:28Z",
+          "http_status": 200,
+          "retrieval_end_utc": "2026-12-08T19:32:28Z",
+          "role": "PRIMARY",
+          "sha256": "1e7a95e8d69647772669546e3080b7e3e60e30bb25dfe170205b6284429715b3",
+          "source_id": "TREASURY",
+          "status": "PASS",
+          "url": "https://home.treasury.gov/news/press-releases/sb0705/"
+        }
+      ],
+      "title": "Treasury Announces Fourth Round of Sanctions Modernization Actions",
+      "verification_status": "PRIMARY_SOURCE_VERIFIED"
+    }
+  ],
+  "market_reaction_observations": [],
+  "market_reaction_separate_from_event": true,
+  "market_state_effect": false,
+  "observation_date_utc": "2026-12-08",
+  "portfolio_effect": false,
+  "retrieval": {
+    "dynamic_archive_shell_not_required": true,
+    "situation_room_archive_url": "https://situationroom.space/briefings",
+    "situation_room_daily_url": "https://situationroom.space/briefing/2026-12-08",
+    "strategy": "DETERMINISTIC_STATIC_DAILY_BRIEFING"
+  },
+  "retroactive_candidate_eligibility": false,
+  "run_id": "SRDO_f5934cebfa923d91",
+  "run_status": "DEGRADED",
+  "shared_row_tournament_eligible": false,
+  "situation_room_role": "DISCOVERY_ONLY",
+  "source_coverage": {
+    "primary_pass": 5,
+    "primary_total": 6,
+    "receipts": [
+      {
+        "bytes": 128714,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:25Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:26Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "52c24d863a3ee8082b4560d9b674c54ecc229367aa5882838e98ad506b86ade6",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-08"
+      },
+      {
+        "bytes": 0,
+        "error_class": "HTTPError",
+        "fetched_at_utc": "2026-12-08T19:32:27Z",
+        "http_status": null,
+        "retrieval_end_utc": "2026-12-08T19:32:28Z",
+        "role": "PRIMARY",
+        "sha256": null,
+        "source_id": "SEC",
+        "status": "FAIL",
+        "url": "https://www.sec.gov/newsroom/press-releases"
+      },
+      {
+        "bytes": 67127,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:28Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:28Z",
+        "role": "PRIMARY",
+        "sha256": "7c0cef1d579a6de4d5b5858aaf76b7cfc4d7a9c21168f7f861edc085e69dab14",
+        "source_id": "TREASURY",
+        "status": "PASS",
+        "url": "https://home.treasury.gov/news/press-releases"
+      },
+      {
+        "bytes": 61108,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:28Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:28Z",
+        "role": "PRIMARY",
+        "sha256": "6c0ddf229442dc14152df0892f3fee3e6c6ad665b8c75e4ca7896b8faada6471",
+        "source_id": "OCC",
+        "status": "PASS",
+        "url": "https://www.occ.gov/news-events/index-news-events.html"
+      },
+      {
+        "bytes": 262618,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:29Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:29Z",
+        "role": "PRIMARY",
+        "sha256": "331a488f562d20c1af66017e8c236abff8197758bcd573fb326a5506b8cf4b98",
+        "source_id": "WHITE_HOUSE",
+        "status": "PASS",
+        "url": "https://www.whitehouse.gov/news/"
+      },
+      {
+        "bytes": 64796,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:29Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:29Z",
+        "role": "PRIMARY",
+        "sha256": "d6fea468424d50a27cf4474b40befcdb4b51722f46458c59d3faae384ad1f7d9",
+        "source_id": "CFTC",
+        "status": "PASS",
+        "url": "https://www.cftc.gov/PressRoom/PressReleases"
+      },
+      {
+        "bytes": 87548,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:30Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:30Z",
+        "role": "PRIMARY",
+        "sha256": "559de894f8a3aaf9ddf8c0cc410a800743b4d9762ca8a079fdd30c4a40ec2881",
+        "source_id": "FEDERAL_RESERVE",
+        "status": "PASS",
+        "url": "https://www.federalreserve.gov/newsevents/pressreleases.htm"
+      }
+    ]
+  },
+  "unresolved_candidates": [],
+  "unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-08T19:32:25Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-08T06:00:22.111000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 128714,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-08T19:32:26Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-08T19:32:27Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "52c24d863a3ee8082b4560d9b674c54ecc229367aa5882838e98ad506b86ade6",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-08"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "December hike priced, 2027 projections now set the test for rates \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-08",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ]
+}

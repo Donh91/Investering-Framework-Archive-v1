@@ -16,7 +16,7 @@ import sys
 import urllib.error
 import urllib.request
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -376,10 +376,8 @@ def write_cost_receipt(repo: Path, receipt: Mapping[str, Any], issued_at_utc: st
     return rel
 
 
-def call_model(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> tuple[dict[str, Any], dict[str, Any]]:
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
-        raise RuntimeError("OPENAI_API_KEY_missing")
+def build_model_payload(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> dict[str, Any]:
+    """Pure legacy request construction, as qualified in CP002."""
     instructions = (
         "You are the non-binding Shadow Compass v2 market reasoner inside an audited investment framework. "
         "Analyze only the supplied evidence. Produce prospective 12h, 72h and 168h market-direction forecasts. "
@@ -404,6 +402,14 @@ def call_model(input_value: Mapping[str, Any], *, model: str, max_output_tokens:
             }
         },
     }
+    return payload
+
+
+def call_model(input_value: Mapping[str, Any], *, model: str, max_output_tokens: int = 4500) -> tuple[dict[str, Any], dict[str, Any]]:
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError("OPENAI_API_KEY_missing")
+    payload = build_model_payload(input_value, model=model, max_output_tokens=max_output_tokens)
     req = urllib.request.Request(
         "https://api.openai.com/v1/responses",
         data=canonical(payload),
@@ -447,14 +453,161 @@ def validate_model_output(value: Mapping[str, Any]) -> None:
             raise ValueError(f"shadow_model_{key}_falsification_missing")
 
 
+FORWARD_CONVICTION_CONTRACT = "SHADOW_FORWARD_CONVICTION_STATUS_v1"
+
+
+def _validated_issuance_utc(value: Any) -> datetime:
+    """Require an aware UTC issue clock and representable longest horizon."""
+    if not isinstance(value, str):
+        raise ValueError("ISSUANCE_CLOCK_INVALID")
+    try:
+        issued = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if issued.utcoffset() != timedelta(0):
+            raise ValueError("ISSUANCE_CLOCK_NOT_UTC")
+        issued = issued.astimezone(timezone.utc)
+        issued + timedelta(hours=168)
+    except (ValueError, OverflowError, TypeError) as exc:
+        raise ValueError("ISSUANCE_CLOCK_INVALID") from exc
+    return issued
+
+
+def _conviction_family_readiness(input_value: Mapping[str, Any], issued: datetime) -> dict[str, Any]:
+    """CP002 owner-clock diagnostics. A clock PASS is NOT source admission.
+
+    Reuse existing hourly (3h), breadth (8h) and macro capture (36h) limits.
+    No invented settled-liquidity TTL, no independent-vote or skill claim.
+    """
+    from datetime import timedelta
+    from scripts.data_ping.native_handlekompas import _parse_utc
+
+    market = input_value.get("market") or {}
+    health = nested(input_value, "data_health", "source_health") or {}
+
+    def clock(stamp):
+        value = _parse_utc(stamp)
+        if value is None:
+            raise ValueError("SOURCE_CLOCK")
+        return value
+
+    def fresh(stamp, hours):
+        return timedelta(0) <= issued - clock(stamp) <= timedelta(hours=hours)
+
+    def lane(name):
+        return nested(health, name, "status") == "PASS"
+
+    def positive(*values):
+        return all(finite(v) is not None and float(v) > 0 for v in values)
+
+    def numeric(*values):
+        return all(finite(v) is not None for v in values)
+
+    def hourly(field):
+        row = market.get(field) or {}
+        opened = clock(row.get("observation_open_utc"))
+        stamp = nested(health, "hourly_market", "row", "timestamp_utc")
+        return (lane("hourly_market") and nested(health, "hourly_market", "row", "status") == "PASS"
+                and clock(stamp) == opened
+                and timedelta(0) <= issued - (opened + timedelta(hours=1)) <= timedelta(hours=3))
+
+    def price():
+        x = market.get("spot_hourly") or {}
+        return (hourly("spot_hourly") and positive(*(nested(x, k, "close") for k in ("BTCUSDT", "ETHUSDT", "ETHBTC")))
+                and numeric(*(nested(x, k, "return_1h_pct") for k in ("BTCUSDT", "ETHUSDT"))))
+
+    def participation():
+        x = market.get("current_breadth") or {}
+        n = nested(health, "breadth", "normalization") or {}
+        t = nested(health, "breadth", "temporal_selection") or {}
+        return (lane("breadth") and n.get("status") == "PASS" and fresh(n.get("retrieved_at_utc"), 8)
+                and t.get("observed_at_utc") == x.get("observed_at_utc") and fresh(x.get("observed_at_utc"), 8)
+                and finite(x.get("advance_ratio")) is not None and 0 <= x["advance_ratio"] <= 1
+                and type(x.get("constituent_count")) is int and positive(x.get("constituent_count")))
+
+    def positioning():
+        x = market.get("derivatives_hourly") or {}
+        return (lane("derivatives") and nested(health, "derivatives", "hourly_status") == "PASS"
+                and hourly("derivatives_hourly") and positive(x.get("btc_open_interest"), x.get("eth_open_interest"))
+                and numeric(x.get("btc_oi_change_1h_pct"), x.get("eth_oi_change_1h_pct")))
+
+    def regime():
+        x = market.get("macro") or {}
+        stamp = nested(health, "macro_risk", "source_capture_utc")
+        return (lane("macro_risk") and fresh(stamp, 36) and bool(x)
+                and all(isinstance(v, Mapping) and v.get("status") == "PASS"
+                        and finite(v.get("value")) is not None
+                        and clock(v.get("source_timestamp")) <= clock(stamp) <= issued for v in x.values()))
+
+    checks = {"PRICE": price, "PARTICIPATION": participation, "POSITIONING": positioning, "REGIME": regime}
+    rows = {"LIQUIDITY": "ORIGINAL_SETTLED_SOURCE_FRESHNESS_NOT_ADMITTED"}
+    for family, check in checks.items():
+        try:
+            rows[family] = "FIRST_KNOWN_NOT_AUTHENTICATED" if check() else "OWNER_CLOCK_OR_OBSERVATION_INVALID"
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            rows[family] = "OWNER_CLOCK_OR_OBSERVATION_INVALID"
+    return rows
+
+
+def build_forward_conviction_status(input_value: Mapping[str, Any]) -> dict[str, Any]:
+    """Native typed optional extension: source-owner HOLD, no numeric issuance.
+
+    CP003 / #1827: no authenticated per-family reader or admission exists.
+    Even a perfect local hash, healthy packet or supplied synthetic proof cannot
+    lift this HOLD. The legacy transport, model output and scoring stay intact.
+    """
+    from scripts.data_ping.native_handlekompas import owner_freshness
+
+    expected = input_value.get("input_sha256")
+    try:
+        issued = _validated_issuance_utc(input_value.get("issued_at_utc"))
+    except ValueError:
+        issued = None
+    reason = "ORIGINAL_SOURCE_PROOF_UNAVAILABLE"
+    diagnostics = {f: "NOT_EVALUATED" for f in ("PRICE", "PARTICIPATION", "LIQUIDITY", "POSITIONING", "REGIME")}
+    try:
+        if (input_value.get("contract") != INPUT_CONTRACT or issued is None
+                or expected != sha256(canonical({k: v for k, v in input_value.items() if k != "input_sha256"}))):
+            reason = "INPUT_BINDING_INVALID"
+        elif (nested(input_value, "data_health", "validation_status") != "PASS"
+                or nested(input_value, "data_health", "decision_context_status") != "PASS"
+                or nested(input_value, "data_health", "blockers") != []):
+            reason = "SOURCE_DEGRADED"
+        elif (nested(input_value, "source_bindings", "cycle_navigator", "status") != "PASS"
+                or nested(input_value, "source_bindings", "cycle_navigator", "decision_projection_source") != "MACHINE_PACKAGE"):
+            reason = "CN_SOURCE_UNAVAILABLE"
+        else:
+            source = {"packet_generated_at_utc": nested(input_value, "source_bindings", "auto_market_state", "packet_generated_at_utc"),
+                      "source_health": nested(input_value, "data_health", "source_health")}
+            if owner_freshness(source, issued).get("status") != "PASS":
+                reason = "SOURCE_STALE_OR_UNAVAILABLE"
+            else:
+                diagnostics = _conviction_family_readiness(input_value, issued)
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        reason = "INPUT_BINDING_INVALID"
+    rows = {}
+    for horizon, hours in (("72h", 72), ("168h", 168)):
+        rows[horizon] = {"status": "UNAVAILABLE", "bull": None, "bear": None,
+                         "display": "ikke tilgængelig", "reason": reason,
+                         "start_utc": input_value.get("issued_at_utc") if issued is not None else None,
+                         "end_utc": (issued + timedelta(hours=hours)).isoformat().replace("+00:00", "Z") if issued is not None else None}
+    return {"contract": FORWARD_CONVICTION_CONTRACT, "status": "UNAVAILABLE",
+            "input_sha256": expected, "rows": rows, "family_diagnostics": diagnostics,
+            "first_known_authenticated": False, "scientific_admission": False,
+            "production_authority": False, "publication_allowed": False, "probability": None}
+
+
 def build_forecast(
     input_value: Mapping[str, Any],
     model_output: Mapping[str, Any],
     raw_response: Mapping[str, Any],
     *,
     model: str,
+    forward_conviction: bool = False,
 ) -> dict[str, Any]:
     validate_model_output(model_output)
+    if type(forward_conviction) is not bool:
+        raise ValueError("FORWARD_CONVICTION_SWITCH_INVALID")
+    if forward_conviction and "forward_conviction" in model_output:
+        raise ValueError("UNADMITTED_MODEL_EXTENSION")
     issued = input_value["issued_at_utc"]
     source_fingerprint = sha256(canonical({
         "auto_market_state": nested(input_value, "source_bindings", "auto_market_state", "packet_sha256"),
@@ -491,6 +644,8 @@ def build_forecast(
             "automatic_promotion": False,
         },
     }
+    if forward_conviction:
+        value["forward_conviction"] = build_forward_conviction_status(input_value)
     value["forecast_sha256"] = sha256(canonical({k: v for k, v in value.items() if k != "forecast_sha256"}))
     return value
 
@@ -528,18 +683,29 @@ def main() -> None:
     ap.add_argument("--call-api", action="store_true")
     ap.add_argument("--input-only", action="store_true")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--forward-conviction", action="store_true",
+                    help="Opt-in unavailable-only extension; no source admission or extra invocation.")
     ap.add_argument("--now-utc")
     args = ap.parse_args()
+    if args.forward_conviction and (args.force or args.input_only or not args.call_api):
+        ap.error("--forward-conviction requires the existing --call-api run without --force or --input-only")
 
     repo = args.repo_root.resolve()
     registry_path = args.registry if args.registry.is_absolute() else repo / args.registry
     task_cfg = governed_task_config(registry_path)
     if args.model != MODEL_DEFAULT:
         raise SystemExit("shadow_compass_model_not_allowed")
-    issued = datetime.fromisoformat(args.now_utc.replace("Z", "+00:00")) if args.now_utc else datetime.now(timezone.utc)
-    if issued.utcoffset() is None:
-        issued = issued.replace(tzinfo=timezone.utc)
-    issued = issued.astimezone(timezone.utc).replace(microsecond=0)
+    try:
+        issued = datetime.fromisoformat(args.now_utc.replace("Z", "+00:00")) if args.now_utc else datetime.now(timezone.utc)
+        if issued.utcoffset() is None:
+            if args.call_api and not args.input_only:
+                raise ValueError("ISSUANCE_CLOCK_REQUIRES_TIMEZONE")
+            issued = issued.replace(tzinfo=timezone.utc)
+        issued = issued.astimezone(timezone.utc).replace(microsecond=0)
+        if args.call_api and not args.input_only:
+            _validated_issuance_utc(issued.isoformat())
+    except (ValueError, OverflowError) as exc:
+        ap.error(f"invalid issuance clock: {exc}")
 
     auto_pointer, auto_state, auto_path = load_auto_state_bundle(repo, AUTO_POINTER)
     cn_package, cn_binding = load_cn_context(repo, DEFAULT_CN_POINTER)
@@ -569,12 +735,15 @@ def main() -> None:
             print(json.dumps({"status": "NOOP_SAME_SOURCES", "forecast_id": latest.get("forecast_id"), "source_fingerprint": fingerprint}, sort_keys=True))
             return
 
+    # Validate the actual serialized issue clock before the paid boundary.
+    _validated_issuance_utc(input_value.get("issued_at_utc"))
     model_output, raw = call_model(
         input_value,
         model=MODEL_DEFAULT,
         max_output_tokens=int(task_cfg["max_output_tokens"]),
     )
-    forecast = build_forecast(input_value, model_output, raw, model=MODEL_DEFAULT)
+    forecast = build_forecast(input_value, model_output, raw, model=MODEL_DEFAULT,
+                              forward_conviction=args.forward_conviction)
     forecast_status = write_forecast(repo, forecast)
     receipt = build_cost_receipt(
         input_value,

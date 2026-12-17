@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/health/automation_health_resolution.py",
+    "tests/governance/test_s1_bridge_212_migration_v1.py",
+    "tests/health/test_automation_health_resolution.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-5f1fba51d4ee3b0b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* health: close a RED-run incident when its own blockers recover (OWNER_GATED) OWNER_GATED: scripts/health/** is lane-excluded (AGENTS.md 0.2e item 2) and the scripts/health tree is pinned in 00_FMOS/S1/REVIEWED_MERGE_LANE.json. This branch does not touch 00_FMOS; the S1 pin rechain and BOOTSTRAP are a ChatGPT/S1 release step. Problem. Since #2307 a health incident closes only after two scheduled runs with status GREEN, zero AMBER, zero warnings, zero findings and zero orphaned registrations. That census has not occurred in any of the 158 history receipts (minimum 5 AMBER, 30 warnings; the onl",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "4cec72aef2f4e6b8e1c89ad38cf1bdc4b3dc0f77",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "2af818db0eb68ab620e6a5b317e28c269fa3560a",
+    "scripts/health/automation_health_resolution.py": "9d152bf28c807f4e45449bec92a671a6acd21309",
+    "tests/governance/test_s1_bridge_212_migration_v1.py": "6fd89f3fb100a86ffc129df2e75d5158cde1600a",
+    "tests/health/test_automation_health_resolution.py": "3bc58d25b38dbcd2352026ccda5c456d14927f6e"
+  },
+  "source_commit_sha": "5f1fba51d4ee3b0b333786fcb45f767e17cb995c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-05T06:58:46Z",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "health: close a RED-run incident when its own blockers recover (#2435)"
+}

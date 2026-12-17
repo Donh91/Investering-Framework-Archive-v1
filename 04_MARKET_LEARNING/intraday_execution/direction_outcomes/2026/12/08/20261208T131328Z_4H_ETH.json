@@ -1,0 +1,79 @@
+{
+  "authority": {
+    "automatic_rule_changes": false,
+    "portfolio_execution": false,
+    "shadow_only": true
+  },
+  "calibration_group": "ETH:4H:DOWN:6_of_8",
+  "calibration_key": "6_of_8",
+  "contract": "INTRADAY_DIRECTION_OUTCOME_v1",
+  "due_at_utc": "2026-12-08T17:00:00Z",
+  "evidence_deadline_utc": "2026-12-08T18:30:00Z",
+  "evidence_wait_hours": 1.896134,
+  "frozen_calibrated_probability_pct": 41.7,
+  "horizon_hours": 4,
+  "issued_at_utc": "2026-12-08T13:13:28.416868Z",
+  "measured_at_utc": "2026-12-08T18:53:46.083023Z",
+  "predicted_direction": "DOWN",
+  "prediction_path": "04_MARKET_LEARNING/intraday_execution/direction_predictions/2026/12/08/20261208T131328Z.json",
+  "prediction_sha256": "97c85ff09fa4231cc5208e942c04b4ad873feb9b8628570ca23c2ccd6207e867",
+  "production_context": {
+    "commit_sha": "6bc153bb72ac6038ef3e8ccaefee4450f6247cf7",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "48134940085"
+  },
+  "reason": "EXACT_DUE_OWNER_CANDLE_MISSING_AFTER_GRACE",
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "source_candle_open_utc": "2026-12-08T12:00:00+00:00",
+  "source_price_observation_utc": "2026-12-08T13:00:00Z",
+  "start_value": 1450.35,
+  "status": "CENSORED",
+  "substitute_later_price_forbidden": true,
+  "target": "ETH",
+  "votes": [
+    {
+      "direction": "DOWN",
+      "family": "return_1h",
+      "value": -0.563565684198
+    },
+    {
+      "direction": "UP",
+      "family": "return_4h",
+      "value": 0.2467548625222804
+    },
+    {
+      "direction": "UP",
+      "family": "session_vwap",
+      "value": 0.42909679769951303
+    },
+    {
+      "direction": "DOWN",
+      "family": "momentum_acceleration",
+      "value": -0.8350702605106667
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_balance",
+      "value": 0.443567176242
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_change",
+      "value": -0.03846582459933334
+    },
+    {
+      "direction": "DOWN",
+      "family": "ethbtc_1h",
+      "value": -0.0656383327863
+    },
+    {
+      "direction": "DOWN",
+      "family": "breadth_balance",
+      "value": 0.29
+    }
+  ]
+}

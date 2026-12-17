@@ -6,6 +6,14 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from urllib.parse import urlparse, unquote
+import importlib.util as _importlib_util
+from pathlib import Path as _Path
+
+# Grok #187 N1/N2: the shared import-shadow rule, loaded by exact file location.
+_spec = _importlib_util.spec_from_file_location(
+    "_s1_standing_policy_for_classifier", _Path(__file__).resolve().parent / "s1_standing_policy_v1.py")
+_standing = _importlib_util.module_from_spec(_spec)
+_spec.loader.exec_module(_standing)
 
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -88,12 +96,18 @@ def _release_sensitive_path(path):
     # Fable Round3 F2: self-modifying release policy must NEVER be a LOW
     # documentation release, including its recipe, skills and machine schemas.
     # This is advisory classification; the caller authenticates the full diff.
+    # Grok #187 N1: every manifest governance_prefixes entry is release-sensitive here
+    # too (test_s1_postmerge183_shadow_and_superset_v1 checks both directions).
     return (path in ("AGENTS.md", "CLAUDE.md")
             or path.startswith((".github/", ".agents/", "00_FMOS/",
                                 "01_CORE_FRAMEWORK/governance/",
                                 "00_ARCHIVE_CONTROL/", "schemas/S1_",
-                                "scripts/governance/s1_", "tests/governance/test_s1_"))
-            or path == "scripts/governance/check_codex_review_finality.py")
+                                "scripts/governance/s1_", "tests/governance/test_s1_",
+                                "scripts/governance/", "research/api_agent/",
+                                "private/", "secrets/", "vault/", "config/private/",
+                                "data/private/", "08_SOURCE_MATERIAL/private/"))
+            or path == "scripts/governance/check_codex_review_finality.py"
+            or (_standing._clean_path(path) is not None and _standing.is_import_shadow_path(path)))
 
 
 def _low_lane_sensitive_path(paths, manifest_paths=None):
@@ -110,7 +124,9 @@ def _low_lane_sensitive_path(paths, manifest_paths=None):
     """
     extra = {p for p in manifest_paths if type(p) is str} if isinstance(manifest_paths, list) else set()
     return isinstance(paths, list) and any(
-        type(p) is str and (_release_sensitive_path(p) or p in extra) for p in paths)
+        type(p) is str and (_release_sensitive_path(p) or p in extra
+                            or (_standing._clean_path(p) is not None
+                                and _standing.is_import_shadow_path(p, sorted(extra)))) for p in paths)
 
 
 def _low_lane_paths_with_rename_sources(record):
@@ -431,7 +447,7 @@ def _changed_test_execution_issue(record, current):
     return None
 
 
-def classify_pr_disposition(record):
+def classify_pr_disposition(record, *, vault_readers=None):
     """Classify supplied evidence for ONE PR; never grant release authority.
 
     No supplied boolean, URL or hash authenticates an issuer. The existing
@@ -439,11 +455,14 @@ def classify_pr_disposition(record):
     custody separately and enforce platform rules immediately before merging.
     READY_TO_MERGE and MERGED_VERIFIED are advisory dispositions of the supplied
     record, not authenticated claims or an executable merge permission.
-    Missing telemetry is local to this PR. No I/O, provider call or writer.
+    Missing telemetry is local to this PR. No provider call or writer. The optional
+    WO-VA1 Part B path invokes only the existing integrator's authenticated Archive
+    GET/log and independent owner/scope readers; ordinary JSON remains pure.
     """
     r = record if isinstance(record, dict) else {}
     current = r.get("current") if isinstance(r.get("current"), dict) else {}
     evaluated = r.get("evaluated") if isinstance(r.get("evaluated"), dict) else {}
+    part_b = None
 
     def finish(disposition, reason, requirement, owner, trigger):
         # Observation clocks cannot create a new receipt on every tick. A
@@ -462,7 +481,7 @@ def classify_pr_disposition(record):
                   "owner_physical_review_waiver", "recovery", "release_assessment", "recovery_max_age_seconds",
                   "safepoint_source", "owner_authorized",
                   "s1_general_preflight_required", "s1_general_preflight",
-                  "governance_paths_from_main_manifest")
+                  "governance_paths_from_main_manifest", "vault_part_b")
         def material_value(value):
             if isinstance(value, dict):
                 return {k: material_value(v) for k, v in value.items()
@@ -472,6 +491,9 @@ def classify_pr_disposition(record):
                 return [material_value(v) for v in value]
             return value
         material = {k: material_value(r[k]) for k in fields if k in r}
+        if part_b is not None:
+            material["native_part_b"] = {"attest_comment_id": part_b.attest_comment_id,
+                                         "scope_ref": part_b.scope_ref}
         try:
             encoded = json.dumps([material, disposition, reason], sort_keys=True,
                                  separators=(",", ":"), allow_nan=False)
@@ -498,6 +520,19 @@ def classify_pr_disposition(record):
 
     if not r or not all(_sha(current.get(k)) for k in ("head", "main", "policy", "source")):
         return blocked("INTERNAL_REPAIRABLE", "CURRENT_BINDING_MISSING", "Current exact HEAD/main/policy/source SHA census")
+    # WO-VA1 Part B is an alternate, owner-present recovery evidence path, not
+    # an independent custody flag. Native readers cannot be supplied by JSON.
+    if "vault_part_b" in r and r.get("merged") is not True and r.get("closed") is not True:
+        from scripts.governance.vault_release_readback_v1 import Hold, readback
+        if not isinstance(vault_readers, tuple) or len(vault_readers) != 3:
+            return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "PART_B_NATIVE_READERS_REQUIRED",
+                           "Authenticated Archive readback and independent owner/scope evidence")
+        try:
+            part_b = readback(r, *vault_readers, datetime.now(timezone.utc))
+        except Hold as exc:
+            return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "PART_B_" + str(exc),
+                           "Current sealed pair, native attester job, ancestry, safepoint and owner/scope proof",
+                           "EXISTING_RECOVERY_CUSTODIAN")
     # Opt-in adapter for the existing S1 General source-bound preflight.
     # Existing historical callers remain compatible. A declared S1 General
     # release cannot silently omit the supplementary evidence guard.
@@ -511,7 +546,7 @@ def classify_pr_disposition(record):
     if general_required is True:
         from scripts.governance.s1_general_release_evidence_v1 import classify as classify_general
         snapshot = r.get("s1_general_preflight")
-        advisory = classify_general(snapshot)
+        advisory = classify_general(snapshot, part_b=part_b)
         if advisory["status"] != "EVIDENCE_COMPLETE_RECHECK_NATIVE":
             return blocked("EXTERNAL_DEPENDENCY",
                            "S1_GENERAL_" + advisory["reason"],
@@ -667,7 +702,7 @@ def classify_pr_disposition(record):
         return blocked("EXTERNAL_DEPENDENCY", "PHYSICAL_REVIEW_REQUIRED", "Applicable physical SITE review policy", "EXISTING_SITE_OWNER")
     if r.get("risk") not in ("LOW", "HIGH"):
         return blocked("INTERNAL_REPAIRABLE", "RISK_CLASSIFICATION_MISSING", "Changed-file/domain risk classification")
-    if r["risk"] == "HIGH":
+    if r["risk"] == "HIGH" and part_b is None:
         recovery = r.get("recovery") or {}
         if not isinstance(recovery, dict) or recovery.get("technical_recovery") is not True:
             return blocked("INDEPENDENT_RECOVERY_UNVERIFIED", "TECHNICAL_RECOVERY_MISSING", "High-impact independently verified recovery", "EXISTING_RECOVERY_CUSTODIAN")

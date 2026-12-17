@@ -1,0 +1,313 @@
+{
+  "authority": {
+    "binding": false,
+    "canonical_acceptance": false,
+    "portfolio_action": false,
+    "state_change": false
+  },
+  "contract": "HOURLY_SEQUENCE_CAPTURE_v2_2",
+  "derivatives_oi_complete_hours": 26,
+  "derivatives_status": "PASS",
+  "derivatives_venue": "OKX",
+  "directional_summary": {
+    "authority": {
+      "binding": false,
+      "canonical_acceptance": false,
+      "portfolio_action": false,
+      "state_change": false
+    },
+    "completeness": "PARTIAL",
+    "contract": "HOURLY_DIRECTIONAL_SUMMARY_v1",
+    "directional_complete_hours": 25,
+    "evidence_semantics": {
+      "availability": "AVAILABLE",
+      "confirmation_level": "AVAILABLE_NOT_CONFIRMING",
+      "evidence_role": "OWNER_EVIDENCE",
+      "market_interpretation": "NOT_PERFORMED",
+      "registered_threshold_compatibility": "UNCONFIRMED_HOURLY_NOT_SETTLED_SESSION"
+    },
+    "latest_observations": [
+      {
+        "btc_close": 50698.72,
+        "btc_return_1h_pct": -0.8735470373737675,
+        "eth_close": 1555.81,
+        "eth_minus_btc_return_1h_pp": 0.7849258671890014,
+        "eth_return_1h_pct": -0.08862117018476612,
+        "ethbtc_close": 0.03069,
+        "ethbtc_return_1h_pct": 0.7881773399014635,
+        "timestamp_utc": "2026-12-04T16:00:00Z"
+      },
+      {
+        "btc_close": 50184.04,
+        "btc_return_1h_pct": -1.0151735586223842,
+        "eth_close": 1552.92,
+        "eth_minus_btc_return_1h_pp": 0.8294182286013752,
+        "eth_return_1h_pct": -0.18575533002100908,
+        "ethbtc_close": 0.03095,
+        "ethbtc_return_1h_pct": 0.8471814923427745,
+        "timestamp_utc": "2026-12-04T17:00:00Z"
+      },
+      {
+        "btc_close": 49005.2,
+        "btc_return_1h_pct": -2.3490336768422826,
+        "eth_close": 1541.26,
+        "eth_minus_btc_return_1h_pp": 1.598190104732966,
+        "eth_return_1h_pct": -0.7508435721093165,
+        "ethbtc_close": 0.03145,
+        "ethbtc_return_1h_pct": 1.6155088852988664,
+        "timestamp_utc": "2026-12-04T18:00:00Z"
+      },
+      {
+        "btc_close": 48786.33,
+        "btc_return_1h_pct": -0.4466260723351767,
+        "eth_close": 1548.71,
+        "eth_minus_btc_return_1h_pp": 0.9299968209434684,
+        "eth_return_1h_pct": 0.48337074860829166,
+        "ethbtc_close": 0.03175,
+        "ethbtc_return_1h_pct": 0.9538950715421324,
+        "timestamp_utc": "2026-12-04T19:00:00Z"
+      },
+      {
+        "btc_close": 48791.59,
+        "btc_return_1h_pct": 0.010781708728635486,
+        "eth_close": 1538.54,
+        "eth_minus_btc_return_1h_pp": -0.6674572645137822,
+        "eth_return_1h_pct": -0.6566755557851467,
+        "ethbtc_close": 0.03153,
+        "ethbtc_return_1h_pct": -0.6929133858267655,
+        "timestamp_utc": "2026-12-04T20:00:00Z"
+      },
+      {
+        "btc_close": 48077.12,
+        "btc_return_1h_pct": -1.464330225762256,
+        "eth_close": 1503.4,
+        "eth_minus_btc_return_1h_pp": -0.8196532910783816,
+        "eth_return_1h_pct": -2.2839835168406375,
+        "ethbtc_close": 0.03127,
+        "ethbtc_return_1h_pct": -0.8246114811290894,
+        "timestamp_utc": "2026-12-04T21:00:00Z"
+      },
+      {
+        "btc_close": 46018.56,
+        "btc_return_1h_pct": -4.281787261799385,
+        "eth_close": 1407.8,
+        "eth_minus_btc_return_1h_pp": -2.0771325200284796,
+        "eth_return_1h_pct": -6.358919781827865,
+        "ethbtc_close": 0.03058,
+        "ethbtc_return_1h_pct": -2.206587783818359,
+        "timestamp_utc": "2026-12-04T22:00:00Z"
+      },
+      {
+        "btc_close": 45500.0,
+        "btc_return_1h_pct": -1.126849688473519,
+        "eth_close": 1414.43,
+        "eth_minus_btc_return_1h_pp": 1.5977972662544637,
+        "eth_return_1h_pct": 0.47094757778094465,
+        "ethbtc_close": 0.03108,
+        "ethbtc_return_1h_pct": 1.6350555918901222,
+        "timestamp_utc": "2026-12-04T23:00:00Z"
+      }
+    ],
+    "latest_relative_performance": {
+      "eth_minus_btc_return_1h_pp": 1.5977972662544637,
+      "ethbtc_return_1h_pct": 1.6350555918901222,
+      "timestamp_utc": "2026-12-04T23:00:00Z"
+    },
+    "registered_directional_counts": {
+      "eth_leads_btc": {
+        "definition": "ETH_RETURN_1H_PCT_GT_BTC_RETURN_1H_PCT_WITHIN_SOURCE_WINDOW",
+        "unit": "CLOSED_1H_OWNER_CANDLE",
+        "value": 14
+      },
+      "ethbtc_positive_hours": {
+        "unit": "CLOSED_1H_OWNER_CANDLE",
+        "value": 14
+      },
+      "trailing_ethbtc_positive_run": {
+        "definition": "CONSECUTIVE_TRAILING_SOURCE_REPORTED_ETHBTC_RETURN_1H_PCT_GT_ZERO",
+        "unit": "CLOSED_1H_OWNER_CANDLE",
+        "value": 1
+      }
+    },
+    "requested_hours": 26,
+    "source_hourly_run_id": "HOURLY_SEQUENCE_20261205T000943Z_e95a0b5bda54",
+    "source_output_receipts": [
+      {
+        "bytes": 18495,
+        "logical_path": "HOURLY_SEQUENCE_ROOT/2026/12/2026-12-03.csv",
+        "raw_payload_sha256": "94880f9d988a967e4895578dad8ab4805568a57aeccb687e417cd602003afd0f"
+      },
+      {
+        "bytes": 18544,
+        "logical_path": "HOURLY_SEQUENCE_ROOT/2026/12/2026-12-04.csv",
+        "raw_payload_sha256": "ac876b2fbe832aaf999ccf6789a4e99943b9745d5461f429a0e134f034b510d8"
+      }
+    ],
+    "source_raw_receipts": [
+      {
+        "name": "BTCUSDT_spot",
+        "raw_response_sha256": "a656c2fb5d1b1e4e381c0aae40a20ee15045df66d55fd80be6f8c5b4babe66d6"
+      },
+      {
+        "name": "ETHUSDT_spot",
+        "raw_response_sha256": "cd2fa3e5c0f31b9817db7c47f3427483655d46e8e9c886a7bf1ae1d3d1a259b7"
+      },
+      {
+        "name": "ETHBTC_spot",
+        "raw_response_sha256": "eb4307a7194195980c9054afb3ed97155b10d16cac620b5cdb449b57b6e684e4"
+      },
+      {
+        "name": "BTCUSDT_oi",
+        "raw_response_sha256": "7366e63cdf5fee5f1a88c567aa7de2116349b7b435bca143c3333573a4144803"
+      },
+      {
+        "name": "BTCUSDT_long_short",
+        "raw_response_sha256": "7103c645021d5e1a0b8e2deae3ab7317b8bff52fe37cc494590fcdf8cd4206ef"
+      },
+      {
+        "name": "BTCUSDT_funding",
+        "raw_response_sha256": "21c2169d6025905be9eb4abe88e289841c91b29f5fec47877a88b72b583591ab"
+      },
+      {
+        "name": "ETHUSDT_oi",
+        "raw_response_sha256": "52a36828a9d398326b299727c1b989990b07739a32b2bbda5508ad72b5a31344"
+      },
+      {
+        "name": "ETHUSDT_long_short",
+        "raw_response_sha256": "4778590405d6d1f7e20e7c96d1095ed7baa89c00bcbbfd8e28d4f0252a20f80a"
+      },
+      {
+        "name": "ETHUSDT_funding",
+        "raw_response_sha256": "f3a2bbeab26260c9fd3215d8ce7b7086c9b37afdbdd973679b41f7026bce9136"
+      }
+    ],
+    "source_rows_normalized_sha256": "2dfe4e733c8bab13fe8d2ce3fe980f94dd3716f6ca9c8e5c6a5d23b877c52602",
+    "source_window": {
+      "end_utc": "2026-12-05T00:00:00Z",
+      "start_utc": "2026-12-03T22:00:00Z"
+    },
+    "summary_sha256": "8c5454d12743de049f4e826c3d739b8efd57ed38e7552d5baafaeedf5afb369e"
+  },
+  "directional_summary_sha256": "8c5454d12743de049f4e826c3d739b8efd57ed38e7552d5baafaeedf5afb369e",
+  "forward_fill": false,
+  "interpolation": false,
+  "long_short_complete_hours": 26,
+  "permanent_output_receipts": [
+    {
+      "bytes": 18495,
+      "logical_path": "HOURLY_SEQUENCE_ROOT/2026/12/2026-12-03.csv",
+      "raw_payload_sha256": "94880f9d988a967e4895578dad8ab4805568a57aeccb687e417cd602003afd0f"
+    },
+    {
+      "bytes": 18544,
+      "logical_path": "HOURLY_SEQUENCE_ROOT/2026/12/2026-12-04.csv",
+      "raw_payload_sha256": "ac876b2fbe832aaf999ccf6789a4e99943b9745d5461f429a0e134f034b510d8"
+    }
+  ],
+  "permanent_outputs": [
+    "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-03.csv",
+    "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv"
+  ],
+  "requested_hours": 26,
+  "retrieved_at_utc": "2026-12-05T00:09:43Z",
+  "run_id": "HOURLY_SEQUENCE_20261205T000943Z_e95a0b5bda54",
+  "source_records": [
+    {
+      "bytes": 4749,
+      "error": null,
+      "name": "BTCUSDT_spot",
+      "row_count": 26,
+      "sha256": "a656c2fb5d1b1e4e381c0aae40a20ee15045df66d55fd80be6f8c5b4babe66d6",
+      "status": "PASS",
+      "url": "https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&startTime=1796335200000&endTime=1796428799999&limit=1000",
+      "venue": "BINANCE_SPOT"
+    },
+    {
+      "bytes": 4658,
+      "error": null,
+      "name": "ETHUSDT_spot",
+      "row_count": 26,
+      "sha256": "cd2fa3e5c0f31b9817db7c47f3427483655d46e8e9c886a7bf1ae1d3d1a259b7",
+      "status": "PASS",
+      "url": "https://data-api.binance.vision/api/v3/klines?symbol=ETHUSDT&interval=1h&startTime=1796335200000&endTime=1796428799999&limit=1000",
+      "venue": "BINANCE_SPOT"
+    },
+    {
+      "bytes": 3934,
+      "error": null,
+      "name": "ETHBTC_spot",
+      "row_count": 26,
+      "sha256": "eb4307a7194195980c9054afb3ed97155b10d16cac620b5cdb449b57b6e684e4",
+      "status": "PASS",
+      "url": "https://data-api.binance.vision/api/v3/klines?symbol=ETHBTC&interval=1h&startTime=1796335200000&endTime=1796428799999&limit=1000",
+      "venue": "BINANCE_SPOT"
+    },
+    {
+      "bytes": 2356,
+      "error": null,
+      "name": "BTCUSDT_oi",
+      "row_count": 26,
+      "sha256": "7366e63cdf5fee5f1a88c567aa7de2116349b7b435bca143c3333573a4144803",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=1H&begin=1796331600000&end=1796428799999&limit=100",
+      "venue": "OKX"
+    },
+    {
+      "bytes": 677,
+      "error": null,
+      "name": "BTCUSDT_long_short",
+      "row_count": 26,
+      "sha256": "7103c645021d5e1a0b8e2deae3ab7317b8bff52fe37cc494590fcdf8cd4206ef",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=BTC&period=1H&begin=1796335200000&end=1796428799999",
+      "venue": "OKX"
+    },
+    {
+      "bytes": 19448,
+      "error": null,
+      "name": "BTCUSDT_funding",
+      "row_count": 3,
+      "sha256": "21c2169d6025905be9eb4abe88e289841c91b29f5fec47877a88b72b583591ab",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=100",
+      "venue": "OKX"
+    },
+    {
+      "bytes": 2348,
+      "error": null,
+      "name": "ETHUSDT_oi",
+      "row_count": 26,
+      "sha256": "52a36828a9d398326b299727c1b989990b07739a32b2bbda5508ad72b5a31344",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=ETH-USDT-SWAP&period=1H&begin=1796331600000&end=1796428799999&limit=100",
+      "venue": "OKX"
+    },
+    {
+      "bytes": 676,
+      "error": null,
+      "name": "ETHUSDT_long_short",
+      "row_count": 26,
+      "sha256": "4778590405d6d1f7e20e7c96d1095ed7baa89c00bcbbfd8e28d4f0252a20f80a",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/rubik/stat/contracts/long-short-account-ratio?ccy=ETH&period=1H&begin=1796335200000&end=1796428799999",
+      "venue": "OKX"
+    },
+    {
+      "bytes": 19658,
+      "error": null,
+      "name": "ETHUSDT_funding",
+      "row_count": 3,
+      "sha256": "f3a2bbeab26260c9fd3215d8ce7b7086c9b37afdbdd973679b41f7026bce9136",
+      "status": "PASS",
+      "url": "https://www.okx.com/api/v5/public/funding-rate-history?instId=ETH-USDT-SWAP&limit=100",
+      "venue": "OKX"
+    }
+  ],
+  "spot_complete_hours": 26,
+  "spot_flow_complete_hours": 26,
+  "spot_status": "PASS",
+  "spot_venue": "BINANCE",
+  "status": "COMPLETE",
+  "window_end_utc": "2026-12-05T00:00:00Z",
+  "window_start_utc": "2026-12-03T22:00:00Z"
+}

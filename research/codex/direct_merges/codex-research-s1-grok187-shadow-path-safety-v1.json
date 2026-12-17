@@ -1,0 +1,25 @@
+{
+  "contract": "CODEX_RESEARCH_DIRECT_MERGE_RECEIPT_v1",
+  "status": "DIRECT_MERGE_VERIFIED",
+  "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+  "authority": "OBSERVABILITY_ONLY_NO_COMPLETION_AUTHORITY",
+  "signature": "185ed5354a79d54ff626",
+  "candidate_id": "codex-research-s1-grok187-shadow-path-safety-v1",
+  "candidate_sha256": "547de00fc000177bde5270ee27c74d49c55757fdfe82a7933f01c290acd708c3",
+  "task_contract_sha256": "766b2401c9d6a504300f84c053fd523ecd44caae7cffb314b6bb12ed5127bfa3",
+  "branch": "claude/s1-path-safety-185ed535",
+  "pr_number": 2410,
+  "merge_commit_sha": "c694bcc499de5e9f08c554d4cdb1eed09fee8f0c",
+  "merged_at_utc": "2026-12-03T16:38:42Z",
+  "verified_at_utc": "2026-12-08T13:32:27Z",
+  "post_fix_gate": "On one original high-impact S1 code PR: fresh current-main diff+head, deterministic exploit replays red before/green after, adversarial guard mutation kills, all required exact-head native CI PASS, independent Claude/Codex review, owner-present safepoint+expected-head release, verified main blobs, and natural post-fix evidence. No LOW_CODE autonomy activation without separate owner decision.",
+  "verification_evidence": [
+    "GitHub PR #2410 merged from exact branch claude/s1-path-safety-185ed535 at c694bcc499de5e9f08c554d4cdb1eed09fee8f0c; source HEAD 9aea8470ba97c94e3d62c5e2c7660891b4fbe7a9; the branch and PR body carry signature 185ed5354a79d54ff626 (Archive #1156, Grok Bridge #187).",
+    "GitHub API readback on 2026-12-08: merged=true, merge_commit_sha c694bcc499de5e9f08c554d4cdb1eed09fee8f0c, merged_at 2026-12-03T16:38:42Z; local git merge-base --is-ancestor confirms the merge commit is an ancestor of main dce3af531553581bfa18c6e619f350e9a0cbf8bd.",
+    "PR #2410 changes the S1 path-safety guards (scripts/governance/s1_native_job_identity_v1.py, s1_native_privacy_scan_step_v1.py, s1_release_evidence_classifier_v1.py, s1_standing_policy_v1.py), their tests and the matching S1 lane pin refresh.",
+    "Natural post-fix S1 evidence named in the post_fix_gate is not claimed here.",
+    "This is existing-lifecycle merge reconciliation only (FRONTIER-HEALTH-REVIEW-20261208 C_ledger section 6): POST_FIX_OBSERVATION, not RESOLVED. No claim that the post_fix_gate is met, no natural post-fix verification, no completion and no code dispatch.",
+    "Do not dispatch a duplicate implementation; the existing controller should consume this receipt into POST_FIX_OBSERVATION with post_fix_gate_status REQUIRED_NOT_YET_VERIFIED."
+  ],
+  "receipt_sha256": "8993fa5fd9ee142cbb1a1153fb870bf46c8f41807b7fb46788b68c684e9779e1"
+}

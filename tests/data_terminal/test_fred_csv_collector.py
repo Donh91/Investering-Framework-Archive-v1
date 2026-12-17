@@ -73,6 +73,21 @@ class FredCsvCollectorTests(unittest.TestCase):
                 collector.parse_fred_csv(bad.read_bytes(), SERIES)
             self.assertEqual(ctx.exception.status, "SCHEMA_DRIFT")
 
+    def test_non_finite_observation_fails_closed_even_with_prior_valid_row(self):
+        for raw in ("NaN", "nan", "Inf", "-Inf", "Infinity", "1e309", "-1e309"):
+            with self.subTest(raw=raw):
+                payload = f"DATE,VIXCLS\n2026-07-17,18\n2026-07-18,{raw}\n".encode()
+                with self.assertRaises(collector.CollectorError) as ctx:
+                    collector.parse_fred_csv(payload, "VIXCLS")
+                self.assertEqual(ctx.exception.status, "SCHEMA_DRIFT")
+
+    def test_finite_values_and_missing_marker_preserve_existing_semantics(self):
+        payload = b"DATE,DGS2,VIXCLS\n2026-07-17,-0.25,18.25\n2026-07-18,0,.\n"
+        rows, missing = collector.parse_fred_csv(payload, ("DGS2", "VIXCLS"))
+        self.assertEqual([row.value for row in rows["DGS2"]], [-0.25, 0])
+        self.assertEqual([row.value for row in rows["VIXCLS"]], [18.25])
+        self.assertEqual(missing, [{"field": "VIXCLS", "source_date": "2026-07-18", "status": "UNKNOWN"}])
+
     def test_duplicate_timestamp_is_rejected(self):
         payload = b"DATE,DGS2,DGS10,DTWEXBGS,VIXCLS\n2026-07-17,1,2,3,4\n2026-07-17,1,2,3,4\n"
         with self.assertRaises(collector.CollectorError) as ctx:
@@ -123,6 +138,18 @@ class FredCsvCollectorTests(unittest.TestCase):
         self.assertIn("$defs", contract)
         self.assertEqual(registry["primary_source"]["source_id"], "FRED_CSV_MACRO_CORE")
         self.assertFalse(registry["authority"]["binding"])
+
+    def test_c5_registry_and_existing_scheduled_owner(self):
+        registry = json.loads((ROOT / "02_DATA_PING/data_terminal/source_registry/fred_csv_macro_core.json").read_text())
+        self.assertTrue({"VIXCLS", "VXVCLS"} <= set(registry["primary_source"]["series"]))
+        self.assertEqual(registry["primary_source"]["units"]["VXVCLS"], "INDEX")
+        self.assertEqual(registry["c5_owner_decision"]["publication"], "DERIVED_ONLY")
+        self.assertEqual(collector.UNITS["VXVCLS"], "INDEX")
+        workflow = (ROOT / ".github/workflows/daily-raw-owner-capture.yml").read_text()
+        self.assertIn("--series DGS2,DGS10,DTWEXBGS,VIXCLS,VXVCLS --output-dir fred-owner-output", workflow)
+        self.assertNotIn("            fred-owner-output/\n", workflow)
+        manual = (ROOT / ".github/workflows/data-terminal-shadow-manual.yml").read_text()
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.mode != 'live'", manual)
 
     def test_manual_workflow_remains_dispatch_only_and_read_only(self):
         workflow = (ROOT / ".github/workflows/data-terminal-shadow-manual.yml").read_text()

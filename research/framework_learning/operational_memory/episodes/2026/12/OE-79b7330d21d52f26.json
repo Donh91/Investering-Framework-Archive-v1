@@ -1,0 +1,62 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/BOOTSTRAP.txt",
+    "00_FMOS/S1/README.md",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/REVIEW_ADMISSION.md",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1/TICK.md",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "scripts/health/build_operations_dashboard.py",
+    "tests/governance/test_s1_bridge_212_migration_v1.py",
+    "tests/governance/test_s1_brief_verdict_v1.py",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py",
+    "tests/governance/test_s1_runtime_contract_v1.py",
+    "tests/governance/test_s1_tick_brief_v1.py",
+    "tests/governance/test_s1_trajectory_replay_v1.py",
+    "tests/health/test_operations_dashboard.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-79b7330d21d52f26",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(s1): red-first A01 protected-main capability observation * feat(s1): observe protected-main native capability without widening merge authority * test(s1): red-first A01 probe-stop isolation and five fail-closed guards * fix(dashboard): future clocks are never FRESH; unusable clocks are TIMESTAMP_UNAVAILABLE freshness() clamped a negative age to 0, so a producer clock in the future (minutes, days or year 2099) came out ('GREEN','FRESH',0.0). Now a clock more than 5 minutes ahead of the reference is ('UNKNOWN','FUTURE_TIMESTAMP',None); within that skew it stays FRESH. parse_time() crashed",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/BOOTSTRAP.txt": "f38c0b471b91e7b80de079ea98c45478b066d8b7",
+    "00_FMOS/S1/README.md": "f835952f8369ffa15747c9befa77cb19c088c932",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "6871e9e1dadff4db6069e149fd1b997f93f63930",
+    "00_FMOS/S1/REVIEW_ADMISSION.md": "99e12b3a2a959dd55159d1f2011dfb953b2f7c89",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "536d48788f5406de7b88edca0c52bb163c58d5e5",
+    "00_FMOS/S1/TICK.md": "8505b1a793d560711f6d3cc543ab73cd77f1f13f",
+    "scripts/governance/s1_tick_brief_v1.py": "00fa726249b6e71848833979c7e514f3a024c11f",
+    "scripts/health/build_operations_dashboard.py": "0ec8b131325eec4e7fb0cae40b7f34e55ac7b237",
+    "tests/governance/test_s1_bridge_212_migration_v1.py": "9f7b571d52ac22c3f26ed9ef68812f53f9eb38dd",
+    "tests/governance/test_s1_brief_verdict_v1.py": "fd8b2bcdee31509f9324c3c6c1147708e433e97b",
+    "tests/governance/test_s1_reviewed_merge_lane_v1.py": "d49d71827a81e9f2d1a60bd89d205347fabeba03",
+    "tests/governance/test_s1_runtime_contract_v1.py": "3af58914baf2f92b3e48b97f9ae75fe843414da4",
+    "tests/governance/test_s1_tick_brief_v1.py": "bcf6d4cab6ce53caf81c5c1c784493af6c15f64c",
+    "tests/governance/test_s1_trajectory_replay_v1.py": "5d5daf3ccc2bf642abe574a1ae9979d128ea2579",
+    "tests/health/test_operations_dashboard.py": "1eab97e37d176f57da7bbb2fea76aa2e71df51fe"
+  },
+  "source_commit_sha": "79b7330d21d52f26ba3a3a593d0b9acde42efd99",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-01T14:49:33+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "S1 T3' bounded drift reads + owner decision A + #2429; rechain BOOTSTRAP v10.3 (OWNER_GATED, stacked on #2426) (#2430)"
+}

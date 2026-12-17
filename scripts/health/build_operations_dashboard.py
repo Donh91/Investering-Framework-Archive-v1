@@ -12,8 +12,14 @@ UTC = timezone.utc
 SEVERITY = {'GREEN': 0, 'AMBER': 1, 'UNKNOWN': 1, 'RED': 2}
 
 
+FUTURE_SKEW_HOURS = 5 / 60  # clock skew tolerated before a producer clock counts as FUTURE_TIMESTAMP
+
+
 def parse_time(value: Any):
-    if isinstance(value, (int, float)): return datetime.fromtimestamp(value, UTC)
+    if isinstance(value, bool): return None  # JSON true/false is not an epoch clock
+    if isinstance(value, (int, float)):
+        try: return datetime.fromtimestamp(value, UTC)
+        except (OverflowError, ValueError, OSError): return None  # NaN, inf, out-of-range epoch
     if not isinstance(value, str) or not value: return None
     try: return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(UTC)
     except ValueError: return None
@@ -51,7 +57,9 @@ def combine_status(*values): return max(values,key=lambda v:SEVERITY.get(v,1))
 
 def freshness(timestamp, reference, green_hours, red_hours):
     if timestamp is None: return 'UNKNOWN','TIMESTAMP_UNAVAILABLE',None
-    age=round(max(0.0,(reference-timestamp).total_seconds()/3600.0),3)
+    raw_age=(reference-timestamp).total_seconds()/3600.0
+    if raw_age < -FUTURE_SKEW_HOURS: return 'UNKNOWN','FUTURE_TIMESTAMP',None
+    age=round(max(0.0,raw_age),3)
     if age<=green_hours: return 'GREEN','FRESH',age
     if age<=red_hours: return 'AMBER','DELAYED',age
     return 'RED','STALE',age
@@ -221,6 +229,8 @@ SOURCE_COVERAGE_LANES = (
      'SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1', (), 48),
     ('entry_signals', 'entry-signal-ledger.yml', 'EVENT_AND_HOURLY_FALLBACK', '04_MARKET_LEARNING/entry_signals/LATEST.json',
      'ENTRY_SIGNAL_LATEST_v1', ('generated_at_utc',), 4),
+    ('shadow_registry_weekly', 'shadow-registry-weekly.yml', 'WEEKLY_REVIEWED_PR', '04_MARKET_LEARNING/shadow_registry/LATEST.json',
+     'SHADOW_WEEKLY_RELEVANCE_SNAPSHOT_v1', ('generated_at_utc',), 24 * 8),
     ('edge_research', None, 'PROSPECTIVE_EVENT_DRIVEN', 'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json',
      'EXPERIMENT_LIFECYCLE_REGISTRY_v1', ('generated_at_utc',), 72),
 )

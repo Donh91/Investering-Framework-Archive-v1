@@ -41,7 +41,7 @@ B1 IDENTITY (Astra fix 4; before the first write of a run, before every write to
 - SAME-REPOSITORY HEAD: head.repo.id equals REPO_ID. Otherwise the PR is a FORK PR. S1 never writes to a fork PR's branch (no push, no branch update), never opens a PR from one and never lane-merges one: record skipped=<PR>:B1:fork_head. A fork PR is OWNER_GATED with reason fork_head and is listed for the owner like every other OWNER_GATED PR.
 - BRANCH: every write names the repository by owner and name and the branch by the exact head.ref just read. head.ref is never main, never the default branch and never a branch whose name starts with backup. A write carries the expected parent: the 40-character head just read. S1 never falls back to a branch name alone.
 - RECORDS: every S1_OP_INTENT_v1, S1_LANE_MERGE_INTENT_v1, S1_LANE_MERGE_v1 and S1_WRITER_LEASE_v1 carries repo_id=<REPO_ID> and full 40-character SHAs. The 8-character values on the last line are display only and never a key.
-- BRIDGE: a read on the Bridge names bridge_full_name. S1 writes there only comments on #173, as ACTION_LOOP.md allows.
+- BRIDGE: a read on the Bridge names bridge_full_name. S1 writes there only comments on #212 (TICK.md BRIDGE ISSUE; #173 is frozen), as ACTION_LOOP.md allows.
 
 B2 WRITER LEASE (Astra fix 12; narrows rule 2 and H7; one writer per PR branch, Codex is the default writer)
 - HOLDER of a PR branch, first match:

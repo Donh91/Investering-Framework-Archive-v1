@@ -16,7 +16,7 @@ from api_agent.api_gateway import PRICES_PER_MILLION, estimate_cost
 from api_agent import astra_mission_reservations_v1 as astra_missions
 from api_agent import astra_build_cost_v1 as build_cost
 from api_agent import opaque_api_reservations_v1 as opaque_reservations
-from lib.evidence_io import cost_receipt_identity, created_utc, finite_nonnegative, json_evidence_paths, load_evidence
+from lib.evidence_io import budget_receipt, cost_receipt_identity, created_utc, finite_nonnegative, json_evidence_paths, load_evidence
 
 # Owner explicit interactive approval 2026-11-13: account-wide USD50 per month
 # with protected USD4 headroom. Existing caller-specific USD40 or lower caps
@@ -573,6 +573,11 @@ def main() -> None:
             if not isinstance(value, dict):
                 errors.append({"path": str(path), "reason": "RECEIPT_OBJECT_REQUIRED"})
                 continue
+            try:
+                value = budget_receipt(value)
+            except ValueError as exc:
+                errors.append({"path": str(path), "reason": str(exc)})
+                continue
             if "estimated_cost_usd" not in value:
                 if value.get("task") or "RECEIPT" in str(value.get("contract", "")):
                     errors.append({"path": str(path), "reason": "COST_FIELD_MISSING"})
@@ -697,7 +702,7 @@ def main() -> None:
                 if row.get("work_id") in OWNER_ASTRA_PROGRAM_WORK
                 and row.get("status") == ACTIVE_RESERVATION_STATUS
             ) + sum(float(row.get("upper_usd", 0)) for row in valid.get(astra_missions.KEY, [])
-                    if row.get("status") != astra_missions.SETTLED)
+                    if row.get("status") not in astra_missions.NON_PENDING)
         except (OSError, ValueError, TypeError):
             errors.append({"path": "OWNER_ASTRA_PROGRAM",
                            "reason": "NORMAL_EXCEPTION_HOLD_UNREADABLE"})

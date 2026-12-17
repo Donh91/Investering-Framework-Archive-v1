@@ -1,0 +1,114 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2026-12-04T14:00:00Z",
+  "bar_open_utc": "2026-12-04T13:00:00Z",
+  "cause_code": "PRICE_ONLY_PRIOR24H_PEAK_5PCT",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2026-12-04T14:22:06Z",
+  "heat": {
+    "crossed_legs": [],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-04T13:00:00Z",
+        "close": 51889.41,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-03T13:00:00Z",
+        "reference_close": 52483.3,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -1.131579
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-04T13:00:00Z",
+        "close": 1579.99,
+        "crossed": false,
+        "reference_bar_open_utc": "2026-12-03T13:00:00Z",
+        "reference_close": 1548.74,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": 2.017769
+      },
+      "median_24h": {
+        "age_seconds": 1170.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "source_observed_at_utc": "2026-12-04T14:02:36Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "b1798553b2a68fe6e7c072bf28867f2850d29f60e4f1939d7d25ab5f8194f74d",
+        "status": "USABLE",
+        "threshold_pct": -4.0,
+        "value_pct": -0.030995
+      }
+    },
+    "reason": "ALL_LEGS_USABLE_NONE_CROSSED",
+    "state": "NORMAL"
+  },
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "WOULD_TRIGGER",
+  "live_comparator": {
+    "cause_codes": [
+      "OFFICIAL_SOURCE_REFRESH_DUE"
+    ],
+    "dispatch": true,
+    "heat_inputs": {
+      "btc_return_24h_pct": -1.18759,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": 1.84011,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -0.030995
+    },
+    "heat_state": "NORMAL",
+    "prior_heat_state": "NORMAL",
+    "reason": "MATERIAL_REASSESSMENT_REQUIRED"
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-60c41a8572b38e26",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "asset": "BTC",
+    "bar_close_utc": "2026-12-04T14:00:00Z",
+    "bar_open_utc": "2026-12-04T13:00:00Z",
+    "close": 51889.41,
+    "drawdown_from_prior24h_peak_pct": -5.107207,
+    "prior24h_peak_bar_open_utc": "2026-12-03T15:00:00Z",
+    "prior24h_peak_close": 54682.14,
+    "source": {
+      "hourly_retrieved_at_utc": "2026-12-04T14:12:14Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20261204T141214Z_f474b21f2de4",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/04/141214_HOURLY_SEQUENCE_20261204T141214Z_f474b21f2de4.json",
+      "hourly_window_end_utc": "2026-12-04T14:00:00Z",
+      "source_commit": "b949623cc40e70eda88ca320da0efa08bb929787",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-03.csv",
+          "sha256": "94880f9d988a967e4895578dad8ab4805568a57aeccb687e417cd602003afd0f"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv",
+          "sha256": "0ae82644eec6803cab2f0eccbbaf10905b66dbe09020e9a28a0c97804eb64231"
+        }
+      ]
+    },
+    "threshold_pct": -5.0
+  }
+}

@@ -32,6 +32,10 @@ This allows later comparison between:
 - the continuity baseline where applicable;
 - this deterministic historical-volatility baseline.
 
+## Comparison status since W46
+
+Since W46 the offline Cycle Navigator issuer copies this baseline, rounded to cents, as the Official weekly range. A CN-vs-baseline comparison for those weeks is therefore `DEGENERATE_IDENTICAL`: it compares a forecast with itself. The Master Monday range-learning rows carry `cn_comparison_status`, and the label register is `05_CYCLE_NAVIGATOR/INERT_SCORER_LABELS_v1.json`. The baseline scores themselves are unchanged.
+
 ## Outcome metrics
 
 No aggregate score is created.

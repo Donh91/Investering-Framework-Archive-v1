@@ -1,0 +1,173 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2026-12-05T12:00:00Z",
+  "bar_open_utc": "2026-12-05T11:00:00Z",
+  "cause_code": "SHADOW_HEAT_DOWNSIDE_ESCALATION",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2026-12-05T12:22:36Z",
+  "heat": {
+    "crossed_legs": [
+      "btc_24h_tape",
+      "eth_24h_tape"
+    ],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-05T11:00:00Z",
+        "close": 43469.83,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-04T11:00:00Z",
+        "reference_close": 51118.59,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -14.962776
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-05T11:00:00Z",
+        "close": 1378.81,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-04T11:00:00Z",
+        "reference_close": 1567.23,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -12.022486
+      },
+      "median_24h": {
+        "age_seconds": 11351.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-05T09:13:25Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "b3386b8fc04b31a9d74b084dc7666f6ee1f5815588846384ce5c53c24d8043e3",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -8.94876
+      }
+    },
+    "reason": "USABLE_LEG_CROSSED",
+    "state": "HOT_DOWNSIDE_REASSESSMENT"
+  },
+  "heat_already_hot_because": [
+    "LIVE_HEAT_ALREADY_HOT_DOWNSIDE",
+    "SHADOW_LEG_ALREADY_FIRED:btc_24h_tape",
+    "SHADOW_LEG_ALREADY_FIRED:median_24h"
+  ],
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "ESCALATION",
+  "live_comparator": {
+    "cause_codes": [
+      "OFFICIAL_SOURCE_REFRESH_DUE"
+    ],
+    "dispatch": true,
+    "heat_inputs": {
+      "btc_return_24h_pct": -11.55236,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": -8.96143,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -8.94876
+    },
+    "heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "prior_heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "reason": "MATERIAL_REASSESSMENT_REQUIRED"
+  },
+  "p1": {
+    "armed_before": false,
+    "asset": "BTC",
+    "bar_close_utc": "2026-12-05T12:00:00Z",
+    "bar_open_utc": "2026-12-05T11:00:00Z",
+    "below_line": true,
+    "close": 43469.83,
+    "drawdown_from_prior24h_peak_pct": -16.378749,
+    "fired": false,
+    "prior24h_peak_bar_open_utc": "2026-12-04T12:00:00Z",
+    "prior24h_peak_close": 51984.19,
+    "status": "USABLE",
+    "threshold_pct": -5.0
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-c710796771e7fd3a",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2026-12-05T11:00:00Z",
+        "close": 43469.83,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-04T11:00:00Z",
+        "reference_close": 51118.59,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -14.962776
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2026-12-05T11:00:00Z",
+        "close": 1378.81,
+        "crossed": true,
+        "reference_bar_open_utc": "2026-12-04T11:00:00Z",
+        "reference_close": 1567.23,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -12.022486
+      },
+      "median_24h": {
+        "age_seconds": 11351.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": false,
+        "max_age_seconds": 3900,
+        "reason": "MEDIAN_AGE_AT_OR_ABOVE_LIMIT",
+        "source_observed_at_utc": "2026-12-05T09:13:25Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "b3386b8fc04b31a9d74b084dc7666f6ee1f5815588846384ce5c53c24d8043e3",
+        "status": "HEAT_INPUT_STALE",
+        "threshold_pct": -4.0,
+        "value_pct": -8.94876
+      }
+    },
+    "legs_fired": [
+      "eth_24h_tape"
+    ],
+    "source": {
+      "breadth_binding": {
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "sha256": "b3386b8fc04b31a9d74b084dc7666f6ee1f5815588846384ce5c53c24d8043e3"
+      },
+      "hourly_retrieved_at_utc": "2026-12-05T12:09:15Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20261205T120915Z_2bd045ad6afc",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/05/120915_HOURLY_SEQUENCE_20261205T120915Z_2bd045ad6afc.json",
+      "hourly_window_end_utc": "2026-12-05T12:00:00Z",
+      "source_commit": "e6ab0a55b3db092efc7264efb556cff57b677d6a",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv",
+          "sha256": "ac876b2fbe832aaf999ccf6789a4e99943b9745d5461f429a0e134f034b510d8"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-05.csv",
+          "sha256": "a28b3e281efac7ba7362f15126be02ac1c097efb02405fce3ae622be76a64237"
+        }
+      ]
+    }
+  }
+}

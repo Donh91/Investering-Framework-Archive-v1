@@ -1,0 +1,92 @@
+{
+  "actual_direction": "DOWN",
+  "adjudication_delay_hours": 0.633348,
+  "authority": {
+    "automatic_rule_changes": false,
+    "portfolio_execution": false,
+    "shadow_only": true
+  },
+  "brier_score": null,
+  "calibration_group": "BTC:24H:NO_EDGE:3_of_6",
+  "calibration_key": "3_of_6",
+  "contract": "INTRADAY_DIRECTION_OUTCOME_v1",
+  "due_at_utc": "2026-12-04T04:00:00Z",
+  "end_value": 52050.0,
+  "evidence_candle_open_utc": "2026-12-04T03:00:00Z",
+  "evidence_deadline_utc": "2026-12-04T05:30:00Z",
+  "evidence_horizon_error_hours": 0.0,
+  "evidence_observation_utc": "2026-12-04T04:00:00Z",
+  "evidence_semantics": "EXACT_DUE_CLOSED_1H_OWNER_CANDLE",
+  "evidence_source_binding_sha256": "16d8772c6f290ee63e1075b5f7486cb1343264938e5397f72a29be678720cb9d",
+  "evidence_source_commit_sha": "eb9f93cb4fd118ce09c234f7a38bfab24ddac3c1",
+  "evidence_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-04.csv",
+  "evidence_source_snapshot_utc": "2026-12-04T04:36:49Z",
+  "frozen_calibrated_probability_pct": null,
+  "horizon_hours": 24,
+  "issued_at_utc": "2026-12-03T04:14:25.540343Z",
+  "measured_at_utc": "2026-12-04T04:38:00.052268Z",
+  "miss_analysis": {
+    "families_aligned_with_actual": [
+      "momentum_acceleration",
+      "taker_balance",
+      "taker_change"
+    ],
+    "families_opposed_to_actual": [
+      "return_1h",
+      "return_4h",
+      "session_vwap"
+    ]
+  },
+  "predicted_direction": "NO_EDGE",
+  "prediction_path": "04_MARKET_LEARNING/intraday_execution/direction_predictions/2026/12/03/20261203T041425Z.json",
+  "prediction_sha256": "f95067a267850a2d07f6a54c5a849bada3ed5e1b204c9528d5726968d655d0ea",
+  "production_context": {
+    "commit_sha": "eb9f93cb4fd118ce09c234f7a38bfab24ddac3c1",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "47267730920"
+  },
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "result": "ABSTAINED",
+  "return_pct": -12.34379555,
+  "source_candle_open_utc": "2026-12-03T03:00:00+00:00",
+  "source_price_observation_utc": "2026-12-03T04:00:00Z",
+  "start_value": 59379.71,
+  "status": "MATURED",
+  "target": "BTC",
+  "votes": [
+    {
+      "direction": "UP",
+      "family": "return_1h",
+      "value": 0.112724308476
+    },
+    {
+      "direction": "UP",
+      "family": "return_4h",
+      "value": 0.7548677072624077
+    },
+    {
+      "direction": "UP",
+      "family": "session_vwap",
+      "value": 0.11007144275687608
+    },
+    {
+      "direction": "DOWN",
+      "family": "momentum_acceleration",
+      "value": -0.10145529531866669
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_balance",
+      "value": 0.442156562992
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_change",
+      "value": -0.17341067833733337
+    }
+  ]
+}

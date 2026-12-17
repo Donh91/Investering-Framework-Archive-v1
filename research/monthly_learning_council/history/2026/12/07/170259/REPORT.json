@@ -1,0 +1,97 @@
+{
+  "ai": {
+    "adversarial": {
+      "evidence_against": [
+        "The 35-outcome maturation delta exceeds the review marker, but the supplied record does not connect those outcomes to a scientifically eligible comparison. All 85 listed MATURED_INCONCLUSIVE experiment candidates have zero scientific-score-eligible outcomes.",
+        "Compass's 1,316 eligible series rows are selected through source and policy gates. The report lists exclusions, including 779 outcomes for unregistered decision policies; it does not establish that included rows represent all warning or nonwarning episodes.",
+        "Overlapping freezes, multiple horizons and two assets can repeatedly describe the same market move. Row counts and cohort medians cannot establish independent sample size, warning discrimination or protection efficacy.",
+        "The analyst's proposed warning-versus-no-warning test still needs a fixed episode definition and comparable baseline. Without them, differences could reflect market regime, warning selection or revision drift rather than information in the warning state."
+      ],
+      "evidence_for": [
+        "Compass reports PASS and prospective descriptive outcomes for typed protection states, providing a basis for specifying a future test, not evidence that such a test has passed.",
+        "At 168h, nonwarning rows have observed median maximum adverse excursions of −4.72% for BTC and −10.20% for ETH. This directly challenges any claim that absence of a typed warning meant absence of downside.",
+        "The frozen review is an evidence milestone, not an escalation: maturation_trigger is true, while escalation_trigger and monthly_due are false."
+      ],
+      "forecast_candidates": [],
+      "hypotheses": [
+        "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference."
+      ],
+      "status": "DEGRADED",
+      "summary": "The analyst is appropriately cautious about learned skill, but even descriptive accountability is conditional on selection gates and overlapping observations. The supplied evidence cannot tell whether warnings discriminate downside independently or add value over a baseline. The milestone warrants scrutiny, not a skill or protection claim.",
+      "uncertainties": [
+        "The causes of zero scientific-score eligibility and the relationship between the 35 newly matured outcomes and registry candidates are not supplied.",
+        "Independent adverse-event counts for nonwarning cohorts are null; an independent matched warning comparison is not supplied.",
+        "The 884-candidate registry and 844-candidate weekly adjudication have different scopes, so their counts cannot be reconciled or combined here.",
+        "Architecture GREEN covers scoped evidence inputs, whereas automation is AMBER. The hourly schedule-event gap does not quantify missing market observations."
+      ]
+    },
+    "analyst": {
+      "evidence_against": [
+        "The experiment registry lists 85 MATURED_INCONCLUSIVE candidates; every listed matured candidate has zero scientific-score-eligible outcomes, including candidates with more than 25 matured outcomes. Maturation alone does not establish learned forecast skill.",
+        "Weekly adjudication marks 462 candidates ARCHIVE_ONLY_DUPLICATE and 345 WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE. Its 844-candidate scope differs from the 884-candidate registry; the counts should not be combined.",
+        "Action Compass calibration is descriptive, not a hit/miss or decision-rule test. Its interpretation boundary says overlapping freezes are not independent events, and independent adverse-event counts are null for nonwarning cohorts.",
+        "The historical downside narrative is mixed: W40 prices recovered late, W42 prices rebounded materially from weekly lows, and W43 BTC ETF flows were positive while ETH flows were negative.",
+        "Automation health is AMBER, with 40 amber workflows. The hourly capture workflow recorded 3 created schedule events against 24 expected slots on 2026-12-06; that measures event creation, not missing market observations."
+      ],
+      "evidence_for": [
+        "The frozen context reports an evidence-milestone review with 35 additional matured outcomes, above its stated 25-outcome review marker. It does not report an escalation trigger or a monthly-due trigger.",
+        "Action Compass calibration reports PASS and 1,316 eligible typed series rows, including 1,104 warning rows. It provides prospective, descriptive observations of post-state drawdown and upside, without establishing protection efficacy.",
+        "Nonwarning Compass freezes also experienced downside: at 168h, observed median maximum adverse excursion was −4.72% for BTC and −10.20% for ETH, across 20 series rows each. These are overlapping-freeze descriptions, not counts of independent adverse events.",
+        "The architecture dashboard reports 184 matured outcomes in its 14-day evidence window and GREEN status for scoped architecture/evidence inputs; it explicitly does not assert aggregate system health."
+      ],
+      "forecast_candidates": [],
+      "hypotheses": [
+        "Highest-information-value prospective test: on newly preregistered, independently defined, non-overlapping BTC and ETH episodes, typed Compass warning states distinguish subsequent 168h maximum adverse excursion from comparable no-warning states. Falsify if the preregistered comparison finds no distinguishable downside difference; retain overlap, missingness, and comparison limitations explicitly.",
+        "On a new preregistered cohort with verified target units, mapping, and scientific-score eligibility, a specified forecast test outperforms its preregistered baseline on the same prospective outcomes. Falsify if it does not; do not revise existing tests after observing their outcomes."
+      ],
+      "status": "DEGRADED",
+      "summary": "The milestone adds matured evidence and improves descriptive accountability, but the supplied record does not establish a learned forecasting or protection effect. Downside occurred both with warnings and without typed warnings; rebounds and divergent flows challenge a one-sided interpretation. Duplicate candidates add little independent information. The most useful bounded question is whether warning states distinguish downside on genuinely independent prospective episodes—not whether the present overlapping row count exceeds a review marker.",
+      "uncertainties": [
+        "Scientific-score eligibility is zero for every listed matured experiment candidate; the causes and an eligible baseline comparison are not supplied.",
+        "Independent adverse-event counts are null, and overlapping Compass freezes prevent treating series-row counts as independent sample sizes.",
+        "Distribution risk remains UNKNOWN, re-entry states are INACTIVE, and proposed retest onset and severity are unconfirmed.",
+        "The registry and weekly adjudication have different candidate counts and scopes; their difference is not explained here.",
+        "Architecture GREEN is scoped, while automation is AMBER. Neither status resolves market-evidence missingness or establishes forecast skill."
+      ]
+    }
+  },
+  "authority": "RESEARCH_ONLY_NON_CANONICAL",
+  "canonical_effect": false,
+  "contract": "MONTHLY_AI_LEARNING_COUNCIL_REPORT_v1",
+  "deterministic": {
+    "candidate_queue": [
+      {
+        "action": "RESEARCH_NEW_HYPOTHESIS",
+        "authority": "RESEARCH_ONLY_NON_CANONICAL",
+        "candidate_id": "MLC-HYP-b48f43cde9781341",
+        "canonical_effect": false,
+        "hypothesis": "On a newly preregistered cohort of non-overlapping BTC and ETH episodes, frozen typed Compass warnings distinguish subsequent 168h maximum adverse excursion from prospectively defined comparable no-warning episodes, beyond a preregistered baseline. Define episode selection, comparability, missing-outcome handling and the comparison before outcomes are observed; reject the hypothesis if the specified comparison shows no distinguishable incremental difference."
+      }
+    ],
+    "challenged_claims": [],
+    "learning_claims": [],
+    "primary_action": "RESEARCH_NEW_HYPOTHESIS",
+    "target": "MLC-HYP-b48f43cde9781341"
+  },
+  "eligibility": {
+    "escalation_trigger": false,
+    "maturation_trigger": true,
+    "matured_outcome_delta": 35,
+    "milestone_due": true,
+    "month_key": "2026-12",
+    "monthly_due": false,
+    "run_review": true
+  },
+  "firewall": {
+    "automatic_canonical_promotion": false,
+    "automatic_market_rule_change": false,
+    "automatic_threshold_change": false,
+    "automatic_weight_change": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "freeze_sha256": "3a6267e0d9d738109d4c7ad5b9fc212ce547c2d9bc7ee28da72bb7af3166cdfd",
+  "generated_at_utc": "2026-12-07T17:02:59Z",
+  "portfolio_execution": false,
+  "review_kind": "EVIDENCE_MILESTONE"
+}

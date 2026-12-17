@@ -26,6 +26,41 @@ class TestRootVerdict(unittest.TestCase):
         self.assertEqual(v["preconditions"]["private_approval_and_veto"]["state"], "FAIL")
         d = v.pop("evidence_sha256")
         self.assertEqual(d, digest(v))
+
+    def test_native_review_readiness_is_shadow_and_fails_closed(self):
+        b = fixture()
+        b["repo"]["id"] = 42
+        p = {"reader_verified": True, "complete": True, "active_veto": False,
+             "request_id": 30, "head_at": 1, "requested_at": 2,
+             "author_ids": [10], "author_app_ids": [20], "eligible_ids": [10, 11],
+             "review": {"repo_id": 42, "pr": 9, "head": H, "state": "APPROVED",
+                        "review_id": 29, "principal_id": 11, "app_id": None, "submitted_at": 3}}
+        b["native_review_proof"] = p
+        def state(proof=None):
+            v = build_root_verdict(b, native_review_proof=proof)
+            self.assertEqual(v["next_action"], "NONE")
+            self.assertEqual(v["preconditions"]["execution_authority"]["state"], "FAIL")
+            self.assertNotIn("principal_id", json.dumps(v))
+            return v["preconditions"]["native_independent_review"]["state"]
+        self.assertEqual(state(), "FAIL")  # public brief cannot supply trusted proof
+        self.assertEqual(state(p), "PASS")
+        q = dict(p, eligible_ids=[11, 12], review=dict(p["review"], principal_id=12))
+        first = build_root_verdict(b, native_review_proof=p)
+        second = build_root_verdict(b, native_review_proof=q)
+        self.assertNotEqual(first["evidence_sha256"], second["evidence_sha256"])
+        for key, value in (("reader_verified", False), ("complete", False), ("active_veto", True),
+                           ("active_veto", None), ("author_ids", []), ("eligible_ids", None),
+                           ("requested_at", 1), ("request_id", True)):
+            with self.subTest(key=key):
+                self.assertEqual(state(dict(p, **{key: value})), "FAIL")
+        for key, value in (("repo_id", 99), ("pr", 35), ("head", M), ("state", "DISMISSED"),
+                           ("review_id", True), ("principal_id", 10), ("principal_id", 12),
+                           ("app_id", 20), ("submitted_at", 2)):
+            with self.subTest(key=key):
+                self.assertEqual(state(dict(p, review=dict(p["review"], **{key: value}))), "FAIL")
+        b["prs"][0]["review"]["changes_requested"] = True
+        self.assertEqual(state(p), "FAIL")
+
     def test_mutants(self):
         mutants = [
             ("pins", lambda b: b["pins"].update(ok=False)),

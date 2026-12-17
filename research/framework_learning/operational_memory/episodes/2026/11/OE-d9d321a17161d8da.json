@@ -1,0 +1,52 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/site/build-public.mjs",
+    "05_CYCLE_NAVIGATOR/site/compass-product-v5.js",
+    "05_CYCLE_NAVIGATOR/site/market-compass-premium.js",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/root-compass-pro.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/unified-root.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/tests/full-stack-readback.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/validate-compass-site-v5.mjs",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/app.mjs",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/source-trace.mjs",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/validate.mjs"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "05_CYCLE_NAVIGATOR",
+  "episode_id": "OE-d9d321a17161d8da",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "cn-m3-shadow-freshness-independent-hourly-source-drift",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(CN): separate verified Shadow issue freshness from source alignment * fix CI: Guard absent shadow fixture (undefined==undefined caused source-trace crash). * fix(CN): align product validator and legacy renderer with fresh research * test(CN): make historical source identity deterministic * Align Shadow source-row and freshness validation",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/site/build-public.mjs": "6a8bba978735173e16fbd90d3092b1c3acb627b6",
+    "05_CYCLE_NAVIGATOR/site/compass-product-v5.js": "747d5e0bda03f7df2c6dc0580e0817df0cee26a5",
+    "05_CYCLE_NAVIGATOR/site/market-compass-premium.js": "ccca6d2277bfbde29a9295e0c57cdb18f171b274",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/root-compass-pro.mjs": "7b6814c4067ac6ae09072c3cd6171a53cf85b94f",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/unified-root.test.mjs": "06eba8900147ac851fd46d0ea8acf5c87f165e23",
+    "05_CYCLE_NAVIGATOR/site/tests/full-stack-readback.test.mjs": "ef57df400786d565cf5a3aeeef9dc3039bcd70d0",
+    "05_CYCLE_NAVIGATOR/site/validate-compass-site-v5.mjs": "db79c3a917a915aaa10dcf8be0d62d45894f4476",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/app.mjs": "f71d2871f934f9a30c8fbc19bc7c6b90e68ac652",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/source-trace.mjs": "2b3adfbdb733f1605ce9997f32c4e857e76cab8a",
+    "05_CYCLE_NAVIGATOR/site/vnext-live/validate.mjs": "70ca38f10d35cfac2c76232c0dee34e4155e126a"
+  },
+  "source_commit_sha": "d9d321a17161d8da1d319f996ffd66a6c29fef0c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-11-28T17:31:27+01:00",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "fix(CN): M3 Shadow freshness independent of hourly source drift (#2392)"
+}

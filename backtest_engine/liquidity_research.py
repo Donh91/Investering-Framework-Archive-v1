@@ -36,7 +36,10 @@ def _finite_pairs(x: Sequence[float], y: Sequence[float]) -> list[tuple[float, f
 
 
 def pearson_correlation(x: Sequence[float], y: Sequence[float]) -> float:
-    pairs = _finite_pairs(x, y)
+    return _pearson_finite_pairs(_finite_pairs(x, y))
+
+
+def _pearson_finite_pairs(pairs: Sequence[tuple[float, float]]) -> float:
     if len(pairs) < 3:
         raise ResearchContractViolation("at least three finite pairs are required")
     xs = [pair[0] for pair in pairs]
@@ -64,7 +67,8 @@ def lagged_correlation(predictor: Sequence[float], outcome: Sequence[float], lag
         raise ResearchContractViolation("lag leaves too few observations")
     x = [float(value) for value in predictor[: len(predictor) - lag or None]]
     y = [float(value) for value in outcome[lag:]]
-    return LagResult(lag=lag, correlation=pearson_correlation(x, y), sample_size=len(x))
+    pairs = _finite_pairs(x, y)
+    return LagResult(lag=lag, correlation=_pearson_finite_pairs(pairs), sample_size=len(pairs))
 
 
 def scan_lags(predictor: Sequence[float], outcome: Sequence[float], lags: Iterable[int]) -> list[LagResult]:
@@ -93,6 +97,11 @@ def rolling_beta(predictor: Sequence[float], outcome: Sequence[float], window: i
 
 
 def holm_adjust(p_values: Sequence[float]) -> list[float]:
+    if any(
+        isinstance(value, bool) or not math.isfinite(value) or not 0.0 <= value <= 1.0
+        for value in p_values
+    ):
+        raise ResearchContractViolation("p-values must be finite and between zero and one")
     count = len(p_values)
     order = sorted(range(count), key=lambda index: p_values[index])
     adjusted = [0.0] * count
@@ -105,6 +114,11 @@ def holm_adjust(p_values: Sequence[float]) -> list[float]:
 
 
 def benjamini_hochberg_adjust(p_values: Sequence[float]) -> list[float]:
+    if any(
+        isinstance(value, bool) or not math.isfinite(value) or not 0.0 <= value <= 1.0
+        for value in p_values
+    ):
+        raise ResearchContractViolation("p-values must be finite and between zero and one")
     count = len(p_values)
     order = sorted(range(count), key=lambda index: p_values[index], reverse=True)
     adjusted = [0.0] * count

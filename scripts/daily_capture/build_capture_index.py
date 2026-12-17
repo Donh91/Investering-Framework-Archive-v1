@@ -14,6 +14,19 @@ if __package__ in (None, ""):
 
 from scripts.daily_capture.freeze_capture_execution_plan import validate_plan
 
+
+def c5_vix_context(directory, capture_run_id, captured_at, cutoff, owner_exit_code):
+    # Isolate both import and execution failures from live capture.
+    try:
+        from scripts.daily_capture.c5_context import capture_fred_context, unavailable
+    except Exception:
+        return {"status": "UNAVAILABLE", "reason": "FRED_CAPTURE_UNVERIFIED",
+                "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING", "scoring_allowed": False}
+    try:
+        return capture_fred_context(directory, capture_run_id, captured_at, cutoff, owner_exit_code)
+    except Exception:
+        return unavailable("FRED_CAPTURE_UNVERIFIED")
+
 OWNER_DIRS = {
     "fred_macro": "fred-owner-output",
     "binance_spot": "binance-spot-owner-output",
@@ -137,6 +150,13 @@ def latest_fred_values(directory: Path) -> dict[str, Any]:
             values[series] = compact
             break
     return values
+
+
+def public_fred_values(directory: Path) -> dict[str, Any]:
+    # C5 owner decision: no raw VIX/VIX3M observations in new public captures.
+    # Legacy other macro fields are unchanged; derived C5 state has its own seam.
+    return {key: value for key, value in latest_fred_values(directory).items()
+            if key not in {"VIXCLS", "VXVCLS"}}
 
 
 def extract_cfgi(directory: Path) -> dict[str, Any]:
@@ -313,7 +333,7 @@ def extract_metrics(root: Path) -> dict[str, Any]:
             "authority": "LOWER_GRADE_SHADOW_CONTEXT_ONLY",
         }
 
-    metrics["macro"] = latest_fred_values(root / "fred-owner-output")
+    metrics["macro"] = public_fred_values(root / "fred-owner-output")
     metrics["sentiment"]["cfgi"] = extract_cfgi(root / "cfgi-owner-output")
     return metrics
 
@@ -407,6 +427,8 @@ def main() -> None:
         "context_owners_passed": context_passed,
         "owners": owners,
         "market_metrics": extract_metrics(args.root),
+        "c5_vix_context": c5_vix_context(args.root / "fred-owner-output", args.run_id,
+            captured_at, datetime.now(timezone.utc), int(exit_codes.get("fred_macro", 999))),
         "hourly_sequence_lane": "03_DAILY_CAPTURE_LOGS/hourly",
         "hourly_sequence_owned_fields": [
             "BTCUSDT_1H_OHLCV", "ETHUSDT_1H_OHLCV", "ETHBTC_1H_OHLC",

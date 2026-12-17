@@ -1,0 +1,48 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_native_job_identity_v1.py",
+    "scripts/governance/s1_native_privacy_scan_step_v1.py",
+    "scripts/governance/s1_release_evidence_classifier_v1.py",
+    "scripts/governance/s1_standing_policy_v1.py",
+    "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py",
+    "tests/governance/test_s1_release_evidence_classifier_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-c694bcc499de5e9f",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "s1-1156-185ed535-import-shadow-manifest-prefix-gaps",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* S1 #1156 185ed535: close import-shadow and manifest-prefix gaps (N1, N2, F4 residual) - s1_standing_policy_v1: is_import_shadow_path (package __init__.py, root stdlib-named modules, stdlib-named modules next to executed scripts, .pth files), used by is_governance_path. - s1_native_job_identity_v1: _safe_changed_paths rejects shadow paths. - s1_release_evidence_classifier_v1: release-sensitive set includes every manifest governance_prefixes entry plus the shadow rule. - s1_native_privacy_scan_step_v1: fail closed with STDLIB_SHADOW_IN_SCANNER_DIR before any sibling import. - New regression te",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "d2a85b02ddd43901d8dd1f7d201c1a1e1abea459",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "71097b84a51168e5816f5ad0ab08a148649f29d9",
+    "scripts/governance/s1_native_job_identity_v1.py": "e766b07c159527b8e4fa7801caa3fdfb7ccce9cb",
+    "scripts/governance/s1_native_privacy_scan_step_v1.py": "441dec4fd624be0ac43b0130ebbe19b4edbe3501",
+    "scripts/governance/s1_release_evidence_classifier_v1.py": "10347b5830f7a810cde39e1663188ff07ca42feb",
+    "scripts/governance/s1_standing_policy_v1.py": "e4d6aade94f4be8b3edf21086a2c350ef3beafa3",
+    "tests/governance/test_s1_postmerge183_shadow_and_superset_v1.py": "58713f1e27cc75695b1934cae666db021ceccf5b",
+    "tests/governance/test_s1_release_evidence_classifier_v1.py": "bc60d420b79486dec5f06874df556b9d1481737f"
+  },
+  "source_commit_sha": "c694bcc499de5e9f08c554d4cdb1eed09fee8f0c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T17:38:42+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1 #1156 185ed535: close import-shadow and manifest-prefix gaps in S1 path safety (DRAFT, post-W49 owner-present) (#2410)"
+}

@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/data_ping/compass_event_refresh.py",
+    "tests/data_ping/fixtures/compass_p1_shadow_20261203/hourly_btc_eth_closes.json",
+    "tests/data_ping/fixtures/compass_p1_shadow_20261203/manifest.json",
+    "tests/data_ping/test_compass_event_refresh.py",
+    "tests/data_ping/test_compass_event_shadow_p1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-a683e1f632adb002",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* feat(compass-event): P1 shadow, react faster to an observed fall Shadow-only extension of the existing Compass event refresh (owners #1553 / #1827), from Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS section 3 P1 and the DOT offline replay. No live behaviour changes: evaluate() and every live write (STATE, LATEST, runs, PUBLIC_STATUS) are untouched; the shadow writes only under event_refresh/shadow_p1/ and has no notification, paid call, dispatch or published-state authority. - BTC/ETH 24h heat legs from the committed hourly tape. - Breadth median leg with its own source clock and age, and a se",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/data_ping/compass_event_refresh.py": "39641168e7c4dff88c62dd63d6e067235b2872df",
+    "tests/data_ping/fixtures/compass_p1_shadow_20261203/hourly_btc_eth_closes.json": "78943bfcfea790e8d3ba81aba89737e00c9b44c3",
+    "tests/data_ping/fixtures/compass_p1_shadow_20261203/manifest.json": "f8f6285c8fbc689cb1bfe81524507e2fa0d472a9",
+    "tests/data_ping/test_compass_event_refresh.py": "a83e293ec92d18836203b8bb625abe4ddb3c12d1",
+    "tests/data_ping/test_compass_event_shadow_p1.py": "9ef2643a56763d0250dc043347c74313d54b0110"
+  },
+  "source_commit_sha": "a683e1f632adb002a31a856d6423ebcc7651edfe",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T15:30:33Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "Compass P1 shadow: react faster to an observed fall (shadow only) (#2447)"
+}

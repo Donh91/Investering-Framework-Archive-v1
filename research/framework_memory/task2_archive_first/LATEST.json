@@ -75,97 +75,97 @@
   },
   "E2_rotation": {
     "c02_vs_c07_disagreements": {
-      "c02_matches": 13,
-      "c07_matches": 8,
-      "disagreement_n_7d": 21
+      "c02_matches": 23,
+      "c07_matches": 12,
+      "disagreement_n_7d": 35
     },
     "fixed_28d_block_n": 2,
     "future_observations_excluded": 0,
     "independent_market_event_family_n": null,
     "independent_original_git_source_ancestry_replayed_here": false,
     "label_source": "EXISTING_SHARED_ROW_OUTCOME_OWNER_ONLY",
-    "matured_7d_negative": 22,
-    "matured_7d_positive": 36,
-    "matured_7d_rows": 58,
+    "matured_7d_negative": 45,
+    "matured_7d_positive": 65,
+    "matured_7d_rows": 110,
     "models": {
       "B0_ALWAYS_NEGATIVE": {
-        "accuracy_pct": 37.931,
-        "fn": 36,
+        "accuracy_pct": 40.909,
+        "fn": 65,
         "fp": 0,
-        "n": 58,
-        "tn": 22,
+        "n": 110,
+        "tn": 45,
         "tp": 0
       },
       "B0_ALWAYS_POSITIVE": {
-        "accuracy_pct": 62.069,
+        "accuracy_pct": 59.091,
         "fn": 0,
-        "fp": 22,
-        "n": 58,
+        "fp": 45,
+        "n": 110,
         "tn": 0,
-        "tp": 36
+        "tp": 65
       },
       "C01_ETHBTC": {
-        "accuracy_pct": 34.483,
-        "fn": 36,
-        "fp": 2,
-        "n": 58,
-        "tn": 20,
-        "tp": 0
+        "accuracy_pct": 40.0,
+        "fn": 58,
+        "fp": 8,
+        "n": 110,
+        "tn": 37,
+        "tp": 7
       },
       "C02_BREADTH": {
-        "accuracy_pct": 46.552,
-        "fn": 23,
-        "fp": 8,
-        "n": 58,
-        "tn": 14,
-        "tp": 13
+        "accuracy_pct": 53.636,
+        "fn": 38,
+        "fp": 13,
+        "n": 110,
+        "tn": 32,
+        "tp": 27
       },
       "C03_BTCD": {
-        "accuracy_pct": 39.655,
-        "fn": 31,
-        "fp": 4,
-        "n": 58,
-        "tn": 18,
-        "tp": 5
+        "accuracy_pct": 45.455,
+        "fn": 45,
+        "fp": 15,
+        "n": 110,
+        "tn": 30,
+        "tp": 20
       },
       "C04_ETHBTC_BREADTH": {
-        "accuracy_pct": 34.483,
-        "fn": 36,
-        "fp": 2,
-        "n": 58,
-        "tn": 20,
-        "tp": 0
-      },
-      "C05_ETHBTC_BTCD": {
-        "accuracy_pct": 37.931,
-        "fn": 36,
-        "fp": 0,
-        "n": 58,
-        "tn": 22,
-        "tp": 0
-      },
-      "C06_BREADTH_BTCD": {
-        "accuracy_pct": 41.379,
-        "fn": 32,
-        "fp": 2,
-        "n": 58,
-        "tn": 20,
+        "accuracy_pct": 41.818,
+        "fn": 61,
+        "fp": 3,
+        "n": 110,
+        "tn": 42,
         "tp": 4
       },
+      "C05_ETHBTC_BTCD": {
+        "accuracy_pct": 42.727,
+        "fn": 60,
+        "fp": 3,
+        "n": 110,
+        "tn": 42,
+        "tp": 5
+      },
+      "C06_BREADTH_BTCD": {
+        "accuracy_pct": 46.364,
+        "fn": 53,
+        "fp": 6,
+        "n": 110,
+        "tn": 39,
+        "tp": 12
+      },
       "C07_SIMPLE_3": {
-        "accuracy_pct": 37.931,
-        "fn": 36,
-        "fp": 0,
-        "n": 58,
-        "tn": 22,
-        "tp": 0
+        "accuracy_pct": 43.636,
+        "fn": 61,
+        "fp": 1,
+        "n": 110,
+        "tn": 44,
+        "tp": 4
       }
     },
-    "not_due_or_missing_7d": 19,
-    "observations_through_as_of": 77,
+    "not_due_or_missing_7d": 9,
+    "observations_through_as_of": 119,
     "price_only_baseline_on_same_event_tested": false,
     "provider_first_publication_authenticated_here": false,
-    "source_observations_seen": 77,
+    "source_observations_seen": 119,
     "statistical_or_economic_edge_established": false,
     "status": "DESCRIPTIVE_OWNER_RECEIPT_CHECKED_NO_GIT_ANCESTRY_REPLAY",
     "target": "ETHBTC_7D_FORWARD_RETURN_POSITIVE_NOT_BROAD_ALTSEASON",
@@ -191,7 +191,7 @@
     "status": "CONDITIONAL_SEQUENCE_NOT_PAIRED_ON_COMMON_TIMESTAMPS"
   },
   "after_cost_edge_proven": false,
-  "as_of_utc": "2026-11-23T10:45:58.684534Z",
+  "as_of_utc": "2026-12-16T13:41:03.007138Z",
   "authority": "RESEARCH_ONLY_NON_CANONICAL",
   "automatic_model_weight_change": false,
   "canonical_promotion_allowed": false,
@@ -260,22 +260,22 @@
       "sha256": "396ce95478402defeac5daa7d2e534d562f00f75f7489e6a5421cecf2ec64250"
     },
     "shared_divergences": {
-      "bytes": 117746,
-      "git_blob_sha1": "17856e32b3202883dca44f278589dad3ba72961d",
+      "bytes": 217058,
+      "git_blob_sha1": "72e84b7537d9dc749f7b568928e04fb814cb843c",
       "path": "06_RESEARCH_LAB/shared_row_model_tournament_v1/14_DIVERGENCE_FNP_LEDGER.csv",
-      "sha256": "87d165dd0f5c8ab03a131cb51928799a6c1ba3da75875b9c08f672ae5cbfcae1"
+      "sha256": "183543a030ece4906900eb88d706acb4101bead6dc4494883cbcbaf8bdddc6f2"
     },
     "shared_outcomes": {
-      "bytes": 421916,
-      "git_blob_sha1": "72cad16c9d2d675e1b277e076eddc1fb4c5c7606",
+      "bytes": 746672,
+      "git_blob_sha1": "75fa9089208c5724cc6f5527a18cb8f2ace69f0a",
       "path": "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/OUTCOME_DETAIL_LEDGER.csv",
-      "sha256": "73709c6eed4eab2e3c99b102819dc44d186557dec21e4ba126139dda343c9deb"
+      "sha256": "91d701f6869f36597bbd56e98ee92bf9042e1c2fd0ffe29f9b09ca541b569b6c"
     },
     "shared_rows": {
-      "bytes": 650187,
-      "git_blob_sha1": "94c5a8fd507b7238b463a7e46980c87a7823d6f0",
+      "bytes": 1004044,
+      "git_blob_sha1": "f422ba66e5f39cba0215e3e79a9df3cb622eb947",
       "path": "06_RESEARCH_LAB/shared_row_model_tournament_v1/data/PROSPECTIVE_SHARED_ROW_LEDGER.csv",
-      "sha256": "f5554198dcf816ea8381153e9f796027974ff9e60a5548a01e22f18cd88e1d08"
+      "sha256": "1835bf3f11e28cd6cd464a73a8d2d3f8274f4301e04d88aafec4fa837c57f827"
     },
     "shared_runtime": {
       "bytes": 1727,

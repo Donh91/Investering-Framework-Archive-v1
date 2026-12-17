@@ -300,6 +300,50 @@ class OperationsDashboardTests(unittest.TestCase):
                 '09_SOURCE_QA/incidents/resolutions/invalid.json'
             ])
 
+
+class OperationsDashboardClockTests(unittest.TestCase):
+    """Bridge NAVIGATOR-CLOUD-CORE-REVIEW-20261201 F4: a future clock is never FRESH, and a
+    non-finite, overflowing or boolean clock is TIMESTAMP_UNAVAILABLE instead of a crash or 1970."""
+    REF=datetime(2026,8,4,13,0,tzinfo=UTC)
+
+    def test_future_clock_within_skew_stays_fresh(self):
+        self.assertEqual(module.freshness(datetime(2026,8,4,13,0,5,tzinfo=UTC),self.REF,18,30),('GREEN','FRESH',0.0))
+
+    def test_future_clock_beyond_skew_is_unknown(self):
+        for stamp in (datetime(2026,8,4,13,10,tzinfo=UTC),datetime(2026,9,3,13,0,tzinfo=UTC),datetime(2099,1,1,tzinfo=UTC)):
+            with self.subTest(stamp=stamp):
+                self.assertEqual(module.freshness(stamp,self.REF,18,30),('UNKNOWN','FUTURE_TIMESTAMP',None))
+
+    def test_unusable_clock_values_parse_to_none(self):
+        for value in (float('nan'),float('inf'),float('-inf'),1e20,-1e20,True,False):
+            with self.subTest(value=value):
+                self.assertIsNone(module.parse_time(value))
+        self.assertEqual(module.parse_time(0),datetime(1970,1,1,tzinfo=UTC))
+        self.assertEqual(module.parse_time(1785845400),datetime(2026,8,4,12,10,tzinfo=UTC))
+
+    def build_with_automation_clock(self,raw_clock):
+        """Write LATEST_AUTOMATION_HEALTH.json with `raw_clock` as raw JSON text (NaN is accepted by json.loads)."""
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);root=Path(tmp.name);OperationsDashboardTests.base_repo(OperationsDashboardTests(),root)
+        path=root/'research/architecture_health/LATEST_AUTOMATION_HEALTH.json'
+        path.write_text('{"amber_count":0,"blockers":[],"generated_at_utc":'+raw_clock+',"red_count":0,"status":"GREEN"}\n',encoding='utf-8')
+        return module.build_dashboard(root,self.REF)
+
+    def test_dashboard_never_green_on_future_clock(self):
+        fresh=self.build_with_automation_clock('"2026-08-04T13:00:05Z"')
+        self.assertEqual(fresh['systems']['automation_health']['freshness_status'],'GREEN');self.assertEqual(fresh['overall_status'],'GREEN')
+        for clock in ('"2026-08-04T13:10:00Z"','"2099-01-01T00:00:00Z"'):
+            with self.subTest(clock=clock):
+                doc=self.build_with_automation_clock(clock);system=doc['systems']['automation_health']
+                self.assertEqual((system['status'],system['freshness_status'],system['reason'],system['age_hours']),('UNKNOWN','UNKNOWN','FUTURE_TIMESTAMP',None))
+                self.assertNotEqual(doc['overall_status'],'GREEN')
+
+    def test_dashboard_survives_unusable_clock_values(self):
+        for clock in ('NaN','1e20','true'):
+            with self.subTest(clock=clock):
+                doc=self.build_with_automation_clock(clock);system=doc['systems']['automation_health']
+                self.assertEqual((system['status'],system['freshness_status'],system['reason'],system['age_hours']),('UNKNOWN','UNKNOWN','TIMESTAMP_UNAVAILABLE',None))
+                self.assertNotEqual(doc['overall_status'],'GREEN')
+
 # Include the adversarial coverage cases in the EXISTING Operations Dashboard PR gate.
 from tests.health.test_source_coverage_matrix import SourceCoverageObserverTests
 

@@ -100,6 +100,84 @@ class WorkflowWiringTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 I.decide(Path(td), "research/master_monday_preflight/frozen/\u0662\u0660\u0662\u0666/W46", False)
 
+class InterruptedWeeklyRunTests(unittest.TestCase):
+    def test_unpublished_committed_freeze_requires_original_run_reconciliation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@local", *args],
+                               cwd=root, check=True, capture_output=True)
+            git("init")
+            git("commit", "--allow-empty", "-m", "fixture")
+            freeze = root / WEEK / "WEEKLY_EVIDENCE_FREEZE.json"
+            freeze.parent.mkdir(parents=True)
+            freeze.write_text("{}")
+            I.guard_unpublished_freeze(root, WEEK)
+            git("add", WEEK)
+            git("commit", "-m", "freeze: deterministic weekly evidence 123")
+            with self.assertRaisesRegex(ValueError, "PRIOR_FREEZE_WITHOUT_DELIVERY.*123"):
+                I.guard_unpublished_freeze(root, WEEK)
+
+    def test_wrapped_weekly_receipt_counts_once_with_a_standalone_copy(self):
+        import json
+        import time
+        receipt = {"contract": "API_AGENT_RECEIPT_v3", "model": "gpt-5.6-terra",
+                   "task": "WEEKLY_CALIBRATION_SHADOW", "response_id": "fixture",
+                   "created_unix": int(time.time()), "input_tokens": 500000, "output_tokens": 0,
+                   "estimated_cost_usd": 1.0}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "receipt.json").write_text(json.dumps(receipt))
+            wrapper = {"contract": "MASTER_MONDAY_MACHINE_PACKAGE_v1", "api_status": "success",
+                       "api_receipt": receipt}
+            (root / "machine.json").write_text(json.dumps(wrapper))
+            for script, flags in [
+                ("check_api_lane_budget", ["--task", receipt["task"], "--cap-usd", "0.5"]),
+                ("check_monthly_cost_guard", ["--hard-stop-usd", "44"]),
+            ]:
+                command = [sys.executable, str(ROOT / "scripts/api_agent" / (script + ".py")),
+                           "--receipt-root", td, *flags]
+                first = json.loads(subprocess.run(command, capture_output=True, text=True).stdout)
+                self.assertEqual(first["receipts"], 1)
+                self.assertEqual(first["spent_usd"], 1.0)
+                (root / "receipt.json").unlink()
+                wrapped = json.loads(subprocess.run(command, capture_output=True, text=True).stdout)
+                self.assertEqual(wrapped["spent_usd"], first["spent_usd"])
+                self.assertEqual(wrapped["receipts"], 1)
+                (root / "receipt.json").write_text(json.dumps(receipt))
+
+class WeeklyGatewayAttemptTests(unittest.TestCase):
+    def test_invalid_weekly_reply_and_actions_rerun_never_schedule_an_extra_call(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        from scripts.api_agent import api_gateway
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            context = root / "context.json"
+            prompt = root / "prompt.txt"
+            context.write_text("{}")
+            prompt.write_text("Offline weekly gateway fixture")
+            cmd = ["api_gateway.py", "--task", "WEEKLY_CALIBRATION_SHADOW",
+                   "--registry", str(ROOT / "research/api_agent/API_TASK_REGISTRY_v1.json"),
+                   "--prompt-file", str(prompt), "--context-file", str(context),
+                   "--output-dir", str(root / "out"),
+                   "--intended-write-prefix", "research/api_agent/outputs/weekly/"]
+            env = {"GITHUB_WORKFLOW": "Weekly API Calibration Shadow", "OPENAI_API_KEY": "mock-key"}
+            with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post:
+                post.return_value = {"id": "mock-response", "status": "incomplete"}
+                with patch.dict("os.environ", {**env, "GITHUB_RUN_ATTEMPT": "1"}), redirect_stdout(StringIO()):
+                    try:
+                        api_gateway.main()
+                    except SystemExit:
+                        pass
+                self.assertEqual(post.call_count, 1)
+                with patch.dict("os.environ", {**env, "GITHUB_RUN_ATTEMPT": "2"}):
+                    with self.assertRaisesRegex(SystemExit, "WEEKLY_PAID_ATTEMPT_AMBIGUOUS"):
+                        api_gateway.main()
+                self.assertEqual(post.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

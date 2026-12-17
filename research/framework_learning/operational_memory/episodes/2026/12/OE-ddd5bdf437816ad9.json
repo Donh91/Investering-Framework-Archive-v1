@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "tests/api_agent/test_s1_sol_max_patch_execution.py",
+    "tests/api_agent/test_sol_max_elite_dispatch.py",
+    "tests/api_agent/test_sol_max_elite_patch_admit.py",
+    "tests/api_agent/test_sol_max_elite_transport.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-ddd5bdf437816ad9",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Since 2026-12-05 the full suite fails 26 tests on main because two runtime pricing guards compare the wall clock with a recheck date of 2026-12-04 (sol_max_elite_transport.PRICING_RECHECK_AFTER and s1_sol_max_patch_execution.PRICING_RECHECK_DEADLINE). The guards are correct and stay unchanged: paid posts remain refused until the prices are re-verified. Only the tests depended on today's date. Each affected test class now pins the recheck deadline into the future in setUp. The stale branch stays covered: the existing expiry test patches the deadline into the past, and a new transport test does ",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "tests/api_agent/test_s1_sol_max_patch_execution.py": "add4a8ced75708d3e53c6e3450faeea5a7d52518",
+    "tests/api_agent/test_sol_max_elite_dispatch.py": "c391d7dba3f46be5a004942ea6aa32dc5f0da960",
+    "tests/api_agent/test_sol_max_elite_patch_admit.py": "d581efef56ee4906d6ca15b5173e6a5ca4a2f3af",
+    "tests/api_agent/test_sol_max_elite_transport.py": "543947f4f8c00a88e5cf4ffd89d7f7d89cbf64f7"
+  },
+  "source_commit_sha": "ddd5bdf437816ad9432ed8a97c124692023767bd",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-05T03:21:12Z",
+  "task_class": "API_AGENT",
+  "task_summary": "tests: make Sol pricing-guard tests clock-independent (#2455)"
+}

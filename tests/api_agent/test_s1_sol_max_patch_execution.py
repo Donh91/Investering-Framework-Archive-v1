@@ -37,6 +37,14 @@ def public_context(head=HEAD, source="safe public source"):
 
 
 class SolMaxPatchTests(unittest.TestCase):
+    def setUp(self):
+        # Clock-independent tests (2026-12-05): the runtime pricing guard is unchanged.
+        # Tests pin the recheck deadline into the future; the stale-price branch is
+        # tested explicitly by patching the deadline into the past.
+        pricing_clock = patch.object(mod, "PRICING_RECHECK_DEADLINE", "2099-12-31")
+        pricing_clock.start()
+        self.addCleanup(pricing_clock.stop)
+
     def test_model_max_and_no_auto_write_authority(self):
         self.assertEqual((mod.MODEL, mod.EFFORT), ("gpt-6.1-sol", "max"))
         self.assertLessEqual(mod.MAX_PATCH_BYTES, 16000)

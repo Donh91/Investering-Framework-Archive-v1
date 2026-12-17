@@ -2,6 +2,8 @@
 import json
 import tempfile
 import unittest
+from datetime import date
+from unittest.mock import patch
 from pathlib import Path
 
 from scripts.api_agent import sol_max_elite_patch_admit as m
@@ -39,6 +41,14 @@ def fixture(root: Path, status="PATCH", patch=PATCH):
 
 
 class ElitePatchAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        # Clock-independent tests (2026-12-05): the runtime pricing guard is unchanged.
+        # Tests pin the recheck deadline into the future; the stale-price branch is
+        # tested explicitly by patching the deadline into the past.
+        pricing_clock = patch.object(t, "PRICING_RECHECK_AFTER", date(2099, 12, 31))
+        pricing_clock.start()
+        self.addCleanup(pricing_clock.stop)
+
     def test_valid_patch_only_creates_advisory_receipt(self):
         with tempfile.TemporaryDirectory() as td:
             source, request, response = fixture(Path(td))

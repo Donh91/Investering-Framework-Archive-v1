@@ -1,0 +1,25 @@
+{
+  "contract": "CODEX_RESEARCH_DIRECT_MERGE_RECEIPT_v1",
+  "status": "DIRECT_MERGE_VERIFIED",
+  "resolution_mode": "DIRECT_NON_CODEX_REPAIR",
+  "authority": "OBSERVABILITY_ONLY_NO_COMPLETION_AUTHORITY",
+  "signature": "f0ef21b76a5f9440135a",
+  "candidate_id": "codex-research-hourly-okx-oi-unit-v1",
+  "candidate_sha256": "ccbc59490b21f39cba3f032be2cfce85a00c87c7840732a7c15d86701f364193",
+  "task_contract_sha256": "3796ae6c6a9b2cb06c61e4bc02d5da32fdfe46b0062826fa3158e0ea034387a1",
+  "branch": "agent/task-okx-oi-unit-f0ef21b76a5f9440135a-20261121",
+  "pr_number": 2298,
+  "merge_commit_sha": "f341aef2f425b243dd53cd9be382c534e6b8587d",
+  "merged_at_utc": "2026-11-21T21:58:28Z",
+  "verified_at_utc": "2026-12-08T13:32:27Z",
+  "post_fix_gate": "Current source owner and exact-head independent review; existing CI with nonzero test collection and adversarial old-index mutation proof; no existing archive data edits; original-unit provenance and affected consumer disposition; real next natural Hourly persisted row verified against exact public source, corrected USD field and same-unit quantity continuity. If unresolved previous rows or consumer semantics, retain quarantine/owner HOLD, not RESOLVED.",
+  "verification_evidence": [
+    "GitHub PR #2298 merged from exact branch agent/task-okx-oi-unit-f0ef21b76a5f9440135a-20261121 at f341aef2f425b243dd53cd9be382c534e6b8587d; source HEAD a1cc14016b10d0da8aac744d2c95dfa825b38f01; the branch name carries signature f0ef21b76a5f9440135a and the PR body names this exact candidate.",
+    "GitHub API readback on 2026-12-08: merged=true, merge_commit_sha f341aef2f425b243dd53cd9be382c534e6b8587d, merged_at 2026-11-21T21:58:28Z; local git merge-base --is-ancestor confirms the merge commit is an ancestor of main dce3af531553581bfa18c6e619f350e9a0cbf8bd.",
+    "PR #2298 changes exactly scripts/daily_capture/build_hourly_sequence.py and tests/daily_capture/test_daily_capture_pipeline.py, the candidate's hourly OKX open-interest unit scope.",
+    "The PR body itself states the native transition receipt was not executed and that the next natural Hourly provider/source readback remains mandatory before RESOLVED; that gate is still open.",
+    "This is existing-lifecycle merge reconciliation only (FRONTIER-HEALTH-REVIEW-20261208 C_ledger section 6): POST_FIX_OBSERVATION, not RESOLVED. No claim that the post_fix_gate is met, no natural post-fix verification, no completion and no code dispatch.",
+    "Do not dispatch a duplicate implementation; the existing controller should consume this receipt into POST_FIX_OBSERVATION with post_fix_gate_status REQUIRED_NOT_YET_VERIFIED."
+  ],
+  "receipt_sha256": "f67c90d521f5818d6431d80ad004570e67baad75f6b918e2f2b4589f6e0144c8"
+}

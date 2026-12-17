@@ -1,0 +1,69 @@
+{
+  "authority": {
+    "automatic_rule_changes": false,
+    "portfolio_execution": false,
+    "shadow_only": true
+  },
+  "calibration_group": "BTC:4H:UP:4_of_6",
+  "calibration_key": "4_of_6",
+  "contract": "INTRADAY_DIRECTION_OUTCOME_v1",
+  "due_at_utc": "2026-12-04T02:00:00Z",
+  "evidence_deadline_utc": "2026-12-04T03:30:00Z",
+  "evidence_wait_hours": 2.633348,
+  "frozen_calibrated_probability_pct": 50.6,
+  "horizon_hours": 4,
+  "issued_at_utc": "2026-12-03T22:15:30.345609Z",
+  "measured_at_utc": "2026-12-04T04:38:00.052268Z",
+  "predicted_direction": "UP",
+  "prediction_path": "04_MARKET_LEARNING/intraday_execution/direction_predictions/2026/12/03/20261203T221530Z.json",
+  "prediction_sha256": "97de1a16da20952d5ad1a99b664ef1a9bc5438c2fda741d48fc36834cdced58d",
+  "production_context": {
+    "commit_sha": "eb9f93cb4fd118ce09c234f7a38bfab24ddac3c1",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "47267730920"
+  },
+  "reason": "EXACT_DUE_OWNER_CANDLE_MISSING_AFTER_GRACE",
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "source_candle_open_utc": "2026-12-03T21:00:00+00:00",
+  "source_price_observation_utc": "2026-12-03T22:00:00Z",
+  "start_value": 53746.4,
+  "status": "CENSORED",
+  "substitute_later_price_forbidden": true,
+  "target": "BTC",
+  "votes": [
+    {
+      "direction": "UP",
+      "family": "return_1h",
+      "value": 2.26888490526
+    },
+    {
+      "direction": "UP",
+      "family": "return_4h",
+      "value": 1.7714724260365244
+    },
+    {
+      "direction": "DOWN",
+      "family": "session_vwap",
+      "value": -0.2931644830420965
+    },
+    {
+      "direction": "UP",
+      "family": "momentum_acceleration",
+      "value": 2.4154081662963334
+    },
+    {
+      "direction": "UP",
+      "family": "taker_balance",
+      "value": 0.525648170894
+    },
+    {
+      "direction": "DOWN",
+      "family": "taker_change",
+      "value": -0.0005272229356666491
+    }
+  ]
+}

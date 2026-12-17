@@ -25,7 +25,7 @@ evidence does not come from a job that runs PR-controlled code. A build process 
 job log or to the step summary and so forge the one result line. A job boundary (another virtual machine) is the
 only isolation this module relies on; the artifact crosses it as data.
 
-Published set. ``actions/upload-pages-artifact@v4`` archives the ``path`` directory, leaves out every entry whose
+Published set. ``actions/upload-pages-artifact@v5`` archives the ``path`` directory, leaves out every entry whose
 name starts with a dot, and follows symlinks. The readback is stricter than that: a hidden entry, a symlink, a
 special file or a path that leaves the publish root is UNKNOWN, never silently skipped or followed.
 
@@ -62,9 +62,9 @@ CONTRACT = "S1_SITE_PUBLIC_READBACK_V1"
 BUILD_CONTRACT = "S1_SITE_PUBLIC_BUILD_V1"
 RECEIPT_CONTRACT = "S1_SITE_PUBLIC_BUILD_RECEIPT_V1"
 PAGES_WORKFLOW = ".github/workflows/cycle-navigator-pages.yml"
-UPLOAD_ACTION = "actions/upload-pages-artifact@v4"
+UPLOAD_ACTION = "actions/upload-pages-artifact@v5"
 # Steps of the Pages job that set up the runner and write nothing into the bundle.
-SETUP_ACTIONS = ("actions/checkout@v6", "actions/setup-node@v4", "actions/configure-pages@v5")
+SETUP_ACTIONS = ("actions/checkout@v6", "actions/setup-node@v7", "actions/configure-pages@v6")
 STAGED_DIST = "dist"
 RECEIPT_NAME = "S1_SITE_PUBLIC_BUILD_RECEIPT.json"
 RESULTS = ("PUBLIC_OUTPUT_CLEAN", "RESTRICTED_CONTENT", "UNKNOWN")
@@ -192,8 +192,15 @@ def parse_pages_recipe(text: Any) -> dict[str, Any]:
         step = _parse_step(block)
         uses = step.get("uses")
         if uses == UPLOAD_ACTION:
-            if set(step) - {"name", "uses", "with"} or set(step.get("with") or {}) != {"path"}:
+            if set(step) - {"name", "id", "uses", "with"} or set(step.get("with") or {}) != {"path"}:
                 raise RecipeError("UPLOAD_STEP_HAS_OPTIONS_THAT_CHANGE_THE_PUBLISHED_SET")
+            # A literal step ID only names outputs for later steps; it does not alter the upload.
+            # Reject invalid IDs and collisions with any preceding step, including setup actions.
+            if "id" in step:
+                upload_id = step["id"]
+                if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", upload_id)
+                        or any(_parse_step(previous).get("id") == upload_id for previous in blocks[:index])):
+                    raise RecipeError("UPLOAD_STEP_ID_NOT_UNDERSTOOD")
             publish_root = step["with"]["path"].rstrip("/")
             if any("upload-pages-artifact" in line for b in blocks[index + 1:] for line in b):
                 raise RecipeError("SECOND_UPLOAD_STEP")

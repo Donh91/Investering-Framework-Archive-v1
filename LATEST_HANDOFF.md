@@ -1,11 +1,11 @@
 # LATEST HANDOFF
 
-Generated: 2026-11-24T06:37:54.515212Z
-Hash: `e5ab14b16680a9a5ea98c6dca701359a25d9879e3906743802a4f937c24ba08d`
+Generated: 2026-12-17T03:05:09.783815Z
+Hash: `5f0e4f0a5a44021c8dfe6ace9b87718176dcf81f525dac3d41a1b9a0e07371bf`
 
 - **latest_capture**: `03_DAILY_CAPTURE_LOGS/captures/LATEST.json`
-- **latest_director_output**: `research/api_agent/outputs/daily/2026/11/24/015436/DAILY_DIRECTOR_OUTPUT.json`
-- **latest_weekly_output**: `research/api_agent/outputs/weekly/2026/W47/MASTER_MONDAY_DELIVERY_POINTER.json`
+- **latest_director_output**: `research/api_agent/outputs/daily/2026/12/17/024419/DAILY_DIRECTOR_OUTPUT.json`
+- **latest_weekly_output**: `research/api_agent/outputs/weekly/2026/W50/MASTER_MONDAY_DELIVERY_POINTER.json`
 - **health**: `research/architecture_health/LATEST_ARCHITECTURE_HEALTH.json`
 - **latest_accepted_data_ping**: `UNAVAILABLE`
 - **experiment_registry**: `research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json`
@@ -14,12 +14,12 @@ Hash: `e5ab14b16680a9a5ea98c6dca701359a25d9879e3906743802a4f937c24ba08d`
 - **remediation_queue**: `research/remediation/LATEST_REMEDIATION_QUEUE.json`
 - **codex_ready_tasks**: `research/remediation/LATEST_CODEX_READY_TASKS.json`
 
-Open incidents: 24 of 159 incident files
-Resolved incidents with valid receipts: 135
+Open incidents: 21 of 184 incident files
+Resolved incidents with valid receipts: 163
 Invalid incident resolution receipts: 0
-Pending forecast candidates: 319 distinct actionable
-Pending candidate files scanned: 453
+Pending forecast candidates: 348 distinct actionable
+Pending candidate files scanned: 482
 Legacy candidates quarantined: 21
 Duplicate candidate files excluded: 113
-Experiment candidates: 834
-Codex-ready tasks: 13
+Experiment candidates: 946
+Codex-ready tasks: 4

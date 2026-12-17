@@ -1,7 +1,31 @@
+import { officialPullbackOrdinal } from './vnext-live/official-pullback-stage.mjs';
+
 const INHERITED='INHERITED_FROM_PRIOR_ISSUE';
 const OFFLINE_METHOD='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1';
 const CONTRACT='CN_KOMPAS_TRUTH_BANNER_v1';
 const positiveInt=n=>Number.isSafeInteger(n)&&n>0;
+// The risk assessment is issued weekly (Monday issues). An assessment carried by the next issue is
+// 7 to 13 whole days old during that carried week. On day 14 the second weekly renewal is due
+// and the state has been carried for more than one weekly issue, so from 14 whole days on the
+// page leads with "not updated since <date>".
+export const INHERITED_RISK_MAX_AGE_DAYS=14;
+const riskDateLabel=(day,en)=>new Intl.DateTimeFormat(en?'en-GB':'da-DK',
+  {timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}).format(new Date(day+'T00:00:00Z'));
+
+/**
+ * Age of an inherited risk assessment, measured from the origin issue's own date.
+ * Data-driven and fail-closed: a missing, malformed or future origin returns null.
+ */
+export function inheritedRiskRenewal(origin,nowMs=Date.now()){
+  const day=origin?.issued_date_utc;
+  if(!positiveInt(origin?.public_issue_number)||typeof day!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(day))return null;
+  const start=Date.parse(day+'T00:00:00Z');
+  if(!Number.isFinite(start)||new Date(start).toISOString().slice(0,10)!==day||
+     typeof nowMs!=='number'||!Number.isFinite(nowMs)||start>nowMs)return null;
+  const ageDays=Math.floor((nowMs-start)/86400000);
+  return {state:ageDays>=INHERITED_RISK_MAX_AGE_DAYS?'STALE':'RECENT',last_renewed_utc:day,
+    public_issue_number:origin.public_issue_number,age_days:ageDays,max_age_days:INHERITED_RISK_MAX_AGE_DAYS};
+}
 
 function inheritsProtection(pkg){
   const basis=pkg?.decision_projection?.protection?.state_basis;
@@ -34,7 +58,9 @@ export async function inheritedProtectionOrigin(current,readIssue){
   if(!origin||inheritsProtection(pkg)||!positiveInt(origin.publicIssue))return null;
   const ms=pkg.generated_unix*1000;
   if(!Number.isFinite(new Date(ms).getTime()))return null;
-  return {public_issue_number:origin.publicIssue,issued_date_utc:new Date(ms).toISOString().slice(0,10)};
+  const state=pkg.decision_projection?.protection?.pullback_risk_state;
+  return {public_issue_number:origin.publicIssue,issued_date_utc:new Date(ms).toISOString().slice(0,10),
+    pullback_risk_state:officialPullbackOrdinal(state)!==null?state:null};
 }
 
 /** Whitelist only public, observation-clock fields from verified source records. */
@@ -76,11 +102,34 @@ export function kompasTruthBanner(compass,{nowMs=Date.now(),lang='da',weeklyAlig
   if(!valid||source.inherited!==true)return {state,text:labels[state]};
   const p=source.origin;
   if(!weeklyAligned||!positiveInt(p?.public_issue_number)||!/^\d{4}-\d{2}-\d{2}$/.test(p?.issued_date_utc))
-    return {state,text:labels[state]};
+    return {state,inherited:true,text:labels[state]+' · '+(en?'Inherited risk origin unavailable':'Oprindelse for tidligere risikovurdering ukendt')};
   const date=p.issued_date_utc+' UTC';
   const risk=en?'Risk assessment carried forward from '+date+' (issue #'+p.public_issue_number+'), not refreshed.':
     'Risikovurdering nedarvet fra '+date+' (udgave #'+p.public_issue_number+'), ikke fornyet.';
-  return {state,text:risk+' · '+labels[state]};
+  const tracker=compass.protection_tracker;
+  const originDay=Date.parse(p.issued_date_utc+'T00:00:00Z');
+  const ordinal=officialPullbackOrdinal(p.pullback_risk_state);
+  const priorStage=ordinal!==null&&Number.isFinite(originDay)&&originDay<=issue&&
+    new Date(originDay).toISOString().slice(0,10)===p.issued_date_utc&&
+    tracker?.contract==='COMPASS_PROTECTION_TRACKER_v1'&&
+    tracker.authority?.new_market_classifier===false&&tracker.authority?.portfolio_execution===false&&
+    tracker.pullback_risk_state===p.pullback_risk_state?
+    (en?`Previous pullback stage ${ordinal}/5`:`Tidligere pullback-trin ${ordinal}/5`):null;
+  // Structured copy of the same already-qualified prior stage, for compact
+  // consumers that must show it as previous and not renewed.
+  const prior=priorStage?{ordinal,public_issue_number:p.public_issue_number,issued_date_utc:p.issued_date_utc}:null;
+  const tail=state==='FRESH'?(en?'Current observation data only':'Kun aktuelle observationsdata'):labels[state];
+  // Staleness comes from the origin's own date, not from the inherited flag alone.
+  const age=inheritedRiskRenewal(p,nowMs);
+  const renewal=age?{...age,since_label:riskDateLabel(age.last_renewed_utc,en)}:null;
+  if(renewal?.state==='STALE'){
+    // Lead with the date of the last renewal. The old stage is shown only as dated history.
+    const since=en?'Pullback assessment not updated since '+renewal.since_label+' (issue #'+p.public_issue_number+', '+renewal.age_days+' days ago).':
+      'Pullback-vurderingen er ikke opdateret siden '+renewal.since_label+' (udgave #'+p.public_issue_number+', '+renewal.age_days+' dage siden).';
+    const then=prior?(en?'Stage at that time: '+ordinal+'/5.':'Trin dengang: '+ordinal+'/5.'):null;
+    return {state,inherited:true,prior,renewal,text:[[since,then].filter(Boolean).join(' '),tail].join(' · ')};
+  }
+  return {state,inherited:true,prior,renewal,text:[priorStage,risk,tail].filter(Boolean).join(' · ')};
 }
 
 const HOUR_MS=3600000;
@@ -129,6 +178,36 @@ export function hourlyFloorReadback(auto,freeze,pointer,pkg){
  return {contract:HOURLY_CONTRACT,forecast_week:weekId,quote:'USDT',
   closed_at_utc:new Date(close).toISOString(), available_at_utc:new Date(delivered).toISOString(),
   valid_until_utc:new Date(Math.min(weekEnd,close+clock.max_age_seconds*1000)).toISOString(),assets};
+}
+
+export function completedDailyFloorLines(compass,{forecastWeek,lang='da',nowMs=Date.now()}={}){
+ const band=compass?.cn_band_status,week=compass?.weekly_context;
+ if(!forecastWeek||week?.status!=='ALIGNED'||week.forecast_week!==forecastWeek||
+    band?.contract!=='CN_BAND_STATUS_v2'||band.authority!=='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION'||
+    band.forecast_week!==forecastWeek||band.quote!=='USDT'||band.daily_floor_status!=='BREACHED')return [];
+ const freeze=band.original_freeze;
+ if(!/^[a-f0-9]{64}$/.test(freeze?.machine_package_sha256)||!Number.isSafeInteger(week.public_issue_number)||
+    freeze.public_issue_number!==week.public_issue_number)return [];
+ const year=Number(forecastWeek.slice(0,4)),number=Number(forecastWeek.slice(6));
+ if(!/^\d{4}-W\d{2}$/.test(forecastWeek)||number<1||number>53)return [];
+ const jan4=new Date(Date.UTC(year,0,4));
+ const monday=jan4.getTime()+((number-1)*7-(jan4.getUTCDay()+6)%7)*DAY_MS;
+ if(new Date(monday+3*DAY_MS).getUTCFullYear()!==year)return [];
+ const issued=Date.parse(compass.issued_at_utc);
+ const lines=[];
+ for(const asset of ['BTC','ETH']){
+  const mark=band.first_daily_floor_breach?.[asset],epoch=Date.parse(mark?.breach_at_utc);
+  if(!positivePrice(mark?.close)||!positivePrice(mark?.floor)||mark.close>=mark.floor||
+     !Number.isFinite(epoch)||!Number.isFinite(issued)||epoch>issued||issued>nowMs||epoch<=monday||epoch>monday+7*DAY_MS||epoch%DAY_MS!==0)continue;
+  const day=new Date(epoch-DAY_MS).toISOString().slice(0,10);
+  const observed=band.days?.find?.(row=>row?.day_utc===day&&row.state==='OBSERVED'&&Date.parse(row.candle_close_utc)===epoch)?.assets?.[asset];
+  if(mark.day_utc!==day||observed?.close_below_daily_floor!==true||observed.close!==mark.close||observed.daily_floor!==mark.floor)continue;
+  const format=new Intl.NumberFormat(lang==='en'?'en-GB':'da-DK',{maximumFractionDigits:2});
+  const close=format.format(mark.close),low=format.format(mark.floor);
+  lines.push(lang==='en'?`${asset} closed at ${close} USDT on ${day} UTC, below its frozen daily low of ${low} USDT.`:
+   `${asset} lukkede i ${close} USDT den ${day} UTC, under dagens frosne bund på ${low} USDT.`);
+ }
+ return lines;
 }
 
 export function hourlyFloorBanner(compass,{forecastWeek,nowMs=Date.now(),lang='da'}={}){

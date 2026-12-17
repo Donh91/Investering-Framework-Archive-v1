@@ -11,7 +11,7 @@ const empty=()=>({contract:'CN_PUBLIC_FORWARD_OUTLOOK_v1',status:'UNAVAILABLE',
  strategic:{available:false,direction:'UNAVAILABLE',btc_direction:'UNAVAILABLE',
   eth_direction:'UNAVAILABLE',confidence:'UNKNOWN',summary:null,issued_at_utc:null,
   expected_path:null,scenarios:[],falsifiers:[]},price_path_status:'NOT_ISSUED'});
-export function forwardOutlook(latest,compass,trace){
+export function forwardOutlook(latest,compass,trace,{nowMs=Date.now()}={}){
  const out=empty();
  const cp=latest?.public_series?.current_public_projection;
  const wc=compass?.weekly_context;
@@ -19,22 +19,24 @@ export function forwardOutlook(latest,compass,trace){
  if(latest?.schema!=='CN_PUBLIC_SNAPSHOT_V2'||compass?.contract!=='PUBLIC_COMPASS_PROJECTION_v1'||
     f?.contract!=='PUBLIC_COMPASS_FULL_STACK_READBACK_v1'||
     trace?.contract!=='CN_PREMIUM_SOURCE_TRACE_v1'||trace.status==='UNVERIFIED'||
-    !cp?.forecast_week||cp.forecast_week!==wc?.forecast_week||
+    wc?.status!=='ALIGNED'||!cp?.forecast_week||cp.forecast_week!==wc.forecast_week||
     cp.public_issue_number!==wc?.public_issue_number)return out;
  const w=trace.long_horizons?.find(x=>x.id==='2_3w');
- if(w?.owner==='CYCLE_NAVIGATOR_WEEKLY'&&
-    f.source_status?.cycle_navigator==='WEEKLY_POINTER_ALIGNED'){
-   out.weekly.direction=direction(w.direction);
+ if(w?.owner==='CYCLE_NAVIGATOR_WEEKLY'&&DIRECTIONS.has(w.direction)&&
+    w.direction===f.weekly?.direction_2_3w&&f.source_status?.cycle_navigator==='WEEKLY_POINTER_ALIGNED'){
+   out.weekly.direction=w.direction;
    out.weekly.summary=safe(f.weekly?.summary_2_3w);
  }
  const s=trace.long_horizons?.find(x=>x.id==='21_30d');
  const sc=f.strategic;
  const when=Date.parse(sc?.issued_at_utc);
+ const h=sc?.horizon_21_30d;
  if(s?.owner==='CYCLE_NAVIGATOR_STRATEGIC_CONTEXT'&&
-    s.direction!=='UNAVAILABLE'&&f.source_status?.strategic==='BOUND_WEEKLY_ANCHOR'&&
+    DIRECTIONS.has(s.direction)&&s.direction===h?.direction&&
+    f.source_status?.strategic==='BOUND_WEEKLY_ANCHOR'&&
     sc?.status==='BOUND_WEEKLY_ANCHOR'&&
     sc?.authority==='CYCLE_NAVIGATOR_OWNED_NOT_NEW_SITE_FORECAST'&&
-    Number.isFinite(when)&&when<=Date.now()){
+    Number.isFinite(when)&&Number.isFinite(nowMs)&&when<=nowMs){
     const h=sc.horizon_21_30d;
     out.strategic={available:true,direction:direction(s.direction),
      btc_direction:direction(h?.btc_direction),eth_direction:direction(h?.eth_direction),

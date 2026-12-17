@@ -323,6 +323,23 @@ class PagesRecipe(unittest.TestCase):
         tracked = git(ROOT, "ls-files", "--", self.recipe["publish_root"])
         self.assertEqual(tracked, "")
 
+    def test_upload_id_is_metadata_only_and_other_upload_options_remain_rejected(self):
+        # Normalize the real recipe to an upload without an ID, then add a literal ID.
+        plain = self.text.replace("        id: pages_upload\n", "")
+        marker = "        uses: " + rb.UPLOAD_ACTION
+        self.assertEqual(plain.count(marker), 1)
+        named = plain.replace(marker, "        id: pages_upload\n" + marker)
+        self.assertEqual(rb.parse_pages_recipe(plain), rb.parse_pages_recipe(named))
+        for value in ("graph_history", "invalid id", "123", "${{ github.sha }}", ""):
+            with self.subTest(value=value):
+                with self.assertRaises(rb.RecipeError):
+                    rb.parse_pages_recipe(plain.replace(marker, "        id: " + value + "\n" + marker))
+        for extra in ("        if: always()\n", "        continue-on-error: true\n",
+                      "        env:\n          X: y\n"):
+            with self.subTest(extra=extra):
+                with self.assertRaises(rb.RecipeError):
+                    rb.parse_pages_recipe(named.replace(marker, extra + marker))
+
     def test_any_construct_the_reader_does_not_reproduce_fails_closed(self):
         t = self.text
         mutations = {
@@ -337,7 +354,7 @@ class PagesRecipe(unittest.TestCase):
             "another if form": t.replace("if: steps.graph_history.outcome == 'failure'", "if: always()"),
             "if on an unknown step": t.replace("if: steps.graph_history.outcome == 'failure'",
                                                "if: steps.nope.outcome == 'failure'"),
-            "unknown action before upload": t.replace("        uses: actions/configure-pages@v5", "        uses: evil/action@v1"),
+            "unknown action before upload": t.replace("        uses: actions/configure-pages@v6", "        uses: evil/action@v1"),
             "other upload action version": t.replace(rb.UPLOAD_ACTION, "actions/upload-pages-artifact@v3"),
             "upload option that changes the set": t.replace("          path: 05_CYCLE_NAVIGATOR/site/dist\n",
                                                             "          path: 05_CYCLE_NAVIGATOR/site/dist\n          include-hidden-files: true\n"),
@@ -366,7 +383,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: main
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: {node-version: '22'}
       - name: Build
         run: |
@@ -381,7 +398,7 @@ __EXTRA__      - name: Optional step that may fail
         if: steps.optional.outcome == 'failure'
         run: printf '{"optional":"UNAVAILABLE"}\\n' > site/dist/data/optional.json
       - name: Upload
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site/dist
       - name: Deploy

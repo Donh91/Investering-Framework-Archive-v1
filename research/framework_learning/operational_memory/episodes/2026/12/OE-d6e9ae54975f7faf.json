@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/orchestration/framework_metronome_v1.py",
+    "tests/orchestration/test_framework_metronome_w49_shadow.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-d6e9ae54975f7faf",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(ops): shadow-only W49 metronome admission and active-run tests * fix(ops): W49 shadow slots in UTC across DST; hold Shadow V2 by workflow file Review REQUEST_CHANGES on #2445 head 101195dd (Bridge REVIEW-ARCHIVE-PR2445-101195dd). Shadow-only; no live caller. - F1/F2/F6: new w49_latest_slot compares in UTC, drops nonexistent spring-forward wall times by UTC round trip, reads the repeated fall-back hour with fold=0 and fold=1, and includes the previous local day. It never returns a slot later than now. Compass runs (one per local day) only report an earlier day's slot. - F3: shadow-compas",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/orchestration/framework_metronome_v1.py": "66b8f8cc0527a5d2bc0e4c51b7dd21c533f5598e",
+    "tests/orchestration/test_framework_metronome_w49_shadow.py": "1df1234fa0ef91d02bb24798ba0fa2805587d2ab"
+  },
+  "source_commit_sha": "d6e9ae54975f7faf5146510d577960833e0248af",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T17:37:55+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "W49 metronome shadow owner plan: DST-safe slots, Shadow V2 held by workflow (supersedes #2445) (#2446)"
+}

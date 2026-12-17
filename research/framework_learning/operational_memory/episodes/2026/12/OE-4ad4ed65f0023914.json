@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "tests/governance/test_s1_c8_main_move_race_v1.py",
+    "tests/governance/test_s1_c8_protection_mutations_v1.py",
+    "tests/governance/test_s1_c8_protection_read_v1.py",
+    "tests/governance/test_s1_fable6_native_cutover_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-4ad4ed65f0023914",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test(s1): red-first C8 main-move and final census regression S1-Authored-By: 6ae5fd466b48819187abc224ec0f1c5f * fix(s1): decouple C8 protection proof from normal main movement Re-read full ruleset census, preserve fail-closed protection and exact independent merge binding; update C8 fixtures and kill projection/census mutants. Rebind governance tree and lane switch. S1-Authored-By: 6ae5fd466b48819187abc224ec0f1c5f",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "3cb1476cc22ac5324f1ec037071218d42400d208",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "09ac3cf47fafad1b9286f6e42524d9f913691fd1",
+    "scripts/governance/s1_tick_brief_v1.py": "5266fcc86eb985bae25b97d192864e9614390a22",
+    "tests/governance/test_s1_c8_main_move_race_v1.py": "61141d37e0485e4ba5a33f23f1c3246adc9082cc",
+    "tests/governance/test_s1_c8_protection_mutations_v1.py": "be094b37ac3ec609deb893a16b8ec659ae1908f3",
+    "tests/governance/test_s1_c8_protection_read_v1.py": "6c2e5898919e960c96f62e9a0be46fcac2162f6d",
+    "tests/governance/test_s1_fable6_native_cutover_v1.py": "1b187ece6707874f543e186ff0d2bcb1a4faf80e"
+  },
+  "source_commit_sha": "4ad4ed65f00239144550b85540368258b37b59bf",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-03T16:19:14+01:00",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "S1 HIGH_IMPACT: C8 protection stability independent of main commit movement (#2444)"
+}

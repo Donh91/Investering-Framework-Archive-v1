@@ -1,0 +1,43 @@
+{
+  "blocker_recovery_evidence": {
+    "remediation-maturation.yml": {
+      "expected_success_streak": 10,
+      "latest_run_created_at": "2026-12-05T13:49:23Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 47527075849,
+      "latest_scheduled_run_created_at": "2026-12-05T13:49:23Z",
+      "latest_scheduled_run_id": 47527075849,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    }
+  },
+  "bound_report_sha256": "3c0528baf2357f0bf9ae8bae8854c4043b3048af0dedcac72826ad3c00d9269b",
+  "contract": "SOURCE_QA_INCIDENT_RESOLUTION_v1",
+  "data_source_first_known_verified": false,
+  "evidence_scope": "ORIGIN_BLOCKERS_RECOVERED_FLEET_NOT_RED",
+  "fleet_amber_counts": [
+    28,
+    10
+  ],
+  "fleet_not_red_run_ids": [
+    47525607960,
+    47578568379
+  ],
+  "incident_origin_run_id": 45522003402,
+  "incident_path": "09_SOURCE_QA/incidents/INCIDENT_automation-production-health-45522003402-attempt-1.md",
+  "incident_repaired_or_merged_by_this_receipt": false,
+  "origin_blocker_workflows": [
+    "remediation-maturation.yml"
+  ],
+  "origin_blockers": [
+    "remediation-maturation.yml:LATEST_RUN_FAILED"
+  ],
+  "original_consumer_verified": false,
+  "owner": "automation-production-health",
+  "residual_cadence_findings": [
+    "remediation-maturation.yml:SCHEDULE_STALE"
+  ],
+  "resolved_at_utc": "2026-12-05T22:45:26.357601Z",
+  "run_event": "schedule",
+  "successful_run_conclusion": "success",
+  "successful_run_id": 47578568379
+}

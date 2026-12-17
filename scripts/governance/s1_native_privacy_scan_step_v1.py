@@ -38,11 +38,45 @@ import sys
 from pathlib import Path
 from typing import Any, Callable
 
+CONTRACT = "S1_NATIVE_PRIVACY_SCAN_STEP_V1"
+
+
+def stdlib_shadows(directory: Path) -> list[str]:
+    """Grok #187 F4 residual: module files in ``directory`` that would shadow a stdlib or
+    startup-hook module once ``directory`` is on sys.path (``python -I`` keeps the script
+    directory off sys.path, but the sibling import below puts it at sys.path[0] before
+    e.g. ``shutil`` and ``stat`` are first imported by the siblings)."""
+    import importlib.machinery
+    names = set(sys.stdlib_module_names) | {"sitecustomize", "usercustomize"}
+    suffixes = tuple(importlib.machinery.all_suffixes())
+    found = set()
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return ["<unreadable>"]
+    for entry in entries:
+        name = entry.name
+        if entry.is_dir() and name in names and any((entry / ("__init__" + s)).exists() for s in suffixes):
+            found.add(name)
+        elif name.endswith(suffixes) and name.split(".", 1)[0] in names:
+            found.add(name.split(".", 1)[0])
+    return sorted(found)
+
+
+_SHADOWS = stdlib_shadows(Path(__file__).resolve().parent)
+if _SHADOWS and __name__ == "__main__":
+    # Fail closed BEFORE any sibling import can run planted code. No path is printed.
+    _mode = os.environ.get("S1_PRIVACY_SCAN_MODE", "enforce")
+    _code = 0 if _mode == "shadow" else 1
+    print(f"{CONTRACT} result=UNKNOWN head=None mode={'shadow' if _code == 0 else 'enforce'} "
+          f"exit={_code} reason=STDLIB_SHADOW_IN_SCANNER_DIR count={len(_SHADOWS)}")
+    raise SystemExit(_code)
+if _SHADOWS:
+    raise ImportError("STDLIB_SHADOW_IN_SCANNER_DIR")
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import s1_diff_scan_v1 as scanner  # noqa: E402  (sibling module, logic unchanged)
 import s1_site_public_readback_v1 as site_readback  # noqa: E402  (sibling module: reads bytes, executes nothing)
-
-CONTRACT = "S1_NATIVE_PRIVACY_SCAN_STEP_V1"
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SCAN_CODE_PATHS = (
     "scripts/governance/s1_diff_scan_v1.py",
@@ -133,10 +167,15 @@ def original_pr_base(git: Git, base_parent: str, head: str, merge: str) -> str |
     if ancestor is None:
         shallow = git.run("rev-parse", "--is-shallow-repository", check=False)
         if shallow is not None and shallow.strip() == b"true":
-            # Bounded deepen for checkout@v4 default shallow PR-merge checkout.
-            # If ancestry is still unavailable, classify UNKNOWN rather than green.
-            git.run("fetch", "--no-tags", "--deepen=64", "origin", merge, check=False)
-            ancestor = candidate()
+            # Bounded incremental deepening of the exact PR merge commit.
+            # Never fall back to the merge-output delta or a moving branch tip.
+            # Busy main may be hundreds of commits ahead of a PR's true base.
+            for deepen in (64, 256, 1024):
+                git.run("fetch", "--no-tags", f"--deepen={deepen}", "origin", merge, check=False)
+                ancestor = candidate()
+                if ancestor is not None:
+                    break
+            # Exhausted or unavailable ancestry stays UNKNOWN at the caller.
     return ancestor
 
 

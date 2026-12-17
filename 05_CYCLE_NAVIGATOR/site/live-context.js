@@ -76,18 +76,6 @@
   else start();
 })();
 
-(() => {
-  'use strict';
-  if (!document.querySelector('link[href$="calibration.css"]')) {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = './calibration.css';
-    document.head.appendChild(link);
-  }
-  if (!document.querySelector('script[src$="calibration.js"]')) {
-    const script = document.createElement('script');
-    script.src = './calibration.js';
-    script.defer = true;
-    document.head.appendChild(script);
-  }
-})();
+// The standalone Calibration Center (calibration.css/.js) is not part of the public bundle
+// (build-public.mjs PUBLIC_SITE_FILES); injecting it only produced two 404s on /legacy/.
+

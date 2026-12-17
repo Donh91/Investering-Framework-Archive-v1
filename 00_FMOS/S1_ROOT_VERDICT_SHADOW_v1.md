@@ -28,3 +28,7 @@ No new scheduler and no saved-task edits. Proposed owner-approved diagnostic-onl
 ## Rollback
 
 No active consumer changes. Discard draft or revert this additive producer change; no runtime cutover or scheduler change. Before any eventual merge, re-chain all affected lane tree pins, contract and bootstrap in reviewed order. Before activation require exact-head independent approval, tests of authentication, mutable veto/halts, concurrent main/head movement, uncertain merge and readback plus natural scheduled shadow acceptance. Existing acceptance remains intact.
+
+## Current observation-only integration
+
+The optional envelope is omitted rather than shrinking the authoritative brief. No trusted native-review producer is wired, and the envelope cannot admit a review or authorize any action. The existing observer and frozen rollback startup texts are unchanged.
