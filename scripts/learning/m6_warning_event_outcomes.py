@@ -46,25 +46,31 @@ def hourly_paths(start,end):
         yield HOURLY/f"{d:%Y/%m}/{d:%Y-%m-%d}.csv";d+=timedelta(days=1)
 
 def load_tape(root,start,end):
-    by_close={};bindings=[]
+    by_close={};bindings=[];seen=set();duplicates=set()
     for rel in hourly_paths(start,end):
         p=root/rel
         if not p.exists():continue
         bindings.append({"path":rel.as_posix(),"sha256":sha(p)})
-        try:rows=csv.DictReader(io.StringIO(p.read_text(encoding="utf-8-sig")))
-        except Exception:continue
+        try:
+            reader=csv.DictReader(io.StringIO(p.read_text(encoding="utf-8-sig")),strict=True)
+            fields=reader.fieldnames or []
+            if not {"timestamp_utc","spot_status"}.issubset(fields) or len(fields)!=len(set(fields)):continue
+            rows=list(reader)
+        except (OSError,UnicodeError,csv.Error):continue
         for r in rows:
-            if r.get("spot_status")!="PASS":continue
             o=parse(r.get("timestamp_utc"))
-            if o is None:continue
+            if o is None or o.minute or o.second or o.microsecond:continue
             close=o+timedelta(hours=1)
-            if close<start or close>end:continue
+            if close<=start or close>end:continue
+            if close in seen:duplicates.add(close)
+            seen.add(close)
+            if None in r or r.get("spot_status")!="PASS":continue
             btc=csv_number(r.get("btc_close"));eth=csv_number(r.get("eth_close"))
             bh=csv_number(r.get("btc_high"));bl=csv_number(r.get("btc_low"))
             eh=csv_number(r.get("eth_high"));el=csv_number(r.get("eth_low"))
             if btc is None and eth is None:continue
             by_close[close]={"close":close,"btc":btc,"eth":eth,"btc_high":bh,"btc_low":bl,"eth_high":eh,"eth_low":el}
-    return [by_close[k] for k in sorted(by_close)],bindings
+    return [by_close[k] for k in sorted(by_close) if k not in duplicates],bindings
 
 def eligible_freezes(root, asof=None):
     rows=[];base=root/FREEZES
@@ -105,8 +111,14 @@ def cluster(rows):
 def complete_tape(seg,start,end):
     if not seg:return False,{"reason":"NO_VALID_SPOT_ROWS"}
     closes=[x["close"] for x in seg]
-    if closes[0]>start+timedelta(hours=1):return False,{"reason":"LATE_FIRST_CANDLE","first_close":z(closes[0])}
-    if closes[-1]<end-timedelta(hours=1):return False,{"reason":"EARLY_LAST_CANDLE","last_close":z(closes[-1])}
+    first=start.astimezone(timezone.utc).replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)
+    last=end.astimezone(timezone.utc).replace(minute=0,second=0,microsecond=0)
+    expected=[]
+    while first<=last:
+        expected.append(first);first+=timedelta(hours=1)
+    if closes!=expected:
+        return False,{"reason":"INCOMPLETE_OR_NONCANONICAL_CLOSE_GRID","expected_row_count":len(expected),
+                      "row_count":len(closes),"missing_closes":[z(x) for x in expected if x not in set(closes)]}
     gaps=[(b-a).total_seconds()/3600 for a,b in zip(closes,closes[1:])]
     max_gap=max(gaps) if gaps else 0.0
     if max_gap>1.01:return False,{"reason":"INTERIOR_GAP","max_gap_hours":max_gap}
@@ -125,7 +137,8 @@ def barrier_view(start,post_knowledge_low_observations,levels):
 
 def asset_view(seg,start_price,label,start):
     key="btc" if label=="BTC" else "eth";high_key=key+"_high";low_key=key+"_low"
-    closes=[(r["close"],r.get(key)) for r in seg if isinstance(r.get(key),(int,float))]
+    closes=[(r["close"],r.get(key)) for r in seg
+            if type(r.get(key)) in (int,float) and math.isfinite(r[key]) and r[key]>0]
     if len(closes)!=len(seg) or not closes:
         return {"state":"UNKNOWN_INCOMPLETE_ASSET_PATH","reason":"MISSING_ASSET_CLOSE"}
     # A bar ending after the warning can nevertheless contain its pre-warning

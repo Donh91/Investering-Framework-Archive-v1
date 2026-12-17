@@ -1,5 +1,6 @@
 from __future__ import annotations
 import csv,importlib.util,json,tempfile,unittest
+from datetime import timedelta
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 SPEC=importlib.util.spec_from_file_location("m6",ROOT/"scripts/learning/m6_warning_event_outcomes.py")
@@ -216,5 +217,63 @@ class M6SourceDataStatusTests(unittest.TestCase):
             p.write_text(json.dumps(doc))
             self.assertEqual(M.eligible_freezes(root, M.parse("2026-10-30T00:00:00Z")), [])   # missing status is not OK
         self.assertEqual(M.INTEGRITY_REVISION, "v1.3_SOURCE_DATA_STATUS_OK_ONLY")
+
+class M6GridTests(unittest.TestCase):
+    start=M.parse('2026-12-16T12:00:00Z')
+    end=start+timedelta(hours=24)
+    def grid(self,start=None,end=None):
+        start=start or self.start;end=end or self.end
+        first=start.replace(minute=0,second=0,microsecond=0)+timedelta(hours=1)
+        return [{'close':first+timedelta(hours=i)} for i in range(int((end-first).total_seconds()//3600)+1)]
+    def test_exact_grid_aligned(self):self.assertTrue(M.complete_tape(self.grid(),self.start,self.end)[0])
+    def test_exact_grid_unaligned(self):
+        s=self.start+timedelta(minutes=14);e=s+timedelta(hours=24)
+        self.assertTrue(M.complete_tape(self.grid(s,e),s,e)[0])
+    def test_missing_first(self):self.assertFalse(M.complete_tape(self.grid()[1:],self.start,self.end)[0])
+    def test_missing_last(self):self.assertFalse(M.complete_tape(self.grid()[:-1],self.start,self.end)[0])
+    def test_missing_interior(self):self.assertFalse(M.complete_tape(self.grid()[:10]+self.grid()[11:],self.start,self.end)[0])
+    def test_preissue_close(self):self.assertFalse(M.complete_tape([{'close':self.start}]+self.grid(),self.start,self.end)[0])
+    def test_off_grid(self):self.assertFalse(M.complete_tape([{'close':x['close']-timedelta(minutes=1)} for x in self.grid()],self.start,self.end)[0])
+    def test_duplicate_grid(self):self.assertFalse(M.complete_tape(self.grid()[:1]+self.grid(),self.start,self.end)[0])
+    def read(self,rows=None,raw=None):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);p=root/M.HOURLY/'2026/12/2026-12-16.csv';p.parent.mkdir(parents=True)
+            if raw is not None:p.write_text(raw)
+            else:
+                with p.open('w',newline='') as f:
+                    w=csv.writer(f);w.writerow(['timestamp_utc','spot_status','btc_close','eth_close']);w.writerows(rows)
+            return M.load_tape(root,self.start,self.end)[0]
+    def row(self,stamp='2026-12-16T12:00:00Z',status='PASS',price='100'):return [stamp,status,price,'50']
+    def test_healthy_source(self):self.assertEqual(len(self.read([self.row()])),1)
+    def test_duplicate_source(self):
+        for rows in ([self.row(),self.row(price='70')],[self.row(price='70'),self.row()],[self.row(),self.row(status='FAIL')],[self.row(),self.row()]):
+            with self.subTest(rows=rows):self.assertEqual(self.read(rows),[])
+    def test_source_preissue_close(self):self.assertEqual(self.read([self.row(stamp='2026-12-16T11:00:00Z')]),[])
+    def test_source_offgrid(self):self.assertEqual(self.read([self.row(stamp='2026-12-16T12:01:00Z')]),[])
+    def test_bad_csv(self):
+        raw='timestamp_utc,spot_status,btc_close,eth_close\n2026-12-16T12:00:00Z,PASS,100,50\n"unclosed'
+        self.assertEqual(self.read(raw=raw),[])
+    def test_duplicate_header(self):
+        self.assertEqual(self.read(raw='timestamp_utc,spot_status,btc_close,eth_close,spot_status\n2026-12-16T12:00:00Z,FAIL,100,50,PASS\n'),[])
+
+class M6PositivePriceTests(unittest.TestCase):
+ def case(self,p):
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d); h=M6WarningEventTests(); h.freeze(root,'HIGH',btc=100.,eth=50.)
+   o=M.parse('2026-10-06T16:00:00Z')
+   for i in range(24):
+    b=o+timedelta(hours=i); c=b+timedelta(hours=1)
+    fp=root/M.HOURLY/f'{b:%Y/%m}/{b:%Y-%m-%d}.csv'
+    fp.parent.mkdir(parents=True,exist_ok=True)
+    if not fp.exists():fp.write_text('timestamp_utc,source_window_end_utc,btc_close,btc_high,btc_low,eth_close,eth_high,eth_low,spot_status\n')
+    with fp.open('a') as out:out.write(f'{M.z(b)},{M.z(c)},{p if i==0 else 100},101,98,50,51,49,PASS\n')
+   return M.build(root,M.parse('2026-10-07T17:00:00Z'))['events'][0]['horizons']['24h']
+ def test_zero_close_not_barrier(self):
+  h=self.case(0)
+  self.assertEqual(h['maturity_state'],'UNKNOWN_INCOMPLETE_ASSET_PATH')
+ def test_negative_close_unknown(self):
+  self.assertEqual(self.case(-1)['maturity_state'],'UNKNOWN_INCOMPLETE_ASSET_PATH')
+ def test_valid_close_matures(self):
+  h=self.case(100); self.assertEqual(h['maturity_state'],'MATURED');self.assertFalse(h['BTC']['adverse_barriers']['-10.0']['touched'])
 
 if __name__=="__main__":unittest.main()
