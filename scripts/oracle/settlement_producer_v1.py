@@ -17,8 +17,11 @@ two synchronized legs, never the direct ETHBTC instrument.
 
 What this module does NOT contain: a production price client, a publication
 reader, or any network call. Price bytes come from an injected KlineSource.
-The `produce` CLI deliberately refuses until those two adapters are wired in
-a reviewed owner change (research/oracle/custody_transport_a/README.md).
+The `produce` CLI refuses unless CN_ORACLE_RECEIPT_FOLLOWUP is exactly "1"; only
+then does it delegate to the R2/R3 caller (production_runner_v1), which accepts
+only the exact Official Compass Outcomes `mature` job on main, attempt 1. The
+switch is '0' on main and the workflow wiring is an unapplied owner-gated patch
+(research/oracle/custody_transport_a/README.md).
 
 A produced file has no authority on its own: it settles nothing until a
 run-bound ORACLE_SETTLEMENT_RECEIPT_v1 for it verifies, and the existing owner
@@ -85,6 +88,7 @@ ERROR_CODES = frozenset({
     "ORACLE_PRODUCER_WRITE_FAILED",
     "ORACLE_PRODUCER_EXISTING_EVIDENCE_INVALID",
     "ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED",
+    "ORACLE_PRODUCER_RECEIPT_CENSUS_FAILED",
     "ORACLE_PRODUCER_FAILED",
 })
 
@@ -494,7 +498,7 @@ def produced_manifest_bytes(created: Sequence[str], *, run_id: int, run_attempt:
     return raw
 
 
-# ------------------------------------------------------------------------------------------------ CLI (refuses)
+# -------------------------------------------------------------------- CLI (refuses unless the switch is "1")
 def _production_targets(repo_root: Path, now: datetime):
     # Requirement R3 (README): due bindings from the existing CN receipt follow-up reader.
     raise ProducerError("ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED")
@@ -506,7 +510,7 @@ def _production_source() -> KlineSource:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="ORACLE settlement producer (refuses until production wiring)")
+    parser = argparse.ArgumentParser(description="ORACLE settlement producer (refuses unless CN_ORACLE_RECEIPT_FOLLOWUP=1)")
     sub = parser.add_subparsers(dest="command", required=True)
     produce = sub.add_parser("produce")
     produce.add_argument("--repo-root", required=True)
@@ -515,6 +519,9 @@ def main(argv: list[str] | None = None) -> int:
     produce.add_argument("--run-id", required=True, type=int)
     produce.add_argument("--run-attempt", required=True, type=int)
     args = parser.parse_args(argv)
+    if os.environ.get("CN_ORACLE_RECEIPT_FOLLOWUP") == "1":
+        from scripts.oracle.production_runner_v1 import run
+        return run(args)
     try:
         now = owner.parse_dt(args.now_utc)
         targets = _production_targets(Path(args.repo_root), now)

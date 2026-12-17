@@ -21,8 +21,10 @@ What it is not: #722 source authority, an admission, or redirect pinning (the
 owner transport follows redirects by default and reads the whole body before
 the size check here). Adapted from candidate CP039 (#2479/7539773920).
 
-Reachable only by explicit construction. The producer CLI still refuses with
-ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED; no flag or variable selects this.
+Reachable only by explicit construction (produce_from_receipts). The producer
+CLI reaches it only when CN_ORACLE_RECEIPT_FOLLOWUP is exactly "1" inside the
+exact settlement job; otherwise it refuses with
+ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED.
 """
 from __future__ import annotations
 

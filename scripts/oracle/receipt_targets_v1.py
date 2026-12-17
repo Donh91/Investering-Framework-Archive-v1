@@ -36,8 +36,9 @@ edited. Its own functions are composed read-only:
 Candidate CP040 (#2479/7539856981), adapted: no edit of the consumer, and no
 caller-supplied issuer callback (the consumer's census already reads the Pages
 run; the custody verifier re-checks issuer attempt and event at settlement).
-Reachable only by explicit call; no flag or variable selects it, and the
-producer CLI still refuses.
+Reachable by explicit call, and from the producer CLI only when
+CN_ORACLE_RECEIPT_FOLLOWUP is exactly "1" inside the exact settlement job
+(production_runner_v1); with the switch off, as on main, the CLI refuses.
 """
 from __future__ import annotations
 
