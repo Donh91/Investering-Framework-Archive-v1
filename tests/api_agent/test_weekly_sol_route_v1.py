@@ -97,7 +97,8 @@ def _restore(decoded: dict, manifest: dict) -> dict:
     """Put every offloaded provenance value back at its JSON pointer."""
     out = json.loads(json.dumps(decoded))
     for item in manifest["offloaded"]:
-        *parents, leaf = item["pointer"].split("/")[1:]
+        *parents, leaf = (part.replace("~1", "/").replace("~0", "~")
+                          for part in item["pointer"].split("/")[1:])
         node = out
         for part in parents:
             node = node[int(part)] if isinstance(node, list) else node[part]
@@ -263,6 +264,23 @@ class WireTests(unittest.TestCase):
         self.assertNotIn(DIGEST, json.dumps(sent))
         self.assertEqual(_canon_sha(_restore(sent, manifest)), _canon_sha(context))
         self.assertEqual({r["instrument"] for r in sent["daily"]}, {"BTC/USD/1h"})
+
+    def test_manifest_paths_round_trip_literal_slash_tilde_and_list_index(self):
+        a,b,c,d = ("a"*64,"b"*64,"c"*64,"d"*64)
+        context = {
+            "a": {"b": {"commit": a}},
+            "a/b": {"commit": b},
+            "a~1b": {"commit": c},
+            "rows": [{"": {"source_sha256": d}}],
+        }
+        _, manifest = wire.compact(context)
+        sent = _sent_context(context)
+        self.assertEqual(len({entry["pointer"] for entry in manifest["offloaded"]}), 4)
+        self.assertEqual(
+            {entry["pointer"] for entry in manifest["offloaded"]},
+            {"/a/b/commit", "/a~1b/commit", "/a~01b/commit", "/rows/0//source_sha256"},
+        )
+        self.assertEqual(_canon_sha(_restore(sent, manifest)), _canon_sha(context))
 
     def test_header_collision_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "WIRE_HEADER_COLLISION"):

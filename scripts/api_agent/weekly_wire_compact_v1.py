@@ -83,7 +83,8 @@ def offload(value: Any, manifest: list[dict[str, Any]], pointer: str = "") -> An
     if isinstance(value, dict):
         out = {}
         for key in sorted(value):
-            child = f"{pointer}/{key}"
+            escaped = key.replace("~", "~0").replace("/", "~1")
+            child = f"{pointer}/{escaped}"
             if key in PROVENANCE_KEYS and _is_provenance_value(value[key]):
                 manifest.append({"pointer": child, "value": value[key]})
                 continue
