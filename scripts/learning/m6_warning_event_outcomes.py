@@ -3,13 +3,14 @@
 from __future__ import annotations
 import argparse,csv,hashlib,io,json,math
 from datetime import datetime,timedelta,timezone
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
 CONTRACT="M6_WARNING_EVENT_OUTCOME_v1"
 INDEX_CONTRACT="M6_WARNING_EVENT_INDEX_v1"
 # Identifies changes to admissible outcome tape; not an approval or a forecast revision.
-INTEGRITY_REVISION="v1.4_EXACT_CLOSE_GRID_POSITIVE_PRICES"
+INTEGRITY_REVISION="v1.5_EXACT_INCLUSIVE_BARRIERS"
 FREEZE_CONTRACT="OFFICIAL_DAILY_COMPASS_v1"
 PROTECTION_CONTRACT="COMPASS_PROTECTION_TRACKER_v1"
 PRIMARY={"ELEVATED","HIGH","CONFIRMED"}
@@ -129,9 +130,14 @@ def barrier_view(start,post_knowledge_low_observations,levels):
     """Low observations exclude any intrahour segment before warning knowledge."""
     out={}
     for level in levels:
-        hit=next(((ts,pct(start,v)) for ts,v in post_knowledge_low_observations
-            if pct(start,v) is not None and pct(start,v)<=level),None)
-        out[str(level)]={"touched":bool(hit),"first_touch_timestamp":z(hit[0]) if hit else None,
+        # Compare the canonical decimal spellings of parsed prices exactly.
+        # Binary percentage rounding can omit an inclusive boundary touch.
+        threshold=(Fraction(str(start))*(100+Fraction(str(level)))/100
+                   if start is not None and start>0 else None)
+        hit=next((ts for ts,v in post_knowledge_low_observations
+                  if threshold is not None and v is not None
+                  and Fraction(str(v))<=threshold),None)
+        out[str(level)]={"touched":hit is not None,"first_touch_timestamp":z(hit) if hit is not None else None,
             "basis":"FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
             "touch_time_semantics":"HOURLY_BAR_END_NOT_EXACT_LOW_TIME"}
     return out

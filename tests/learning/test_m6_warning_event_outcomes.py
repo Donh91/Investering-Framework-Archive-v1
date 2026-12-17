@@ -20,6 +20,31 @@ class M6WarningEventTests(unittest.TestCase):
             w=csv.DictWriter(fh,fieldnames=fields);w.writeheader()
             for row in rows:w.writerow(row)
 
+    def test_inclusive_barriers_against_exact_cent_grid(self):
+        at=M.parse("2026-10-06T18:00:00Z")
+        for start_cents in (100,10000,10000000,1234500,22500,99900,4403800):
+            for asset,levels in M.BARRIERS.items():
+                for level in levels:
+                    boundary=start_cents*(100+int(level))//100
+                    for delta in (-1,0,1):
+                        low_cents=boundary+delta
+                        with self.subTest(asset=asset,level=level,price=start_cents,delta=delta):
+                            expected=low_cents*100<=start_cents*(100+int(level))
+                            result=M.barrier_view(start_cents/100,[(at,low_cents/100)],[level])[str(level)]
+                            self.assertIs(result["touched"],expected)
+                            self.assertEqual(result["first_touch_timestamp"],M.z(at) if expected else None)
+
+    def test_boundary_low_is_first_touch_in_asset_view(self):
+        start=M.parse("2026-10-06T16:14:15Z")
+        at=M.parse("2026-10-06T18:00:00Z")
+        seg=[
+            {"close":at-timedelta(hours=1),"btc":100,"btc_high":105,"btc_low":80},
+            {"close":at,"btc":99,"btc_high":100,"btc_low":90},
+            {"close":at+timedelta(hours=1),"btc":98,"btc_high":100,"btc_low":89.99},
+        ]
+        result=M.asset_view(seg,100,"BTC",start)
+        self.assertEqual(result["adverse_barriers"]["-10.0"]["first_touch_timestamp"],M.z(at))
+
     def test_building_is_watch_only_not_event(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);self.freeze(root,"BUILDING")
@@ -216,7 +241,7 @@ class M6SourceDataStatusTests(unittest.TestCase):
             doc.pop("data_status")
             p.write_text(json.dumps(doc))
             self.assertEqual(M.eligible_freezes(root, M.parse("2026-10-30T00:00:00Z")), [])   # missing status is not OK
-        self.assertEqual(M.INTEGRITY_REVISION, "v1.4_EXACT_CLOSE_GRID_POSITIVE_PRICES")
+        self.assertEqual(M.INTEGRITY_REVISION, "v1.5_EXACT_INCLUSIVE_BARRIERS")
 
     def test_grid_revision_is_published_without_changing_event_identity(self):
         from unittest.mock import patch
@@ -228,7 +253,7 @@ class M6SourceDataStatusTests(unittest.TestCase):
             with patch.object(M, "INTEGRITY_REVISION", "v1.3_SOURCE_DATA_STATUS_OK_ONLY"):
                 old_label = M.build(root, now)
             current = M.build(root, now)
-            self.assertEqual(current["integrity_revision"], "v1.4_EXACT_CLOSE_GRID_POSITIVE_PRICES")
+            self.assertEqual(current["integrity_revision"], "v1.5_EXACT_INCLUSIVE_BARRIERS")
             self.assertEqual(current["events"][0]["integrity_revision"], current["integrity_revision"])
             self.assertEqual(old_label["events"][0]["event_id"], current["events"][0]["event_id"])
             self.assertNotEqual(old_label["integrity_revision"], current["integrity_revision"])
