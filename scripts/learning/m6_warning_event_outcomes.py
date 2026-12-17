@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prospective M6 warning-event outcomes. Research-only, no action authority."""
 from __future__ import annotations
-import argparse,csv,hashlib,io,json,math,re,subprocess
+import argparse,csv,hashlib,io,json,math,re,subprocess,tempfile
 from datetime import datetime,timedelta,timezone
 from fractions import Fraction
 from pathlib import Path
@@ -288,8 +288,56 @@ def _manifest_object(pairs):
         out[key]=value
     return out
 
-def _git(root,*args):
-    return subprocess.check_output(["git","-C",str(root),"--no-replace-objects",*args],stderr=subprocess.DEVNULL,timeout=30)
+def _git(root,*args,input_bytes=None):
+    return subprocess.check_output(["git","-C",str(root),"--no-replace-objects",*args],stderr=subprocess.DEVNULL,timeout=90,input=input_bytes)
+
+
+def _shadow_tree(root,commit,prefix,expected):
+    # Inspect Git objects, never the running checkout. Bound the scratch reader before fetching blobs.
+    actual=_git(root,"rev-parse","--verify",f"{commit}:{prefix.as_posix()}").strip().decode()
+    if actual!=expected or _git(root,"cat-file","-t",actual)!=b"tree\n":
+        raise ValueError("SHADOW_SOURCE_TREE_MISMATCH")
+    rows=[];total=0
+    for raw in _git(root,"ls-tree","-r","-l","-z",actual).split(b"\0"):
+        if not raw:continue
+        info,rel=raw.split(b"\t",1);mode,kind,oid,size=info.decode().split();rel=rel.decode()
+        if (mode not in ("100644","100755") or kind!="blob" or not _fixed_hex(oid,40)
+            or not re.fullmatch(r"[a-zA-Z0-9_./-]+",rel) or any(t in ("",".","..") for t in rel.split("/"))):
+            raise ValueError("SHADOW_SOURCE_PATH_INVALID")
+        count=int(size);total+=count
+        rows.append((rel,oid,count))
+        if count>8*1024*1024 or total>256*1024*1024 or len(rows)>12000:raise ValueError("SHADOW_SOURCE_CAP")
+    # Use one bounded batch per tree. Sizes and object order are checked again against the tree.
+    names="".join(oid+"\n" for _,oid,_ in rows).encode()
+    data=io.BytesIO(_git(root,"cat-file","--batch",input_bytes=names))
+    for rel,oid,count in rows:
+        if data.readline().strip()!=f"{oid} blob {count}".encode():raise ValueError("SHADOW_SOURCE_BLOB_MISMATCH")
+        payload=data.read(count)
+        if len(payload)!=count or data.read(1)!=b"\n":raise ValueError("SHADOW_SOURCE_BLOB_MISMATCH")
+        yield rel,payload
+    if data.read(1):raise ValueError("SHADOW_SOURCE_BLOB_MISMATCH")
+
+def _materialize_shadow(root,dest,binding,cutoff):
+    seen=set()
+    for cohort,commit_key,tree_key in ((False,"family_commit","family_tree"),(True,"source_commit","source_freeze_tree")):
+        for rel,data in _shadow_tree(root,binding[commit_key],FREEZES,binding[tree_key]):
+            name=Path(rel).name
+            if not name.startswith("CMP-") or not name.endswith(".json"):continue
+            freeze=json.loads(data,object_pairs_hook=_manifest_object)
+            if not isinstance(freeze,dict):raise ValueError("SHADOW_FREEZE_SCHEMA")
+            issued=parse(freeze.get("issued_at_utc"))
+            if issued is None:raise ValueError("SHADOW_FREEZE_CLOCK")
+            if (issued>=cutoff)!=cohort:continue
+            identity=freeze.get("compass_id")
+            if not isinstance(identity,str) or not identity or identity in seen:
+                raise ValueError("SHADOW_FREEZE_ID_COLLISION")
+            seen.add(identity)
+            path=dest/FREEZES/rel;path.parent.mkdir(parents=True,exist_ok=True)
+            with path.open("xb") as f:f.write(data)
+    for rel,data in _shadow_tree(root,binding["source_commit"],HOURLY,binding["source_hourly_tree"]):
+        if not re.fullmatch(r"\d{4}/\d{2}/\d{4}-\d{2}-\d{2}\.csv",rel):continue
+        path=dest/HOURLY/rel;path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open("xb") as f:f.write(data)
 
 def shadow_binding(root,now,manifest,manifest_sha256):
     if not _fixed_hex(manifest_sha256,64):raise ValueError("SHADOW_MANIFEST_DIGEST_REQUIRED")
@@ -297,7 +345,9 @@ def shadow_binding(root,now,manifest,manifest_sha256):
     if len(raw)>16384 or hashlib.sha256(raw).hexdigest()!=manifest_sha256:raise ValueError("SHADOW_MANIFEST_DIGEST_MISMATCH")
     doc=json.loads(raw,object_pairs_hook=_manifest_object)
     fields={"contract","registered_at_utc","cutoff_utc","legacy_commit","legacy_blob","legacy_sha256"}
-    if not isinstance(doc,dict) or set(doc)!=fields or doc.get("contract")!="M6_SHADOW_CUTOVER_v1":
+    pins={"family_commit","family_tree","source_commit","source_freeze_tree","source_hourly_tree"}
+    fields |= pins
+    if not isinstance(doc,dict) or set(doc)!=fields or doc.get("contract")!="M6_SHADOW_CUTOVER_v2":
         raise ValueError("SHADOW_MANIFEST_SCHEMA")
     registered=parse(doc["registered_at_utc"]);cutoff=parse(doc["cutoff_utc"])
     if (registered is None or cutoff is None or z(registered)!=doc["registered_at_utc"]
@@ -306,9 +356,12 @@ def shadow_binding(root,now,manifest,manifest_sha256):
     commit,blob,expected=(doc[k] for k in ("legacy_commit","legacy_blob","legacy_sha256"))
     if not all(_fixed_hex(k,n) for k,n in ((commit,40),(blob,40),(expected,64))):
         raise ValueError("SHADOW_LEGACY_PIN_SCHEMA")
+    if any(not _fixed_hex(doc[k],40) for k in pins):raise ValueError("SHADOW_SOURCE_PIN_SCHEMA")
     snapshot_ref=f"{commit}:{LEGACY_INDEX.as_posix()}"
     try:
-        _git(root,"merge-base","--is-ancestor",commit,"HEAD")
+        _git(root,"merge-base","--is-ancestor",doc["source_commit"],"HEAD")
+        _git(root,"merge-base","--is-ancestor",doc["family_commit"],doc["source_commit"])
+        _git(root,"merge-base","--is-ancestor",commit,doc["source_commit"])
         if _git(root,"rev-parse","--verify",snapshot_ref).strip().decode()!=blob:raise ValueError("SHADOW_LEGACY_BLOB_MISMATCH")
         if int(_git(root,"cat-file","-s",blob))>64*1024*1024:raise ValueError("SHADOW_LEGACY_BLOB_TOO_LARGE")
         if hashlib.sha256(_git(root,"cat-file","blob",blob)).hexdigest()!=expected:raise ValueError("SHADOW_LEGACY_DIGEST_MISMATCH")
@@ -322,8 +375,14 @@ def publish_shadow(root,now,manifest,manifest_sha256,output):
     if output.absolute()!=expected or output.resolve()!=expected or expected.exists():
         raise ValueError("SHADOW_SCRATCH_ONLY_NO_OVERWRITE")
     cutoff,binding=shadow_binding(root,now,manifest,manifest_sha256)
-    body=build(root,now,knowledge_from=cutoff)
-    envelope={"contract":"M6_PROSPECTIVE_SHADOW_v1","binding":binding,"prospective":body,"release_authority":False}
+    with tempfile.TemporaryDirectory(prefix="m6-pinned-shadow-") as scratch:
+        clean=Path(scratch)
+        try:
+            _materialize_shadow(root,clean,binding,cutoff)
+        except (subprocess.SubprocessError,OSError) as exc:
+            raise ValueError("SHADOW_SOURCE_PIN_UNREADABLE") from exc
+        body=build(clean,now,knowledge_from=cutoff)
+    envelope={"contract":"M6_PROSPECTIVE_SHADOW_v2","binding":binding,"prospective":body,"release_authority":False}
     expected.parent.mkdir(parents=True,exist_ok=True)
     with expected.open("x") as f:f.write(json.dumps(envelope,indent=2,sort_keys=True)+"\n")
     return body

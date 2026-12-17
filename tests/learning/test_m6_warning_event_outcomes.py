@@ -335,16 +335,78 @@ class M6ShadowPublicationTests(unittest.TestCase):
         git("init","-q")
         git("add",M.LEGACY_INDEX.as_posix())
         git("-c","user.name=M6 Test","-c","user.email=m6@example.invalid","-c","commit.gpgsign=false","commit","-qm","fixture")
-        self.contract={"contract":"M6_SHADOW_CUTOVER_v1","registered_at_utc":"2026-10-05T00:00:00Z","cutoff_utc":self.cutoff,
+        self.contract={"contract":"M6_SHADOW_CUTOVER_v2","registered_at_utc":"2026-10-05T00:00:00Z","cutoff_utc":self.cutoff,
                        "legacy_commit":git("rev-parse","HEAD"),"legacy_blob":git("rev-parse",f"HEAD:{M.LEGACY_INDEX.as_posix()}"),
                        "legacy_sha256":hashlib.sha256(self.original).hexdigest()}
         self.manifest=self.root/"manifest.json"
         self.output=self.root/M.SHADOW_OUTPUT
+        self.git=git
+        tape=self.root/M.HOURLY/"2026/10/2026-10-06.csv";tape.parent.mkdir(parents=True)
+        tape.write_text("timestamp_utc,spot_status,btc_close,eth_close\n2026-10-06T16:00:00Z,PASS,100,100\n")
         for key,clock in (("old","2026-10-06T16:14:14.999999Z"),("cut",self.cutoff),("new","2026-10-06T16:14:16Z")):
             x=self.root/M.FREEZES/f"CMP-{key}.json";x.parent.mkdir(parents=True,exist_ok=True)
             x.write_text(json.dumps({"contract":M.FREEZE_CONTRACT,"data_status":"OK","compass_id":f"CMP-{key}",
                 "issued_at_utc":clock,"market_reference":{"btc_usdt":100.0,"eth_usdt":100.0,"observation_open_utc":"2026-10-06T15:00:00Z"},
                 "protection_tracker":{"contract":M.PROTECTION_CONTRACT,"data_quality":"OK","pullback_risk_state":"HIGH"}}))
+            if key=="old":
+                self.commit_sources()
+                self.contract.update(family_commit=git("rev-parse","HEAD"),
+                    family_tree=git("rev-parse",f"HEAD:{M.FREEZES.as_posix()}"))
+        self.advance_sources()
+    def commit_sources(self):
+        self.git("add","-A")
+        self.git("-c","user.name=M6 Test","-c","user.email=m6@example.invalid","-c","commit.gpgsign=false","commit","-qm","source fixture")
+
+    def advance_sources(self):
+        self.commit_sources()
+        self.contract.update(source_commit=self.git("rev-parse","HEAD"),
+            source_freeze_tree=self.git("rev-parse",f"HEAD:{M.FREEZES.as_posix()}"),
+            source_hourly_tree=self.git("rev-parse",f"HEAD:{M.HOURLY.as_posix()}"))
+
+    def test_committed_delete_of_legacy_warning_cannot_reset_independence(self):
+        (self.root/M.FREEZES/"CMP-old.json").unlink()
+        self.advance_sources()
+        working=M.build(self.root,self.now,knowledge_from=M.parse(self.cutoff))
+        self.assertEqual(working["events"][0]["independent_family_weight"],1)
+        pinned=M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertEqual([x["independent_family_weight"] for x in pinned["events"]],[0.0,0.0])
+
+    def test_dirty_worktree_does_not_change_pinned_snapshot(self):
+        (self.root/M.FREEZES/"CMP-cut.json").write_text("invalid working copy")
+        pinned=M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertEqual([e["compass_id"] for e in pinned["events"]],["CMP-cut","CMP-new"])
+
+
+    def test_late_backdated_warning_cannot_reanchor_family(self):
+        old=self.root/M.FREEZES/"CMP-old.json"
+        doc=json.loads(old.read_text());doc.update(compass_id="CMP-late",issued_at_utc="2026-10-06T16:01:00Z")
+        (old.parent/"CMP-late.json").write_text(json.dumps(doc))
+        self.advance_sources()
+        pinned=M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertIn("161414Z",pinned["events"][0]["episode_family_id"])
+
+    def test_nonregular_source_rejected_and_no_output(self):
+        path=self.root/M.FREEZES/"CMP-old.json"
+        (path.parent/"CMP-link.json").symlink_to(path.name)
+        self.advance_sources()
+        with self.assertRaisesRegex(ValueError,"SHADOW_SOURCE_PATH_INVALID"):
+            M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_wrong_tree_rejected_before_publication(self):
+        self.contract["source_hourly_tree"]="a"*40
+        with self.assertRaisesRegex(ValueError,"SHADOW_SOURCE_TREE_MISMATCH"):
+            M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_cross_vintage_alias_rejected(self):
+        path=self.root/M.FREEZES/"CMP-old.json"
+        doc=json.loads(path.read_text());doc["issued_at_utc"]=self.cutoff;path.write_text(json.dumps(doc))
+        self.advance_sources()
+        with self.assertRaisesRegex(ValueError,"SHADOW_FREEZE_ID_COLLISION"):
+            M.publish_shadow(self.root,self.now,self.manifest,self.digest(),self.output)
+        self.assertFalse(self.output.exists())
+
     def digest(self):
         import hashlib
         self.manifest.write_text(json.dumps(self.contract))
