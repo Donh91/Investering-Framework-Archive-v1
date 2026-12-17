@@ -3141,6 +3141,17 @@ def decision_of(body):
     return d
 
 
+def with_root_verdict_shadow(brief):
+    """Optional observation only; the native decision remains authoritative."""
+    try:
+        from s1_root_verdict_v1 import build_root_verdict
+
+        return dict(brief, root_verdict=build_root_verdict(brief))
+    except Exception:  # noqa: BLE001 - optional evidence must not interrupt publication
+        print("S1_ROOT_VERDICT_SHADOW OMITTED")
+        return brief
+
+
 def render_issue(brief):
     """(issue body, decision): the decision block first, then the brief block of render(). The decision is computed
     from the brief AS PUBLISHED (after any shrink), so publish(), the executor and any reader can recompute it from the
@@ -3180,6 +3191,9 @@ def render(brief):
     body = dump(brief)
     if len(body) <= MAX_BODY:
         return body
+    if "root_verdict" in brief:
+        # Optional evidence must never force the authoritative brief to shrink.
+        return render({key: value for key, value in brief.items() if key != "root_verdict"})
     b = json.loads(json.dumps(brief))
     ranked = {x.get("pr") for x in (b.get("ranked") or b["next"])}   # section 0.2i: while the executor is LIVE the list is B.ranked
     for e in b["prs"]:                                         # 1: drop detail of PRs that are not ranked
@@ -4343,7 +4357,7 @@ def main(argv):
         brief["api_calls"] = gh.calls
         brief["generated_at"] = iso(datetime.now(timezone.utc))  # the end of the reads: the age S1 measures starts here
         log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
-        body, _decision = render_issue(brief)
+        body, _decision = render_issue(with_root_verdict_shadow(brief))
         out.write_text(body, encoding="utf-8")
         print(f"S1_TICK_BRIEF_BUILD run={run['id']} main={brief['main']} prs={len(brief['prs'])} next={len(brief['next'])} "
               f"complete={brief['complete']} calls={gh.calls} bytes={len(body)}")
