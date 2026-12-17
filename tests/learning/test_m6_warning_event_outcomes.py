@@ -216,7 +216,22 @@ class M6SourceDataStatusTests(unittest.TestCase):
             doc.pop("data_status")
             p.write_text(json.dumps(doc))
             self.assertEqual(M.eligible_freezes(root, M.parse("2026-10-30T00:00:00Z")), [])   # missing status is not OK
-        self.assertEqual(M.INTEGRITY_REVISION, "v1.3_SOURCE_DATA_STATUS_OK_ONLY")
+        self.assertEqual(M.INTEGRITY_REVISION, "v1.4_EXACT_CLOSE_GRID_POSITIVE_PRICES")
+
+    def test_grid_revision_is_published_without_changing_event_identity(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            M6WarningEventTests().freeze(root, "ELEVATED")
+            now = M.parse("2026-10-06T18:00:00Z")
+            with patch.object(M, "INTEGRITY_REVISION", "v1.3_SOURCE_DATA_STATUS_OK_ONLY"):
+                old_label = M.build(root, now)
+            current = M.build(root, now)
+            self.assertEqual(current["integrity_revision"], "v1.4_EXACT_CLOSE_GRID_POSITIVE_PRICES")
+            self.assertEqual(current["events"][0]["integrity_revision"], current["integrity_revision"])
+            self.assertEqual(old_label["events"][0]["event_id"], current["events"][0]["event_id"])
+            self.assertNotEqual(old_label["integrity_revision"], current["integrity_revision"])
 
 class M6GridTests(unittest.TestCase):
     start=M.parse('2026-12-16T12:00:00Z')
