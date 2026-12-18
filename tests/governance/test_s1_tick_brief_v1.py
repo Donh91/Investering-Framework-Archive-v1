@@ -14,6 +14,7 @@ import unittest
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -133,6 +134,31 @@ def top(brief):
 
 
 class CleanWorld(unittest.TestCase):
+    def test_root_verdict_shadow_preserves_decision(self):
+        brief = brief_of()
+        _, expected = B.render_issue(brief)
+        body, actual = B.render_issue(B.with_root_verdict_shadow(brief))
+        self.assertEqual(actual, expected)
+        self.assertEqual(B.decision_of(body), actual)
+        shadow = B.parse_body(body)["root_verdict"]
+        self.assertEqual(shadow["next_action"], "NONE")
+        self.assertEqual(shadow["preconditions"]["execution_authority"]["state"], "FAIL")
+        self.assertNotIn("root_verdict", brief)
+
+    def test_root_verdict_shadow_does_not_consume_authoritative_body_budget(self):
+        brief = brief_of()
+        plain = B.render(brief)
+        wrapped = B.with_root_verdict_shadow(brief)
+        self.assertIn("root_verdict", B.parse_body(B.render(wrapped)))
+        with patch.object(B, "MAX_BODY", len(plain)):
+            self.assertEqual(B.render(wrapped), plain)
+
+    def test_root_verdict_shadow_failure_preserves_brief(self):
+        brief = brief_of()
+        with patch("s1_root_verdict_v1.build_root_verdict", side_effect=ValueError("test")), patch("builtins.print") as log:
+            self.assertIs(B.with_root_verdict_shadow(brief), brief)
+        log.assert_called_once_with("S1_ROOT_VERDICT_SHADOW OMITTED")
+
     def test_clean_pr_is_the_one_next_action(self):
         b = brief_of()
         self.assertEqual(b["lane"]["state"], "ON")
@@ -990,6 +1016,91 @@ class Publish(unittest.TestCase):
         self.assertEqual(gh.writes[1][1], "issues")                  # a labelled pull request is not the brief issue
 
 
+def origin_pull(pr):
+    n = pr["number"]
+    api = f"https://api.github.com/repos/{B.REPO}"
+    return dict(pr, node_id=f"PR_test_{n}", url=f"{api}/pulls/{n}", issue_url=f"{api}/issues/{n}")
+
+
+def origin_issue(pr, app=None):
+    n = pr["number"]
+    api = f"https://api.github.com/repos/{B.REPO}"
+    return {"id": 789, "number": n, "node_id": pr["node_id"], "url": pr["issue_url"], "repository_url": api,
+            "pull_request": {"url": pr["url"]}, "performed_via_github_app": app}
+
+
+class NativeIssueOrigin(unittest.TestCase):
+    def setUp(self):
+        self.pr = origin_pull(pull())
+        self.app = {"id": 1144995, "slug": "chatgpt-codex-connector"}
+
+    def get_pr(self, issue, pr=None, expected_n=7):
+        class GH:
+            repo = B.REPO
+            def get(self, path):
+                if path != "issues/7":
+                    raise AssertionError(path)
+                return issue
+        return B.pr_with_native_origin(GH(), self.pr if pr is None else pr, expected_n)
+
+    def test_explicit_native_app_prevents_self_review(self):
+        row = self.get_pr(origin_issue(self.pr, self.app))
+        self.assertTrue(B.authorship(row, [], True, [])["codex"])
+        self.assertFalse(B.authorship(self.get_pr(origin_issue(self.pr)), [], True, [])["codex"])
+        claude = {"id": 1236702, "slug": "claude"}
+        claude_pr = self.get_pr(origin_issue(self.pr, claude))
+        self.assertFalse(B.authorship(claude_pr, [], True, [])["codex"])
+        self.assertTrue(B.claude_written(claude_pr, [], True))
+
+    def test_other_authorship_markers_still_win(self):
+        pr = dict(self.pr, body="Codex authored")
+        self.assertTrue(B.authorship(self.get_pr(origin_issue(self.pr), pr), [], True, [])["codex"])
+
+    def test_unbound_issue_never_produces_origin(self):
+        good = origin_issue(self.pr, self.app)
+        for key, old in (("node_id", "PR_wrong"), ("number", 8), ("url", self.pr["url"]), ("repository_url", "other"),
+                         ("pull_request", {"url": "other"}), ("performed_via_github_app", {"id": 1, "slug": self.app["slug"]}),
+                         ("performed_via_github_app", {"id": 1144995, "slug": "wrong"}),
+                         ("performed_via_github_app", {"id": True, "slug": "claude"})):
+            with self.subTest(key=key, bad=old), self.assertRaises(B.PRIssueOriginError):
+                self.get_pr(dict(good, **{key: old}))
+        with self.assertRaises(B.PRIssueOriginError):
+            self.get_pr(good, expected_n=8)
+        with self.assertRaises(B.PRIssueOriginError):
+            self.get_pr({k: v for k, v in good.items() if k != "performed_via_github_app"})
+        with self.assertRaises(B.PRIssueOriginError):
+            self.get_pr(good, dict(self.pr, performed_via_github_app={"id": 1236702, "slug": "claude"}))
+
+    def test_actual_producer_entry_classifies_issue_app_without_a_body_marker(self):
+        w = world()
+        w["pr"][7]["detail"] = self.get_pr(origin_issue(self.pr, self.app))
+        w["pr"][7]["detail"].update(w["pr"][7]["detail2"])
+        entry_ = entry(B.build_brief(w))
+        self.assertTrue(entry_["author"]["codex"])
+        self.assertEqual(entry_["review"]["codex"]["status"], "INADMISSIBLE")
+
+    def test_existing_native_request_does_not_repeat_the_bridge_handoff(self):
+        e = {"author": {"codex": True}, "review": {"codex": {"status": "INADMISSIBLE"}},
+             "thin": {"claude_request_pending": True}}
+        self.assertIsNone(B.review_request_kind(e))
+        e["thin"]["claude_request_pending"] = False
+        self.assertEqual(B.review_request_kind(e), "BRIDGE_REQUEST")
+
+    def test_wrong_self_review_route_blocks_without_reviewer_dispatch(self):
+        D = B.decision_v1
+        e = {"author": {"codex": True, "s1": False}, "review": {"codex": {"status": "INADMISSIBLE"}},
+             "thin": {"claude": "NONE", "claude_written": False}}
+        self.assertEqual(D.review_route(e, D.RECALL_POLICY), (None, "C5:independent_review_required"))
+        e["review"]["codex"]["status"] = "REQUESTED"
+        self.assertEqual(D.review_route(e, D.RECALL_POLICY), (None, "C5:independent_review_required"))
+        e["thin"]["claude"] = "APPROVE"
+        self.assertEqual(D.review_route(e, D.RECALL_POLICY), ("CLAUDE", None))
+        e["thin"]["claude"] = "VETO"
+        self.assertEqual(D.review_route(e, D.RECALL_POLICY), (None, "C5:claude_veto"))
+        e["review"]["codex"]["status"] = "FINDINGS"
+        self.assertEqual(D.review_route(e, D.RECALL_POLICY), (None, "C5:codex_findings"))
+
+
 class CollectReplay(unittest.TestCase):
     """collect() and read_pr() against a recorded-shape fake of the REST API, on this checkout (no network)."""
 
@@ -1011,7 +1122,9 @@ class CollectReplay(unittest.TestCase):
             if path == "branches/main":
                 return {"protected": False, "commit": {"sha": self.main_now}}
             if path == "pulls/7":
-                return self.d["detail"]
+                return origin_pull(self.d["detail"])
+            if path == "issues/7":
+                return origin_issue(origin_pull(self.d["detail"]), self.w.get("opening_app"))
             if path == "issues":                                     # W2b C1b: the previous brief, at this same main
                 return [self.previous_issue()]
             if path == "actions/workflows/s1-executor.yml/runs":     # the executor watchdog (fix round 4; fix round 6: its own workflow)

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from importlib import import_module
+from zipfile import BadZipFile
+
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .package_audit import audit_zip
+from .package_audit import audit_confirmed_final, audit_zip
 from .w30_replay import replay_w30
 
 
@@ -16,6 +19,16 @@ class GateResult:
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)
+
+
+def _confirmed_final_identity() -> tuple[str, int, str]:
+    program = import_module(
+        "04_MARKET_LEARNING.backtests.framework_backtest_readiness_build_v1."
+        "research.global_liquidity_causal_chain_v1.validate_program"
+    )
+    receipt = program.load(program.G02_DELTA)
+    program.validate_g02_observation(receipt)
+    return receipt["filename"], receipt["bytes"], receipt["sha256"]
 
 
 def run_engineering_gates(
@@ -49,9 +62,18 @@ def run_engineering_gates(
     final_master_gate = "BLOCKED"
     final_master_evidence = "corrected final master byte stream not visible"
     if final_master and final_master.exists():
-        final_audit = audit_zip(final_master)
-        final_master_gate = "PASS" if final_audit.status.startswith("PASS") else "FAIL"
-        final_master_evidence = final_audit.status
+        try:
+            identity = _confirmed_final_identity()
+        except (ImportError, OSError, AssertionError, KeyError, TypeError, ValueError, AttributeError):
+            final_master_evidence = "validated source-owner observation unavailable"
+        else:
+            try:
+                verified = audit_confirmed_final(final_master, identity)
+            except (OSError, BadZipFile, ValueError, RuntimeError):
+                verified = False
+            final_master_gate = "PASS" if verified else "FAIL"
+            final_master_evidence = ("confirmed identity and complete detached checksums verified"
+                                     if verified else "final archive identity or integrity failed")
 
     all_engineering_pass = all(result.status.startswith("PASS") for result in gates)
     return {

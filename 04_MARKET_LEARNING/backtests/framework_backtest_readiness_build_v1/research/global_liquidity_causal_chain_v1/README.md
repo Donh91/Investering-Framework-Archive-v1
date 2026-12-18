@@ -14,7 +14,7 @@ It is not designed to prove the claim. It is designed to distinguish:
 
 Claim freeze and causal architecture are complete. Source acquisition and point-in-time engineering are active. Economic tests remain locked by the repository-wide Backtest Readiness Gate.
 
-The 2026-07-29 upload recovery found a complete earlier Backtest History base and append-only continuation chain. The exact previously referenced `183529Z` final binary is still missing, so exact G02 byte integrity and G20 remain blocked.
+The 2026-07-29 upload recovery found a complete earlier Backtest History base and append-only continuation chain. The exact `183529Z` final archive was absent from that July upload set. The owner subsequently accepted its independently verified byte evidence. **G02 is PASS** on main and **G20 is NO**. [G02 release and main readback](https://github.com/Donh91/Investering-Framework-Archive-v1/issues/206#issuecomment-7679085952)
 
 Recovery classification:
 
@@ -67,7 +67,7 @@ No new active test ID, engine or live signal is created.
 1. materialize official Nasdaq, BEA interest-payment, CBO-vintage, Treasury and BIS owner packages;
 2. preserve ALFRED or official release vintages;
 3. execute source-to-normalized parity against the recovered base under separate base and delta namespaces;
-4. reconcile the recovered chain against the reported exact final release if that binary is recovered;
+4. reconcile the recovered chain against the reported exact final release using the accepted final-archive identity;
 5. keep economic execution and the final holdout closed until G20 passes.
 
 ## Authority boundary

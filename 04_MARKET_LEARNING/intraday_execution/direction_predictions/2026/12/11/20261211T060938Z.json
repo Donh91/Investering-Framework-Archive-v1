@@ -1,0 +1,339 @@
+{
+  "authority": {
+    "automatic_rule_changes": false,
+    "candidate_is_portfolio_action": false,
+    "canonical_market_state": false,
+    "shadow_only": true
+  },
+  "contract": "INTRADAY_DIRECTION_PREDICTION_v1",
+  "horizons": {
+    "1H": {
+      "due_at_utc": "2026-12-11T07:00:00Z",
+      "horizon_hours": 1,
+      "minimum_remaining_forward_hours": 0.5,
+      "remaining_forward_hours_at_issue": 0.839201,
+      "source_cutoff_utc": "2026-12-11T06:00:00Z",
+      "status": "ELIGIBLE",
+      "targets": {
+        "BTC": {
+          "calibration_key": "4_of_6",
+          "confidence_status_at_issue": "CALIBRATED",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 66.67,
+          "frozen_calibrated_probability_pct": 58.4,
+          "independent_calibration_samples_at_issue": 99,
+          "start_value": 46614.82,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.166749905981
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -1.3492444929217418
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.6222272310385635
+            },
+            {
+              "direction": "UP",
+              "family": "momentum_acceleration",
+              "value": 0.228467627094
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.481541007231
+            },
+            {
+              "direction": "UP",
+              "family": "taker_change",
+              "value": 0.013126426979333361
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 48.7
+        },
+        "ETH": {
+          "calibration_key": "8_of_8",
+          "confidence_status_at_issue": "EARLY_CALIBRATION",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 100.0,
+          "frozen_calibrated_probability_pct": 44.8,
+          "independent_calibration_samples_at_issue": 27,
+          "start_value": 1444.77,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.490395277879
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -0.8849739653007949
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.5341718454756172
+            },
+            {
+              "direction": "DOWN",
+              "family": "momentum_acceleration",
+              "value": -0.3587057049872333
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.454075630345
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_change",
+              "value": -0.07455531255500003
+            },
+            {
+              "direction": "DOWN",
+              "family": "ethbtc_1h",
+              "value": -0.353697749196
+            },
+            {
+              "direction": "DOWN",
+              "family": "breadth_balance",
+              "value": 0.18
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 27.6
+        }
+      }
+    },
+    "24H": {
+      "due_at_utc": "2026-12-12T06:00:00Z",
+      "horizon_hours": 24,
+      "minimum_remaining_forward_hours": 12.0,
+      "remaining_forward_hours_at_issue": 23.839201,
+      "source_cutoff_utc": "2026-12-11T06:00:00Z",
+      "status": "ELIGIBLE",
+      "targets": {
+        "BTC": {
+          "calibration_key": "4_of_6",
+          "confidence_status_at_issue": "CALIBRATED",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 66.67,
+          "frozen_calibrated_probability_pct": 58.6,
+          "independent_calibration_samples_at_issue": 56,
+          "start_value": 46614.82,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.166749905981
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -1.3492444929217418
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.6222272310385635
+            },
+            {
+              "direction": "UP",
+              "family": "momentum_acceleration",
+              "value": 0.228467627094
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.481541007231
+            },
+            {
+              "direction": "UP",
+              "family": "taker_change",
+              "value": 0.013126426979333361
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 45.9
+        },
+        "ETH": {
+          "calibration_key": "8_of_8",
+          "confidence_status_at_issue": "EARLY_CALIBRATION",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 100.0,
+          "frozen_calibrated_probability_pct": 37.9,
+          "independent_calibration_samples_at_issue": 27,
+          "start_value": 1444.77,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.490395277879
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -0.8849739653007949
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.5341718454756172
+            },
+            {
+              "direction": "DOWN",
+              "family": "momentum_acceleration",
+              "value": -0.3587057049872333
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.454075630345
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_change",
+              "value": -0.07455531255500003
+            },
+            {
+              "direction": "DOWN",
+              "family": "ethbtc_1h",
+              "value": -0.353697749196
+            },
+            {
+              "direction": "DOWN",
+              "family": "breadth_balance",
+              "value": 0.18
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 21.5
+        }
+      }
+    },
+    "4H": {
+      "due_at_utc": "2026-12-11T10:00:00Z",
+      "horizon_hours": 4,
+      "minimum_remaining_forward_hours": 2.0,
+      "remaining_forward_hours_at_issue": 3.839201,
+      "source_cutoff_utc": "2026-12-11T06:00:00Z",
+      "status": "ELIGIBLE",
+      "targets": {
+        "BTC": {
+          "calibration_key": "4_of_6",
+          "confidence_status_at_issue": "CALIBRATED",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 66.67,
+          "frozen_calibrated_probability_pct": 54.8,
+          "independent_calibration_samples_at_issue": 102,
+          "start_value": 46614.82,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.166749905981
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -1.3492444929217418
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.6222272310385635
+            },
+            {
+              "direction": "UP",
+              "family": "momentum_acceleration",
+              "value": 0.228467627094
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.481541007231
+            },
+            {
+              "direction": "UP",
+              "family": "taker_change",
+              "value": 0.013126426979333361
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 45.2
+        },
+        "ETH": {
+          "calibration_key": "8_of_8",
+          "confidence_status_at_issue": "EARLY_CALIBRATION",
+          "direction": "DOWN",
+          "evidence_agreement_pct": 100.0,
+          "frozen_calibrated_probability_pct": 52.1,
+          "independent_calibration_samples_at_issue": 46,
+          "start_value": 1444.77,
+          "votes": [
+            {
+              "direction": "DOWN",
+              "family": "return_1h",
+              "value": -0.490395277879
+            },
+            {
+              "direction": "DOWN",
+              "family": "return_4h",
+              "value": -0.8849739653007949
+            },
+            {
+              "direction": "DOWN",
+              "family": "session_vwap",
+              "value": -0.5341718454756172
+            },
+            {
+              "direction": "DOWN",
+              "family": "momentum_acceleration",
+              "value": -0.3587057049872333
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_balance",
+              "value": 0.454075630345
+            },
+            {
+              "direction": "DOWN",
+              "family": "taker_change",
+              "value": -0.07455531255500003
+            },
+            {
+              "direction": "DOWN",
+              "family": "ethbtc_1h",
+              "value": -0.353697749196
+            },
+            {
+              "direction": "DOWN",
+              "family": "breadth_balance",
+              "value": 0.18
+            }
+          ],
+          "wilson_lower_95_pct_at_issue": 38.1
+        }
+      }
+    }
+  },
+  "hourly_sequence_run_id": "HOURLY_SEQUENCE_20261211T060757Z_f8ecee9e66af",
+  "issued_at_utc": "2026-12-11T06:09:38.875575Z",
+  "production_context": {
+    "commit_sha": "9b333a02d22dd1ec9d5c86e979d5f2d0317a3f02",
+    "event": "workflow_dispatch",
+    "ref": "refs/heads/main",
+    "repository": "Donh91/Investering-Framework-Archive-v1",
+    "run_attempt": "1",
+    "run_id": "48725713340"
+  },
+  "registered_test_id": "INTRADAY_DIRECTION_CONFIDENCE_V1",
+  "registration_receipt_sha256": "a61938f9b772f204ab0d5bc1e11798e51ee313bf1e1857f3d6bafd7b6bdf66d2",
+  "source_candle_open_utc": "2026-12-11T05:00:00+00:00",
+  "source_lag_minutes": 9.648,
+  "source_observation_semantics": "CLOSED_1H_CANDLE_CLOSE_OBSERVABLE_TIME",
+  "source_price_observation_utc": "2026-12-11T06:00:00Z"
+}
