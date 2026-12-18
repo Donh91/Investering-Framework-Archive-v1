@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-18T10:11:29Z",
+  "generated_at_utc": "2026-12-18T10:59:30Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,31 +13,7 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": {
-    "evidence_against": [
-      "Each workflow has only one recent failure and a failure streak of 1, which does not establish a persistent defect.",
-      "The workflows have different latest head SHAs; the supplied data does not establish a shared dependency failure.",
-      "No error logs, failed-step details, or dependency-health evidence are supplied."
-    ],
-    "evidence_for": [
-      "Both scheduled workflows report LATEST_RUN_FAILED.",
-      "Both items list framework-main-writer as the writer group and DIRECT_MAIN as the write target class.",
-      "Each failure already has an OBSERVED remediation state; no new remediation authority is indicated."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "cycle-navigator-weekly-publication.yml: cause is undetermined. A one-off transient execution failure is plausible, but missing run diagnostics prevent distinguishing it from a dependency issue or code defect.",
-      "daily-settled-etf-calibration.yml: cause is undetermined. A one-off transient execution failure is plausible, but missing run diagnostics prevent distinguishing it from a dependency issue or code defect.",
-      "The shared writer group is a possible inspection overlap, not evidence that the failures share a cause."
-    ],
-    "status": "DEGRADED",
-    "summary": "Batch as two isolated, single-occurrence failures for initial inspection. The supplied evidence is insufficient to classify either root cause; retain their existing OBSERVED states. The existing framework-main-writer group should inspect the failed run details next.",
-    "uncertainties": [
-      "Failed job and step names, error messages, and logs are absent for both runs.",
-      "Dependency availability and workflow-specific ownership beyond the supplied writer group are not provided.",
-      "Whether either failure was transient cannot be confirmed from run counts alone."
-    ]
-  },
+  "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
   "plan_fingerprint": "becfcd179ee497e0249f3b7147450111400a6fc3979d3ff04f73f29ef467f21f",
   "routing_summary": {
@@ -53,5 +29,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-17T20:41:54.751874Z"
+  "source_health_generated_at_utc": "2026-12-18T10:42:15.634097Z"
 }
