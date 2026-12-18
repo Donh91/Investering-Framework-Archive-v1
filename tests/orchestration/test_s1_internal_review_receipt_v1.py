@@ -120,6 +120,12 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(project(other)["status"], "NATIVE_STOP_UNCHANGED")
         other = dict(entry, thin={"claude": "VETO"})
         self.assertEqual(project(other)["native_c5_gate"], "C5:claude_veto")
+        for author in ({"s1": False}, {"s1": False, "codex": None},
+                       {"s1": False, "codex": 0}):
+            unknown = dict(entry, author=author, review={"codex": {"status": "FINAL"}})
+            projected = project(unknown)
+            self.assertEqual(projected["status"], "CODEX_AUTHORSHIP_UNPROVEN")
+            self.assertFalse(projected["internal_c5_candidate"])
         accepted = dict(entry, author={"codex": False, "s1": False},
                         review={"codex": {"status": "FINAL"}})
         self.assertEqual(project(accepted)["status"], "NATIVE_ROUTE_UNCHANGED")

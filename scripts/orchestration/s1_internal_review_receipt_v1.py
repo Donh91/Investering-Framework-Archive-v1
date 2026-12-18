@@ -142,6 +142,8 @@ def project_c5(entry, receipt, *, legacy_review_route, policy, fallback="OFF",
     author = entry.get("author")
     if not isinstance(author, dict) or author.get("s1") is not False:
         return dict(report, status="S1_AUTHORSHIP_UNPROVEN")
+    if type(author.get("codex")) is not bool:
+        return dict(report, status="CODEX_AUTHORSHIP_UNPROVEN")
     check = assess(receipt, target=target, public_key=public_key, now=now,
                    active_veto=active_veto)
     if check["status"] != "SHADOW_CONTRACT_MATCH":
