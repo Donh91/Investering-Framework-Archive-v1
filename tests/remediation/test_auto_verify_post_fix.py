@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.remediation.auto_verify_post_fix import verify, evaluate_predicate
+from scripts.remediation.auto_verify_post_fix import verify, evaluate_predicate, github_artifact_provider
 from scripts.health.automation_health_resolution import record_status
 
 
@@ -507,7 +507,11 @@ SNAPSHOT_SPEC = {
     "snapshot_commit_subject": "ops: refresh operations dashboard {run_id}",
     "snapshot_commit_author": BOT,
     "snapshot_fields": SNAPSHOT_FIELDS,
+    "producer_artifact": {"name": "operations-dashboard-{run_id}",
+                          "member": "research/operations_dashboard/LATEST_OPERATIONS_DASHBOARD.json"},
 }
+# What each run's own upload-artifact step holds: the dashboard bytes that run built.
+PRODUCED: dict[tuple[str, int], bytes] = {}
 
 
 def _dashboard(status: str = "PASS", *, handoff: str | None = None) -> dict:
@@ -534,6 +538,7 @@ def _publish(root: Path, run_id: int, dashboard: dict | None, *, author: str = B
     else:
         # Like the real dashboard, every refresh differs (generated_at_utc).
         (root / "LATEST_OPERATIONS_DASHBOARD.json").write_text(json.dumps({**dashboard, "generated_at_utc": f"run-{run_id}-{author}"}))
+        PRODUCED[(str(root), run_id)] = (root / "LATEST_OPERATIONS_DASHBOARD.json").read_bytes()
     git(root, "add", ".")
     git(root, "-c", f"user.name={author}", "commit", "-m", subject or f"ops: refresh operations dashboard {run_id}")
     return git(root, "rev-parse", "HEAD")
@@ -557,8 +562,18 @@ def _two_natural_runs(root: Path, *, first: dict | None = None, second: dict | N
     return {"merge_commit_sha": merge_sha}, runs
 
 
-def _assess(root: Path, task: dict, runs: list[dict], spec: dict | None = None):
-    return evaluate_predicate(root, task, spec or SNAPSHOT_SPEC, lambda _workflow: runs)
+def _honest_artifacts(root: Path):
+    """The producer evidence each run uploaded: present only when that run built a dashboard."""
+    def load(run_id: int, name: str, member: str, head_sha: str):
+        assert name == f"operations-dashboard-{run_id}" and member == SNAPSHOT_SPEC["producer_artifact"]["member"]
+        data = PRODUCED.get((str(root), int(run_id)))
+        return (data, f"artifact={run_id}") if data is not None else (None, "PRODUCER_ARTIFACT_MISSING")
+    return load
+
+
+def _assess(root: Path, task: dict, runs: list[dict], spec: dict | None = None, artifacts=None):
+    return evaluate_predicate(root, task, spec or SNAPSHOT_SPEC, lambda _workflow: runs,
+                              artifact_provider=_honest_artifacts(root) if artifacts is None else artifacts)
 
 
 def test_run_snapshots_pass_when_each_natural_run_has_its_own_passing_snapshot(tmp_path: Path):
@@ -648,7 +663,9 @@ def test_run_snapshot_rejects_missing_fields_invalid_spec_and_bad_floor(tmp_path
     ok, evidence = _assess(tmp_path, task, runs)
     assert ok is False and "source_status.latest_handoff=<missing>" in evidence
     for broken in ({"snapshot_fields": {}}, {"snapshot_commit_subject": "ops: refresh"},
-                   {"snapshot_commit_author": ""}, {"snapshot_path": ""}):
+                   {"snapshot_commit_author": ""}, {"snapshot_path": ""}, {"producer_artifact": None},
+                   {"producer_artifact": {"name": "operations-dashboard", "member": "x.json"}},
+                   {"producer_artifact": {"name": "operations-dashboard-{run_id}", "member": ""}}):
         ok, evidence = _assess(tmp_path, task, runs, {**SNAPSHOT_SPEC, **broken})
         assert ok is False and "INVALID_SNAPSHOT_SPEC" in evidence, broken
     ok, evidence = _assess(tmp_path, task, runs, {**SNAPSHOT_SPEC, "after_sha": "0" * 40})
@@ -677,6 +694,7 @@ def test_pointer_truth_spec_binds_natural_runs_to_their_own_snapshots():
     assert bound["workflow"] == "operations-dashboard.yml" and bound["count"] == 2
     assert bound["after_sha"] == "59cebf63bf6bdc44f00358346d5c1b4b7f3a64d5"
     assert bound["snapshot_fields"] == SNAPSHOT_FIELDS
+    assert bound["producer_artifact"] == SNAPSHOT_SPEC["producer_artifact"]
     # Every earlier gate is kept unchanged as an extra condition.
     assert entry["predicates"][1:] == [
         {"kind": "N_CONSECUTIVE_SUCCESSFUL_RUNS", "workflow": "operations-dashboard.yml", "count": 2,
@@ -684,3 +702,100 @@ def test_pointer_truth_spec_binds_natural_runs_to_their_own_snapshots():
         *({"kind": "JSON_PATH_EQUALS", "path": "LATEST_OPERATIONS_DASHBOARD.json", "field": field, "value": value}
           for field, value in SNAPSHOT_FIELDS.items()),
     ]
+
+
+# --- Astra #2502/7837988964: positive producer evidence for the exact run -----
+
+def test_a_successful_no_write_run_is_not_credited_with_a_later_matching_commit(tmp_path: Path):
+    """Negative control: run 102 succeeded without committing (its build equalled main), and a later
+    descendant commit carries its subject and bot author. Only the run's own artifact can tell them apart."""
+    task, runs = _two_natural_runs(tmp_path)
+    built_by_102 = PRODUCED[(str(tmp_path), 102)]
+    git(tmp_path, "reset", "-q", "--hard", "HEAD~1")  # run 102 wrote nothing
+    PRODUCED[(str(tmp_path), 102)] = (tmp_path / "LATEST_OPERATIONS_DASHBOARD.json").read_bytes()
+    (tmp_path / "later.txt").write_text("later\n")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "later work")
+    (tmp_path / "LATEST_OPERATIONS_DASHBOARD.json").write_bytes(built_by_102)  # matching but not 102's publication
+    git(tmp_path, "add", ".")
+    git(tmp_path, "-c", f"user.name={BOT}", "commit", "-m", "ops: refresh operations dashboard 102")
+    ok, evidence = _assess(tmp_path, task, runs)
+    assert ok is False and "102:PRODUCER_ARTIFACT_MISMATCH" in evidence, evidence
+
+
+def test_missing_ambiguous_or_unreadable_producer_evidence_holds(tmp_path: Path):
+    task, runs = _two_natural_runs(tmp_path)
+    for reason in ("PRODUCER_ARTIFACT_MISSING", "PRODUCER_ARTIFACT_AMBIGUOUS=2", "PRODUCER_ARTIFACT_EXPIRED",
+                   "PRODUCER_ARTIFACT_UNREADABLE:URLError"):
+        ok, evidence = _assess(tmp_path, task, runs, artifacts=lambda *_a, r=reason: (None, r))
+        assert ok is False and f"102:{reason}" in evidence and f"101:{reason}" in evidence, evidence
+    ok, evidence = evaluate_predicate(tmp_path, task, SNAPSHOT_SPEC, lambda _w: runs)
+    assert ok is False and "102:PRODUCER_EVIDENCE_UNAVAILABLE" in evidence, evidence
+
+
+def test_producer_evidence_binds_the_exact_snapshot_bytes(tmp_path: Path):
+    task, runs = _two_natural_runs(tmp_path)
+    honest = _honest_artifacts(tmp_path)
+    ok, evidence = _assess(tmp_path, task, runs)
+    assert ok is True and "artifact=102" in evidence and "artifact=101" in evidence, evidence
+    # One changed byte, or the same JSON re-serialised, is not the run's publication.
+    for tamper in (lambda b: b + b"\n",
+                   lambda b: json.dumps(json.loads(b), indent=1).encode()):
+        def tampered(run_id, name, member, head_sha, t=tamper):
+            data, detail = honest(run_id, name, member, head_sha)
+            return (t(data) if run_id == 101 else data), detail
+        ok, evidence = _assess(tmp_path, task, runs, artifacts=tampered)
+        assert ok is False and "101:PRODUCER_ARTIFACT_MISMATCH" in evidence, evidence
+
+
+class _Response:
+    def __init__(self, body: bytes, status: int = 200, location: str | None = None):
+        self.body, self.status, self.headers = body, status, {"Location": location} if location else {}
+    def read(self):
+        return self.body
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+
+
+def _zip(member: str, data: bytes) -> bytes:
+    import io, zipfile
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(member, data)
+    return buffer.getvalue()
+
+
+def test_github_artifact_provider_reads_one_live_artifact_and_never_sends_the_token_to_storage():
+    member = SNAPSHOT_SPEC["producer_artifact"]["member"]
+    row = {"id": 9, "name": "operations-dashboard-7", "expired": False,
+           "archive_download_url": "https://api.github.com/repos/o/r/actions/artifacts/9/zip",
+           "workflow_run": {"id": 7, "head_sha": "a" * 40}}
+    seen: list = []
+
+    def run(listing: list, zip_bytes: bytes = _zip(member, b"{}\n")):
+        seen.clear()
+
+        def fake_open(request, timeout=30):
+            seen.append((request.full_url, request.get_header("Authorization")))
+            if "/runs/7/artifacts" in request.full_url:
+                return _Response(json.dumps({"total_count": len(listing), "artifacts": listing}).encode())
+            if request.full_url == row["archive_download_url"]:
+                return _Response(b"", 302, "https://storage.example/blob?sig=x")
+            return _Response(zip_bytes)
+
+        with patch("scripts.remediation.auto_verify_post_fix._open_no_redirect", side_effect=fake_open):
+            return github_artifact_provider("o/r", "TOKEN")(7, "operations-dashboard-7", member, "a" * 40)
+
+    assert run([row]) == (b"{}\n", "artifact=9")
+    assert seen[-1] == ("https://storage.example/blob?sig=x", None)
+    assert all(auth == "Bearer TOKEN" for url, auth in seen[:-1])
+    assert run([]) == (None, "PRODUCER_ARTIFACT_MISSING")
+    assert run([row, {**row, "id": 10}]) == (None, "PRODUCER_ARTIFACT_AMBIGUOUS=2")
+    assert run([{**row, "expired": True}]) == (None, "PRODUCER_ARTIFACT_EXPIRED")
+    assert run([{**row, "workflow_run": {"id": 8, "head_sha": "a" * 40}}]) == (None, "PRODUCER_ARTIFACT_FOREIGN_RUN")
+    assert run([{**row, "workflow_run": {"id": 7, "head_sha": "b" * 40}}]) == (None, "PRODUCER_ARTIFACT_FOREIGN_RUN")
+    assert run([{**row, "name": "operations-dashboard-70"}]) == (None, "PRODUCER_ARTIFACT_MISSING")
+    assert run([row], _zip("other.json", b"{}")) == (None, "PRODUCER_ARTIFACT_MEMBER_MISSING")
+    assert run([row], b"not a zip")[1].startswith("PRODUCER_ARTIFACT_UNREADABLE:")

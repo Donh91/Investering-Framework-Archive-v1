@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -57,6 +60,70 @@ def github_run_provider(repository: str, token: str) -> Callable[[str], list[dic
             value = json.loads(response.read().decode("utf-8"))
         runs = value.get("workflow_runs", []) if isinstance(value, dict) else []
         return runs if isinstance(runs, list) else []
+    return load
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # surface the 302 so the token never follows it
+        return None
+
+
+def _open_no_redirect(request: urllib.request.Request, timeout: int = 30):
+    try:
+        return urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (301, 302, 303, 307, 308):
+            return exc
+        raise
+
+
+ArtifactProvider = Callable[[int, str, str, str], "tuple[bytes | None, str]"]
+
+
+def github_artifact_provider(repository: str, token: str) -> ArtifactProvider:
+    """The exact bytes a run uploaded as its own producer artifact, or (None, reason).
+
+    Exactly one unexpired artifact with that name, recorded for this run and head, else HOLD. The
+    archive URL redirects to storage: the token goes only to api.github.com, never to the redirect."""
+    api_headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "framework-post-fix-verifier",
+    }
+
+    def load(run_id: int, name: str, member: str, head_sha: str) -> tuple[bytes | None, str]:
+        try:
+            query = urllib.parse.urlencode({"name": name, "per_page": 100})
+            url = f"https://api.github.com/repos/{repository}/actions/runs/{int(run_id)}/artifacts?{query}"
+            with _open_no_redirect(urllib.request.Request(url, headers=api_headers)) as response:
+                listing = json.loads(response.read().decode("utf-8"))
+            rows = [row for row in (listing.get("artifacts") or []) if isinstance(row, dict) and row.get("name") == name]
+            if not rows:
+                return None, "PRODUCER_ARTIFACT_MISSING"
+            if len(rows) > 1:
+                return None, f"PRODUCER_ARTIFACT_AMBIGUOUS={len(rows)}"
+            row = rows[0]
+            if row.get("expired") is not False:
+                return None, "PRODUCER_ARTIFACT_EXPIRED"
+            origin = row.get("workflow_run") if isinstance(row.get("workflow_run"), dict) else {}
+            if origin.get("id") != int(run_id) or origin.get("head_sha") != head_sha:
+                return None, "PRODUCER_ARTIFACT_FOREIGN_RUN"
+            download = str(row.get("archive_download_url") or "")
+            if not download.startswith(f"https://api.github.com/repos/{repository}/actions/artifacts/"):
+                return None, "PRODUCER_ARTIFACT_FOREIGN_RUN"
+            with _open_no_redirect(urllib.request.Request(download, headers=api_headers)) as response:
+                location = response.headers.get("Location") if response.status in (301, 302, 303, 307, 308) else None
+                archive = None if location else response.read()
+            if location:
+                with _open_no_redirect(urllib.request.Request(location, headers={"User-Agent": api_headers["User-Agent"]})) as response:
+                    archive = response.read()
+            with zipfile.ZipFile(io.BytesIO(archive or b"")) as bundle:
+                if member not in bundle.namelist():
+                    return None, "PRODUCER_ARTIFACT_MEMBER_MISSING"
+                return bundle.read(member), f"artifact={row.get('id')}"
+        except Exception as exc:  # any read failure is HOLD, never a pass
+            return None, f"PRODUCER_ARTIFACT_UNREADABLE:{type(exc).__name__}"
     return load
 
 
@@ -150,6 +217,11 @@ def run_snapshot_commit(repo_root: Path, subject: str, author: str, path: str, r
     return commit, ""
 
 
+def snapshot_bytes(repo_root: Path, commit: str, path: str) -> bytes | None:
+    proc = subprocess.run(["git", "-C", str(repo_root), "show", f"{commit}:{path}"], capture_output=True, check=False)
+    return proc.stdout if proc.returncode == 0 else None
+
+
 def read_snapshot(repo_root: Path, commit: str, path: str) -> Any:
     proc = subprocess.run(
         ["git", "-C", str(repo_root), "show", f"{commit}:{path}"],
@@ -170,6 +242,8 @@ def evaluate_predicate(
     task: dict[str, Any],
     predicate: dict[str, Any],
     run_provider: Callable[[str], list[dict[str, Any]]],
+    *,
+    artifact_provider: ArtifactProvider | None = None,
 ) -> tuple[bool, str]:
     kind = str(predicate.get("kind") or "")
     if kind == "N_CONSECUTIVE_SUCCESSFUL_RUNS":
@@ -208,7 +282,11 @@ def evaluate_predicate(
         template = str(predicate.get("snapshot_commit_subject") or "")
         author = str(predicate.get("snapshot_commit_author") or "")
         fields = predicate.get("snapshot_fields")
-        if not path or "{run_id}" not in template or not author or not isinstance(fields, dict) or not fields:
+        producer = predicate.get("producer_artifact") if isinstance(predicate.get("producer_artifact"), dict) else {}
+        artifact_name = str(producer.get("name") or "")
+        artifact_member = str(producer.get("member") or "")
+        if (not path or "{run_id}" not in template or not author or not isinstance(fields, dict) or not fields
+                or "{run_id}" not in artifact_name or not artifact_member):
             return False, f"{workflow}: INVALID_SNAPSHOT_SPEC"
         failures: list[str] = []
         bound: list[str] = []
@@ -221,6 +299,20 @@ def evaluate_predicate(
             commit, problem = run_snapshot_commit(repo_root, subject, author, path, str(row.get("head_sha") or ""))
             if problem:
                 failures.append(f"{run_id}:{problem}")
+                continue
+            # Positive producer evidence: the run's own artifact must hold exactly the bytes of this
+            # commit. A run that succeeded without writing, or a later commit that merely matches the
+            # subject and author, is never credited to the run. Absent or ambiguous evidence is HOLD.
+            if artifact_provider is None:
+                failures.append(f"{run_id}:PRODUCER_EVIDENCE_UNAVAILABLE")
+                continue
+            produced, artifact = artifact_provider(int(run_id), artifact_name.replace("{run_id}", str(run_id)),
+                                                   artifact_member, str(row.get("head_sha") or ""))
+            if produced is None:
+                failures.append(f"{run_id}:{artifact}")
+                continue
+            if produced != snapshot_bytes(repo_root, commit, path):
+                failures.append(f"{run_id}:PRODUCER_ARTIFACT_MISMATCH")
                 continue
             snapshot = read_snapshot(repo_root, commit, path)
             if not isinstance(snapshot, dict):
@@ -238,7 +330,7 @@ def evaluate_predicate(
             if mismatched:
                 failures.append(f"{run_id}:{commit[:12]}:" + ",".join(mismatched))
                 continue
-            bound.append(f"{run_id}#1@{commit}")
+            bound.append(f"{run_id}#1@{commit}/{artifact}")
         ok = count > 0 and len(sample) == count and not failures
         detail = "PASS" if not failures else ";".join(failures)
         return ok, f"{workflow}: first_attempt_schedule_snapshots evidence_floor={evidence_floor} bound={len(bound)}/{count} snapshots={','.join(bound)} checks={detail}"
@@ -322,6 +414,7 @@ def verify(
     run_provider: Callable[[str], list[dict[str, Any]]],
     *,
     write: bool = True,
+    artifact_provider: ArtifactProvider | None = None,
 ) -> dict[str, Any]:
     state = read_json(repo_root / "LATEST_CODEX_EXECUTION_STATE.json", {}) or {}
     specs = read_json(specs_path, {}) or {}
@@ -370,7 +463,7 @@ def verify(
         checks: list[dict[str, Any]] = []
         passed = True
         for predicate in spec.get("predicates", []):
-            ok, evidence = evaluate_predicate(repo_root, task, predicate, run_provider)
+            ok, evidence = evaluate_predicate(repo_root, task, predicate, run_provider, artifact_provider=artifact_provider)
             checks.append({"kind": predicate.get("kind"), "pass": ok, "evidence": evidence})
             passed = passed and ok
         if not checks or not passed:
@@ -420,11 +513,13 @@ def main() -> None:
         fixture_path = args.workflow_runs_fixture if args.workflow_runs_fixture.is_absolute() else args.repo_root / args.workflow_runs_fixture
         fixture = read_json(fixture_path, {}) or {}
         provider = lambda workflow: list(fixture.get(workflow, []))
+        artifacts = None  # a fixture never stands in for producer evidence: those predicates HOLD
     else:
         if not args.repository or not args.token:
             raise ValueError("GITHUB_REPOSITORY_AND_TOKEN_REQUIRED")
         provider = github_run_provider(args.repository, args.token)
-    report = verify(args.repo_root, specs_path, provider, write=not args.dry_run)
+        artifacts = github_artifact_provider(args.repository, args.token)
+    report = verify(args.repo_root, specs_path, provider, write=not args.dry_run, artifact_provider=artifacts)
     out = args.repo_root / "research/codex/post_fix_verification/LATEST.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
