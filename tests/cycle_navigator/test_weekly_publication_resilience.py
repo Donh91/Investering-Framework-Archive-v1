@@ -475,16 +475,26 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
     assert result[0]["x_ready_markdown"] == value["x_ready_markdown"]
 
 
-def test_oracle_native_workflows_do_not_enable_issuer_or_receipt_followup():
-    # The reviewed opt-ins are not set by a repository workflow. A later
-    # authorized activation must change this contract and review its evidence.
+def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
+    # A variable, secret, duplicate, or any other workflow occurrence is not admission.
     workflows = ROOT / ".github" / "workflows"
-    files = sorted(p for p in workflows.iterdir() if p.suffix in (".yml", ".yaml"))
-    assert files
-    for path in files:
-        text = path.read_text()
-        assert "CN_EXPERIMENTAL_STRATEGIC_V2" not in text, path.name
-        assert "CN_ORACLE_RECEIPT_FOLLOWUP" not in text, path.name
+    flags = {
+        "CN_EXPERIMENTAL_STRATEGIC_V2": ("cycle-navigator-weekly-publication.yml",
+                                         "Build Cycle Navigator from final Master Monday"),
+        "CN_ORACLE_RECEIPT_FOLLOWUP": ("compass-outcomes.yml", "Mature eligible outcomes only"),
+    }
+    for flag, (file_name, step) in flags.items():
+        seen = []
+        for path in sorted(workflows.iterdir()):
+            if path.suffix not in (".yml", ".yaml"):
+                continue
+            current = None
+            for line in path.read_text().splitlines():
+                if line.startswith("      - name: "):
+                    current = line[len("      - name: "):]
+                if flag in line:
+                    seen.append((path.name, current, line))
+        assert seen == [(file_name, step, f"          {flag}: '0'")]
 
 
 @pytest.mark.parametrize("proof_available", [False, True])

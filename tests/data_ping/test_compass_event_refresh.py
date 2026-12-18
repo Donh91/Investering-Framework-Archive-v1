@@ -779,6 +779,8 @@ REPO = Path(__file__).resolve().parents[2]
 SCOREBOARD = REPO / "06_RESEARCH_LAB" / "scoreboard_1596"
 REGISTRATIONS = SCOREBOARD / "registrations"
 REGISTRATION_IDS = ("E1_CN_DAILY_CLOSE_BAND_v1", "P1_GATE_4W_v1", "P1_KILL_8W_v1", "RISK_STATE_BRIER_v1")
+# Registrations locked after the WO-CN2-01 batch, each with its own lock deadline (WO-CN2-06: RISK_VDR_v1).
+LATER_REGISTRATION_DEADLINES = {"RISK_VDR_v1": datetime(2026, 12, 14, tzinfo=timezone.utc)}
 
 
 def _canonical(obj):
@@ -877,21 +879,24 @@ def _binomial_tail(wins, n):
 
 
 class ScoreboardRegistrationLockTests(unittest.TestCase):
-    """WO-CN2-01: four locked registrations plus their sha256 index."""
+    """WO-CN2-01: four locked registrations plus their sha256 index; later registrations carry their own deadline."""
 
     @classmethod
     def setUpClass(cls):
         cls.schema = json.loads((SCOREBOARD / "REGISTRATION_SCHEMA_v1.json").read_text(encoding="utf-8"))
         cls.raw = {i: (REGISTRATIONS / f"{i}.json").read_bytes() for i in REGISTRATION_IDS}
         cls.regs = {i: json.loads(b) for i, b in cls.raw.items()}
+        cls.later_raw = {i: (REGISTRATIONS / f"{i}.json").read_bytes() for i in LATER_REGISTRATION_DEADLINES}
+        cls.all_regs = {**cls.regs, **{i: json.loads(b) for i, b in cls.later_raw.items()}}
         cls.index = json.loads((REGISTRATIONS / "REGISTRY_INDEX.json").read_text(encoding="utf-8"))
 
-    def test_registration_files_are_exactly_the_four_plus_index(self):
+    def test_registration_files_are_exactly_the_four_plus_later_ones_plus_index(self):
         names = sorted(p.name for p in REGISTRATIONS.iterdir())
-        self.assertEqual(names, sorted([f"{i}.json" for i in REGISTRATION_IDS] + ["REGISTRY_INDEX.json"]))
+        self.assertEqual(names, sorted([f"{i}.json" for i in (*REGISTRATION_IDS, *LATER_REGISTRATION_DEADLINES)]
+                                       + ["REGISTRY_INDEX.json"]))
 
     def test_registrations_validate_against_schema_stdlib(self):
-        for rid, doc in self.regs.items():
+        for rid, doc in self.all_regs.items():
             with self.subTest(rid=rid):
                 self.assertEqual(_schema_errors(doc, self.schema), [])
                 self.assertEqual(doc["id"], rid)
@@ -915,12 +920,12 @@ class ScoreboardRegistrationLockTests(unittest.TestCase):
             self.skipTest("jsonschema not installed; stdlib validator covers this job")
         validator = jsonschema.Draft202012Validator(self.schema)
         jsonschema.Draft202012Validator.check_schema(self.schema)
-        for rid, doc in self.regs.items():
+        for rid, doc in self.all_regs.items():
             with self.subTest(rid=rid):
                 self.assertEqual([e.message for e in validator.iter_errors(doc)], [])
 
     def test_prereg_sha256_is_the_canonical_body_hash(self):
-        for rid, doc in self.regs.items():
+        for rid, doc in self.all_regs.items():
             with self.subTest(rid=rid):
                 body = {k: v for k, v in doc.items() if k != "prereg_sha256"}
                 self.assertEqual(doc["prereg_sha256"], hashlib.sha256(_canonical(body)).hexdigest())
@@ -928,7 +933,8 @@ class ScoreboardRegistrationLockTests(unittest.TestCase):
     def test_index_sha256_matches_every_registered_file(self):
         self.assertEqual(self.index["contract"], "SCOREBOARD_1596_REGISTRY_INDEX_v1")
         entries = {e["path"]: e for e in self.index["entries"]}
-        expected = {f"06_RESEARCH_LAB/scoreboard_1596/registrations/{i}.json" for i in REGISTRATION_IDS}
+        expected = {f"06_RESEARCH_LAB/scoreboard_1596/registrations/{i}.json"
+                    for i in (*REGISTRATION_IDS, *LATER_REGISTRATION_DEADLINES)}
         expected.add("06_RESEARCH_LAB/scoreboard_1596/REGISTRATION_SCHEMA_v1.json")
         self.assertEqual(set(entries), expected)
         for rel, entry in entries.items():
@@ -965,6 +971,21 @@ class ScoreboardRegistrationLockTests(unittest.TestCase):
             year, week = self.regs[rid]["first_week"].split("-W")
             monday = datetime.fromisocalendar(int(year), int(week), 1).replace(tzinfo=timezone.utc)
             self.assertEqual(monday, datetime(2026, 12, 7, tzinfo=timezone.utc))
+
+    def test_later_registrations_locked_before_their_own_first_week(self):
+        for rid, deadline in LATER_REGISTRATION_DEADLINES.items():
+            with self.subTest(rid=rid):
+                doc = self.all_regs[rid]
+                self.assertIsNone(doc["locked_at_utc"])
+                self.assertEqual(doc["lock_effective"], "FIRST_MAIN_COMMIT_CONTAINING_THIS_BLOB")
+                self.assertEqual(datetime.fromisoformat(doc["lock_deadline_utc"].replace("Z", "+00:00")), deadline)
+                year, week = doc["first_week"].split("-W")
+                self.assertEqual(datetime.fromisocalendar(int(year), int(week), 1).replace(tzinfo=timezone.utc),
+                                 deadline)
+                rel = f"06_RESEARCH_LAB/scoreboard_1596/registrations/{rid}.json"
+                first = _first_commit_holding_blob(rel, self.later_raw[rid])
+                if isinstance(first, datetime):
+                    self.assertLess(first, deadline, f"{rid} first committed at {first}, after the lock deadline")
 
     def test_e1_numbers_match_the_spec(self):
         e1 = self.regs["E1_CN_DAILY_CLOSE_BAND_v1"]
