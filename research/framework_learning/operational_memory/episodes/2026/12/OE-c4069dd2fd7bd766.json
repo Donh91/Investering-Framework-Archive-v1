@@ -1,0 +1,48 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_decision_v1.py",
+    "scripts/governance/s1_executor_v1.py",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "tests/governance/test_s1_decision_v1.py",
+    "tests/governance/test_s1_executor_v1.py",
+    "tests/governance/test_s1_tick_brief_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-c4069dd2fd7bd766",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* S1: bind native PR origin and require an independent reviewer Existing #1156 S1 release-recovery scope. Retain all live authorization settings. * Surface the in-house S1 review hold without dispatch or admission * S1: require verified non-AI provenance for the native docs exception Use the already recorded Claude writer signal when admitting unreviewed plain documents in NATIVE_GATES. Preserve the active review policy, protected lane, write scopes, and all existing reviewer routes. Verify back in the current #2520 scope.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "265b649e711f22bfd14ec3ef767d87cc0f2a7e7f",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "dd532d23ad3194c6b2e07898b6276f222c2ca6dc",
+    "scripts/governance/s1_decision_v1.py": "b0b021e5dd1bffadcbd498168877f11db5e421ec",
+    "scripts/governance/s1_executor_v1.py": "601491ef624bd91e7fbf7060eefa6ac70de2ce36",
+    "scripts/governance/s1_tick_brief_v1.py": "8226787ec21991ee9e65335320ee2a742be2921b",
+    "tests/governance/test_s1_decision_v1.py": "ff943fd3113fdcc9d65027e37f6c557b60c30507",
+    "tests/governance/test_s1_executor_v1.py": "4d41437a4a121f0ec1fd4b03503c299474949184",
+    "tests/governance/test_s1_tick_brief_v1.py": "634f4a98f83eaf93dd62c3e936d6944f71717ee5"
+  },
+  "source_commit_sha": "c4069dd2fd7bd766eba734ff3fb3edd30aeb646d",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-16T17:56:35+01:00",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "S1: stop self-review routing using verified GitHub authorship (#2520)"
+}
