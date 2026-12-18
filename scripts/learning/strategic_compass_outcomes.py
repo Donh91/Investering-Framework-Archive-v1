@@ -800,7 +800,11 @@ def settle_receipt_target(repo, cohort, bound, *, as_of, authenticated_custody=N
                 else 'ORACLE_OWNER_EVIDENCE_REJECTED'}
 
 
-def receipt_followup(repo, now, comments, *, authenticated_custody=None):
+def receipt_followup(repo, now, comments, *, authenticated_custody=None, rotation_slot=None):
+    # Native hourly scheduling may rotate work, but never confer custody or
+    # claim prior inspection. Imported/diagnostic calls keep legacy ordering.
+    if rotation_slot is not None and (type(rotation_slot) is not int or rotation_slot < 0):
+        raise ValueError('ORACLE_CUSTODY_ROTATION_SLOT_INVALID')
     # No new register: immutable receipt ID + original week and freeze.
     # Conflicting receipts for a week are never resolved by choosing latest.
     candidates = {}
@@ -818,7 +822,7 @@ def receipt_followup(repo, now, comments, *, authenticated_custody=None):
             # Isolate all optional source errors from the legacy maturity job.
             # Do not print response bodies, paths or credentials.
             print('ORACLE_RECEIPT_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
-    results, seen = [], set()
+    selected, seen = [], set()
     for week, cohort in sorted(candidates.items()):
         if week in conflicts:
             print('ORACLE_RECEIPT_CONFLICT', file=sys.stderr)
@@ -830,12 +834,29 @@ def receipt_followup(repo, now, comments, *, authenticated_custody=None):
                 if key in seen or now < _oracle_time(identity['target_at_utc']):
                     continue
                 seen.add(key)
-                results.append(settle_receipt_target(repo, cohort, target, as_of=now,
-                                                    authenticated_custody=authenticated_custody))
+                selected.append((cohort, target))
+    order = list(range(len(selected)))
+    if rotation_slot is not None and len(order) > 1:
+        # Keep the stride coprime to this fixed cohort size: on consecutive
+        # UTC hourly slots every key eventually starts a fresh read budget.
+        # Prefer a stride near the typical six-read capacity; missed slots
+        # and a changing cohort are not coverage evidence or a guarantee.
+        stride = min(10, len(order) - 1)
+        while math.gcd(stride, len(order)) != 1:
+            stride -= 1
+        start = (rotation_slot * stride) % len(order)
+        order = order[start:] + order[:start]
+    results = [None] * len(selected)
+    for idx in order:
+        cohort, target = selected[idx]
+        # Even exhausted/deferred targets remain visible in the report.
+        # The original owner independently verifies every attempted target.
+        results[idx] = settle_receipt_target(repo, cohort, target, as_of=now,
+                                             authenticated_custody=authenticated_custody)
     return results
 
 
-def _native_receipt_followup(repo, now, *, authenticated_custody=None):
+def _native_receipt_followup(repo, now, *, authenticated_custody=None, rotation_slot=None):
     # Separate, explicitly governed continuation switch. New issuance can
     # remain off while admitted frozen targets are followed. Do not enable
     # this switch before original-owner admission/release; do not retire it
@@ -848,8 +869,9 @@ def _native_receipt_followup(repo, now, *, authenticated_custody=None):
             and os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')):
         return []
     try:
+        kwargs = {} if rotation_slot is None else {"rotation_slot": rotation_slot}
         return receipt_followup(repo, now, _receipt_documents(),
-                                authenticated_custody=authenticated_custody)
+                                authenticated_custody=authenticated_custody, **kwargs)
     except Exception as exc:
         print('ORACLE_RECEIPT_FOLLOWUP_UNAVAILABLE:' + type(exc).__name__, file=sys.stderr)
         return []
@@ -932,7 +954,9 @@ def main(*, authenticated_custody=None, native_cli=False) -> None:
     reader = None
     if native_cli and authenticated_custody is None and os.environ.get('CN_ORACLE_RECEIPT_FOLLOWUP') == '1':
         reader = _native_cli_custody(repo, now)
-        followup = [] if reader is None else _native_receipt_followup(repo, now, authenticated_custody=reader)
+        followup = [] if reader is None else _native_receipt_followup(
+            repo, now, authenticated_custody=reader,
+            rotation_slot=int(now.timestamp()) // 3600)
         if reader is not None:
             print(reader.summary(), file=sys.stderr)
     else:

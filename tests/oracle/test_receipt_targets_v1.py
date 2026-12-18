@@ -33,7 +33,7 @@ SOURCE = ROOT / "scripts/oracle/receipt_targets_v1.py"
 # The consumer's selection code this module mirrors (main 44401bed / cd2c6949, blob afa49667).
 # A change in the consumer fails here first, so the parity below is re-reviewed, never assumed.
 PINNED_SELECTION = {
-    "receipt_followup": "cbd90a56c34c42151d51878407a81bf89018613a59c53b015131742a9e73f762",
+    "receipt_followup": "5e7a02383155d96347d1584058b8d734a0fc5e6f3dc2aaf4e42665b5a13e54b1",
     "_oracle_time": "654647dbfc9f88f4fc122819bff30db1cf3aed6fe542ea5ed315ff854397d156",
 }
 

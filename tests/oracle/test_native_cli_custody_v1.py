@@ -81,6 +81,7 @@ class NativeCliCustodyTests(unittest.TestCase):
         f,c,h,_,out,err = self.invoke()
         f.assert_called_once_with(self.root,event_sha=self.sha,max_reads=60)
         c.assert_called_once(); self.assertIs(h.call_args.kwargs['authenticated_custody'],self.reader)
+        self.assertEqual(h.call_args.kwargs['rotation_slot'], int(datetime(2026,12,17,tzinfo=timezone.utc).timestamp()) // 3600)
         self.assertIn('ORACLE_CUSTODY_COUNTS',err); self.assertIn('exact_targets_v2',json.loads(out))
 
     def test_default_off_identical_and_no_factory(self):
@@ -93,6 +94,7 @@ class NativeCliCustodyTests(unittest.TestCase):
     def test_imported_explicit_dependency_unchanged(self):
         f,c,h,_,_,err=self.invoke(imported=True,supplied=self.reader)
         f.assert_not_called();c.assert_called_once();self.assertIs(h.call_args.kwargs['authenticated_custody'],self.reader);self.assertEqual(err,'')
+        self.assertNotIn('rotation_slot', h.call_args.kwargs)
 
     def test_wrong_context_each_field(self):
         for field,bad in {'GITHUB_ACTIONS':'false','GITHUB_REPOSITORY':'other/repo','GITHUB_WORKFLOW':'other',
