@@ -113,3 +113,38 @@ def assess(receipt, *, target, public_key, now, active_veto):
     if not _verify(raw, receipt["signature"], public_key):
         return result("ISSUER_SIGNATURE_UNPROVEN")
     return result("SHADOW_CONTRACT_MATCH", raw)
+
+
+def project_c5(entry, receipt, *, legacy_review_route, policy, fallback="OFF",
+               target, public_key, now, active_veto):
+    """Offline comparator, not a decision input or a finding about any non-C5 gate.
+
+    Use the current S1 selector unchanged. Authentication of the target and
+    veto remains outside this adapter. A positive diagnostic never overrides
+    unreadable evidence, a veto, existing C5 success or S1-authored work.
+    """
+    report = {"scope": "C5_ONLY", "internal_c5_candidate": False,
+              "native_c5_gate": None, "next_action": "NONE",
+              "merge_authorized": False}
+    if (not isinstance(entry, dict) or not isinstance(target, dict)
+            or not _positive(entry.get("n")) or entry["n"] != target.get("pull_request")
+            or not _sha(entry.get("head"), 40) or entry["head"] != target.get("head")):
+        return dict(report, status="ENTRY_TARGET_UNBOUND")
+    route, reason = legacy_review_route(entry, policy, fallback)
+    report["native_c5_gate"] = reason
+    if route is not None:
+        return dict(report, status="NATIVE_ROUTE_UNCHANGED")
+    if (policy != "CODEX_CLAUDE_OR_OFFLINE_RECALL" or reason not in {
+        "C5:independent_review_required", "C5:codex_authored",
+        "C5:codex_review_required", "C5:codex_review_pending",
+    }):
+        return dict(report, status="NATIVE_STOP_UNCHANGED")
+    author = entry.get("author")
+    if not isinstance(author, dict) or author.get("s1") is not False:
+        return dict(report, status="S1_AUTHORSHIP_UNPROVEN")
+    check = assess(receipt, target=target, public_key=public_key, now=now,
+                   active_veto=active_veto)
+    if check["status"] != "SHADOW_CONTRACT_MATCH":
+        return dict(report, status=check["status"])
+    return dict(report, status="SHADOW_C5_CANDIDATE",
+                internal_c5_candidate=True, evidence_sha256=check["evidence_sha256"])
