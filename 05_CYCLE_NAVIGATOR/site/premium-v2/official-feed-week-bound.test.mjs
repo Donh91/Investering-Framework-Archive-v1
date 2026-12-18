@@ -309,3 +309,32 @@ test('both public consumers require renewed bound risk without suppressing a val
     assert.equal(decisionModel(expired,compass,lang).eligible,false);
   }
 });
+
+test('shared readers enforce typed pullback timing and authority without changing official action',()=>{
+  const nowUtc='2026-12-17T12:00:00.000Z';
+  for(const lang of ['da','en']){
+    for(const [changes,valid] of [
+      [{onset_start_utc:'2026-12-18T00:00:00Z',onset_end_utc:'2026-12-19T00:00:00Z'},true],
+      [{},true],
+      [{action_authority:true},false],
+      [{action_authority:undefined},false],
+      [{onset_start_utc:'2026-12-13T23:59:59Z',onset_end_utc:'2026-12-18T00:00:00Z'},false],
+      [{onset_start_utc:'2026-12-18T00:00:00Z',onset_end_utc:'2026-12-21T00:00:01Z'},false],
+      [{onset_start_utc:'2026-12-18T00:00:00Z',onset_end_utc:'2026-12-18T00:00:00Z'},false],
+      [{forecast_week:'2026-W50'},false]
+    ]){
+      const {latest,compass}=feeds(2026,51,nowUtc);
+      Object.assign(compass.protection_tracker.public_explanation,changes);
+      const view=inspectOfficialPublicFeeds(latest,compass,{nowUtc,lang});
+      const pro=compassProReadback(view,compass,{lang,nowUtc});
+      const decision=decisionModel(view,compass,lang);
+      assert.equal(Boolean(view.compass.pullback_investor_facts),valid);
+      assert.equal(view.compass.state,'FRESH');
+      assert.equal(view.compass.action_now,'HOLD_WAIT');
+      assert.equal(decision.action,'HOLD_WAIT');
+      assert.equal(view.compass.pullback_risk_state,'ELEVATED');
+      assert.equal(pro.severity,3);
+      if(!valid)assert.equal(pro.onsetWindowCurrent,false);
+    }
+  }
+});

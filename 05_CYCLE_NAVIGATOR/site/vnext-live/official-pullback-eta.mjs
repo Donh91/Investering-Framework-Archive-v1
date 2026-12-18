@@ -141,6 +141,7 @@ export function officialPullbackDisplay(compass, weekly, language='da') {
   const extended=r.public_explanation;
   if (extended!==null && extended!==undefined) {
     if (extended.contract!=='CN_PUBLIC_PROTECTION_COPY_v1' ||
+        extended.action_authority!==false ||
         extended.forecast_week!==forecastWeek ||
         extended.risk_state!==r.pullback_risk_state) {
       return {...base,windowKind:'SOURCE_MISMATCH',
@@ -150,7 +151,8 @@ export function officialPullbackDisplay(compass, weekly, language='da') {
     const start=extended.onset_start_utc, end=extended.onset_end_utc;
     if (start!==null && start!==undefined || end!==null && end!==undefined) {
       const a=dateUtc(start),b=dateUtc(end);
-      if (a!==null && b!==null && a<=b) {
+      if (a!==null && b!==null && a<b &&
+          a>=monday.valueOf() && b<=monday.valueOf()+7*DAY_MS) {
         const startIso=ymd(new Date(a)),endIso=ymd(new Date(b));
         return {...base,windowKind:'GOVERNED_PROSPECTIVE_WINDOW',
           windowStartUtc:start,windowEndUtc:end,exactOnset:false,
