@@ -82,7 +82,14 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
  const c=live?.chart;
  if(live?.state!=='OK'||!c||!c.days.length)return null;
  const lang=c.lang,asset=live.asset;
- const week=readWeek(weekJson,asset,{now:c.now,asOf:c.asOf});
+ let week=readWeek(weekJson,asset,{now:c.now,asOf:c.asOf});
+ // The two independently fetched files claim the same observed closes. Do
+ // not splice contradictory prices or let memory overwrite the current anchor.
+ if(week.ok){
+  const current=new Map(c.points);
+  if(week.actual.some(([t,v])=>current.has(t)&&current.get(t)!==v))
+   week={ok:false,reason:'ACTUAL_SOURCE_CONFLICT',snapshots:[],actual:null,total:0};
+ }
  const monday=Math.floor((c.asOf-4*DAY)/(7*DAY))*7*DAY+4*DAY; // 1970-01-05 was a Monday
  const ws=week.ok?week.ws:monday,we=ws+7*DAY;
  const end=Math.max(we,c.days[c.days.length-1].e);
@@ -113,6 +120,9 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
    tr(lang,week.total===1?'1 live prognose husket i denne uge':week.total+' live prognoser husket i denne uge',
       week.total===1?'1 live forecast remembered this week':week.total+' live forecasts remembered this week'):
    week.ok?tr(lang,'Ingen live prognose er husket i denne uge.','No live forecast has been remembered this week.'):
+   week.reason==='ACTUAL_SOURCE_CONFLICT'?
+   tr(lang,'Ugens hukommelse er skjult på grund af uoverensstemmende timekurser. Kun den aktuelle live prognose og dens observationer vises.',
+           'Week memory is hidden because of conflicting hourly closes. Only the current live forecast and its observations are shown.'):
    tr(lang,'Ugens hukommelse kan ikke vises lige nu. Grafen viser kun den aktuelle live prognose.',
            'The week memory cannot be shown right now. The chart shows only the current live forecast.'),
   // "saved every hour" is said only on the evidence of remembered rows in the file; an empty or

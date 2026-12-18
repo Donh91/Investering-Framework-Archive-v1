@@ -177,6 +177,10 @@ test('v2 prospective W47 rollover: no silent reuse of the original W46 forecast 
  m.forecast_week='2026-W47';m.public_issue_number+=1;
  m.window_scores.day_1_2.window_start_utc='2026-11-16T00:00:00Z';
  m.window_scores.day_1_2.scoring_start_utc='2026-11-16T11:00:00Z';
+ m.window_scores.day_1_2.window_end_utc='2026-11-18T00:00:00Z';
+ m.window_scores.day_3_4.window_start_utc='2026-11-18T00:00:00Z';
+ m.window_scores.day_3_4.window_end_utc='2026-11-20T00:00:00Z';
+ m.window_scores.day_5_7.window_start_utc='2026-11-20T00:00:00Z';
  m.window_scores.day_5_7.window_end_utc='2026-11-23T00:00:00Z';
  m.frozen_at_utc='2026-11-16T10:52:34Z';
  m.scoring_valid_from_utc='2026-11-16T11:00:00Z';

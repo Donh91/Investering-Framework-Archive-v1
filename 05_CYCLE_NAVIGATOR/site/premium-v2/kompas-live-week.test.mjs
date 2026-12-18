@@ -10,7 +10,7 @@ const iso=t=>new Date(t).toISOString().slice(0,19)+'Z';
 const price=t=>60000+2500*Math.sin((t-WS)/D*1.7)-90*((t-WS)/H%7);
 const AS_OF=WS+3*D+14*H,NOW=AS_OF+20*6e4;
 const dayEnds=(t,n=7)=>Array.from({length:n},(_,i)=>(Math.floor(t/D)+1+i)*D);
-function live({asOf=AS_OF,now=NOW,p0=price(AS_OF),lang='da',zone=null,hz=3,points}={}){
+function live({asOf=AS_OF,now=NOW,p0=price(asOf),lang='da',zone=null,hz=3,points}={}){
  const days=dayEnds(asOf,hz).map((e,i)=>({s:i?e-D:now,e,centre:p0*(1-.004*(i+1)),lo:p0*(1-.004*(i+1)-.02*Math.sqrt(i+1)),hi:p0*(1-.004*(i+1)+.02*Math.sqrt(i+1))}));
  return {state:'OK',asset:'BTC',legend:[{key:'actual',label:'Faktisk kurs'},{key:'line',label:"live, Challenger B's formel (forsøg)"},
   {key:'frames',label:"live, beregnet hver time med Challenger A's formel"},...(zone?[{key:'zone',label:'Frossen ugeprognose'}]:[])],
@@ -25,7 +25,7 @@ function snapshot(issue,over={}){
 function weekDoc({issues,asOf=AS_OF,skip=[],asset='BTC'}={}){
  issues=issues||Array.from({length:(asOf-WS)/H+1},(_,i)=>WS+i*H);
  const actual=[];
- for(let t=WS;t<=asOf;t+=H)if(!skip.includes(t))actual.push([iso(t),t===asOf?price(AS_OF):price(t)]);
+ for(let t=WS;t<=asOf;t+=H)if(!skip.includes(t))actual.push([iso(t),price(t)]);
  return {contract:WEEK_CONTRACT,generated_at_utc:iso(asOf+15*6e4),status:issues.length?'OK':'EMPTY',
   authority:{research_only:true,official_forecast:false,compass_probability_claim:false,scored:false,trading:false,promotion:false,site_synthesis:false},
   week:{iso_week:'2026-W48',start_utc:iso(WS),end_utc:iso(WS+7*D)},
@@ -280,7 +280,6 @@ test('a missing closing bar is said to be missing in the source, never that the 
 
 test('a week file one hour behind keeps the latest live close in the line and as the last stop',()=>{
  const lag=weekDoc({asOf:AS_OF-H});
- lag.assets.BTC.actual.at(-1)[1]=price(AS_OF-H); // weekDoc pins its last close to the live price; this file ends an hour earlier
  const model=liveWeekModel(live(),lag,{maxTrail:24});
  assert.equal(model.memory.ok,true);
  assert.equal(model.stops.at(-1),AS_OF);
@@ -294,3 +293,20 @@ test('a week file one hour behind keeps the latest live close in the line and as
  assert.equal(liveWeekModel(live(),weekDoc()).actual.length,(AS_OF-WS)/H+1);
 });
 
+
+test('conflicting observed closes must not silently blend independently fetched files',()=>{
+ for(const index of [10,-1]){
+  const doc=weekDoc(),base=live();
+  doc.assets.BTC.actual.at(index)[1]+=1000;
+  const model=liveWeekModel(base,doc),svg=liveWeekChartSvg(model);
+  assert.equal(model.memory.ok,false,String(index));
+  assert.equal(model.memory.reason,'ACTUAL_SOURCE_CONFLICT');
+  assert.equal(model.snapshots.length,0);assert.equal(model.trail.length,0);
+  assert.deepEqual(model.actual,base.chart.points.filter(([t])=>t>=WS&&t<=AS_OF));
+  assert.deepEqual(model.actual.at(-1),[AS_OF,base.chart.p0]);
+  assert.deepEqual(trailIssues(svg),[]);assert.match(svg,/class="klw-line"/);
+  assert.match(model.labels.memory,/uoverensstemmende timekurser/);
+ }
+ const en=live({lang:'en'}),doc=weekDoc();doc.assets.BTC.actual.at(-1)[1]+=1;
+ assert.match(liveWeekModel(en,doc).labels.memory,/conflicting hourly closes/);
+});
