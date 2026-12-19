@@ -32,7 +32,12 @@ class ArchiveFirstTask2Tests(unittest.TestCase):
         self.assertFalse(result["round3_analysis_authorized"])
         self.assertFalse(result["after_cost_edge_proven"])
         e2 = result["E2_rotation"]
-        self.assertGreaterEqual(e2["matured_7d_rows"], 15)
+        # Frozen November archive used hourly opens as closes. Keep every
+        # archived result accounted for without scoring those shifted labels.
+        self.assertGreaterEqual(e2["clock_quarantined_7d"], 15)
+        self.assertEqual(e2["matured_7d_rows"], 0)
+        self.assertEqual(e2["clock_quarantined_7d"] + e2["not_due_or_missing_7d"],
+                         e2["observations_through_as_of"])
         self.assertEqual(e2["matured_7d_rows"], e2["matured_7d_positive"] + e2["matured_7d_negative"])
         self.assertEqual(e2["models"]["B0_ALWAYS_POSITIVE"]["n"], e2["matured_7d_rows"])
         self.assertEqual(e2["models"]["B0_ALWAYS_POSITIVE"]["tp"], e2["matured_7d_positive"])
@@ -160,6 +165,27 @@ class ArchiveFirstTask2Tests(unittest.TestCase):
             parent.symlink_to(root, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "ADVISORY_PATH_UNSAFE"):
                 audit.persist_advisory_if_changed(root, report)
+
+    def test_frozen_replay_is_pinned_and_cannot_reach_the_advisory(self):
+        old = audit.replay_frozen_e2(self.data, AS_OF)
+        self.assertEqual(old["archived_shifted_7d_reproduced"], 20)
+        self.assertEqual(old["endpoint_clock"], "FROZEN_ONE_BAR_LATE_INVALID_FOR_SCORING")
+        live = audit.build(REPO, AS_OF)["E2_rotation"]
+        self.assertEqual(live["clock_quarantined_7d"], 20)
+        self.assertEqual(live["archived_shifted_7d_reproduced"], 0)
+        self.assertIsNone(live["models"]["C07_SIMPLE_3"]["accuracy_pct"])
+        with self.assertRaisesRegex(ValueError, "UNREGISTERED_FROZEN_REPLAY"):
+            audit.replay_frozen_e2(self.data, AS_OF + timedelta(seconds=1))
+        data = copy.deepcopy(self.data)
+        receipt = next(d for d in data["shared_outcomes"]
+                       if d["horizon"] == "7d" and audit.utc(d["matured_at_utc"]) <= AS_OF)
+        # Re-sign a structurally valid but different cohort.
+        receipt["matured_at_utc"] = "2026-11-08T10:00:00Z"
+        gate = audit.original_outcome_gate
+        receipt["provenance_hash"] = audit.hashlib.sha256(
+            gate.canonical(gate.receipt_payload(receipt)).encode()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "FROZEN_REPLAY_RECEIPT_DRIFT"):
+            audit.replay_frozen_e2(data, AS_OF)
 
     def test_calendar_blocks_never_equal_independent_event_families(self):
         e2 = audit.audit_e2(self.data, AS_OF)
