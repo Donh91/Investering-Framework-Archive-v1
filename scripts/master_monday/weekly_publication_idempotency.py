@@ -27,6 +27,13 @@ import re
 import sys
 from pathlib import Path
 
+SCRIPTS_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_ROOT) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_ROOT))
+from api_agent.api_gateway import PRICES_PER_MILLION  # noqa: E402
+from api_agent.check_api_lane_budget import effective_cost, is_verified_completion, paid_proof  # noqa: E402
+from lib.evidence_io import finite_nonnegative  # noqa: E402
+
 FROZEN_PREFIX = "research/master_monday_preflight/frozen/"
 OUTPUT_ROOT = "research/api_agent/outputs/weekly"
 POINTER_NAME = "MASTER_MONDAY_DELIVERY_POINTER.json"
@@ -46,19 +53,60 @@ def week_output(repo_root: Path, week_dir: str) -> Path:
 
 
 def receipt_cost_final(machine: object) -> bool:
-    """The published week's cost is a settled fact: reconciled provider usage, priced legacy usage, or no POST at all."""
+    """Reissue only after a proven no-send or a verified, priced paid receipt."""
     receipt = machine.get("api_receipt") if isinstance(machine, dict) else None
-    if not isinstance(receipt, dict) or not receipt:
-        return False  # failure or skip without a receipt: any earlier liability is not settled here
-    recon = receipt.get("usage_reconciliation")
-    if recon is not None:
-        return isinstance(recon, dict) and recon.get("result") == "RECONCILED"
-    responses = receipt.get("response_ids") or ([receipt["response_id"]] if receipt.get("response_id") else [])
+    if (not isinstance(receipt, dict) or receipt.get("contract") != "API_AGENT_RECEIPT_v3"
+            or receipt.get("task") != "WEEKLY_CALIBRATION_SHADOW"
+            or not isinstance(receipt.get("model"), str) or receipt["model"] not in PRICES_PER_MILLION):
+        return False
+    status = receipt.get("status")
+    if not isinstance(status, str):
+        return False
+    attempts = receipt.get("attempt_count")
+    i, o = receipt.get("input_tokens"), receipt.get("output_tokens")
     cost = receipt.get("estimated_cost_usd")
-    if not responses:
-        return type(cost) in (int, float) and cost == 0 and receipt.get("attempt_count", 0) == 0
-    return (receipt.get("status") in FINAL_STATUSES and type(receipt.get("input_tokens")) is int
-            and type(receipt.get("output_tokens")) is int and type(cost) in (int, float))
+    if (type(attempts) is not int or attempts < 0 or type(i) is not int or i < 0
+            or type(o) is not int or o < 0 or not finite_nonnegative(cost)
+            or "durable_write_ahead" in receipt):
+        return False
+    if attempts == 0:
+        return (status in {"BLOCKED_NO_INFERENCE", "SKIPPED_NO_ELIGIBLE_INPUT"}
+                and receipt.get("post_attempted") is False
+                and "response_id" in receipt and receipt["response_id"] is None
+                and receipt.get("response_ids") == [] and i == o == cost == 0
+                and "usage_reconciliation" not in receipt and "provider_usage" not in receipt)
+    if i == 0 or cost <= 0 or status not in FINAL_STATUSES or receipt.get("post_attempted") is False:
+        return False
+    try:
+        # The path is not a fallback for paid_proof: it requires actual provider IDs.
+        proof = paid_proof(receipt, Path(MACHINE_NAME))
+        if proof is None or attempts != len(proof[0][1]):
+            return False
+        actual, repriced, error = effective_cost(receipt)
+        if error or repriced or actual is None or actual != cost:
+            return False
+        if "usage_reconciliation" in receipt:
+            recon = receipt["usage_reconciliation"]
+            facts = receipt.get("provider_usage")
+            reservation = receipt.get("reservation_check")
+            return (is_verified_completion(receipt) and attempts == 1
+                    and isinstance(reservation.get("reservation_sha256"), str)
+                    and re.fullmatch(r"[a-f0-9]{64}", reservation["reservation_sha256"]) is not None
+                    and isinstance(facts, list) and len(facts) == 1 and isinstance(facts[0], dict)
+                    and facts[0].get("response_id") == proof[0][1][0]
+                    and isinstance(facts[0].get("usage"), dict)
+                    and type(facts[0]["usage"].get("input_tokens")) is int
+                    and facts[0]["usage"]["input_tokens"] == i
+                    and type(facts[0]["usage"].get("output_tokens")) is int
+                    and facts[0]["usage"]["output_tokens"] == o
+                    and type(recon.get("input_tokens")) is int and recon["input_tokens"] == i
+                    and type(recon.get("output_tokens")) is int and recon["output_tokens"] == o
+                    and recon.get("reasons") == [])
+        # An actually historical receipt can still be priced; never downgrade a
+        # partial modern reservation/usage receipt into the legacy branch.
+        return not any(k in receipt for k in ("reservation_check", "provider_usage", "offer", "token_count"))
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def decide(repo_root: Path, week_dir: str, force_reissue: bool) -> dict:

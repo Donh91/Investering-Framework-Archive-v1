@@ -617,6 +617,43 @@ class MarkerTests(SelectorBase):
         self.assertEqual(self._marker(f), (False, "PRIOR_INFERENCE_MARKER_PRESENT"))
         self.assertEqual(self.select(f)["decision"]["reasons"], ["PRIOR_INFERENCE_MARKER_PRESENT"])
 
+    def test_marker_binds_the_original_decision_bytes_when_the_file_changes_during_fence(self):
+        f = self.fixture()
+        chosen = self.select(f)["decision"]["chosen"]
+        path = f.offer / self.sel.DECISION_NAME
+        original = path.read_bytes()
+        replacement = dict(json.loads(original), freeze_sha256="ba" * 32)
+        real_fence = self.sel.fence
+
+        def replace_then_check(*args):
+            path.write_bytes(_canon(replacement))
+            return real_fence(*args)
+
+        with mock.patch.object(self.sel, "fence", side_effect=replace_then_check):
+            ok, out = self._marker(f)
+        self.assertTrue(ok, out)
+        marker = json.loads((f.week() / self.sel.MARKER_NAME).read_text())
+        ahead = marker["durable_write_ahead"]
+        self.assertEqual(ahead["decision_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertNotEqual(ahead["decision_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+        self.assertEqual(ahead["freeze_sha256"], FREEZE_SHA)
+        self.assertEqual(ahead["reservation_sha256"], chosen["reservation_sha256"])
+        self.assertEqual(marker["usage_reconciliation"]["held_exposure_usd"], float(chosen["reserved_usd"]))
+        self.post_mock.assert_not_called()
+
+    def test_marker_refuses_a_decision_with_lower_exposure_than_the_bound_quote(self):
+        f = self.fixture()
+        decision = self.select(f)["decision"]
+        path = f.offer / self.sel.DECISION_NAME
+        self.assertGreater(float(decision["chosen"]["reserved_usd"]), 0.01)
+        decision["chosen"]["reserved_usd"] = "0.01000000"  # leave reservation hash and bytes unchanged
+        path.write_bytes(_canon(decision))
+        with mock.patch.object(self.sel, "fence", wraps=self.sel.fence) as fence:
+            self.assertEqual(self._marker(f), (False, "MARKER_RESERVATION_MISMATCH"))
+        fence.assert_not_called()
+        self.assertFalse((f.week() / self.sel.MARKER_NAME).exists())
+        self.post_mock.assert_not_called()
+
     def test_the_marker_rechecks_both_fences_against_current_main(self):
         f = self.fixture()
         self.select(f)
@@ -722,8 +759,13 @@ class ForceAndPublicationGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "PRIOR_COST_NOT_FINAL"):
                 I.decide(root, WEEK_DIR, True)
             _published(root, {"status": "PASS", "usage_reconciliation": {"result": "RECONCILED"}})
-            self.assertEqual(I.decide(root, WEEK_DIR, True)["reason"], "OWNER_FORCE_REISSUE")
-            _published(root, {"status": "BLOCKED_NO_INFERENCE", "estimated_cost_usd": 0.0, "attempt_count": 0, "response_ids": []})
+            with self.assertRaisesRegex(ValueError, "PRIOR_COST_NOT_FINAL"):
+                I.decide(root, WEEK_DIR, True)
+            _published(root, {"contract": "API_AGENT_RECEIPT_v3", "task": "WEEKLY_CALIBRATION_SHADOW",
+                              "model": "gpt-5.6-terra", "status": "BLOCKED_NO_INFERENCE",
+                              "estimated_cost_usd": 0.0, "attempt_count": 0,
+                              "input_tokens": 0, "output_tokens": 0, "post_attempted": False,
+                              "response_id": None, "response_ids": []})
             self.assertEqual(I.decide(root, WEEK_DIR, True)["reason"], "OWNER_FORCE_REISSUE")
             (root / "research/api_agent/outputs/weekly/2026/W51/INFERENCE_WRITE_AHEAD_RECEIPT.json").write_text("{}")
             with self.assertRaisesRegex(ValueError, "MARKER_UNRELEASED"):

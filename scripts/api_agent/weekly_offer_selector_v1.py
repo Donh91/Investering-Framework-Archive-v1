@@ -301,8 +301,8 @@ def cmd_select(a: argparse.Namespace) -> None:
         "reservation_path": str(fq["path"]), "reservation_sha256": fq["sha256"], "reserved_usd": fq["reserved_usd"]})
 
 
-def load_decision(path: Path) -> dict[str, Any]:
-    decision = json.loads(path.read_text())
+def _parse_decision(raw: bytes) -> dict[str, Any]:
+    decision = json.loads(raw.decode("utf-8"))
     chosen = decision.get("chosen") if isinstance(decision, dict) else None
     if (not isinstance(decision, dict) or decision.get("contract") != gateway.OFFER_DECISION_CONTRACT
             or decision.get("decision") not in ("PRIMARY", "FALLBACK") or not isinstance(chosen, dict)
@@ -312,20 +312,33 @@ def load_decision(path: Path) -> dict[str, Any]:
 
 
 def cmd_marker(a: argparse.Namespace) -> None:
-    decision = load_decision(a.decision)
+    try:
+        raw_decision = a.decision.read_bytes()
+        decision = _parse_decision(raw_decision)
+    except (OSError, ValueError):
+        raise SystemExit("OFFER_DECISION_UNREADABLE") from None
     caps = checked_caps((decision.get("caps") or {}).get("weekly_lane_cap_usd"),
                         (decision.get("caps") or {}).get("monthly_hard_stop_usd"))
     chosen = decision["chosen"]
-    reservation = Path(chosen["reservation_path"])
-    if not reservation.is_file() or sha256_file(reservation) != chosen.get("reservation_sha256"):
-        raise SystemExit("MARKER_RESERVATION_MISMATCH")
+    try:
+        raw_reservation = Path(chosen["reservation_path"]).read_bytes()
+        if hashlib.sha256(raw_reservation).hexdigest() != chosen.get("reservation_sha256"):
+            raise ValueError
+        reservation = json.loads(raw_reservation.decode("utf-8"))
+        reserved = reservation.get("reserved_usd") if isinstance(reservation, dict) else None
+        chosen_usd = chosen.get("reserved_usd")
+        if (type(reserved) not in (int, float) or not 0 < reserved <= 3
+                or reservation.get("status") != "RESERVED" or not isinstance(chosen_usd, str)
+                or chosen_usd != f"{reserved:.8f}"):
+            raise ValueError
+    except (KeyError, OSError, TypeError, ValueError):
+        raise SystemExit("MARKER_RESERVATION_MISMATCH") from None
     week_dir = a.repo_root / WEEKLY_OUTPUT_REL / decision["week"]
     marker = week_dir / MARKER_NAME
     if marker.exists():
         raise SystemExit("PRIOR_INFERENCE_MARKER_PRESENT")
     if (week_dir / "MASTER_MONDAY_DELIVERY_POINTER.json").exists() and a.force_reissue != "true":
         raise SystemExit("WEEK_ALREADY_PUBLISHED")
-    reserved = float(chosen["reserved_usd"])
     check = fence(a.repo_root, a.pending_ledger_root, reserved, caps)
     if check["status"] != "PASS":
         raise SystemExit("MARKER_FENCE_REFUSED_ON_MAIN")
@@ -341,7 +354,7 @@ def cmd_marker(a: argparse.Namespace) -> None:
                                  "held_exposure_usd": reserved, "basis": "RESERVED_EXPOSURE_HELD_UNTIL_RECONCILED"},
         "durable_write_ahead": {"contract": MARKER_CONTRACT, "week": decision["week"],
                                 "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
-                                "freeze_sha256": decision.get("freeze_sha256"), "decision_sha256": sha256_file(a.decision),
+                                "freeze_sha256": decision.get("freeze_sha256"), "decision_sha256": hashlib.sha256(raw_decision).hexdigest(),
                                 "reservation_sha256": chosen["reservation_sha256"],
                                 "release_rule": ("Removed only in this run's publication commit when the published gateway "
                                                  "receipt has the same request hash; otherwise it stays and holds the reserve.")},
