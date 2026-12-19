@@ -1,4 +1,5 @@
 import copy
+import json
 import importlib.util
 import pathlib
 import unittest
@@ -91,6 +92,91 @@ class HandoffTest(unittest.TestCase):
         second = MODULE.handoff(d, updated, CLOCK)
         self.assertEqual([x["pr"] for x in first["cases"]], [5])
         self.assertNotEqual(first["cases"][0]["key"], second["cases"][0]["key"])
+
+
+
+def native(d, b):
+    return "\n".join(f"<!-- {x['schema']} BEGIN -->\n```json\n{json.dumps(x)}\n```\n"
+                     f"<!-- {x['schema']} END -->" for x in (d, b))
+
+
+def snapshot():
+    d, b = fixture()
+    d.update(skipped=["5:C2:judgment:diff:x4"], executor="LIVE", action="NOOP",
+             unverified=[], halt=None, merge=None)
+    b.update(drafts=[8, 7], open_intents=[], prs=[entry(risk="MEDIUM")])
+    b["prs"][0]["thin"].update(claude="VETO", diff_x=["x4", "x5"])
+    return d, b
+
+
+def publications():
+    row = dict(signature="1" * 20, candidate_id="sample", state="CODEX_READY",
+               candidate_sha256="b" * 64, task_contract_sha256="c" * 64)
+    q = dict(contract="REMEDIATION_MATURATION_ENGINE_v1", generated_at_utc=CLOCK,
+             research_intake=[row.copy()], items=[row.copy()])
+    return q, dict(contract="CODEX_READY_TASKS_v1", generated_at_utc=CLOCK, tasks=[row])
+
+
+class CompletionTest(unittest.TestCase):
+    def test_medium_veto_and_diff_survive_together(self):
+        d, b = snapshot()
+        result = MODULE.completion(native(d, b), CLOCK)
+        case, = result["cases"]
+        self.assertEqual(case["flags"], ["RECHECK_FINDINGS", "INSPECT_DIFF"])
+        self.assertEqual(case["gates"], ["C2"])
+        self.assertEqual(result["drafts_to_read"], [7, 8])
+        self.assertEqual(result["coordination"], "RECHECK_CLAIMS")
+        self.assertFalse(result["merge_authorized"])
+
+    def test_skipped_only_no_text_leak_and_clean_medium(self):
+        d, b = snapshot()
+        b["prs"] = [entry(risk="LOW")]
+        d["skipped"] = ["5:C2:judgment:x6:UNTRUSTED_PATH"]
+        result = MODULE.completion(native(d, b), CLOCK)
+        self.assertEqual(result["cases"][0]["gates"], ["C2"])
+        self.assertNotIn("UNTRUSTED_PATH", json.dumps(result))
+        d["skipped"] = []
+        self.assertEqual(MODULE.completion(native(d, b), CLOCK)["cases"], [])
+
+    def test_held_or_inflight_never_recommends_parallel_work(self):
+        d, b = snapshot()
+        for change in (dict(action="MERGE"), dict(unverified=["unknown"]),
+                       dict(halt="stop"), dict(merge={}), dict(executor="OFF")):
+            r = MODULE.completion(native(dict(d, **change), b), CLOCK)
+            self.assertEqual(r["coordination"], "RECONCILE_EXECUTOR_FIRST")
+        b["open_intents"] = [5]
+        self.assertEqual(MODULE.completion(native(d, b), CLOCK)["coordination"],
+                         "RECONCILE_EXECUTOR_FIRST")
+
+    def test_ambiguous_brief_and_draft_collisions(self):
+        d, b = snapshot()
+        body = native(d, b)
+        for bad in [body + body, body.replace('"run_id":', '"run_id": 1, "run_id":'),
+                    body[:-2], *(native(d, dict(b, drafts=x)) for x in [[5], [7, 7], [True]])]:
+            r = MODULE.completion(bad, CLOCK)
+            self.assertEqual(r["status"], "UNVERIFIED")
+            self.assertNotIn("drafts_to_read", r)
+
+    def test_research_bound_to_both_publications(self):
+        body = native(*snapshot())
+        q, r = publications()
+        result = MODULE.completion(body, CLOCK, q, r)
+        self.assertEqual(result["research_to_check"][0]["signature"], "1" * 20)
+        self.assertNotIn("sample", json.dumps(result))
+        for field in ("candidate_id", "candidate_sha256", "task_contract_sha256", "state"):
+            bad = dict(r, tasks=[dict(r["tasks"][0], **{field: "other"})])
+            partial = MODULE.completion(body, CLOCK, q, bad)
+            self.assertEqual(partial["research_status"], "UNVERIFIED")
+            self.assertNotIn("research_to_check", partial)
+            self.assertEqual(len(partial["cases"]), 1)
+
+    def test_stale_missing_or_duplicate_tasks_do_not_clear_work(self):
+        q, r = publications()
+        for bad in [dict(r, generated_at_utc="2026-12-16T21:15:00Z"),
+                    dict(r, tasks=[]), dict(r, tasks=r["tasks"] * 2), None]:
+            result = MODULE.completion(native(*snapshot()), CLOCK, q, bad)
+            self.assertEqual(result["status"], "SHADOW_PARTIAL")
+            self.assertNotIn("research_to_check", result)
 
 
 if __name__ == "__main__":
