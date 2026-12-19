@@ -172,26 +172,7 @@ def _source_shape(row: dict, floor: datetime) -> dict:
     return decisions
 
 
-_FROZEN_REPLAYS = {
-    # SHA256 of sorted concatenated original 7d receipt hashes. These two
-    # published studies describe the historical error, never current scores.
-    utc("2026-11-06T14:30:00Z"): "046d207af5f4e13e177a161d7f0367f6f2198bbaa08f242da6a6c15292f21ae4",
-    utc("2026-11-07T09:00:10Z"): "8c08b31f260287af06ec8a6e7eb419ce01d7f2e909dbcbe0e842d6ad5458a9f2",
-}
-
-
 def audit_e2(archive: dict, as_of: datetime) -> dict:
-    return _e2(archive, as_of, frozen_replay=False)
-
-
-def replay_frozen_e2(archive: dict, as_of: datetime) -> dict:
-    """Reproduce only the two immutable RPL studies under their original clock."""
-    if as_of not in _FROZEN_REPLAYS:
-        raise ValueError("UNREGISTERED_FROZEN_REPLAY")
-    return _e2(archive, as_of, frozen_replay=True)
-
-
-def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
     runtime = archive["shared_runtime"]
     if (
         runtime.get("collection_state") != "ACTIVE_POST_REPAIR_PROSPECTIVE_COLLECTION"
@@ -213,7 +194,6 @@ def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
     admitted, matured, positive, negative, pending = {}, {}, 0, 0, 0
     block_ids = set()
     future_rows = 0
-    shifted_hashes = []
     for row in rows:
         issue = utc(row["information_cutoff_utc"])
         if issue > as_of:
@@ -222,7 +202,7 @@ def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
         decisions = _source_shape(row, floor)
         # Existing original owner enforces full immutable outcome hashes, exact
         # source lineage, target clocks, prices and no synthetic early maturity.
-        late = original_outcome_gate.verify_row_outcomes(row, details, quarantine_late=True)
+        original_outcome_gate.verify_row_outcomes(row, details)
         admitted[row["event_id"]] = row
         block_ids.add((issue - floor) // timedelta(days=28))
         outcome = _truth(row["outcome_7d"])
@@ -233,12 +213,6 @@ def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
             if utc(receipt[0]["matured_at_utc"]) > as_of:
                 pending += 1
                 continue
-            if "7d" in late:
-                shifted_hashes.append(receipt[0]["provenance_hash"])
-                if not frozen_replay:
-                    continue
-            elif frozen_replay:
-                raise ValueError("CORRECTED_RECEIPT_IN_FROZEN_REPLAY")
             matured[row["event_id"]] = row
             positive += int(outcome)
             negative += int(not outcome)
@@ -250,10 +224,6 @@ def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
                 _count(prediction, outcome, verdicts[name])
         else:
             pending += 1
-    if frozen_replay:
-        identity = hashlib.sha256("".join(sorted(shifted_hashes)).encode()).hexdigest()
-        if identity != _FROZEN_REPLAYS[as_of]:
-            raise ValueError("FROZEN_REPLAY_RECEIPT_DRIFT")
     if matured and sum((positive, negative)) != len(matured):
         raise ValueError("MATURED_DENOMINATOR_MISMATCH")
     for state in verdicts.values():
@@ -303,10 +273,6 @@ def _e2(archive: dict, as_of: datetime, *, frozen_replay: bool) -> dict:
         "matured_7d_positive": positive,
         "matured_7d_negative": negative,
         "not_due_or_missing_7d": pending,
-        "endpoint_clock": ("FROZEN_ONE_BAR_LATE_INVALID_FOR_SCORING" if frozen_replay
-                           else "FIRST_SETTLED_HOURLY_CLOSE"),
-        "clock_quarantined_7d": 0 if frozen_replay else len(shifted_hashes),
-        "archived_shifted_7d_reproduced": len(shifted_hashes) if frozen_replay else 0,
         "fixed_28d_block_n": len(block_ids),
         "independent_market_event_family_n": None,
         "models": verdicts,
