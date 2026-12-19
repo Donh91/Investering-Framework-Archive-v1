@@ -749,5 +749,42 @@ class TestKompasProChatView(unittest.TestCase):
                 self.assertEqual("1.442,96 USDT (i interval)" in chat, bool(count))
 
 
+
+class KompasWeekContinuityLabelTest(unittest.TestCase):
+    def test_verified_frozen_week_identifies_continuity_fallback(self):
+        import hashlib
+        import json
+        from datetime import datetime
+        from pathlib import Path
+        from scripts.learning.kompas_pro_chat_presentation_v1 import _render_original_weekly_ranges
+
+        root = Path(__file__).resolve().parents[2]
+        prefix = "05_CYCLE_NAVIGATOR/weekly/2026/W51"
+        delivery = f"{prefix}/CYCLE_NAVIGATOR_DELIVERY_POINTER.json"
+        latest = "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
+        cases = (
+            ("DEGRADED", ["CONTINUITY_FALLBACK", "COVERAGE_LIMITATION"], "2026-12-17T14:26:31+00:00", True, True),
+            ("DEGRADED", ["CONTINUITY_FALLBACK"], "2026-12-21T00:00:00+00:00", True, False),
+            ("DEGRADED", ["COVERAGE_LIMITATION"], "2026-12-17T14:26:31+00:00", False, True),
+            ("DEGRADED", "CONTINUITY_FALLBACK", "2026-12-17T14:26:31+00:00", False, True),
+            ("OK", ["CONTINUITY_FALLBACK"], "2026-12-17T14:26:31+00:00", False, False),
+        )
+        for status, reasons, observed, fallback, limited in cases:
+            with self.subTest(status=status, reasons=reasons, observed=observed):
+                def read(path, canonical_bytes=True):
+                    raw = (root / (delivery if path == latest else path)).read_bytes()
+                    data = json.loads(raw)
+                    if path in (latest, delivery):
+                        # Immutable W51 freeze/receipt; only pointer variants are synthetic.
+                        data.update(status=status, status_reason_codes=reasons)
+                    return data, hashlib.sha256(raw).hexdigest()
+
+                rendered, lane, _ = _render_original_weekly_ranges(read, datetime.fromisoformat(observed))
+                header = next(line for line in rendered.splitlines() if "2026-W51" in line)
+                self.assertEqual("kontinuitetsfallback" in header, fallback)
+                self.assertEqual("begrænset kildedækning" in header, limited)
+                self.assertEqual(lane, "HISTORICAL_FROZEN_WEEK" if observed.startswith("2026-12-21") else "CURRENT_FROZEN_WEEK")
+                self.assertIn("Ikke sandsynligheder eller ny prognose.", rendered)
+
 if __name__ == "__main__":
     unittest.main()
