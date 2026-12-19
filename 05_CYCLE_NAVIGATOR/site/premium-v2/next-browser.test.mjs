@@ -605,7 +605,7 @@ try{
    for(let attempt=0;attempt<100;attempt++){
     await delay(100);
     ready=await evaluate(()=>document.readyState==='complete'&&
-     !!document.getElementById('compass-pro')&&
+     document.getElementById('compass-pro')?.dataset.publicFeedHydrated==='true'&&
      (document.getElementById('pro-source-status')?.textContent||'')!==
       'Kontrollerer officiel kilde og gyldighed…');
     if(ready)break;
