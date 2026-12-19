@@ -18,12 +18,13 @@ def load(p):
 
 def canon(v): return (json.dumps(v, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
-def latest(root, name='*.json'):
+def latest(root, name='*.json', accept=None):
     rows = []
     if root.exists():
         for p in root.rglob(name):
             v = load(p)
             if not v: continue
+            if accept is not None and not accept(v): continue
             raw = next((v.get(k) for k in ('captured_at_utc', 'completed_at_utc', 'created_at_utc', 'generated_at_utc', 'freeze_utc', 'retrieved_at_utc', 'timestamp_utc') if v.get(k)), None)
             # Repository output paths are timestamp-ordered (YYYY/MM/DD/HHMMSS). Use the
             # path as a deterministic fallback/tiebreaker so documents without a supported
@@ -59,6 +60,70 @@ def trusted_daily_director(path: Path, value: dict | None) -> bool:
             continue
         return True
     return False
+
+
+def trusted_weekly_pointer(repo_root: Path, value) -> bool:
+    """A Master Monday delivery pointer may become latest_weekly_output only if its
+    package verifies the way the Operations Dashboard verifies it
+    (verified_weekly_target): a MASTER_MONDAY_MACHINE_PACKAGE_v1 bound by byte sha256,
+    or by its semantic package_sha256 when that seal recomputes. The package must
+    also lie inside the repository, and the pointer must name the package's own
+    iso_year, iso_week and freeze_sha256 (weekly_identity_binds) before either binding counts."""
+    if not isinstance(value, dict) or value.get('contract') != 'MASTER_MONDAY_DELIVERY_POINTER_v1':
+        return False
+    rel = value.get('machine_package_path'); declared = value.get('machine_package_sha256')
+    if not isinstance(rel, str) or not rel or not isinstance(declared, str) or not declared:
+        return False
+    target = repo_root / rel
+    try:
+        target.resolve().relative_to(repo_root.resolve())
+        raw = target.read_bytes()
+    except (OSError, ValueError):
+        return False
+    package = load(target)
+    if not isinstance(package, dict) or package.get('contract') != 'MASTER_MONDAY_MACHINE_PACKAGE_v1':
+        return False
+    if not weekly_identity_binds(value, package):
+        return False
+    if hashlib.sha256(raw).hexdigest() == declared:
+        return True
+    return package.get('package_sha256') == declared and master_monday_seal_recomputes(package)
+
+
+WEEKLY_IDENTITY = ('iso_year', 'iso_week', 'freeze_sha256')
+
+
+def weekly_identity(doc: dict):
+    """(iso_year, iso_week, freeze_sha256) when all three are present and typed: whole numbers (never a bool or
+    text) and a lowercase 64-hex freeze. None otherwise."""
+    year, week, freeze = (doc.get(k) for k in WEEKLY_IDENTITY)
+    if type(year) is not int or type(week) is not int:
+        return None
+    if not isinstance(freeze, str) or len(freeze) != 64 or any(c not in '0123456789abcdef' for c in freeze):
+        return None
+    return (year, week, freeze)
+
+
+def weekly_identity_binds(pointer: dict, package: dict) -> bool:
+    """The pointer names the selected package's own week, year and freeze (#2500, NEXUS #212/7647019727): sealed bytes
+    of one week cannot be admitted under a pointer for another. An older delivery whose pointer and package both carry
+    none of the three fields stays trusted, as before. Any identity field on either side requires all three, typed and
+    equal, on both."""
+    if not any(k in pointer for k in WEEKLY_IDENTITY) and not any(k in package for k in WEEKLY_IDENTITY):
+        return True
+    named = weekly_identity(pointer)
+    return named is not None and named == weekly_identity(package)
+
+
+def master_monday_seal_recomputes(package) -> bool:
+    """Recompute the producer seal as scripts/orchestration/consumer_receipt.py stamps it:
+    sha256 of the canonical package without package_sha256 only (consumer_receipt stays hashed).
+    A declared digest that merely equals the package's own field is not verification."""
+    sealed = package.get('package_sha256') if isinstance(package, dict) else None
+    if not isinstance(sealed, str) or not sealed:
+        return False
+    body = {k: v for k, v in package.items() if k != 'package_sha256'}
+    return hashlib.sha256(canon(body)).hexdigest() == sealed
 
 
 def latest_trusted_daily_director(root: Path):
@@ -182,7 +247,7 @@ def incident_resolution_state(root: Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--repo-root', type=Path, default=Path('.')); a = ap.parse_args(); r = a.repo_root; now = datetime.now(timezone.utc)
-    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json'); health = latest(r/'research/architecture_health')
+    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda v: trusted_weekly_pointer(r, v));health = latest(r/'research/architecture_health')
     accepted = latest(r/'research/data_ping_bridge/accepted'); experiment = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json'); dispatch = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_DISPATCH_MANIFEST.json'); receipt_sync = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_RECEIPT_SYNC.json'); remediation = direct(r/'research/remediation/LATEST_REMEDIATION_QUEUE.json'); codex = direct(r/'research/remediation/LATEST_CODEX_READY_TASKS.json')
     incident_state = incident_resolution_state(r)
     incidents = incident_state['open_incidents']
