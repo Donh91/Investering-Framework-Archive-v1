@@ -3,7 +3,7 @@
 import hashlib
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 REPO = "Donh91/Investering-Framework-Archive-v1"
 SCHEMA = "S1_CHIEF_HANDOFF_v1"
@@ -28,7 +28,7 @@ def handoff(decision, brief, now):
     """Project a verified reader's snapshot; the caller authenticates its source.
 
     An empty result on invalid data is unknown, never permission to close a case.
-    Only structured numbers and risk enums leave the projector; no PR text does.
+    Only structured identifiers and fixed enums leave the projector; no PR text does.
     Only non-draft entries in the brief are evaluated. An invalid or partial
     result is never permission to close or clear existing Chief follow-up.
     """
@@ -74,6 +74,17 @@ def handoff(decision, brief, now):
         value = container.get(field, default) if isinstance(container, dict) else default
         return value if value in allowed else "UNCLEAR"
 
+    stops = {}
+    raw = decision.get("skipped", [])
+    if not isinstance(raw, list):
+        return out
+    for reason in raw:
+        match = isinstance(reason, str) and re.fullmatch(r"([1-9][0-9]{0,15}):(C[0-9]+|B[0-9]+):.+", reason)
+        if not match or counts.get(int(match[1])) != 1:
+            unknown += 1
+            continue
+        stops.setdefault(int(match[1]), set()).add(match[2])
+
     for entry in brief["prs"]:
         if not (isinstance(entry, dict) and _positive(entry.get("n"))
                 and counts[entry["n"]] == 1 and _sha(entry.get("head"))):
@@ -88,11 +99,27 @@ def handoff(decision, brief, now):
                  "LOW" if item is None else risk(item, "risk"))
         if entry.get("skip") or "UNCLEAR" in risks:
             unknown += 1
-        if entry.get("skip") or any(r not in ("LOW", "MEDIUM") for r in risks):
+        thin = entry.get("thin")
+        review = entry.get("review")
+        gates = sorted(stops.get(entry["n"], ()))
+        flags = []
+        if isinstance(review, dict) and (review.get("changes_requested") or review.get("unresolved_p0p1")):
+            flags.append("FINDINGS")
+        if isinstance(thin, dict):
+            if thin.get("hold_labels"):
+                flags.append("HOLD")
+            if thin.get("claude") == "VETO" or thin.get("p01_named"):
+                flags.append("RECHECK_FINDINGS")
+            if thin.get("diff_x"):
+                flags.append("INSPECT_DIFF")
+        if gates or flags or entry.get("skip") or any(r not in ("LOW", "MEDIUM") for r in risks):
             pr, head = entry["n"], entry["head"]
-            key = hashlib.sha256(f"{REPO}#{pr}:{head}:HIGH_EVIDENCE".encode()).hexdigest()
+            high = any(r not in ("LOW", "MEDIUM") for r in risks)
+            kind = "HIGH_EVIDENCE" if high else "BLOCKED"
+            key = hashlib.sha256(f"{REPO}#{pr}:{head}:{kind}".encode()).hexdigest()
             cases.append({"pr": pr, "head": head, "key": key,
-                          "next": "CHIEF_RECHECK_NON_OWNER_GATES",
+                          "next": flags[0] if flags else "CHIEF_RECHECK_NON_OWNER_GATES",
+                          "gates": gates, "flags": flags,
                           "risk_floor": risks[0], "observed_risk": risks[1],
                           "item_risk": risks[2]})
     return dict(out, status="SHADOW_PARTIAL" if unknown else "SHADOW_ONLY",
@@ -100,9 +127,119 @@ def handoff(decision, brief, now):
                 run=decision["run_id"], attempt=decision["run_attempt"], main=decision["main"])
 
 
+def research_checks(queue, ready, now):
+    """Match the two existing publications. Never run commands from a task."""
+    if (queue.get("contract") != "REMEDIATION_MATURATION_ENGINE_v1"
+            or ready.get("contract") != "CODEX_READY_TASKS_v1"):
+        raise ValueError("contracts")
+    for doc in (queue, ready):
+        age = (_time(now) - _time(doc["generated_at_utc"])).total_seconds()
+        if not 0 <= age <= 86400:
+            raise ValueError("snapshot age")
+
+    def index(rows):
+        if not isinstance(rows, list):
+            raise ValueError("rows")
+        result = {}
+        for row in rows:
+            signature = row["signature"]
+            if not re.fullmatch("[0-9a-f]{20}", signature) or signature in result:
+                raise ValueError("signature")
+            result[signature] = row
+        return result
+
+    items = index(queue["items"])
+    intake = index(queue["research_intake"])
+    tasks = index(ready["tasks"])
+    if {s for s, row in intake.items() if row["state"] == "CODEX_READY"} != tasks.keys() & intake.keys():
+        raise ValueError("ready set")
+    checks = []
+    for sig, task in sorted(tasks.items()):
+        if not task.get("candidate_id") and sig not in intake and not items[sig].get("candidate_id"):
+            continue
+        binding = intake[sig]
+        item = items[sig]
+        if (not task.get("candidate_id")
+                or any(row["state"] != "CODEX_READY" for row in (item, binding, task))
+                or any(task[k] != item[k] or task[k] != binding[k]
+                       for k in ("candidate_id", "candidate_sha256"))
+                or task["task_contract_sha256"] != item["task_contract_sha256"]
+                or not all(re.fullmatch("[0-9a-f]{64}", task[k])
+                           for k in ("candidate_sha256", "task_contract_sha256"))):
+            raise ValueError("binding")
+        checks.append(dict(signature=sig, candidate_sha256=task["candidate_sha256"],
+                           task_contract_sha256=task["task_contract_sha256"],
+                           next="CHECK_ORIGINAL_CLAIM_AND_REPRODUCE"))
+    return checks
+
+
+def completion(body, now, queue=None, ready=None):
+    """Caller supplies authenticated #2218 bytes and optional same-checkout queues."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate key")
+        return obj
+
+    def block(tag):
+        start, end = (f"<!-- {tag} {side} -->" for side in ("BEGIN", "END"))
+        if body.count(start) != 1 or body.count(end) != 1:
+            raise ValueError("markers")
+        if body.index(start) >= body.index(end):
+            raise ValueError("order")
+        payload = body.split(start)[1].split(end)[0].strip()
+        match = re.fullmatch(r"```json\n(.*)\n```", payload, re.S)
+        if not match:
+            raise ValueError("fence")
+        return json.loads(match[1], object_pairs_hook=unique)
+
+    result = handoff(None, None, now)
+    try:
+        decision, brief = block("S1_DECISION_V1"), block("S1_TICK_BRIEF_V1")
+        result = handoff(decision, brief, now)
+        if result["status"] not in ("SHADOW_ONLY", "SHADOW_PARTIAL"):
+            return result
+        drafts = brief["drafts"]
+        if (not isinstance(drafts, list) or not all(map(_positive, drafts))
+                or len(set(drafts)) != len(drafts)
+                or any(isinstance(p, dict) and _positive(p.get("n")) and p["n"] in drafts
+                       for p in brief["prs"])):
+            raise ValueError("drafts")
+        result["drafts_to_read"] = sorted(drafts)
+        result["coordination"] = "RECHECK_CLAIMS" if (
+            result["status"] == "SHADOW_ONLY" and brief.get("open_intents") == []
+            and decision.get("executor") == "LIVE" and decision.get("action") == "NOOP"
+            and "halt" in decision and decision.get("merge", True) is None
+            and decision.get("unverified") == [] and decision.get("halt") is None
+        ) else "RECONCILE_EXECUTOR_FIRST"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return handoff(None, None, now)
+    result["research_status"] = "NOT_SUPPLIED"
+    if queue is not None or ready is not None:
+        try:
+            result["research_to_check"] = research_checks(queue, ready, now)
+            result["research_status"] = "MATCHED"
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            result.update(status="SHADOW_PARTIAL", research_status="UNVERIFIED",
+                          coordination="RECONCILE_EXECUTOR_FIRST")
+    return result
+
+
 if __name__ == "__main__":
     import sys
+    from pathlib import Path
 
-    envelope = json.load(sys.stdin)
-    print(json.dumps(handoff(envelope["decision"], envelope["brief"], envelope["now"]),
-                     sort_keys=True))
+    if sys.argv[1:] == ["--brief"]:
+        root = Path(__file__).resolve().parents[2]
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        def read(name):
+            try:
+                return json.loads((root / name).read_bytes())
+            except (OSError, ValueError, RecursionError):
+                return {}
+        output = completion(sys.stdin.read(), now, read("LATEST_REMEDIATION_QUEUE.json"),
+                            read("LATEST_CODEX_READY_TASKS.json"))
+    else:
+        envelope = json.load(sys.stdin)
+        output = handoff(envelope["decision"], envelope["brief"], envelope["now"])
+    print(json.dumps(output, sort_keys=True))
