@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-19T09:48:52Z",
+  "generated_at_utc": "2026-12-19T10:28:58Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,34 +15,34 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Both workflows have only one recorded recent failure and a failure streak of 1, which does not establish a persistent problem.",
-      "The supplied data contains no run logs, failed step, error message, or dependency status to support a specific root cause.",
-      "The workflows have different writer groups and write-target classes, so the evidence does not establish a shared failure source."
+      "Only one recent failure is supplied (failure_streak 1; recent_failure_count 1), so persistence is not established.",
+      "No run logs, error message, job or step details, or dependency-health evidence are supplied; a specific code defect or shared dependency failure cannot be identified.",
+      "The existing remediation is already OBSERVED with route OBSERVE; no new remediation authority is indicated."
     ],
     "evidence_for": [
-      "cycle-navigator-weekly-publication.yml has a failed latest run (49466894846); its existing next-inspection owner is framework-main-writer.",
-      "framework-metronome.yml has a failed latest run (50375888078); its existing next-inspection owner is framework-metronome.",
-      "Both failures are marked LATEST_RUN_FAILED, and both already have OBSERVED remediation state; no additional remediation authority is indicated."
+      "Workflow cycle-navigator-weekly-publication.yml has a supplied latest-run failure (run 49466894846).",
+      "The workflow is scheduled and targets DIRECT_MAIN; the supplied existing writer group is framework-main-writer.",
+      "The failure is currently recorded as LATEST_RUN_FAILED, with an existing remediation signature and state OBSERVED."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "cycle-navigator-weekly-publication.yml: failure class is undetermined; a transient execution issue is possible, but missing run-step evidence prevents distinguishing it from a dependency failure or code defect. The single-failure record does not indicate persistence.",
-      "framework-metronome.yml: failure class is undetermined; a transient execution issue is possible, but missing run-step evidence prevents distinguishing it from a dependency failure or code defect. The single-failure record does not indicate persistence."
+      "Most likely classification: unconfirmed single-run execution failure; transient noise is possible, but the supplied evidence cannot distinguish it from missing evidence, dependency failure, or a code defect.",
+      "The existing framework-main-writer owner should inspect the failed run details next, using the existing OBSERVE remediation record rather than opening duplicate remediation."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited by the absence of run logs and failed-step details. Inspect each workflow through its existing owner; retain the supplied OBSERVED remediation state and do not infer a shared cause.",
+    "summary": "One current failure is reported for cycle-navigator-weekly-publication.yml. The single-failure history does not establish persistence, and no diagnostic details support a more specific cause. Existing owner for next inspection: framework-main-writer. Existing remediation remains OBSERVED.",
     "uncertainties": [
-      "Failed job and step, error output, and whether either run failed before or during workflow execution.",
-      "Whether an external service, runner, or other dependency was unavailable.",
-      "Whether subsequent scheduled runs succeeded or failures have continued."
+      "Failure logs and failing job or step are absent.",
+      "No dependency status or comparison with other workflows is supplied.",
+      "No evidence establishes whether the failure was transient or will recur."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "21b63e386be9cb0f743191aad1c5726f50e5d1a95d2954f1cb3c8f93480d1521",
+  "plan_fingerprint": "f5f65344bc8f720a05ea40ca98a20c194f40ba1ec138e5cfabb33b94fc199315",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 1,
-    "luna_triage_count": 2,
+    "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -52,5 +52,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-18T20:41:43.160363Z"
+  "source_health_generated_at_utc": "2026-12-19T10:14:06.098346Z"
 }

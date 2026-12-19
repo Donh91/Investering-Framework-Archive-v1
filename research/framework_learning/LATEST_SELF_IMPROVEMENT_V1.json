@@ -2779,10 +2779,10 @@
     "adaptive_evolution": 1157,
     "self_healing": 1156
   },
-  "generated_at_utc": "2026-12-19T09:36:59.980245Z",
+  "generated_at_utc": "2026-12-19T10:19:24.664015Z",
   "health_consistency": "OK",
   "health_live_coverage": 0.9904,
-  "incident_count": 11,
+  "incident_count": 10,
   "incident_history": [
     {
       "automatic_code_write_allowed": false,
@@ -3180,7 +3180,7 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": true,
+      "counted_in_this_snapshot": false,
       "findings": [
         "LATEST_RUN_FAILED",
         "REPEATED_CONSECUTIVE_FAILURES"
@@ -3861,8 +3861,8 @@
       ],
       "fingerprint": "503ff54b79b8f905e0fde682b7e7da6e6d83f64768e7a558a2a3614ab2fbbc7a",
       "first_seen_at_utc": "2026-11-18T13:15:54.806930Z",
-      "last_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "observation_count": 43,
+      "last_seen_at_utc": "2026-12-19T10:14:06.098346Z",
+      "observation_count": 44,
       "observed_keys": [
         "run:44311315049",
         "run:44410837460",
@@ -3906,9 +3906,10 @@
         "run:50033868051",
         "run:50152864000",
         "run:50274957025",
-        "run:50383416848"
+        "run:50383416848",
+        "run:50470765884"
       ],
-      "observed_run_id": 50383416848,
+      "observed_run_id": 50470765884,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6316,10 +6317,9 @@
       ],
       "fingerprint": "f722c0fa56b287bf4a4a63f74f577ca4cefafda681d6a02d043f46104110c144",
       "first_seen_at_utc": "2026-10-21T07:14:06.203874Z",
-      "last_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "observation_count": 74,
+      "last_seen_at_utc": "2026-12-19T10:14:06.098346Z",
+      "observation_count": 75,
       "observed_keys": [
-        "run:41720230952",
         "run:41822739006",
         "run:41921395684",
         "run:42017623853",
@@ -6368,9 +6368,10 @@
         "run:49541958876",
         "run:49740673069",
         "run:50028389991",
-        "run:50367847914"
+        "run:50367847914",
+        "run:50474586150"
       ],
-      "observed_run_id": 50367847914,
+      "observed_run_id": 50474586150,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6595,38 +6596,15 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
-      "findings": [
-        "LATEST_RUN_FAILED"
-      ],
-      "fingerprint": "944db214905b3e109041c35bb4ba924a9040071d208c3e57bf45a4bc7846859b",
-      "first_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "last_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "observation_count": 1,
-      "observed_keys": [
-        "run:50375888078"
-      ],
-      "observed_run_id": 50375888078,
-      "owner_issue": 1156,
-      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
-      "route": "EXISTING_REMEDIATION_OWNER",
-      "severity": "RED",
-      "workflow": "framework-metronome.yml"
-    },
-    {
-      "automatic_code_write_allowed": false,
-      "automatic_retry_allowed": false,
-      "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
+      "counted_in_this_snapshot": true,
       "findings": [
         "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H"
       ],
       "fingerprint": "f722c0fa56b287bf4a4a63f74f577ca4cefafda681d6a02d043f46104110c144",
       "first_seen_at_utc": "2026-10-21T07:14:06.203874Z",
-      "last_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "observation_count": 74,
+      "last_seen_at_utc": "2026-12-19T10:14:06.098346Z",
+      "observation_count": 75,
       "observed_keys": [
-        "run:41720230952",
         "run:41822739006",
         "run:41921395684",
         "run:42017623853",
@@ -6675,9 +6653,10 @@
         "run:49541958876",
         "run:49740673069",
         "run:50028389991",
-        "run:50367847914"
+        "run:50367847914",
+        "run:50474586150"
       ],
-      "observed_run_id": 50367847914,
+      "observed_run_id": 50474586150,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6776,14 +6755,14 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
+      "counted_in_this_snapshot": true,
       "findings": [
         "SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE"
       ],
       "fingerprint": "503ff54b79b8f905e0fde682b7e7da6e6d83f64768e7a558a2a3614ab2fbbc7a",
       "first_seen_at_utc": "2026-11-18T13:15:54.806930Z",
-      "last_seen_at_utc": "2026-12-18T20:41:43.160363Z",
-      "observation_count": 43,
+      "last_seen_at_utc": "2026-12-19T10:14:06.098346Z",
+      "observation_count": 44,
       "observed_keys": [
         "run:44311315049",
         "run:44410837460",
@@ -6827,9 +6806,10 @@
         "run:50033868051",
         "run:50152864000",
         "run:50274957025",
-        "run:50383416848"
+        "run:50383416848",
+        "run:50470765884"
       ],
-      "observed_run_id": 50383416848,
+      "observed_run_id": 50470765884,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6888,15 +6868,15 @@
     "UNPROVEN": 307
   },
   "source_generated_at_utc": {
-    "automation_health": "2026-12-18T20:41:43.160363Z"
+    "automation_health": "2026-12-19T10:14:06.098346Z"
   },
-  "source_observation_counted": false,
+  "source_observation_counted": true,
   "source_paths": {
     "automation_health": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
     "experiment_registry": "research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json"
   },
   "source_sha256": {
-    "automation_health": "46df6e61e697ab35b20e5b0a46c5a776c3f95f38c2424cf283110c4b0de0a11d",
+    "automation_health": "259a0c28420f7825edff161fbfbf83722801515f3f08af74099f005ef1593cf0",
     "experiment_registry": "40dd9d1a3627110444e41c54b7983213130a1bbe1137cff863bfde9eb5175470"
   },
   "workflow_census_count": 208
