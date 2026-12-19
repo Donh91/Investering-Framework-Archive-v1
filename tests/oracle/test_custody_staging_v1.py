@@ -136,7 +136,9 @@ class StagingWorld(unittest.TestCase):
         env = {**self.env, FLAG: flag,
                "PATH": f"{self.fake_bin('gh')}:{self.env['PATH']}", "MARK": str(self.mark),
                "RUNNER_TEMP": str(self.runner_temp), "GITHUB_RUN_ID": str(RUN_ID),
-               "GITHUB_RUN_ATTEMPT": str(ATTEMPT), **extra}
+               "GITHUB_RUN_ATTEMPT": str(ATTEMPT),
+               # These cases model a producer step that succeeded; a failed producer is its own case.
+               "ORACLE_PRODUCER_OUTCOME": "success", **extra}
         proc = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
                               cwd=self.repo, env=env, capture_output=True, text=True, timeout=180)
         calls = self.mark.read_text().splitlines() if self.mark.exists() else []
@@ -256,6 +258,17 @@ class CommitStepStagingTests(StagingWorld):
         self.assertNotIn("REFUSED", proc.stdout)
         self.assertEqual([c.split()[1:3] for c in calls if c.startswith("python")],
                          [["scripts/oracle/custody_receipt_v1.py", "stage"]])
+
+    def test_a_failed_producer_stages_nothing_and_never_blocks_the_legacy_commit(self):
+        self.make_repo()
+        self.put(self.eth.files)
+        self.put_manifest(manifest([self.eth.key]))
+        proc, calls = self.run_step(COMMIT, "1", ORACLE_PRODUCER_OUTCOME="failure")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.pushed(), [LEGACY])
+        self.assertEqual(self.oracle_index(), "")
+        self.assertIn("ORACLE_SETTLEMENT_STAGING_PRODUCER_FAILED\n", proc.stdout)
+        self.assertEqual([c for c in calls if c.startswith("python")], [])
 
     # ------------------------------------------------------------- a refusal surfaces after the legacy push
     def test_receipt_step_fails_the_job_when_staging_was_refused(self):

@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/compass-outcomes.yml b/.github/workflows/compass-outcomes.yml
-index f386df4f052..64748d73232 100644
+index f386df4f052..cb2b0314c49 100644
 --- a/.github/workflows/compass-outcomes.yml
 +++ b/.github/workflows/compass-outcomes.yml
-@@ -230,7 +230,36 @@ jobs:
+@@ -230,7 +230,37 @@ jobs:
                assert pair['integrity']['selection_used_realized_return'] is False
                assert pair['cautions']['aggregate_winner_authorized'] is False
            PY
@@ -36,10 +36,11 @@ index f386df4f052..64748d73232 100644
 +        # staging sub-block of this step; the outcome staging, commit and push never read it.
 +        env:
 +          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
++          ORACLE_PRODUCER_OUTCOME: ${{ steps.oracle_producer.outcome }}
          shell: bash
          run: |
            git config user.name framework-learning-bot
-@@ -255,6 +284,19 @@ jobs:
+@@ -255,6 +285,21 @@ jobs:
            if [ -d 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 ]; then
              find 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 -type f -name '*.json' -print0 | xargs -0 -r git add --
            fi
@@ -51,6 +52,8 @@ index f386df4f052..64748d73232 100644
 +          # never blocks the outcome commit below; the receipt step then fails the job.
 +          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
 +            echo "ORACLE_SETTLEMENT_STAGING_OFF"
++          elif [ "$ORACLE_PRODUCER_OUTCOME" != "success" ]; then
++            echo "ORACLE_SETTLEMENT_STAGING_PRODUCER_FAILED"
 +          else
 +            python scripts/oracle/custody_receipt_v1.py stage --repo-root . \
 +              --produced "$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
@@ -59,7 +62,7 @@ index f386df4f052..64748d73232 100644
            if git diff --cached --quiet; then exit 0; fi
            git commit -m "learning: mature Compass outcomes ${GITHUB_RUN_ID}"
            pushed=false
-@@ -266,6 +308,56 @@ jobs:
+@@ -266,6 +311,55 @@ jobs:
            [ "$pushed" = true ]
            git fetch origin main
            git merge-base --is-ancestor HEAD origin/main
@@ -81,8 +84,9 @@ index f386df4f052..64748d73232 100644
 +          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
 +            echo "ORACLE_SETTLEMENT_RECEIPT_OFF"; exit 0
 +          fi
-+          producer_failed=0
-+          if [ "$ORACLE_PRODUCER_OUTCOME" != "success" ]; then producer_failed=1; fi
++          if [ "$ORACLE_PRODUCER_OUTCOME" != "success" ]; then
++            echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1
++          fi
 +          oracle_left=$(git status --porcelain --untracked-files=all --ignored=matching -- \
 +            research/framework_memory/settlement_evidence/oracle research/framework_memory/settlement_raw/oracle)
 +          if [ -n "$oracle_left" ]; then
@@ -91,7 +95,6 @@ index f386df4f052..64748d73232 100644
 +          produced="$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
 +          if [ ! -s "$produced" ]; then
 +            echo "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED"
-+            if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
 +            exit 0
 +          fi
 +          python -m unittest tests.oracle.test_custody_receipt_v1 -v
@@ -112,7 +115,6 @@ index f386df4f052..64748d73232 100644
 +            python scripts/oracle/custody_receipt_v1.py readback --request "$request" \
 +              --readback /tmp/oracle-receipt-readback.json --repository "$GITHUB_REPOSITORY" --issue "$issue"
 +          done
-+          if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
        - uses: actions/upload-artifact@v4
          if: always()
          with:

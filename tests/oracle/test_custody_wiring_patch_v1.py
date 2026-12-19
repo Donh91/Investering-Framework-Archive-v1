@@ -152,7 +152,7 @@ class WiringPatchTests(unittest.TestCase):
             if old.get("name") == COMMIT:
                 # The commit step gains only its own switch literal and the ORACLE sub-block.
                 self.assertNotIn("env", old)
-                self.assertEqual(new["env"], {FLAG: "0"})
+                self.assertEqual(new["env"], {FLAG: "0", "ORACLE_PRODUCER_OUTCOME": "${{ steps.oracle_producer.outcome }}"})
                 self.assertEqual({k: v for k, v in old.items() if k != "run"},
                                  {k: v for k, v in new.items() if k not in ("run", "env")})
                 self.assertEqual(new["run"].replace(self.staging_block(), ""), old["run"])
@@ -279,7 +279,7 @@ class WiringPatchTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertEqual([c.split()[0:3] for c in calls],
                          [["python", "-m", "unittest"], ["python", "scripts/oracle/settlement_producer_v1.py", "produce"]])
-        proc, calls = self.run_step(self.staging_block(), "1", cwd, bin_dir)
+        proc, calls = self.run_step(self.staging_block(), "1", cwd, bin_dir, ORACLE_PRODUCER_OUTCOME="success")
         self.assertEqual(proc.returncode, 0)
         self.assertEqual([c.split()[0:3] for c in calls], [["python", "scripts/oracle/custody_receipt_v1.py", "stage"]])
         # With '1', a clean ORACLE tree and nothing produced, the receipt step stops before any
@@ -291,7 +291,33 @@ class WiringPatchTests(unittest.TestCase):
                          (0, "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED\n", [status]))
         proc, calls = self.run_step(receipt, "1", cwd, bin_dir, ORACLE_PRODUCER_OUTCOME="failure")
         self.assertEqual((proc.returncode, proc.stdout, [c.split() for c in calls]),
-                         (1, "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED\nORACLE_SETTLEMENT_PRODUCER_FAILED\n", [status]))
+                         (1, "ORACLE_SETTLEMENT_PRODUCER_FAILED\n", []))
+
+    def test_partial_producer_failure_never_stages_or_posts_before_clean_retry(self):
+        root = Path(tempfile.mkdtemp(dir=self.tmp))
+        cwd = root / "repo"
+        cwd.mkdir()
+        bin_dir = self.fake_bin(root, "python", "git", "gh")
+        runner_temp = root / "runner-temp"
+        runner_temp.mkdir()
+        partial = runner_temp / "oracle-settlement-produced-48500000001-1.json"
+        partial.write_text('{"contract":"ORACLE_SETTLEMENT_PRODUCED_v1","created":["one-target"],"run_id":48500000001,"run_attempt":1}')
+        failed = {"ORACLE_PRODUCER_OUTCOME": "failure"}
+        proc, calls = self.run_step(self.staging_block(), "1", cwd, bin_dir, **failed)
+        self.assertEqual((proc.returncode, proc.stdout, calls),
+                         (0, "ORACLE_SETTLEMENT_STAGING_PRODUCER_FAILED\n", []))
+        receipt = self.step(self.patched, RECEIPT)["run"]
+        proc, calls = self.run_step(receipt, "1", cwd, bin_dir, **failed)
+        self.assertEqual((proc.returncode, proc.stdout, calls),
+                         (1, "ORACLE_SETTLEMENT_PRODUCER_FAILED\n", []))
+        retry = root / "retry"
+        retry.mkdir()
+        proc, calls = self.run_step(self.staging_block(), "1", retry, bin_dir,
+                                    ORACLE_PRODUCER_OUTCOME="success", GITHUB_RUN_ID="48500000002")
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual([line.split()[:3] for line in calls],
+                         [["python", "scripts/oracle/custody_receipt_v1.py", "stage"]])
+        self.assertIn("oracle-settlement-produced-48500000002-1.json", calls[0])
 
 
 class SwitchPinPatchTests(unittest.TestCase):
