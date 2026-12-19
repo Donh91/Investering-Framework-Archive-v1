@@ -1,0 +1,75 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-onchain-replay-label-maturity-v1",
+  "submitted_at_utc": "2026-12-11T10:10:46Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "RESEARCH_THREAD",
+    "thread_label": "RL-ERFM-001 / existing OnChainMind archive reconciliation",
+    "source_paths": [
+      "06_RESEARCH_LAB/onchainmind_source_admission_v1/2026-12-11__macro-risk-challenger-falsification__shadow.md",
+      "06_RESEARCH_LAB/onchainmind_source_admission_v1/REPLAY_OUTCOME_2026-09-01.json",
+      "scripts/research_sources/onchain_incremental_value_replay.py"
+    ]
+  },
+  "title": "Purge unmatured labels in existing on-chain incremental-value replay",
+  "objective": "Repair the existing research-only walk-forward label-maturity boundary without changing predictor families, historical receipts, scientific verdict, thresholds or market authority. At each forecast origin train only on labels whose observation end is strictly earlier than origin; preserve explicit target maturity lineage, version the corrected method and retain abstention/insufficient training. Original H3 receipt stays immutable; mark affected old results as descriptive and never treat corrected backfill as PIT.",
+  "finding_key": "onchain_incremental_value_replay_unmatured_forward_labels",
+  "primary_target": "scripts/research_sources/onchain_incremental_value_replay.py",
+  "allowed_change_scope": [
+    "scripts/research_sources/onchain_incremental_value_replay.py",
+    "tests/research_sources/test_onchain_incremental_value_replay.py",
+    "06_RESEARCH_LAB/onchainmind_source_admission_v1/RESEARCH_EXPERIMENT_SPEC_v0_1.md"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/1fda21d6fcde62697553b89cdb676e9439559c7d",
+      "summary": "Pinned baseline and exact source/test blobs reconciled."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/research_sources/onchain_incremental_value_replay.py",
+      "summary": "Blob a6454c53f9e18286c62c8181f254352d3d703223: build_dataset forward target, walk_forward train=dataset[:index]."
+    },
+    {
+      "kind": "TEST",
+      "ref": "06_RESEARCH_LAB/onchainmind_source_admission_v1/2026-12-11__macro-risk-challenger-falsification__shadow.md",
+      "summary": "Executed Python exact-loop synthetic sentinel reproduction: H3 12/12 leaking fit calls, H1 0/12 strictly future labels; full native suite not run."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1512#issuecomment-7616899687",
+      "summary": "Prior retrospective result; new stricter diagnostics in companion note do not justify promotion."
+    }
+  ],
+  "reproduction": "Use native original source pinned at baseline. Construct 20 synthetic dataset rows with ordered date, x=i and target sentinel i+H, min_train=8, monkeypatch _ridge_fit_predict to record test origin and selected training target sentinels. With original walk_forward at H=3, first origin=8 includes maturity 9 and 10, all 12 fits contain two future labels. H1 contains no strictly future label but same-origin settlement requires proof. Add explicit label_end_date (or equivalent validated row index) in build_dataset. Use strict prior maturity before origin unless independently supported existing contract explicitly admits equality; reject missing/invalid maturity, no future target. Add positive and red-first regression tests before patch; do not write raw data or alter original receipt. Run native existing tests and demonstrate regression fails on original slice / guard mutation. No source ingestion, no new scheduler.",
+  "acceptance_tests": {
+    "positive": [
+      "H1 and H3 complete synthetic datasets select only strictly matured training labels; first prediction waits for min_train matured labels.",
+      "Original suite and new tests pass; deterministic same-input output; output remains research-only authority NONE, method version differentiates repaired algorithm.",
+      "Historical immutable receipt remains unchanged; research spec records affected H3 limitation and versioned repair without reopening original experiment."
+    ],
+    "negative": [
+      "Original train=dataset[:index] mutation must fail H3 fit-boundary regression; same-origin, missing, invalid or future maturity never admitted.",
+      "Insufficient matured training fails closed or returns explicit insufficient-data disposition, not fabricated prediction.",
+      "No production consumer, weight, threshold, trade, workflow, private source or old receipt changes. No claim of PIT from retrospective snapshot."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "historical receipt rewrite",
+    "new scheduler",
+    "private provider data publication"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Existing original owner, exact-head native CI and independent review, qualified S1/owner release only. Read back merged source and tests, rerun red-first and full regression suite on main; preserve original negative receipt; no production impact claimed."
+}
