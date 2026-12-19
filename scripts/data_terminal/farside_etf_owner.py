@@ -26,6 +26,12 @@ CANONICAL_FUND_HEADERS = {
 FUND_SCHEMA_REGISTRY = {
     "BTC": [
         {"schema_id": "FARSIDE_BTC_v1_12F", "tickers": CANONICAL_FUND_HEADERS["BTC"]},
+        {
+            # Source table now labels the same fund TBIT (formerly ARKB).
+            # Preserve the previous registered source schema for old receipts.
+            "schema_id": "FARSIDE_BTC_v2_12F_TBIT",
+            "tickers": CANONICAL_FUND_HEADERS["BTC"][:3] + ["TBIT"] + CANONICAL_FUND_HEADERS["BTC"][4:],
+        },
     ],
     "ETH": [
         {"schema_id": "FARSIDE_ETH_v1_10F", "tickers": CANONICAL_FUND_HEADERS["ETH"]},

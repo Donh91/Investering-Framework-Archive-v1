@@ -9,6 +9,7 @@ from scripts.data_terminal import farside_etf_owner as owner
 ETH10 = ["ETHA", "ETHB", "FETH", "ETHW", "TETH", "ETHV", "QETH", "EZET", "ETHE", "ETH"]
 ETH11 = ETH10[:8] + ["MSSE"] + ETH10[8:]
 BTC12 = ["IBIT", "FBTC", "BITB", "ARKB", "BTCO", "EZBC", "BRRR", "HODL", "BTCW", "MSBT", "GBTC", "BTC"]
+BTC12_TBIT = BTC12[:3] + ["TBIT"] + BTC12[4:]
 TODAY = date(2026, 9, 23)
 
 
@@ -75,6 +76,42 @@ class FarsideOwnerSchemaBindingTests(unittest.TestCase):
         self.assertEqual(headers[1:-1], BTC12)
         self.assertEqual(mode, "DIRECT_DATE_TOTAL")
         self.assertTrue(owner.decorate(rows[0], headers, mode)["total_parity"])
+
+    def test_accepts_exact_btc_tbit_source_revision(self):
+        for html in (direct_layout(BTC12_TBIT), new_layout(BTC12_TBIT)):
+            with self.subTest(html=html[:100]):
+                rows, headers, mode = owner.parse_table(html, "BTC", TODAY)
+                self.assertEqual(headers[1:-1], BTC12_TBIT)
+                item = owner.decorate(rows[0], headers, mode)
+                self.assertEqual(item["fund_headers"], BTC12_TBIT)
+                self.assertEqual(item["fund_values"], [10.0] + [0.0] * 10 + [2.0])
+                self.assertTrue(item["total_parity"])
+        self.assertEqual(owner.registered_schema("BTC", BTC12_TBIT)["schema_id"],
+                         "FARSIDE_BTC_v2_12F_TBIT")
+
+    def test_accepts_both_ticker_vintages_without_rewriting_source_headers(self):
+        for tickers in (BTC12, BTC12_TBIT):
+            rows, headers, mode = owner.parse_table(direct_layout(tickers), "BTC", TODAY)
+            self.assertEqual(owner.decorate(rows[0], headers, mode)["fund_headers"], tickers)
+
+    def test_rejects_unregistered_btc_tbit_substitutions(self):
+        wrong = BTC12_TBIT[:3] + ["XBIT"] + BTC12_TBIT[4:]
+        with self.assertRaisesRegex(ValueError, "UNKNOWN_SCHEMA_REVISION"):
+            owner.parse_table(direct_layout(wrong), "BTC", TODAY)
+
+    def test_rejects_reordered_btc_tbit_schema(self):
+        wrong = BTC12_TBIT[:3] + [BTC12_TBIT[4], BTC12_TBIT[3]] + BTC12_TBIT[5:]
+        with self.assertRaisesRegex(ValueError, "REORDERED"):
+            owner.parse_table(direct_layout(wrong), "BTC", TODAY)
+
+    def test_rejects_duplicate_btc_tbit_schema(self):
+        wrong = BTC12_TBIT[:4] + ["TBIT"] + BTC12_TBIT[5:]
+        with self.assertRaisesRegex(ValueError, "DUPLICATE_TICKER"):
+            owner.parse_table(direct_layout(wrong), "BTC", TODAY)
+
+    def test_rejects_btc_schema_in_eth_lane(self):
+        with self.assertRaisesRegex(ValueError, "UNKNOWN_SCHEMA_REVISION"):
+            owner.parse_table(direct_layout(BTC12_TBIT), "ETH", TODAY)
 
     def test_rejects_same_width_unknown_ticker(self):
         bad = [("MSSX" if ticker == "MSSE" else ticker) for ticker in ETH11]
