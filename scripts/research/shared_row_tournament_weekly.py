@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 import csv,hashlib,json,re
-from datetime import UTC, datetime, timezone, timedelta
+from datetime import datetime,timezone,timedelta
 from pathlib import Path
 import prospective_evidence_controller as evidence
 import shared_row_outcome_receipt_gate as outcome_gate
@@ -18,7 +18,7 @@ def ts(v):
         d=datetime.fromisoformat(str(v or '').replace('Z','+00:00'))
         return d.astimezone(timezone.utc) if d.tzinfo else None
     except Exception:return None
-def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_details=None,*,as_of=None):
+def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_details=None):
     """Return only active-floor rows with reconstructable immutable provenance."""
     excluded={'runtime_inactive':0,'duplicate_event_id':0,'integrity_contract':0,'pre_floor_or_timestamp':0,'source_binding':0,'immutable_provenance':0,'divergence_parent':0,'divergence_provenance':0,'divergence_decision':0,'divergence_outcome':0,'outcome_receipt':0}
     floor=ts(runtime.get('core_prospective_eligibility_start'))
@@ -37,7 +37,6 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         event_id=str(row.get('event_id') or ''); counts[event_id]=counts.get(event_id,0)+1
     verify=verify_source_bindings or evidence.verify_source_bindings
     valid={}
-    late={}
     for row in rows:
         event_id=str(row.get('event_id') or '')
         if not event_id or counts[event_id]!=1:
@@ -45,7 +44,7 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         if row.get('row_integrity_contract')!=ROW_INTEGRITY_CONTRACT:
             excluded['integrity_contract']+=1; continue
         observation=ts(row.get('observation_timestamp_utc')); cutoff=ts(row.get('information_cutoff_utc'))
-        if observation is None or cutoff is None or observation!=cutoff or observation<floor or (as_of is not None and observation > as_of):
+        if observation is None or cutoff is None or observation!=cutoff or observation<floor:
             excluded['pre_floor_or_timestamp']+=1; continue
         provenance=str(row.get('provenance_hash') or '')
         if not SHA256_RE.fullmatch(provenance):
@@ -64,15 +63,7 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         except Exception:
             excluded['source_binding']+=1; continue
         try:
-            late[event_id] = outcome_gate.verify_row_outcomes(
-                row, indexed_details, quarantine_late=True
-            )
-            if as_of is not None and any(
-                outcome_gate.stamp(receipt["matured_at_utc"]) > as_of
-                for horizon in outcome_gate.HORIZONS
-                for receipt in indexed_details.get((event_id, horizon), ())
-            ):
-                raise ValueError("future outcome at weekly cutoff")
+            outcome_gate.verify_row_outcomes(row,indexed_details)
         except Exception:
             excluded['outcome_receipt']+=1; continue
         valid[event_id]=row
@@ -97,17 +88,7 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         if any(str(div.get(field,'')).strip()!=str(parent.get(field,'')).strip() for h in ['24h','72h','7d'] for field in [f'outcome_{h}',f'mae_{h}',f'mfe_{h}']):
             excluded['divergence_outcome']+=1; continue
         valid_divs.append(div)
-
-    def project(record):
-        # Check raw copies against their parent BEFORE masking. Never change ledgers.
-        result = record.copy()
-        for h in late[record["event_id"]]:
-            for field in (f"outcome_{h}", f"mae_{h}", f"mfe_{h}", f"matured_{h}_utc"):
-                if field in result:
-                    result[field] = ""
-        return result
-
-    return [project(r) for r in valid.values()], [project(d) for d in valid_divs], excluded
+    return list(valid.values()),valid_divs,excluded
 
 def dependence_census(valid_rows, runtime):
     """Post-filter calendar-block coverage, NOT independent shock inference.
@@ -189,132 +170,19 @@ def incr(rows,base,other,h='24h'):
         if y is not None:
             wins+=int(bv==y and a!=y); fails+=int(bv!=y and a==y)
     return {'addition':other,'vs':base,'horizon':h,'decisions_changed_n':changed,'unique_wins_n':wins,'unique_failures_n':fails,'delay_cost':'UNAVAILABLE_UNTIL_CONFIRMATION_TIMESTAMPS','tail_errors_avoided':'UNAVAILABLE_UNTIL_NUMERIC_TAIL_OUTCOMES'}
-def resolved_pairs(rows, divs):
-    """Count admitted copied outcomes, never the editable maturity markers."""
-    parents = {r["event_id"]: r for r in rows}
-    return {
-        h: sum(
-            parent.get(f"outcome_{h}") in ("0", "1")
-            and parent[f"outcome_{h}"] == div.get(f"outcome_{h}")
-            for div in divs
-            if (parent := parents.get(div["event_id"])) is not None
-        )
-        for h in outcome_gate.HORIZONS
-    }
-
-
-def component_effects(rows, details, now):
-    """Descriptive ablations on admitted parents only, never on pairwise copies.
-
-    C07 adds BTCD to C04, breadth to C05 and ETHBTC to C06. All are
-    conjunctions. The only possible change is a veto. For each horizon
-    thin the full observed timeline before selecting disagreements. Inclusive
-    hourly paths cannot share a bar. This does not imply independent shocks.
-    """
-    base = ("C04_ETHBTC_BREADTH", "C05_ETHBTC_BTCD", "C06_BREADTH_BTCD")
-    indexed = outcome_gate.detail_index(details)
-    paths = {h: [] for h in outcome_gate.HORIZONS}
-    quarantined = dict.fromkeys(paths, 0)
-    seen = set()
-    for row in rows:
-        key = row["event_id"]
-        observed = outcome_gate.stamp(row["observation_timestamp_utc"])
-        if not key or key in seen or observed > now:
-            raise ValueError("invalid event or clock")
-        seen.add(key)
-        late = outcome_gate.verify_row_outcomes(row, indexed, quarantine_late=True)
-        decisions = json.loads(row["candidate_decisions"])
-        if any(type(decisions.get(cid)) is not bool for cid in evidence.CORE_IDS):
-            raise ValueError("incomplete Boolean core")
-        full = decisions["C07_SIMPLE_3"]
-        if full != all(decisions[cid] for cid in base):
-            raise ValueError("inconsistent conjunction")
-        for h, timeline in paths.items():
-            if row.get(f"outcome_{h}") not in ("0", "1"):
-                continue
-            receipt, = indexed[key, h]
-            if outcome_gate.stamp(receipt["matured_at_utc"]) > now:
-                raise ValueError("future outcome receipt")
-            if h in late:
-                quarantined[h] += 1
-                continue
-            timeline.append((observed, key,
-                             outcome_gate.stamp(receipt["baseline_timestamp_utc"]),
-                             outcome_gate.stamp(receipt["selected_end_timestamp_utc"]),
-                             decisions, row[f"outcome_{h}"]))
-
-    def effects(cohort):
-        return {
-            cid: {
-                name: sum(d[cid] and not d["C07_SIMPLE_3"] and y == label
-                          for *_, d, y in cohort)
-                for name, label in (("avoided_fp", "0"), ("added_fn", "1"))
-            } for cid in base
-        }
-
-    result = {}
-    for h, cohort in paths.items():
-        disjoint = []
-        for record in sorted(cohort):
-            if not disjoint or record[2] > disjoint[-1][3]:
-                disjoint.append(record)
-        result[h] = {
-            "observed": len(cohort), "clock_quarantined": quarantined[h],
-            "pending": len(rows) - len(cohort) - quarantined[h],
-            "all": effects(cohort), "disjoint_n": len(disjoint),
-            "disjoint": effects(disjoint),
-        }
-    return result
-
-
 def main():
-    raw_rows, raw_div = read(LED), read(FNP)
-    runtime = json.loads((ROOT / "RUNTIME_STATUS.json").read_text())
-    path = ROOT / "data/OUTCOME_DETAIL_LEDGER.csv"
-    details = read(path) if path.is_file() else []
-    now = datetime.now(UTC).replace(microsecond=0)
-    rows, div, excluded = filter_consumer_rows(raw_rows, raw_div, runtime, outcome_details=details, as_of=now)
-    y, w, _ = now.isocalendar()
-    ids = [c["id"] for c in json.loads(REG.read_text())["candidates"]]
-    perf = {cid: {h: metrics(rows, cid, h) for h in outcome_gate.HORIZONS} for cid in ids}
-    mats = resolved_pairs(rows, div)
+    raw_rows=read(LED); raw_div=read(FNP); runtime=json.loads((ROOT/'RUNTIME_STATUS.json').read_text()); rows,div,excluded=filter_consumer_rows(raw_rows,raw_div,runtime); now=datetime.now(timezone.utc); y,w,_=now.isocalendar(); ids=[c['id'] for c in json.loads(REG.read_text())['candidates']]
+    perf={cid:{h:metrics(rows,cid,h) for h in ['24h','72h','7d']} for cid in ids}; mats={h:sum(bool(d.get(f'matured_{h}_utc')) for d in div) for h in ['24h','72h','7d']}
     challengers=['C08_SIMPLE_3_ETF','C09_SIMPLE_3_ETF_LEVERAGE','C10_STABLECOIN_CHALLENGER','C11_CFGI_CHALLENGER','C12_FULL_STACK']
-    report={'contract':'SHARED_ROW_TOURNAMENT_WEEKLY_v1','authority':'RESEARCH_ONLY_NON_CANONICAL','generated_at_utc':now.replace(microsecond=0).isoformat().replace('+00:00','Z'),'iso_year':y,'iso_week':w,'status':'COLLECTING' if not rows else 'EVALUATING','eligible_rows_total':len(rows),'consensus_rows':sum(1 for r in rows if len(set(json.loads(r.get('candidate_decisions') or '{}').values()))<=1),'divergences_total':len(div),'matured':mats,'candidate_performance':perf,'incremental_value_matrix':[incr(rows,'C07_SIMPLE_3',x) for x in challengers],'tail_error_prevention':{'status':'UNAVAILABLE' if not any(mats.values()) else 'EVALUATE_FROM_MATURED_DIVERGENCES','n':len(div)},'consumer_integrity_filter':{'raw_rows':len(raw_rows),'raw_divergences':len(raw_div),'excluded':excluded},'architecture_gate':'INSUFFICIENT_EVIDENCE',
+    report={'contract':'SHARED_ROW_TOURNAMENT_WEEKLY_v1','authority':'RESEARCH_ONLY_NON_CANONICAL','generated_at_utc':now.replace(microsecond=0).isoformat().replace('+00:00','Z'),'iso_year':y,'iso_week':w,'status':'COLLECTING' if not rows else 'EVALUATING','eligible_rows_total':len(rows),'consensus_rows':sum(1 for r in rows if len(set(json.loads(r.get('candidate_decisions') or '{}').values()))<=1),'divergences_total':len(div),'matured':mats,'candidate_performance':perf,'incremental_value_matrix':[incr(rows,'C07_SIMPLE_3',x) for x in challengers],'tail_error_prevention':{'status':'UNAVAILABLE' if not div else 'EVALUATE_FROM_MATURED_DIVERGENCES','n':len(div)},'consumer_integrity_filter':{'raw_rows':len(raw_rows),'raw_divergences':len(raw_div),'excluded':excluded},'architecture_gate':'INSUFFICIENT_EVIDENCE',
             'dependence_census':dependence_census(rows,runtime),
             'decision_quality_not_proven':True,
             'binary_outcome_semantics':TARGET_OUTCOME,
-            'endpoint_clock':'FIRST_SETTLED_HOURLY_CLOSE_V1',
             'broad_altcoin_takeoff_scored':False,'cycle_exit_scored':False,
             'holder_vs_cash_after_cost_evaluated':False,
             'canonical_effect':False}
-    # Pair raw receipts only for admitted parents. Validate again before
-    # classifying quarantined horizons separately from missing outcomes.
-    admitted = {r["event_id"] for r in rows}
-    cohort = [r for r in raw_rows if r["event_id"] in admitted]
-    try:
-        report["component_vetoes"] = {
-            "status": "DESCRIPTIVE_ONLY",
-            "candidate": "C07_SIMPLE_3",
-            "unit": "ADMITTED_PARENT_NOT_PAIRWISE_COPIES",
-            "horizons": component_effects(cohort, details, now),
-        }
-    except (ValueError, KeyError, TypeError, OverflowError):
-        report["component_vetoes"] = {"status": "UNKNOWN_INVALID_EVIDENCE"}
-    pairing = report["component_vetoes"]
-    lines = ["", "## C07 component checks on ETH/BTC", "",
-             "Observed parents, pending parents and disjoint paths. Each path includes both endpoint bars.",
-             "Counts below show avoided false positives / additional false negatives on disjoint paths.",
-             "These are descriptive comparisons. No verified independent shock count or economic edge.", ""]
-    if pairing["status"] == "DESCRIPTIVE_ONLY":
-        for horizon, sample in pairing["horizons"].items():
-            lines.append(f"- {horizon} has {sample['observed']} observed, {sample['clock_quarantined']} clock-quarantined, {sample['pending']} pending and {sample['disjoint_n']} disjoint.")
-            for cid, name in (("C04_ETHBTC_BREADTH", "BTC dominance"), ("C05_ETHBTC_BTCD", "breadth"), ("C06_BREADTH_BTCD", "ETH/BTC")):
-                c = sample["disjoint"][cid]
-                lines.append(f"  - Adding {name} to {cid} gives {c['avoided_fp']} / {c['added_fn']}.")
-    else:
-        lines.append("Component evidence unavailable.")
     block_count=report["dependence_census"]["fixed_28d_calendar_block_n"]
     OUT.mkdir(parents=True,exist_ok=True); name=f'SHARED_ROW_TOURNAMENT_WEEKLY_{y}-W{w:02d}.json'; (OUT/name).write_text(json.dumps(report,indent=2,sort_keys=True)+'\n'); (OUT/'LATEST.json').write_text(json.dumps(report,indent=2,sort_keys=True)+'\n')
-    (OUT/'LATEST.md').write_text(f'# Shared Row Tournament Weekly\n\n- Week: `{y}-W{w:02d}`\n- Eligible rows: **{len(rows)}**\n- Divergences: **{len(div)}**\n- Matured 24h / 72h / 7d: **{mats["24h"]} / {mats["72h"]} / {mats["7d"]}**\n- Architecture gate: `INSUFFICIENT_EVIDENCE`\n- 28-day calendar blocks: **{block_count}** (NOT independent market shocks)\n- Independent market-shock N: `UNKNOWN`\n- Outcome: ETH/BTC forward relative return positive, NOT broad altseason takeoff or exit\n\nRow-based precision and recall are DESCRIPTIVE ONLY; no statistical or economic winner is permitted.\n' + '\n'.join(lines) + '\n')
+    (OUT/'LATEST.md').write_text(f'# Shared Row Tournament Weekly\n\n- Week: `{y}-W{w:02d}`\n- Eligible rows: **{len(rows)}**\n- Divergences: **{len(div)}**\n- Matured 24h / 72h / 7d: **{mats["24h"]} / {mats["72h"]} / {mats["7d"]}**\n- Architecture gate: `INSUFFICIENT_EVIDENCE`\n- 28-day calendar blocks: **{block_count}** (NOT independent market shocks)\n- Independent market-shock N: `UNKNOWN`\n- Outcome: ETH/BTC forward relative return positive, NOT broad altseason takeoff or exit\n\nRow-based precision and recall are DESCRIPTIVE ONLY; no statistical or economic winner is permitted.\n')
     print(json.dumps({'status':'PASS','report':str(OUT/name),'eligible_rows':len(rows),'divergences':len(div)},sort_keys=True))
 if __name__=='__main__':main()

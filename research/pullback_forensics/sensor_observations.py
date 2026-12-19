@@ -6,12 +6,15 @@ signals. Modern owners and related observations do not replace legacy rules.
 
 from __future__ import annotations
 
+import csv
+import io
 import hashlib
 import json
 from datetime import timedelta
 from pathlib import Path
 
 from research.pullback_forensics.calibration_audit import a, unique
+from scripts.research import shared_row_outcome_receipt_gate as gate
 
 LAB = Path("06_RESEARCH_LAB")
 ML = Path("04_MARKET_LEARNING")
@@ -55,10 +58,10 @@ def count(n):
     return n
 
 
-def packet(root, path):
+def packet(root, path, limit=1_000_000):
     p = root / path
     check(not p.is_symlink() and p.resolve().is_relative_to(root.resolve()))
-    check(p.stat().st_size <= 1_000_000)
+    check(p.stat().st_size <= limit)
     raw = p.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if path in PINS:
@@ -79,81 +82,79 @@ def fresh(doc, now, days):
     return issued
 
 
+def table(raw):
+    rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+    check(rows.fieldnames and len(set(rows.fieldnames)) == len(rows.fieldnames))
+    for row in rows:
+        check(None not in row and None not in row.values())
+        yield row
+
+
+def endpoint_census(parents, receipts, now):
+    """Clock-only QA. Do not generate a label or import weekly performance."""
+    rows = unique((r["event_id"], r) for r in parents)
+    check(rows and all(rows))
+    details = unique(((r["event_id"], r["horizon"]), r) for r in receipts)
+    hour = timedelta(hours=1)
+    result = {}
+    for h, hours in gate.HORIZONS.items():
+        aligned = shifted = pending = overdue = 0
+        for key, row in rows.items():
+            obs = gate.stamp(row["information_cutoff_utc"])
+            check(obs == gate.stamp(row["observation_timestamp_utc"]) <= now)
+            target = obs + hours * hour
+            boundary = target.replace(minute=0, second=0, microsecond=0)
+            if boundary < target:
+                boundary += hour
+            receipt = details.pop((key, h), None)
+            label = row[f"outcome_{h}"]
+            if receipt is None:
+                check(not label and not row[f"mae_{h}"] and not row[f"mfe_{h}"])
+                if boundary > now:
+                    pending += 1
+                else:
+                    overdue += 1
+                continue
+            # Reproduce typed receipt digest without treating legacy scoring
+            # acceptance as a test of the actual first settled close.
+            payload = gate.canonical(gate.receipt_payload(receipt)).encode()
+            check(hashlib.sha256(payload).hexdigest() == receipt["provenance_hash"])
+            check(receipt["source_contract"] == "HOURLY_SEQUENCE_CAPTURE_v2_2_DIRECT_BINANCE_SPOT")
+            check(receipt["information_cutoff_utc"] == row["information_cutoff_utc"])
+            check(receipt["observation_timestamp_utc"] == row["observation_timestamp_utc"])
+            check(receipt["row_source_commit"] == row["source_version_commit"])
+            check(receipt["row_source_binding_sha256"] == row["source_binding_manifest_sha256"])
+            check(gate.stamp(receipt["target_timestamp_utc"]) == target)
+            check(label in ("0", "1"))
+            close = gate.stamp(receipt["selected_end_timestamp_utc"]) + hour
+            check(close <= gate.stamp(receipt["matured_at_utc"]) <= now)
+            if close == boundary:
+                aligned += 1
+            elif close == boundary + hour:
+                shifted += 1
+            else:
+                raise ValueError("unrecognized close clock")
+        result[h] = {"close_aligned": aligned, "one_bar_late": shifted,
+                     "not_due": pending, "due_without_receipt": overdue}
+    check(not details)
+    return result
+
+
 def tournament(root, now, *_):
-    report, digest = read(
-        root, WEEKLY / "LATEST.json", "SHARED_ROW_TOURNAMENT_WEEKLY_v1"
-    )
-    stamp = fresh(report, now, 9)
-    week = stamp.strftime("%G-W%V")
-    check((report["iso_year"], report["iso_week"]) == stamp.isocalendar()[:2])
-    check(
-        packet(root, WEEKLY / f"SHARED_ROW_TOURNAMENT_WEEKLY_{week}.json")[1] == digest
-    )
-    check(
-        report["canonical_effect"] is False
-        and report["decision_quality_not_proven"] is True
-    )
-    check(
-        report["authority"] == "RESEARCH_ONLY_NON_CANONICAL"
-        and report["status"] == "EVALUATING"
-    )
-    check(
-        report["binary_outcome_semantics"]
-        == "ETHBTC_FORWARD_RELATIVE_RETURN_GT_ZERO_NOT_ALTSEASON_LIFECYCLE"
-    )
-    integrity = report["consumer_integrity_filter"]
-    n = count(report["eligible_rows_total"])
-    check(n > 0 and n == count(integrity["raw_rows"]))
-    check(count(integrity["raw_divergences"]) == count(report["divergences_total"]))
-    check(
-        "outcome_receipt" in integrity["excluded"]
-        and all(count(v) == 0 for v in integrity["excluded"].values())
-    )
-    census = report["dependence_census"]
-    check(
-        census["statistical_independence_verified"] is False
-        and count(census["eligible_row_n"]) == n
-    )
-    blocks = count(census["fixed_28d_calendar_block_n"])
-    check(
-        blocks == len(census["calendar_blocks"])
-        and sum(count(b["observed_row_n"]) for b in census["calendar_blocks"]) == n
-    )
-    check(
-        blocks > 0
-        and len({count(b["block_index"]) for b in census["calendar_blocks"]}) == blocks
-    )
-    if "endpoint_clock" not in report:
-        return {"status": "PRE_CLOCK_FIX_UNVERIFIED", "week": week,
-                "sha256": digest, "parents": n}
-    check(report["endpoint_clock"] == "FIRST_SETTLED_HOURLY_CLOSE_V1")
-    p = report["component_vetoes"]
-    check(
-        p["status"] == "DESCRIPTIVE_ONLY"
-        and p["candidate"] == "C07_SIMPLE_3"
-        and p["unit"] == "ADMITTED_PARENT_NOT_PAIRWISE_COPIES"
-    )
-    coverage = {}
-    for h in ("24h", "72h", "7d"):
-        m = report["candidate_performance"]["C07_SIMPLE_3"][h]
-        total = count(m["n"])
-        check(total == sum(count(m[k]) for k in ("tp", "tn", "fp", "fn")) <= n)
-        results = p["horizons"][h]
-        pending = count(results["pending"])
-        late = count(results["clock_quarantined"])
-        check(count(results["observed"]) == total and pending + late + total == n)
-        check(count(results["disjoint_n"]) <= total)
-        coverage[h] = {"observed": total, "pending": pending,
-                       "clock_quarantined": late, "disjoint": results["disjoint_n"]}
+    data = WEEKLY.parent / "data"
+    parents, parent_sha = packet(root, data / "PROSPECTIVE_SHARED_ROW_LEDGER.csv", 16_000_000)
+    outcomes, outcome_sha = packet(root, data / "OUTCOME_DETAIL_LEDGER.csv", 16_000_000)
+    rows = list(table(parents))
+    coverage = endpoint_census(rows, table(outcomes), now)
     return {
-        "status": "OWNER_WEEKLY_COVERAGE_ONLY",
-        "week": week,
-        "asof": report["generated_at_utc"],
-        "sha256": digest,
-        "parents": n,
-        "calendar_blocks_28d": blocks,
-        "independent_shocks": None,
+        "status": "CLOCK_MISMATCH" if any(v["one_bar_late"] for v in coverage.values())
+                  else "CLOCK_CENSUS_ONLY",
+        "parents": len(rows),
+        "parent_sha256": parent_sha,
+        "receipt_sha256": outcome_sha,
         "ethbtc_only": coverage,
+        "score_imported": False,
+        "source_bytes_replayed": False,
     }
 
 
@@ -202,8 +203,51 @@ def deployment(root, now, *_):
     }
 
 
+def modern_breadth(root, now, baseline):
+    """Check capture continuity separately from July methodology and returns."""
+    from scripts.data_terminal import top100_breadth_owner_collector as owner
+
+    days = []
+    for offset in range(14):
+        date = now.date() - timedelta(days=offset)
+        folder = Path("03_DAILY_CAPTURE_LOGS/breadth_rich") / date.strftime("%Y/%m/%Y-%m-%d")
+        day = {"date": date.isoformat(), "status": "NO_CAPTURE"}
+        days.append(day)
+        if not (root / folder).exists():
+            continue
+        try:
+            raw, digest = packet(root, folder / "owner_snapshot.json")
+            doc = json.loads(raw, object_pairs_hook=unique)
+            at = a.utc(doc["retrieval_timestamp"])
+            check(at <= now and at.date() == date)
+            source, sha = packet(root, folder / "raw_source_payload.json", owner.MAX_SOURCE_BYTES)
+            receipt = json.loads(packet(root, folder / "receipt.json")[0], object_pairs_hook=unique)
+            check(receipt["status"] == "PASS" and receipt["evidence_role"] == "PROXY_ONLY")
+            check(receipt["raw_sha256"] == sha and receipt["aggregate_replay"] == "PASS")
+            members, _, agg = owner.parse(source, include_extra_windows=True)
+            check(members == doc["constituents"] and agg == doc["aggregate"])
+            check(agg["membership_hash"] == receipt["membership_hash"])
+            capture = owner.extra_window_provenance(members, source, doc["retrieval_timestamp"])
+            check(capture == doc["extra_return_capture"] == receipt["extra_return_capture"])
+            check(capture["authority"]["can_create_outcome_rows"] is False)
+            ids = {v["asset_id"] for v in members}
+            check(len(ids) == len(members) == 100)
+            context = doc["rotation_context"]
+            check(context["status"] == receipt["rotation_context_status"])
+            check(context["status"] in ("PASS", "DEGRADED"))
+            day.update(status="PROXY_ONLY", sha256=digest, source_sha256=sha,
+                       overlap_with_july=len(ids & baseline), captured_at=doc["retrieval_timestamp"],
+                       available=capture["available_member_counts"],
+                       rotation_owner_status=context["status"])
+        except Exception:
+            day["status"] = "UNKNOWN_RECHECK_OWNER"
+    return days
+
+
 def breadth(root, now, *_):
-    packet(root, BREADTH)
+    raw, _ = packet(root, BREADTH)
+    baseline = {r["asset_id"] for r in table(raw) if r["universe_included"] == "YES"}
+    check(len(baseline) == 71)
     doc, digest = read(root, ENTRY, "ENTRY_SIGNAL_LATEST_v1")
     fresh(doc, now, 2)
     m = doc["measurement_validity"]
@@ -218,7 +262,8 @@ def breadth(root, now, *_):
     check(len(files) == 1)
     return {
         "status": "SINGLE_HISTORICAL_SNAPSHOT",
-        "included_at_freeze": 71,
+        "included_at_freeze": len(baseline),
+        "modern_coverage": modern_breadth(root, now, baseline),
         "archived_files": len(files),
         "related_proxy_only": True,
         "proxy_asof": snap["captured_at_utc"],

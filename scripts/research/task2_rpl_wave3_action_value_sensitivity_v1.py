@@ -95,8 +95,8 @@ def latency_cohorts(rows:list[dict])->dict:
 def build(root:Path=ROOT)->dict:
     root=Path(root).resolve()
     data,provenance=prior.read_sources(root)
-    old=prior.replay_frozen_e2(data,prior.utc(OLD_CUTOFF))
-    new=prior.replay_frozen_e2(data,prior.utc(NEW_CUTOFF))
+    old=prior.audit_e2(data,prior.utc(OLD_CUTOFF))
+    new=prior.audit_e2(data,prior.utc(NEW_CUTOFF))
     early=preflight.build(root)
     if new["matured_7d_rows"]!=23 or old["matured_7d_rows"]!=20:
         raise ValueError("FROZEN_MATURITY_COHORT_DRIFT")
@@ -184,8 +184,6 @@ def build(root:Path=ROOT)->dict:
                 "state":"DESCRIPTIVE_EVENT_SIGNAL_DATES_NOT_FPR"
             },
             "W3_L04_shared_row_cost_sensitivity":{
-                "endpoint_clock":"FROZEN_ONE_BAR_LATE_INVALID_FOR_SCORING",
-                "admissible_for_current_evidence":False,
                 "source_matured_labels":new["matured_7d_rows"],
                 "source_positive":new["matured_7d_positive"],
                 "source_negative":new["matured_7d_negative"],

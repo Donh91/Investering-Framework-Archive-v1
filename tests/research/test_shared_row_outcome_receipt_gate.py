@@ -48,9 +48,9 @@ def fixture():
         "observation_timestamp_utc": cutoff,
         "information_cutoff_utc": cutoff,
         "target_timestamp_utc": "2026-11-02T10:00:00Z",
-        "selected_end_timestamp_utc": "2026-11-02T09:00:00Z",
+        "selected_end_timestamp_utc": "2026-11-02T10:00:00Z",
         "baseline_timestamp_utc": "2026-11-01T09:00:00Z",
-        "sample_count": 25,
+        "sample_count": 26,
         "source_contract": "HOURLY_SEQUENCE_CAPTURE_v2_2_DIRECT_BINANCE_SPOT",
         "row_source_commit": row["source_version_commit"],
         "row_source_binding_sha256": row["source_binding_manifest_sha256"],
@@ -120,7 +120,7 @@ class OutcomeReceiptGateTests(unittest.TestCase):
 
     def test_unavailable_before_target_closed_rejected(self):
         row, detail = fixture()
-        detail["matured_at_utc"] = "2026-11-02T09:59:59Z"
+        detail["matured_at_utc"] = "2026-11-02T10:30:00Z"
         self.reject(row, [signed(detail)])
 
     def test_label_clock_relative_to_actual_issue_rejected(self):
@@ -130,7 +130,7 @@ class OutcomeReceiptGateTests(unittest.TestCase):
 
     def test_baseline_to_end_sample_count_mismatch_rejected(self):
         row, detail = fixture()
-        detail["sample_count"] = 26
+        detail["sample_count"] = 25
         self.reject(row, [signed(detail)])
 
     def test_fake_provider_in_outcome_source_binding_rejected(self):
