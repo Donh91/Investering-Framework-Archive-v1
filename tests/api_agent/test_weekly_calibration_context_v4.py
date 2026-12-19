@@ -16,6 +16,16 @@ assert spec and spec.loader
 spec.loader.exec_module(module)
 
 
+class _AdmitAll:
+    """Test double: admits every row, so these tests keep exercising the loader mechanics.
+    The calibration cohort gate itself is tested in tests/master_monday/test_calibration_cohort_v1.py."""
+    def week_decision(self, *args, **kwargs): return True, "ADMITTED", []
+    def compass_row(self, family, value, cutoff=None): return True, family, None, "ADMITTED", []
+    def week_open(self, *args): return True
+    def record(self, *args): pass
+    def lane_block(self, lane): return {"status": "EVALUABLE"}
+
+
 class WeeklyCalibrationContextV4Tests(unittest.TestCase):
     def experiment_fixture(self, root):
         registry = root / 'registry.json'
@@ -300,7 +310,7 @@ class WeeklyCalibrationContextV4Tests(unittest.TestCase):
             (shadow_root / 'shadow.json').write_text(json.dumps(shadow))
             start = datetime(2026, 10, 1, 0, 0, tzinfo=timezone.utc)
             end = datetime(2026, 10, 2, 0, 0, tzinfo=timezone.utc)
-            data = module.load_compass_learning(root, start, end)
+            data = module.load_compass_learning(root, start, end, _AdmitAll())
             self.assertEqual(data['shadow_official_pair_count'], 1)
             self.assertEqual(data['tactical_outcomes'][0]['matured_at_utc'], '2026-10-01T17:30:00Z')
             self.assertEqual(data['shadow_v2_outcomes'][0]['matured_at_utc'], '2026-10-01T17:30:00Z')

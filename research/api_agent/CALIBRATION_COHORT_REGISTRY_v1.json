@@ -1,0 +1,403 @@
+{
+ "contract": "CALIBRATION_COHORT_REGISTRY_v1",
+ "policy": "POSITIVE_ALLOWLIST_DEFAULT_DENY",
+ "authority": "CALIBRATION_INPUT_ELIGIBILITY_ONLY_NO_PRODUCT_SCORE_OR_PORTFOLIO_AUTHORITY",
+ "source_revision_basis": "Blob ids are Git object ids of the original files on Investering-Framework-Archive-v1 main; the originals stay in place, unchanged.",
+ "products": [
+  "CN_WEEKLY_RANGE",
+  "KOMPAS_OFFICIAL",
+  "KOMPAS_STRATEGIC",
+  "KOMPAS_SHADOW_V2"
+ ],
+ "rules": [
+  "Only an entry in admitted makes a (product, ISO week, model/product version, horizon) eligible calibration input; everything else is not admitted.",
+  "A tombstone (EXCLUDE, QUARANTINE, PENDING) always wins over an admission; product '*' covers every product.",
+  "A week whose original CN delivery shows a continuity fallback, an API-free issuer, zero input tokens or a range identical to the deterministic baseline is excluded even without a tombstone.",
+  "An admission needs an independently reviewed change to this file that cites the original freeze, delivery pointer and API receipt blobs and a decision reference; no week is admitted automatically.",
+  "Excluded weeks are permanent gaps: never a zero, a miss, a success or part of a population, and never bridged by a 2-4 week window.",
+  "experiment_lineage: an experiment is credited only when every family of the hash-verified Daily Director context that created its candidate is allowlisted here as independent or metadata and carries no Kompas/CN token; a Kompas/CN family, a derived prior or an unclassified family makes it NOT_EVALUABLE in every week, because the aggregated context cannot be separated per week."
+ ],
+ "admitted": [],
+ "tombstones": [
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 38,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED"
+   ],
+   "model": "gpt-5.6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W38",
+    "forecast_freeze_blob": "1a4877d80d695381ef92c3f078ac65cabcdcc915",
+    "delivery_pointer_blob": "31cb0cb49bb713287de5bd83478b6808dfb4b89c",
+    "api_receipt_blob": "eae1fde35e5ccb410257c48577a071abafee3055"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 39,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "LEGACY_NON_READY_CAUSE_UNAVAILABLE"
+   ],
+   "model": "gpt-5.6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W39",
+    "forecast_freeze_blob": "cb1aaa77c3a4b1c6f40e37d384acfdf933d502d7",
+    "delivery_pointer_blob": "f467468594c2d203755ab893a87faf78b5c0463c",
+    "api_receipt_blob": "fa9f986ec67c30f8a7a47a7c70d7dce5d5ed6e45"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 40,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "MATURING_CONTEXT",
+    "COVERAGE_LIMITATION"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W40",
+    "forecast_freeze_blob": "4f867d594c355c31ede8a3718638c6e72249a5a8",
+    "delivery_pointer_blob": "d9aaaa133d9b6f5f3220d995a02e08633b7bea70",
+    "api_receipt_blob": "3bbffd783efe3b71e4f1abb48b197a99de50a4d9"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 41,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "MATURING_CONTEXT",
+    "COVERAGE_LIMITATION"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W41",
+    "forecast_freeze_blob": "91702e1bed4981e7b76bc07e990b7a676f9c0e57",
+    "delivery_pointer_blob": "a738c3a0ae0a3197717c5e438a56cdb7a776c234",
+    "api_receipt_blob": "eaecbe91e870e1fdc8b2113ad43259fce58fb21b",
+    "deterministic_baseline_blob": "75483fb0f81317b019d3a9f543ff11c060a651ee"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 42,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "COVERAGE_LIMITATION"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W42",
+    "forecast_freeze_blob": "71704b60f7a5c7f41c553e0ddfab6ef9ccd5c95b",
+    "delivery_pointer_blob": "fe06b32149af589ea330835a750f8d22d1b25e92",
+    "api_receipt_blob": "1933a82fdc5e5038b7f066d97299167dfbf226d8",
+    "deterministic_baseline_blob": "fdce8a2b3ea64804452c5f5dbe48c122258d0d97"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 43,
+   "status": "PENDING",
+   "disposition": "NOT_ADMITTED_NO_DOCUMENTED_CLEAN_WEEK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "COVERAGE_LIMITATION"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W43",
+    "forecast_freeze_blob": "472885ed2eb145bab303c8f26308c5261ddb8ded",
+    "delivery_pointer_blob": "0295959143882fe60151012746de467457395b5a",
+    "api_receipt_blob": "05a335750a9d08769bfa4f4d765664d8c383d656",
+    "deterministic_baseline_blob": "cfde065d5a5eeb12bf745b7fad55a06ff9707e2b"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 44,
+   "status": "QUARANTINE",
+   "disposition": "QUARANTINED_FULL_AND_MULTIWEEK_COHORT",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "COVERAGE_LIMITATION",
+    "NO_DEFENSIBLE_DAILY_PRICE_PATH_IN_ORIGINAL_FREEZE"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W44",
+    "forecast_freeze_blob": "4920c9f5c23279ecd540948b19cbd92c34dbebdf",
+    "delivery_pointer_blob": "803afbfef9742d6cccd6c706f4263c296722ffc7",
+    "api_receipt_blob": "054e10eec6d3520b5e39849f2ac2ac81948acb1f",
+    "deterministic_baseline_blob": "c2422efa183e5d1bc9199fab8d458b0cfdf17414"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 45,
+   "status": "QUARANTINE",
+   "disposition": "QUARANTINED_FULL_AND_MULTIWEEK_COHORT",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "COVERAGE_LIMITATION",
+    "NO_DEFENSIBLE_DAILY_PRICE_PATH_IN_ORIGINAL_FREEZE"
+   ],
+   "model": "gpt-6-sol",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W45",
+    "forecast_freeze_blob": "2e78b08162f9592c643722ee4596072b77c7c7c0",
+    "delivery_pointer_blob": "94553b31bf11abc816379994415d44afac0b83d8",
+    "api_receipt_blob": "327fdf025e6b657ef9516a69dfb0e42ce135942f",
+    "deterministic_baseline_blob": "d3f41b067793d106d2767db2fbe1ef73771f1992"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 46,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W46",
+    "forecast_freeze_blob": "88032832eb5bf5ebbedcd0dcd5f136c6e2ed2961",
+    "delivery_pointer_blob": "ffa35dda240d609794ec2cb4d00d04ba05c562ac",
+    "api_receipt_blob": "554ac72ab8e499fce0743706302aa96cc05e70cc",
+    "deterministic_baseline_blob": "36de7e7841d60186d6637b437edb2b04ec5faebd"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 47,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W47",
+    "forecast_freeze_blob": "1e72eb62e2da2f164a0da4108a4cf5f51b910f41",
+    "delivery_pointer_blob": "83bff2d16f6d331da5033a6f7f9e328a2d7a1c50",
+    "api_receipt_blob": "a4f5ebbb06ba90f1a97cfbdd39297203723a1fc5",
+    "deterministic_baseline_blob": "9b70d513b44e6149ea271d1a769afd28bbd3a3a8"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 48,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W48",
+    "forecast_freeze_blob": "f553b20bfcdbf2db43fefc1b7b4539d83972c30b",
+    "delivery_pointer_blob": "ed623fe563a4897e3d12762e429b00ba52034e99",
+    "api_receipt_blob": "bf3a8aaeca76020f1dd2fdf285349e060f31d39e",
+    "deterministic_baseline_blob": "374177997a00010c042ff53f17f3ce28952f964a"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 49,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W49",
+    "forecast_freeze_blob": "c949e3b5f065e7064c8ce80199b3a3f935df5d47",
+    "delivery_pointer_blob": "248f61c111ceb34b3607b4b3733e5f3511c0ac1a",
+    "api_receipt_blob": "bc3a7338da6a3ee3a24b5e67d53a71d53bd31801",
+    "deterministic_baseline_blob": "5529f7b2c780be69d73b6a8ba4acdf84a4f6c1ba"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 50,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W50",
+    "forecast_freeze_blob": "0c4ac605cdfcf9f3711fcca416c56cd198084a3b",
+    "delivery_pointer_blob": "85ac5c14a607a18c8e7b684961bf274bd511d62b",
+    "api_receipt_blob": "65b57e4b71a8144297335d3f8fe5eb969b48a7d1",
+    "deterministic_baseline_blob": "789a2e9b37248da1b18848f60a4f78df08c084e9"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  },
+  {
+   "product": "*",
+   "iso_year": 2026,
+   "iso_week": 51,
+   "status": "EXCLUDE",
+   "disposition": "EXCLUDED_SYSTEM_FALLBACK",
+   "reasons": [
+    "DELIVERY_DEGRADED",
+    "CONTINUITY_FALLBACK",
+    "COVERAGE_LIMITATION",
+    "API_FREE_FALLBACK_ISSUER_ZERO_INPUT_TOKENS",
+    "RANGE_IDENTICAL_TO_DETERMINISTIC_BASELINE",
+    "IMMATURE_AT_REGISTRATION",
+    "STRATEGIC_ORACLE_LANE_MISSING"
+   ],
+   "model": "CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1",
+   "source_refs": {
+    "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W51",
+    "forecast_freeze_blob": "ebf2b750c55ebe22570019ac0ab521290935bf38",
+    "delivery_pointer_blob": "ea208cd76b0dd6c0da493aedf9031b489f98f84c",
+    "api_receipt_blob": "f1afd1e04686769b97d4436e614df6c208f0536c",
+    "deterministic_baseline_blob": "16176baff5afb8cf0e65939eab3ce16c41860253"
+   },
+   "decision_refs": [
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748029219 (Chief verified cohort findings, 2026-12-15)",
+    "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7748213122 (owner decision EXCLUDED_SYSTEM_FALLBACK, 2026-12-15)"
+   ]
+  }
+ ],
+ "experiment_lineage": {
+  "policy": "POSITIVE_ALLOWLIST_DEFAULT_DENY",
+  "rule": "Membership is bound to the original issuance (forecast frozen_at_utc ISO week, forecast id, candidate id and the raw sha256 of the creating Daily Director context), never to the maturity date. A family not listed below is unclassified and denies credit.",
+  "dependent_context_families": {
+   "action_compass_exit_calibration": "KOMPAS_OFFICIAL",
+   "research_governance_learning": "CN_WEEKLY_RANGE"
+  },
+  "derived_prior_context_families": [
+   "experiment_learning",
+   "compounding_learning"
+  ],
+  "independent_context_families": [
+   "latest_capture",
+   "previous_capture",
+   "metric_deltas",
+   "canonical_data_ping",
+   "coverage",
+   "limitations",
+   "owner_status_transitions",
+   "api_intelligence_v2",
+   "legacy_research_context",
+   "btc_dominance"
+  ],
+  "metadata_context_families": [
+   "authority",
+   "contract",
+   "context_hash",
+   "delta_status",
+   "predecessor_age_hours",
+   "predecessor_path",
+   "predecessor_selection_rule",
+   "predecessor_sha256",
+   "context_routing_contract",
+   "learning_context_provenance"
+  ],
+  "unreviewed_families_denied": [
+   "situation_room_shadow",
+   "temporal_coherence",
+   "news_intelligence"
+  ],
+  "decision_refs": [
+   "Donh91/Investering-AI-Audit-Bridge#212 issuecomment-7749820137 (owner REGEL via Chief: filter experiment_learning on Kompas/CN lineage, 2026-12-15)"
+  ]
+ }
+}

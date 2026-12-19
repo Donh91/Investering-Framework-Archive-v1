@@ -8,6 +8,16 @@ from pathlib import Path
 from scripts.api_agent.build_weekly_calibration_context import load_deterministic_range_learning
 
 
+class _AdmitAll:
+    """Test double: admits every row, so these tests keep exercising the loader mechanics.
+    The calibration cohort gate itself is tested in tests/master_monday/test_calibration_cohort_v1.py."""
+    def week_decision(self, *args, **kwargs): return True, "ADMITTED", []
+    def compass_row(self, family, value, cutoff=None): return True, family, None, "ADMITTED", []
+    def week_open(self, *args): return True
+    def record(self, *args): pass
+    def lane_block(self, lane): return {"status": "EVALUABLE"}
+
+
 def write_score(root: Path, year: int, week: int, *, btc_contained: bool = True) -> None:
     path = root / f"05_CYCLE_NAVIGATOR/range_baselines/scores/{year}/W{week:02d}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -30,7 +40,7 @@ class DeterministicRangeLearningTests(unittest.TestCase):
             write_score(root, 2026, 38)
             write_score(root, 2026, 39, btc_contained=False)
             write_score(root, 2026, 40)  # future relative to completed W39
-            out = load_deterministic_range_learning(root, 2026, 39)
+            out = load_deterministic_range_learning(root, 2026, 39, cohort=_AdmitAll())
             self.assertEqual(out["contract"], "MASTER_MONDAY_DETERMINISTIC_RANGE_LEARNING_v1")
             self.assertEqual(out["score_count"], 2)
             self.assertEqual(
@@ -46,13 +56,13 @@ class DeterministicRangeLearningTests(unittest.TestCase):
             root = Path(td)
             for week in range(30, 40):
                 write_score(root, 2026, week)
-            out = load_deterministic_range_learning(root, 2026, 39, limit=3)
+            out = load_deterministic_range_learning(root, 2026, 39, limit=3, cohort=_AdmitAll())
             self.assertEqual([row["target_iso_week"] for row in out["recent_scores"]], [37, 38, 39])
             self.assertTrue(any("Do not auto-promote" in rule for rule in out["rules"]))
 
     def test_missing_score_is_explicitly_unavailable(self):
         with tempfile.TemporaryDirectory() as td:
-            out = load_deterministic_range_learning(Path(td), 2026, 39)
+            out = load_deterministic_range_learning(Path(td), 2026, 39, cohort=_AdmitAll())
             self.assertEqual(out["score_count"], 0)
             self.assertEqual(out["current_completed_week_score"]["status"], "UNAVAILABLE")
 

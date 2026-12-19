@@ -58,7 +58,22 @@ class WeeklyExperimentContextTest(unittest.TestCase):
             # Explicitly synthetic, hash-bound input fixture. It is never
             # published as canonical prospective evidence.
             canonical = lambda x: (json.dumps(x, sort_keys=True, separators=(',', ':')) + '\n').encode()
-            forecast = {'contract': 'FROZEN_FORECAST_v1', 'forecast_id': 'EXP-FC-1',
+            # Verified independent lineage (Bridge #212/7749820137): the cohort registry and each candidate's
+            # hash-bound creating Daily Director context, whose families are all allowlisted and Kompas/CN-free.
+            cohort_registry = root / "research/api_agent/CALIBRATION_COHORT_REGISTRY_v1.json"
+            cohort_registry.parent.mkdir(parents=True)
+            cohort_registry.write_bytes((SCRIPT.parents[2] / "research/api_agent/CALIBRATION_COHORT_REGISTRY_v1.json").read_bytes())
+            director = root / "research/api_agent/outputs/daily/2026/08/04/context.json"
+            director.parent.mkdir(parents=True)
+            director.write_bytes(canonical({"contract": "DAILY_DIRECTOR_CONTEXT_TEST", "latest_capture": {"btc": 100}}))
+            for cid in ("EC-active", "EC-latent"):
+                candidate = root / f"research/experiment_lifecycle/candidates/2026/08/{cid}.json"
+                candidate.parent.mkdir(parents=True, exist_ok=True)
+                candidate.write_bytes(canonical({"contract": "EXPERIMENT_CANDIDATE_v1", "candidate_id": cid,
+                                                 "created_at_utc": "2026-08-04T09:00:00Z",
+                                                 "source": {"daily_context_path": "research/api_agent/outputs/daily/2026/08/04/context.json",
+                                                            "daily_context_sha256": hashlib.sha256(director.read_bytes()).hexdigest()}}))
+            forecast = {'contract': 'FROZEN_FORECAST_v1', 'forecast_id': 'EXP-FC-1', 'source_candidate_id': 'EC-active',
                         'frozen_at_utc': '2026-08-04T10:00:00Z', 'outcome_due_utc': '2026-08-07T09:30:00Z',
                         'direction': 'UP', 'threshold_pct': 1, 'start_value': 100, 'metric_path': 'price'}
             evidence = {'contract': 'SYNTHETIC_TEST_EVIDENCE', 'captured_at_utc': '2026-08-07T10:00:00Z', 'price': 102.4}
@@ -91,6 +106,8 @@ class WeeklyExperimentContextTest(unittest.TestCase):
             value = json.loads(output.read_text())
             self.assertEqual(value["contract"], "WEEKLY_API_CALIBRATION_CONTEXT_v6")
             learning = value["experiment_learning"]
+            self.assertEqual((learning["cohort"]["status"], learning["cohort"]["admitted_row_count"]), ("EVALUABLE", 1))
+            self.assertEqual(learning["lineage_excluded_candidate_count"], 0)
             self.assertEqual(learning["candidate_count"], 2)
             self.assertEqual(learning["latent_candidate_count"], 1)
             self.assertEqual(len(learning["active_candidates"]), 1)
