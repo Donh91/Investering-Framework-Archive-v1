@@ -14,7 +14,7 @@ CLOCK = "2026-12-18T21:15:00Z"
 
 
 def entry(pr=5, head=HEAD, risk="HIGH_IMPACT"):
-    return {"n": pr, "head": head, "lane": {"risk_floor": "LOW"},
+    return {"open": [], "n": pr, "head": head, "lane": {"risk_floor": "LOW"},
             "thin": {"risk": risk}, "item": None}
 
 
@@ -258,6 +258,82 @@ class BuildChecksTest(unittest.TestCase):
             self.assertLessEqual(len(result["draft_checks"]), 4)
             visited.extend(t["pr"] for t in result["draft_checks"])
         self.assertEqual(sorted(visited), list(range(7, 16)))
+
+
+class BriefGateTests(unittest.TestCase):
+    def test_summary_cap_dedup_keys_and_authority(self):
+        d, b = fixture()
+        d.update(action="NOOP", merge=None, skipped=[f"{n}:C2:owner_gated" for n in range(1, 7)])
+        b["prs"] = [dict(entry(n, risk="MEDIUM" if n == 8 else "LOW"),
+                         open=["C2:owner_gated", "C2:owner_gated"]) for n in range(1, 9)]
+        b["prs"][-1]["open"] = ["C6:threads_unreadable", "C4:ci_failed"]
+        before = copy.deepcopy((d, b))
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual((d, b), before)
+        self.assertEqual(out["status"], "SHADOW_ONLY")
+        self.assertEqual([x["pr"] for x in out["cases"]], list(range(1, 9)))
+        self.assertEqual([x["gates"] for x in out["cases"]], [["C2"]] * 7 + [["C4", "C6"]])
+        d["skipped"] = ["8:C4:ci_failed", "7:C2:owner_gated"]
+        self.assertEqual(out["cases"], MODULE.handoff(d, b, CLOCK)["cases"])
+        self.assertEqual(out["authority"], "NONE")
+        self.assertIs(out["merge_authorized"], False)
+        self.assertIs(out["owner_approval_requested"], False)
+        self.assertNotIn("action", out)
+        self.assertNotIn("write_authorized", out)
+
+    def test_verified_empty_differs_from_missing_and_invalid(self):
+        d, b = fixture()
+        row = entry(risk="LOW")
+        b["prs"] = [row]
+        clean = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual((clean["status"], clean["cases"]), ("SHADOW_ONLY", []))
+        del row["open"]
+        for value in ({}, {"open": None}, {"open": "C2:owner_gated"}, {"open": {}}):
+            b["prs"] = [dict(row, **value)]
+            out = MODULE.handoff(d, b, CLOCK)
+            self.assertEqual((out["status"], out["unknown_entries"]), ("SHADOW_PARTIAL", 1))
+            self.assertEqual(out["cases"][0]["next"], "VERIFY_PR_GATES")
+
+    def test_mixed_evidence_preserves_priorities_and_only_emits_codes(self):
+        d, b = fixture()
+        d["skipped"] = ["5:C9:attempted_head", "5:C99:PRIVATE", "5:B2:PRIVATE"]
+        for primary in ("HOLD", "FINDINGS"):
+            row = entry(risk="MEDIUM")
+            row["thin"]["hold_labels"] = ["PRIVATE"]
+            row["review"] = {"changes_requested": primary == "FINDINGS"}
+            row["open"] = ["C3:privacy_line:PRIVATE", "C1:PRIVATE", "C3:gate_drift",
+                           None, {}, "C0:x", "C7:x", "B1:x", "C5:", "C6:  ", "C4:x\ny"]
+            b["prs"] = [row]
+            out = MODULE.handoff(d, b, CLOCK)
+            case, = out["cases"]
+            self.assertEqual(out["status"], "SHADOW_PARTIAL")
+            self.assertEqual(case["gates"], ["C1", "C3", "C9"])
+            self.assertEqual(case["next"], primary)
+            self.assertIn("VERIFY_PR_GATES", case["flags"])
+            self.assertNotIn("PRIVATE", json.dumps(out))
+
+    def test_bad_summary_does_not_erase_verified_open(self):
+        d, b = fixture()
+        d["skipped"] = None
+        b["prs"] = [dict(entry(risk="LOW"), open=["C5:changes_requested"])]
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual(out["status"], "SHADOW_PARTIAL")
+        self.assertEqual(out["cases"][0]["gates"], ["C5"])
+
+    def test_unicode_intake_digest_and_changed_candidate(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td).resolve()
+            task = dict(candidate_id="sø", candidate_path="research/codex/intake/2026/12/test.json",
+                        candidate_sha256="68938bddc84dbef6075596e9c3e1c99fcc3d9b34f71ff64f0ec1a76972d49112")
+            path = root / task["candidate_path"]
+            path.parent.mkdir(parents=True)
+            data = dict(title="Ø 🌍", contract="CODEX_RESEARCH_CANDIDATE_v1", candidate_id="sø")
+            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            self.assertTrue(MODULE._candidate_matches(root, task))
+            data["title"] = "Æ 🌍"
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            self.assertFalse(MODULE._candidate_matches(root, task))
 
 
 if __name__ == "__main__":

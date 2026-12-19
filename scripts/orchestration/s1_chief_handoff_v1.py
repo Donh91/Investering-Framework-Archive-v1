@@ -77,10 +77,12 @@ def handoff(decision, brief, now):
     stops = {}
     raw = decision.get("skipped", [])
     if not isinstance(raw, list):
-        return out
+        unknown += 1
+        raw = []
     for reason in raw:
-        match = isinstance(reason, str) and re.fullmatch(r"([1-9][0-9]{0,15}):(C[0-9]+|B[0-9]+):.+", reason)
-        if not match or counts.get(int(match[1])) != 1:
+        match = isinstance(reason, str) and re.fullmatch(
+            r"([1-9][0-9]{0,15}):(C[1-9]|B1):([^\r\n]+)", reason)
+        if not match or not match[3].strip() or counts.get(int(match[1])) != 1:
             unknown += 1
             continue
         stops.setdefault(int(match[1]), set()).add(match[2])
@@ -97,11 +99,22 @@ def handoff(decision, brief, now):
         risks = (risk(entry.get("lane"), "risk_floor"),
                  risk(entry.get("thin"), "risk"),
                  "LOW" if item is None else risk(item, "risk"))
-        if entry.get("skip") or "UNCLEAR" in risks:
+        # The decision summary caps skips at six. The brief records C1-C6
+        # on each PR. Only an explicit empty list proves no open gates.
+        gates = set(stops.get(entry["n"], ()))
+        evidence = entry.get("open")
+        incomplete = not isinstance(evidence, list)
+        if isinstance(evidence, list):
+            for reason in evidence:
+                match = isinstance(reason, str) and re.fullmatch(r"(C[1-6]):([^\r\n]+)", reason)
+                if match and match[2].strip():
+                    gates.add(match[1])
+                else:
+                    incomplete = True
+        if entry.get("skip") or "UNCLEAR" in risks or incomplete:
             unknown += 1
         thin = entry.get("thin")
         review = entry.get("review")
-        gates = sorted(stops.get(entry["n"], ()))
         flags = []
         if isinstance(review, dict) and (review.get("changes_requested") or review.get("unresolved_p0p1")):
             flags.append("FINDINGS")
@@ -112,6 +125,8 @@ def handoff(decision, brief, now):
                 flags.append("RECHECK_FINDINGS")
             if thin.get("diff_x"):
                 flags.append("INSPECT_DIFF")
+        if incomplete:
+            flags.append("VERIFY_PR_GATES")
         if gates or flags or entry.get("skip") or any(r not in ("LOW", "MEDIUM") for r in risks):
             pr, head = entry["n"], entry["head"]
             high = any(r not in ("LOW", "MEDIUM") for r in risks)
@@ -119,7 +134,7 @@ def handoff(decision, brief, now):
             key = hashlib.sha256(f"{REPO}#{pr}:{head}:{kind}".encode()).hexdigest()
             cases.append({"pr": pr, "head": head, "key": key,
                           "next": flags[0] if flags else "CHIEF_RECHECK_NON_OWNER_GATES",
-                          "gates": gates, "flags": flags,
+                          "gates": sorted(gates), "flags": flags,
                           "risk_floor": risks[0], "observed_risk": risks[1],
                           "item_risk": risks[2]})
     return dict(out, status="SHADOW_PARTIAL" if unknown else "SHADOW_ONLY",
@@ -228,7 +243,7 @@ def _candidate_matches(root, task):
     if source.resolve() != source or source.stat().st_size > 512000:
         return False
     candidate = json.loads(source.read_bytes(), object_pairs_hook=_unique)
-    canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return (candidate.get("contract") == "CODEX_RESEARCH_CANDIDATE_v1"
             and candidate.get("candidate_id") == task["candidate_id"]
             and hashlib.sha256(canonical.encode()).hexdigest() == task["candidate_sha256"])
