@@ -1,34 +1,34 @@
 # Daily Machine Throughput
 
-Date: **2026-12-17** (Europe/Copenhagen)
+Date: **2026-12-18** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **1000** (63 scheduled)
-- Scheduled workflow failures: **1**
-- Live-anchor captures: **13**
+- Workflow runs started: **1000** (70 scheduled)
+- Scheduled workflow failures: **2**
+- Live-anchor captures: **11**
 - Unique hourly observation rows: **23**
-- Core observation units: **36**
-- Owner collection attempts: **78**
-- Instrumented physical source calls: **261**
-- Instrumented source response bytes: **1702830**
-- Durable evidence bytes at window close: **10743751**
-- Structural normalized values: **184841**
+- Core observation units: **34**
+- Owner collection attempts: **66**
+- Instrumented physical source calls: **234**
+- Instrumented source response bytes: **1526654**
+- Durable evidence bytes at window close: **9678669**
+- Structural normalized values: **167815**
 
 ## AI and learning
 
-- API-agent receipts: **8**
-- Actual model calls: **8**
+- API-agent receipts: **9**
+- Actual model calls: **9**
 - Daily Director model calls: **4**
-- Input/output tokens: **237057 / 20736**
-- Recorded API cost: **$0.205733**
+- Input/output tokens: **223060 / 20395**
+- Recorded API cost: **$0.163949**
 - New experiment candidates: **6**
-- New experiment observations: **3724**
+- New experiment observations: **3750**
 - New forecast-memory artifacts: **20**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 261 exact recorded calls; 78 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 234 exact recorded calls; 66 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `138a2fb0ad78b5bcb55dd83104f447ea9d19f67d5ed7b0dea1ceecc7d4894dcf`
+Receipt SHA-256: `7b814ac11b510934d31ba7d94fa2d8bdaa6fc77000b1adf318fe5755e613bce6`
