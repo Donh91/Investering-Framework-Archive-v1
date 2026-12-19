@@ -19,6 +19,9 @@ def publish(root: Path, week: str = "W46") -> None:
     p = root / "research/api_agent/outputs/weekly/2026" / week / "MASTER_MONDAY_DELIVERY_POINTER.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("{}")
+    # A published week whose receipt is cost-final (reconciled provider usage): the only kind a force may reissue.
+    (p.parent / "MASTER_MONDAY_MACHINE_PACKAGE.json").write_text(
+        '{"api_receipt": {"status": "PASS", "usage_reconciliation": {"result": "RECONCILED"}}}')
 
 
 class IdempotencyDecisionTest(unittest.TestCase):
@@ -165,7 +168,18 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                    "--output-dir", str(root / "out"),
                    "--intended-write-prefix", "research/api_agent/outputs/weekly/"]
             env = {"GITHUB_WORKFLOW": "Weekly API Calibration Shadow", "OPENAI_API_KEY": "mock-key"}
-            with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post:
+            # As the workflow does: reserve this exact request first, then call with that reservation.
+            quote_cmd = [*cmd[:cmd.index("--output-dir")], "--output-dir", str(root / "quote"),
+                         *cmd[cmd.index("--intended-write-prefix"):], "--quote-only"]
+            reserved = StringIO()
+            with patch.object(sys, "argv", quote_cmd), redirect_stdout(reserved):
+                api_gateway.main()
+            cmd = [*cmd, "--reservation", str(root / "quote/quote.json"), "--reserved-usd", reserved.getvalue().strip()]
+            # The model listing is stubbed so the test makes no network call.
+            # The exact input-token count (owner option A) is stubbed too: no network in this test.
+            with patch.object(sys, "argv", cmd), patch.object(api_gateway, "call_api") as post, \
+                    patch.object(api_gateway, "count_input_tokens", return_value=1000) as count, \
+                    patch.object(api_gateway, "fetch_available_models", return_value=None) as listing:
                 post.return_value = {"id": "mock-response", "status": "incomplete"}
                 with patch.dict("os.environ", {**env, "GITHUB_RUN_ATTEMPT": "1"}), redirect_stdout(StringIO()):
                     try:
@@ -177,6 +191,8 @@ class WeeklyGatewayAttemptTests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "WEEKLY_PAID_ATTEMPT_AMBIGUOUS"):
                         api_gateway.main()
                 self.assertEqual(post.call_count, 1)
+                self.assertEqual(listing.call_count, 1)  # a re-run attempt stops before the model listing too
+                self.assertEqual(count.call_count, 1)  # ... and before the token count
 
 
 if __name__ == "__main__":

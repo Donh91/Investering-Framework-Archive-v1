@@ -16,7 +16,7 @@ from api_agent.api_gateway import PRICES_PER_MILLION, estimate_cost
 from api_agent import astra_mission_reservations_v1 as astra_missions
 from api_agent import astra_build_cost_v1 as build_cost
 from api_agent import opaque_api_reservations_v1 as opaque_reservations
-from lib.evidence_io import budget_receipt, cost_receipt_identity, created_utc, finite_nonnegative, json_evidence_paths, load_evidence
+from lib.evidence_io import budget_receipt, cost_receipt_identity, created_utc, finite_nonnegative, held_usage_exposure, json_evidence_paths, load_evidence
 
 # Owner explicit interactive approval 2026-11-13: account-wide USD50 per month
 # with protected USD4 headroom. Existing caller-specific USD40 or lower caps
@@ -509,6 +509,15 @@ def effective_cost(value: dict) -> tuple[float | None, bool, str | None]:
     model = value.get("model")
     has_usage = "input_tokens" in value or "output_tokens" in value
     is_api_receipt = value.get("contract") == "API_AGENT_RECEIPT_v3"
+    held_applies, held_cost, held_error = held_usage_exposure(value)
+    if held_error is not None:
+        return None, False, held_error
+    if held_applies:
+        # Unreconciled provider usage keeps its held exposure; a valid reprice may only raise it.
+        i, o = value.get("input_tokens"), value.get("output_tokens")
+        if model in PRICES_PER_MILLION and type(i) is int and type(o) is int and i >= 0 and o >= 0:
+            return max(held_cost, estimate_cost(str(model), i, o)), False, None
+        return held_cost, False, None
     if is_api_receipt and (model in PRICES_PER_MILLION or has_usage):
         if model not in PRICES_PER_MILLION:
             return None, False, "UNKNOWN_MODEL_FOR_USAGE_RECEIPT"

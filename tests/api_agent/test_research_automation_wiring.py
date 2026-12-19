@@ -156,24 +156,25 @@ def test_mm_november_priority_is_limited_to_the_owner_authorized_callers():
     assert {p.name for p in workflows.glob("*.yml") if "monthly_hard_stop_usd=46" in p.read_text()} == {
         "weekly-api-calibration-shadow.yml"
     }
-    guard = weekly.split("name: Enforce weekly calibration lane and global budgets", 1)[1]
+    guard = weekly.split("name: Select one priced offer within the weekly lane and global budgets", 1)[1]
     script = textwrap.dedent(guard.split("run: |\n", 1)[1].split("      - name:", 1)[0])
+    # Owner 2026-12-15: the lane cap (USD 15, policy) is read here; the selector gets both caps unchanged.
     stub = """
 date() { if [ "$MOCK_MONTH" = fail ]; then return 1; fi; printf '%s' "$MOCK_MONTH"; }
-python() { printf '%s\n' "$*"; }
+python() { if [ "$1" = -c ]; then printf '15.0\n'; else printf '%s\n' "$*"; fi; }
 """
     for month, lane, monthly in (
-        ("2026-10", "2.50", "40"), ("2026-11", "5.50", "46"),
-        ("2026-12", "2.50", "40"), ("2027-11", "2.50", "40"), ("fail", "2.50", "40"),
+        ("2026-10", "15.0", "40"), ("2026-11", "5.50", "46"),
+        ("2026-12", "15.0", "40"), ("2027-11", "15.0", "40"), ("fail", "15.0", "40"),
     ):
         output = subprocess.check_output(
             ["bash", "-e", "-c", stub + script],
-            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},
+            env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": "/dev/null"},
             text=True,
         ).splitlines()
-        assert len(output) == 2
-        assert f"--task WEEKLY_CALIBRATION_SHADOW --cap-usd {lane} --reserve-usd 0.20" in output[0]
-        assert f"--hard-stop-usd {monthly} --reserve-usd 4.0" in output[1]
+        assert len(output) == 1
+        assert output[0].startswith("scripts/api_agent/weekly_offer_selector_v1.py select ")
+        assert f"--lane-cap-usd {lane} --monthly-hard-stop-usd {monthly}" in output[0]
         shadow = subprocess.check_output(
             ["bash", "-e", "-c", stub + 'printf "%s" ' + selector46],
             env={"MOCK_MONTH": month, "PATH": "/usr/bin:/bin"},

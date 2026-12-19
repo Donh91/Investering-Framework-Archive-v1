@@ -362,6 +362,12 @@ class WeeklyCloseArchitectureTests(unittest.TestCase):
                 workflow.read_text()))
         self.assertIn("scripts/daily_capture/build_weekly_market_close_package.py",commands)
         self.assertIn("scripts/daily_capture/build_weekly_cfgi_summary.py",commands)
+        # The weekly offer selector runs the budget guards and the gateway in-process: account for them too.
+        selector = "scripts/api_agent/weekly_offer_selector_v1.py"
+        self.assertIn(selector,commands)
+        commands.update("scripts/api_agent/" + m + ".py" for m in re.findall(
+            r"^from api_agent import (\w+) as", Path(selector).read_text(), re.M))
+        self.assertIn("scripts/api_agent/check_monthly_cost_guard.py",commands)
         checked = set()
         for script in commands:
             source = Path(script).read_text()

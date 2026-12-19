@@ -121,7 +121,8 @@ class ApiGatewayTests(unittest.TestCase):
         task='WEEKLY_CALIBRATION_SHADOW'
         cfg=load_registry(REGISTRY)['tasks'][task]
         self.assertEqual(api_attempt_limit(cfg),1)
-        self.assertEqual(cfg['max_output_tokens'],3000)
+        # Owner 2026-12-15: Sol 6.2 High weekly calibration, 8000 output tokens, one attempt.
+        self.assertEqual(cfg['max_output_tokens'],8000)
         schema=build_request(task,cfg,'test',{})['text']['format']['schema']
         self.assertIn('scorecard',schema['required'])
         self.assertIn('operational_translation',schema['required'])
