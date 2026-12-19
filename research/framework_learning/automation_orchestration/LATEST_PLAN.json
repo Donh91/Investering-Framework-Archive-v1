@@ -4,12 +4,12 @@
     "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": true
+    "sol_6_1_required": false
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "b94bc29fc33b0ec089f09b6bc62068152c379e9fe4fb2039e71221f6042c1e28",
+  "fingerprint": "21b63e386be9cb0f743191aad1c5726f50e5d1a95d2954f1cb3c8f93480d1521",
   "fleet": {
     "amber_count": 8,
     "green_count": 197,
@@ -18,7 +18,7 @@
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-18T20:47:05Z",
+  "generated_at_utc": "2026-12-19T09:36:56Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -58,10 +58,10 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "LATEST_RUN_FAILED",
-        "route": "OBSERVE",
-        "signature": "e9fd7efdc36e5c119072",
-        "state": "OBSERVED"
+        "finding": "REPEATED_CONSECUTIVE_FAILURES",
+        "route": "CODEX_PR",
+        "signature": "d15b736c1a1d967ca3e1",
+        "state": "CODEX_READY"
       },
       "failure_streak": 2,
       "findings": [
@@ -71,10 +71,10 @@
       "latest_head_sha": "1716148a8dbe327cc609d78017cdb8e133a83f6c",
       "latest_run_id": 50307976876,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50307976876",
-      "model_lane": "GPT_6_1_SOL",
+      "model_lane": "NONE",
       "openai_enabled": false,
       "recent_failure_count": 2,
-      "route": "SOL_DIAGNOSIS",
+      "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": true,
       "workflow": "daily-settled-etf-calibration.yml",
       "write_target_class": "DIRECT_MAIN",
@@ -82,7 +82,12 @@
     },
     {
       "cluster_id": null,
-      "existing_remediation": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "078cdcdecb59bf19b7cc",
+        "state": "OBSERVED"
+      },
       "failure_streak": 1,
       "findings": [
         "LATEST_RUN_FAILED"
@@ -103,10 +108,10 @@
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 0,
+    "existing_remediation_count": 1,
     "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 1
+    "sol_6_1_diagnosis_count": 0
   },
   "source_authority": {
     "codex_ready": "VALID",
