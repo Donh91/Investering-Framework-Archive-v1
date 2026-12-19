@@ -62,6 +62,19 @@ def receipt_payload(detail: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+HOUR = timedelta(hours=1)
+
+
+def target_bar_open(target: datetime) -> datetime:
+    """Hourly CSV stamps identify opens. The close is the next UTC boundary."""
+    floor = target.replace(minute=0, second=0, microsecond=0)
+    return floor - HOUR if target == floor else floor
+
+
+class LateClose(ValueError):
+    """Otherwise valid archived receipt that used bar open as close."""
+
+
 def verify_receipt(row: dict[str, Any], detail: dict[str, Any], horizon: str) -> None:
     """Match frozen decision and matured result; raise for any inconsistency.
 
@@ -108,10 +121,9 @@ def verify_receipt(row: dict[str, Any], detail: dict[str, Any], horizon: str) ->
     matured = stamp(str(detail["matured_at_utc"]))
     if (
         target != obs + timedelta(hours=HORIZONS[horizon])
-        or baseline > obs
-        or selected < target
-        or selected > target + timedelta(hours=1)
-        or matured < selected + timedelta(hours=1)
+        or baseline + HOUR > obs
+        or selected not in (target_bar_open(target), target_bar_open(target) + HOUR)
+        or matured < selected + HOUR
         or baseline > selected
     ):
         raise ValueError("outcome target, availability or maturity clock mismatch")
@@ -136,10 +148,19 @@ def verify_receipt(row: dict[str, Any], detail: dict[str, Any], horizon: str) ->
             raise ValueError("outcome MAE greater than MFE")
 
 
+    # Only classify a legacy receipt after all other integrity checks pass.
+    if selected != target_bar_open(target):
+        raise LateClose("outcome selected one hourly close too late")
+
+
 def verify_row_outcomes(
     row: dict[str, Any],
     indexed: dict[tuple[str, str], list[dict[str, Any]]],
-) -> None:
+    *,
+    quarantine_late: bool = False,
+) -> set[str]:
+    """Strict by default. Archive readers must exclude every returned horizon."""
+    late = set()
     for horizon in HORIZONS:
         label = str(row.get(f"outcome_{horizon}", "")).strip()
         mae = str(row.get(f"mae_{horizon}", "")).strip()
@@ -151,4 +172,10 @@ def verify_row_outcomes(
             continue
         if label not in {"0", "1"} or len(receipts) != 1:
             raise ValueError("matured outcome missing unique immutable detail")
-        verify_receipt(row, receipts[0], horizon)
+        try:
+            verify_receipt(row, receipts[0], horizon)
+        except LateClose:
+            if not quarantine_late:
+                raise
+            late.add(horizon)
+    return late

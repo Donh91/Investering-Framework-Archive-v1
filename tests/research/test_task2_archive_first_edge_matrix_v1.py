@@ -32,7 +32,12 @@ class ArchiveFirstTask2Tests(unittest.TestCase):
         self.assertFalse(result["round3_analysis_authorized"])
         self.assertFalse(result["after_cost_edge_proven"])
         e2 = result["E2_rotation"]
-        self.assertGreaterEqual(e2["matured_7d_rows"], 15)
+        # Frozen November archive used hourly opens as closes. Keep every
+        # archived result accounted for without scoring those shifted labels.
+        self.assertGreaterEqual(e2["clock_quarantined_7d"], 15)
+        self.assertEqual(e2["matured_7d_rows"], 0)
+        self.assertEqual(e2["clock_quarantined_7d"] + e2["not_due_or_missing_7d"],
+                         e2["observations_through_as_of"])
         self.assertEqual(e2["matured_7d_rows"], e2["matured_7d_positive"] + e2["matured_7d_negative"])
         self.assertEqual(e2["models"]["B0_ALWAYS_POSITIVE"]["n"], e2["matured_7d_rows"])
         self.assertEqual(e2["models"]["B0_ALWAYS_POSITIVE"]["tp"], e2["matured_7d_positive"])

@@ -194,6 +194,7 @@ def audit_e2(archive: dict, as_of: datetime) -> dict:
     admitted, matured, positive, negative, pending = {}, {}, 0, 0, 0
     block_ids = set()
     future_rows = 0
+    late_7d = 0
     for row in rows:
         issue = utc(row["information_cutoff_utc"])
         if issue > as_of:
@@ -202,7 +203,7 @@ def audit_e2(archive: dict, as_of: datetime) -> dict:
         decisions = _source_shape(row, floor)
         # Existing original owner enforces full immutable outcome hashes, exact
         # source lineage, target clocks, prices and no synthetic early maturity.
-        original_outcome_gate.verify_row_outcomes(row, details)
+        late = original_outcome_gate.verify_row_outcomes(row, details, quarantine_late=True)
         admitted[row["event_id"]] = row
         block_ids.add((issue - floor) // timedelta(days=28))
         outcome = _truth(row["outcome_7d"])
@@ -212,6 +213,9 @@ def audit_e2(archive: dict, as_of: datetime) -> dict:
                 raise ValueError("NO_UNIQUE_ORIGINAL_7D_RECEIPT")
             if utc(receipt[0]["matured_at_utc"]) > as_of:
                 pending += 1
+                continue
+            if "7d" in late:
+                late_7d += 1
                 continue
             matured[row["event_id"]] = row
             positive += int(outcome)
@@ -273,6 +277,7 @@ def audit_e2(archive: dict, as_of: datetime) -> dict:
         "matured_7d_positive": positive,
         "matured_7d_negative": negative,
         "not_due_or_missing_7d": pending,
+        "clock_quarantined_7d": late_7d,
         "fixed_28d_block_n": len(block_ids),
         "independent_market_event_family_n": None,
         "models": verdicts,

@@ -124,6 +124,7 @@ class TestReadback(unittest.TestCase):
             "decision_quality_not_proven": True,
             "authority": "RESEARCH_ONLY_NON_CANONICAL",
             "status": "EVALUATING",
+            "endpoint_clock": "FIRST_SETTLED_HOURLY_CLOSE_V1",
             "binary_outcome_semantics": weekly.TARGET_OUTCOME,
             "consumer_integrity_filter": {
                 "raw_rows": 1,
@@ -210,6 +211,8 @@ class TestReadback(unittest.TestCase):
             ("consumer_integrity_filter.excluded.outcome_receipt", 1),
             ("component_vetoes.horizons.24h.disjoint_n", 2),
             ("component_vetoes.horizons.24h.pending", 1),
+            ("component_vetoes.horizons.24h.clock_quarantined", 1),
+            ("endpoint_clock", "bar open"),
             ("candidate_performance.C07_SIMPLE_3.24h.fn", 0),
             ("dependence_census.calendar_blocks", []),
         ]:
@@ -233,12 +236,13 @@ class TestReadback(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.o.packet(self.root, p)
 
-    def test_accept_prior_owner_format_without_thinning(self):
+    def test_prior_owner_format_never_leaks_bad_labels(self):
         self.report.pop("component_vetoes")
+        self.report.pop("endpoint_clock")
         self.write()
-        self.assertNotIn(
-            "disjoint", self.o.tournament(self.root, NOW)["ethbtc_only"]["24h"]
-        )
+        result = self.o.tournament(self.root, NOW)
+        self.assertEqual(result["status"], "PRE_CLOCK_FIX_UNVERIFIED")
+        self.assertNotIn("ethbtc_only", result)
 
 
 class TestCutoff(unittest.TestCase):
@@ -266,3 +270,63 @@ class TestCutoff(unittest.TestCase):
         self.assertEqual(
             admitted(clock - dt.timedelta(days=2))[2]["pre_floor_or_timestamp"], 1
         )
+
+
+class TestBarClock(unittest.TestCase):
+    def test_exact_and_fractional_target_and_batch_delay(self):
+        from shared_row_outcome_owner import select_end
+
+        hour = dt.timedelta(hours=1)
+        batch = NOW + 2 * hour
+        records = {t: {"ts": t, "available": batch} for t in (NOW - hour, NOW)}
+        self.assertIs(select_end(records, NOW, batch), records[NOW - hour])
+        self.assertIs(select_end(records, NOW + dt.timedelta(seconds=1), batch), records[NOW])
+        self.assertIsNone(select_end(records, NOW, batch - dt.timedelta(seconds=1)))
+        del records[NOW - hour]
+        self.assertIsNone(select_end(records, NOW, batch))
+
+    def test_mixed_clocks_preserve_source_and_correct_horizon(self):
+        import hashlib
+        from tests.research.test_shared_row_consumer_integrity import (
+            row, divergence, runtime, verifier,
+        )
+
+        r, d = fixture()
+        late = signed(dict(d, selected_end_timestamp_utc="2026-11-02T10:00:00Z",
+                           sample_count=26))
+        good = signed(dict(d, horizon="72h", target_timestamp_utc="2026-11-04T10:00:00Z",
+                           selected_end_timestamp_utc="2026-11-04T09:00:00Z",
+                           matured_at_utc="2026-11-04T13:00:00Z", sample_count=73))
+        key = r["event_id"]
+        parent = {**row(key, r["observation_timestamp_utc"]), **r}
+        for field in ("outcome", "mae", "mfe"):
+            parent[f"{field}_72h"] = parent[f"{field}_24h"]
+        parent["provenance_hash"] = weekly.evidence.frozen_provenance_hash(parent)
+        pair = {**divergence(key, ""), **parent, "matured_24h_utc": "forged"}
+        pair["provenance_hash"] = hashlib.sha256(
+            (parent["provenance_hash"] + pair["divergence_id"]).encode()
+        ).hexdigest()
+        now = NOW + dt.timedelta(days=3)
+        receipts = [late, good]
+        gate = weekly.outcome_gate
+        with self.assertRaises(gate.LateClose):
+            gate.verify_row_outcomes(parent, gate.detail_index(receipts))
+        before = json.dumps([parent, pair, receipts])
+        rows, pairs, errors = weekly.filter_consumer_rows(
+            [parent], [pair], runtime(), verifier, receipts, as_of=now
+        )
+        self.assertFalse(any(errors.values()), errors)
+        self.assertEqual(pairs[0]["matured_24h_utc"], "")
+        self.assertEqual(weekly.resolved_pairs(rows, pairs), {"24h": 0, "72h": 1, "7d": 0})
+        for item in (rows[0], pairs[0]):
+            for field in ("outcome", "mae", "mfe"):
+                self.assertEqual(item[f"{field}_24h"], "")
+                self.assertEqual(item[f"{field}_72h"], parent[f"{field}_72h"])
+        results = weekly.component_effects([parent], receipts, now)
+        for h, expected in (("24h", (0, 1, 0)), ("72h", (1, 0, 0)), ("7d", (0, 0, 1))):
+            self.assertEqual(tuple(results[h][k] for k in ("observed", "clock_quarantined", "pending")),
+                             expected)
+        self.assertEqual(before, json.dumps([parent, pair, receipts]))
+        with self.assertRaisesRegex(ValueError, "direction differs"):
+            gate.verify_row_outcomes(dict(parent, outcome_24h="0"),
+                                     gate.detail_index(receipts), quarantine_late=True)

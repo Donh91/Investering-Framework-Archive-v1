@@ -19,6 +19,7 @@ from typing import Any
 
 import core_shared_row_materializer as core
 import prospective_evidence_controller as evidence
+from shared_row_outcome_receipt_gate import HOUR, target_bar_open
 
 REPO_ROOT = Path(".")
 ROOT = Path("06_RESEARCH_LAB/shared_row_model_tournament_v1")
@@ -126,12 +127,12 @@ def _unique_records(records: list[dict[str, Any]]) -> dict[datetime, dict[str, A
 
 
 def select_end(records: dict[datetime, dict[str, Any]], target: datetime, wall: datetime) -> dict[str, Any] | None:
-    candidates = [
-        row
-        for timestamp, row in records.items()
-        if target <= timestamp <= target + timedelta(hours=1) and row["available"] <= wall
-    ]
-    return min(candidates, key=lambda row: row["ts"]) if candidates else None
+    # The source batch publication time controls availability, not bar identity.
+    start = target_bar_open(target)
+    row = records.get(start)
+    if row is None or row["ts"] != start or not start + HOUR <= row["available"] <= wall:
+        return None
+    return row
 
 
 def continuous_path(

@@ -123,26 +123,28 @@ def tournament(root, now, *_):
         blocks > 0
         and len({count(b["block_index"]) for b in census["calendar_blocks"]}) == blocks
     )
+    if "endpoint_clock" not in report:
+        return {"status": "PRE_CLOCK_FIX_UNVERIFIED", "week": week,
+                "sha256": digest, "parents": n}
+    check(report["endpoint_clock"] == "FIRST_SETTLED_HOURLY_CLOSE_V1")
+    p = report["component_vetoes"]
+    check(
+        p["status"] == "DESCRIPTIVE_ONLY"
+        and p["candidate"] == "C07_SIMPLE_3"
+        and p["unit"] == "ADMITTED_PARENT_NOT_PAIRWISE_COPIES"
+    )
     coverage = {}
     for h in ("24h", "72h", "7d"):
         m = report["candidate_performance"]["C07_SIMPLE_3"][h]
         total = count(m["n"])
         check(total == sum(count(m[k]) for k in ("tp", "tn", "fp", "fn")) <= n)
-        coverage[h] = {"observed": total, "pending": n - total}
-        if "component_vetoes" in report:
-            p = report["component_vetoes"]
-            check(
-                p["status"] == "DESCRIPTIVE_ONLY"
-                and p["candidate"] == "C07_SIMPLE_3"
-                and p["unit"] == "ADMITTED_PARENT_NOT_PAIRWISE_COPIES"
-            )
-            results = p["horizons"][h]
-            check(
-                count(results["observed"]) == total
-                and count(results["pending"]) == n - total
-            )
-            check(count(results["disjoint_n"]) <= total)
-            coverage[h]["disjoint"] = results["disjoint_n"]
+        results = p["horizons"][h]
+        pending = count(results["pending"])
+        late = count(results["clock_quarantined"])
+        check(count(results["observed"]) == total and pending + late + total == n)
+        check(count(results["disjoint_n"]) <= total)
+        coverage[h] = {"observed": total, "pending": pending,
+                       "clock_quarantined": late, "disjoint": results["disjoint_n"]}
     return {
         "status": "OWNER_WEEKLY_COVERAGE_ONLY",
         "week": week,
