@@ -179,5 +179,86 @@ class CompletionTest(unittest.TestCase):
             self.assertNotIn("research_to_check", result)
 
 
+class BuildChecksTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name).resolve()
+        d, b = snapshot()
+        self.expected = (d["run_id"], d["run_attempt"], d["main"])
+        self.body = native(d, b)
+        self.q, self.r = publications()
+        repo = 1289482022
+        self.c = dict(run=d["run_id"], attempt=1, main=d["main"], complete=True,
+                      rows=[[n, n != 5, repo, repo, HEAD, "2026-12-17T00:00:00Z", "main"]
+                            for n in (5, 7, 8)], mentions=[[7, "1" * 20]])
+
+    def check_build(self):
+        return MODULE.build_checks(self.body, CLOCK, self.q, self.r,
+                                   self.c, self.root, self.expected)
+
+    def test_candidate_canonical_hash_and_existing_draft_reference(self):
+        import hashlib
+        task = self.r["tasks"][0]
+        task["candidate_path"] = "research/codex/intake/2026/12/test.json"
+        path = self.root / task["candidate_path"]
+        path.parent.mkdir(parents=True)
+        data = dict(contract="CODEX_RESEARCH_CANDIDATE_v1", candidate_id="sample")
+        path.write_text(json.dumps(data, indent=2))
+        digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        for row in (task, self.q["items"][0], self.q["research_intake"][0]):
+            row["candidate_sha256"] = digest
+        result = self.check_build()
+        self.assertEqual(result["status"], "SHADOW_ONLY")
+        row, = result["research_to_check"]
+        self.assertEqual(row["references"], [dict(pr=7, head=HEAD)])
+        self.assertEqual(row["next"], "VERIFY_EXISTING_PR_AND_CLAIM")
+        self.assertTrue(row["candidate_verified"])
+        path.write_text('{"candidate_id":"sample","candidate_id":"sample","contract":"CODEX_RESEARCH_CANDIDATE_v1"}')
+        self.assertFalse(self.check_build()["research_to_check"][0]["candidate_verified"])
+        path.write_text("{}")
+        self.assertEqual(self.check_build()["research_to_check"][0]["next"], "RECHECK_SOURCE")
+
+    def test_census_rejects_stale_incomplete_or_duplicate(self):
+        original = self.c
+        for change in (dict(attempt=True), dict(complete=False), dict(main="0"*40),
+                       dict(rows=original["rows"][:-1]), dict(rows=original["rows"]*2),
+                       dict(mentions=[[7, "not a signature"]])):
+            self.c = dict(original, **change)
+            result = self.check_build()
+            self.assertEqual(result["census_status"], "UNVERIFIED")
+            self.assertNotIn("draft_checks", result)
+            self.assertFalse(result["merge_authorized"])
+
+    def test_no_claim_inference_from_old_draft_or_fork(self):
+        self.c["rows"][1][2] = 123
+        result = self.check_build()
+        self.assertEqual(result["draft_scope"]["outside_scope"], 1)
+        self.assertEqual([x["pr"] for x in result["draft_checks"]], [8])
+        self.assertEqual(result["research_to_check"][0]["references"], [])
+        self.assertEqual(result["authority"], "NONE")
+
+    def test_change_in_non_draft_case_blocks_join(self):
+        self.c["rows"][0][4] = "b" * 40
+        self.assertEqual(self.check_build()["census_status"], "UNVERIFIED")
+
+    def test_bounded_rotation_and_no_early_reclaim(self):
+        d, b = snapshot()
+        b["drafts"] = list(range(7, 17))
+        self.c["rows"][1:] = [[n] + self.c["rows"][1][1:] for n in b["drafts"]]
+        self.c["rows"][-1][5] = CLOCK
+        visited = []
+        for hour in (21, 22, 23):
+            now = CLOCK.replace("T21", f"T{hour}")
+            d["generated_at"] = b["generated_at"] = now
+            d["expires_at"] = now.replace(":15:", ":59:")
+            result = MODULE.build_checks(native(d, b), now, self.q, self.r,
+                                         self.c, self.root, self.expected)
+            self.assertLessEqual(len(result["draft_checks"]), 4)
+            visited.extend(t["pr"] for t in result["draft_checks"])
+        self.assertEqual(sorted(visited), list(range(7, 16)))
+
+
 if __name__ == "__main__":
     unittest.main()

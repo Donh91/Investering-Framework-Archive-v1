@@ -175,12 +175,6 @@ def research_checks(queue, ready, now):
 
 def completion(body, now, queue=None, ready=None):
     """Caller supplies authenticated #2218 bytes and optional same-checkout queues."""
-    def unique(pairs):
-        obj = dict(pairs)
-        if len(obj) != len(pairs):
-            raise ValueError("duplicate key")
-        return obj
-
     def block(tag):
         start, end = (f"<!-- {tag} {side} -->" for side in ("BEGIN", "END"))
         if body.count(start) != 1 or body.count(end) != 1:
@@ -191,7 +185,7 @@ def completion(body, now, queue=None, ready=None):
         match = re.fullmatch(r"```json\n(.*)\n```", payload, re.S)
         if not match:
             raise ValueError("fence")
-        return json.loads(match[1], object_pairs_hook=unique)
+        return json.loads(match[1], object_pairs_hook=_unique)
 
     result = handoff(None, None, now)
     try:
@@ -199,6 +193,7 @@ def completion(body, now, queue=None, ready=None):
         result = handoff(decision, brief, now)
         if result["status"] not in ("SHADOW_ONLY", "SHADOW_PARTIAL"):
             return result
+        result["issued"] = decision["generated_at"]
         drafts = brief["drafts"]
         if (not isinstance(drafts, list) or not all(map(_positive, drafts))
                 or len(set(drafts)) != len(drafts)
@@ -225,20 +220,123 @@ def completion(body, now, queue=None, ready=None):
     return result
 
 
+def _candidate_matches(root, task):
+    path = task["candidate_path"]
+    if not re.fullmatch(r"research/codex/intake/\d{4}/\d{2}/[a-z0-9_-]+\.json", path):
+        return False
+    source = root / path
+    if source.resolve() != source or source.stat().st_size > 512000:
+        return False
+    candidate = json.loads(source.read_bytes(), object_pairs_hook=_unique)
+    canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return (candidate.get("contract") == "CODEX_RESEARCH_CANDIDATE_v1"
+            and candidate.get("candidate_id") == task["candidate_id"]
+            and hashlib.sha256(canonical.encode()).hexdigest() == task["candidate_sha256"])
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("ambiguous JSON")
+    return result
+
+
+def build_checks(body, now, queue, ready, census, root, expected):
+    """Use only the build's existing list read. Mentions are untrusted leads.
+
+    This is pre-publication evidence. No write, reservation or review authority.
+    Never treat a missing reference or an old timestamp as an available claim.
+    """
+    result = completion(body, now, queue, ready)
+    if result["status"] not in ("SHADOW_ONLY", "SHADOW_PARTIAL"):
+        return result
+    try:
+        if (census["complete"] is not True
+                or not _positive(census["run"]) or not _positive(census["attempt"])
+                or (result["run"], result["attempt"], result["main"]) != expected
+                or (census["run"], census["attempt"], census["main"]) != expected):
+            raise ValueError("generation")
+        current = _time(now)
+        seen, drafts, candidates, local = set(), set(), [], {}
+        for n, draft, head_repo, base_repo, head, updated, base in census["rows"]:
+            if (not _positive(n) or n in seen or type(draft) is not bool
+                    or not _positive(base_repo) or base_repo != 1289482022):
+                raise ValueError("identity")
+            seen.add(n)
+            if draft:
+                drafts.add(n)
+            if head_repo != base_repo or not _positive(head_repo) or base != "main":
+                continue
+            if not _sha(head):
+                raise ValueError("head")
+            local[n] = head
+            age = (current - _time(updated)).total_seconds()
+            if age < 0:
+                raise ValueError("clock")
+            if draft and age >= 36000:
+                candidates.append((age, n, head))
+        if drafts != set(result["drafts_to_read"]) or any(
+                local.get(c["pr"]) != c["head"] for c in result["cases"]):
+            raise ValueError("changed census")
+        links = {}
+        for n, sig in census["mentions"]:
+            if not _positive(n) or n not in seen or not re.fullmatch("[0-9a-f]{20}", sig):
+                raise ValueError("mention")
+            if n in local:
+                links.setdefault(sig, set()).add(n)
+        # Four per hourly slot. For a stable backlog, visit every page before repeating.
+        ordered = sorted(candidates, key=lambda x: (-x[0], x[1]))
+        pages = max(1, (len(ordered) + 3) // 4)
+        start = 4 * (int(_time(result["issued"]).timestamp() // 3600) % pages)
+        result["draft_checks"] = [
+            dict(pr=n, head=head, age_hours=int(age // 3600), next="CHECK_ORIGINAL_CLAIM")
+            for age, n, head in ordered[start:start + 4]]
+        result["draft_scope"] = dict(observed=len(drafts), eligible_for_read=len(ordered),
+                                     outside_scope=len(drafts - local.keys()))
+        result["census_status"] = "BOUND"
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return dict(result, status="SHADOW_PARTIAL", census_status="UNVERIFIED",
+                    coordination="RECONCILE_EXECUTOR_FIRST", research_to_check=[],
+                    research_status="UNVERIFIED")
+    for row in result.get("research_to_check", []):
+        sig = row["signature"]
+        row["references"] = [dict(pr=n, head=local[n]) for n in sorted(links.get(sig, ()))]
+        task = next(t for t in ready["tasks"] if t["signature"] == sig)
+        try:
+            verified = _candidate_matches(root, task)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, RuntimeError):
+            verified = False
+        row["candidate_verified"] = verified
+        if not verified:
+            result.update(status="SHADOW_PARTIAL", research_status="UNVERIFIED",
+                          coordination="RECONCILE_EXECUTOR_FIRST")
+            row["next"] = "RECHECK_SOURCE"
+        elif row["references"]:
+            row["next"] = "VERIFY_EXISTING_PR_AND_CLAIM"
+    return result
+
+
 if __name__ == "__main__":
     import sys
     from pathlib import Path
 
-    if sys.argv[1:] == ["--brief"]:
+    if sys.argv[1:] == ["--brief"] or (len(sys.argv) == 3 and sys.argv[1] == "--build"):
         root = Path(__file__).resolve().parents[2]
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         def read(name):
             try:
-                return json.loads((root / name).read_bytes())
+                return json.loads((root / name).read_bytes(), object_pairs_hook=_unique)
             except (OSError, ValueError, RecursionError):
                 return {}
-        output = completion(sys.stdin.read(), now, read("LATEST_REMEDIATION_QUEUE.json"),
-                            read("LATEST_CODEX_READY_TASKS.json"))
+        args = (sys.stdin.read(), now, read("LATEST_REMEDIATION_QUEUE.json"),
+                read("LATEST_CODEX_READY_TASKS.json"))
+        if sys.argv[1] == "--build":
+            import os
+            expected = (int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]),
+                        os.environ["GITHUB_SHA"])
+            output = build_checks(*args, read(Path(sys.argv[2]).resolve()), root, expected)
+        else:
+            output = completion(*args)
     else:
         envelope = json.load(sys.stdin)
         output = handoff(envelope["decision"], envelope["brief"], envelope["now"])
