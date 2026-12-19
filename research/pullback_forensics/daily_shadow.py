@@ -677,12 +677,20 @@ def registration(text):
     )
 
 
+def recovery_coverage(now, archive, cn):
+    from research.pullback_forensics.sensor_observations import observe
+
+    return observe(ROOT, now, archive, cn)
+
+
 def run(now):
     registration((ROOT / LIVE.REGISTRY).read_text(encoding="utf-8"))
     market, _, quality = audit.rolling.load_market(ROOT, now - 63 * DAY, now)
     tapes = {a: guarded(tape, a, now) for a in CN.ASSETS}
     marks = {a: fingerprints(now, a, inputs(now, a, market, tapes)) for a in CN.ASSETS}
     records, census = history(now, market, tapes)
+    cn = guarded(weekly, now, records)
+    archive = guarded(inventory, now)
     return {
         "contract": CONTRACT,
         "promotion": False,
@@ -698,9 +706,10 @@ def run(now):
         "history": census,
         "source_blobs": [r[3] for r in records if r[3]],
         "t14": guarded(retrospective, now, records),
-        "cn": guarded(weekly, now, records),
+        "cn": cn,
         "radar": guarded(radar, now, market, records),
-        "archive": guarded(inventory, now),
+        "archive": archive,
+        "recovery_coverage": guarded(recovery_coverage, now, archive, cn),
         "rebound": guarded(rebound, now),
         "public_moneyness_skew": guarded(skew_health, now),
     }
