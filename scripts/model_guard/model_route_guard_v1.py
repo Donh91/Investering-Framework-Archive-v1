@@ -82,12 +82,14 @@ BLOCKING_REASONS = frozenset({UNKNOWN_MODEL, NO_PRICING_PROFILE, INVALID_PRICING
 INFO_REASONS = frozenset({PINNED_LEGACY, INVALID_GUARD_MODE})
 ALL_REASONS = BLOCKING_REASONS | INFO_REASONS
 
-# Declared overrides are explicit, not hidden: a receipted capability-router
-# override, or the owner-bound Sol MAX selection (accepted only when the model
-# qualifies through the Sol MAX policy at a listed site).
+# Capability routing builds an in-memory selection receipt before the gateway
+# call; its durable execution receipt is emitted only afterwards. The legacy
+# label does not prove a trusted pre-POST plan. D4A therefore does not admit a
+# capability override until the existing caller supplies verified selection
+# evidence. The Sol MAX override uses this guard's native policy check.
 CAPABILITY_OVERRIDE = "CAPABILITY_ROUTED_QUALIFIED_OVERRIDE"
 SOL_MAX_SELECTION = "SOL_MAX_POLICY_SELECTION"
-DECLARED_OVERRIDES = frozenset({CAPABILITY_OVERRIDE, SOL_MAX_SELECTION})
+DECLARED_OVERRIDES = frozenset({SOL_MAX_SELECTION})
 PIN_REASONS = frozenset({"FROZEN_EXPERIMENT", "SCIENTIFIC_SERIES", "OWNER_MANUAL", "HISTORICAL_READBACK"})
 PIN_REASONS_WITHOUT_REVIEW = frozenset({"FROZEN_EXPERIMENT", "HISTORICAL_READBACK"})
 
@@ -216,7 +218,9 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
         canonical = cfg.get("model") if isinstance(cfg, dict) else None
         if canonical is None:
             add(UNQUALIFIED_ROUTE)
-    expected = declared_model if declared_model is not None else canonical
+    # A configured task has one authoritative baseline. A direct transport may
+    # supply a default only when it does not claim a registry task.
+    expected = canonical if task is not None else declared_model
 
     if not isinstance(model, str) or not model:
         add(UNKNOWN_MODEL)
@@ -258,7 +262,7 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
                 check_verified("sol_max %s verified_utc_date" % model, sol_row.get("verified_utc_date"))
             else:
                 add(UNQUALIFIED_ROUTE)
-        declared = override == CAPABILITY_OVERRIDE or (override == SOL_MAX_SELECTION and via_sol_max)
+        declared = override == SOL_MAX_SELECTION and via_sol_max
         if expected is not None and model != expected and not declared:
             add(HIDDEN_FALLBACK)
 

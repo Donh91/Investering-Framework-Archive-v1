@@ -254,9 +254,15 @@ class ReasonCodeTest(SyntheticBase):
         self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.HIDDEN_FALLBACK]))
         self.assertEqual(self.ev(SITE_DIRECT, "m-cur", declared_model="m-cur")["verdict"], "ALLOW")
 
-    def test_declared_overrides_are_not_hidden(self):
+    def test_registry_baseline_is_authoritative_even_with_declared_default(self):
+        d = self.ev(SITE_GW, "m-cur", task="TASK_CUR", declared_model="m-sol")
+        self.assertEqual((d["verdict"], d["expected_model"]), ("ALLOW", "m-cur"))
+
+    def test_capability_label_does_not_count_as_verified_override_evidence(self):
         d = self.ev(SITE_GW, "m-sol", task="TASK_CUR", override=guard.CAPABILITY_OVERRIDE)
-        self.assertEqual((d["verdict"], d["reasons"]), ("ALLOW", []))
+        self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.HIDDEN_FALLBACK]))
+
+    def test_sol_max_override_requires_policy_site_and_model(self):
         d = self.ev(SITE_GW, "m-max", task="TASK_SOL", override=guard.SOL_MAX_SELECTION)
         self.assertEqual((d["verdict"], d["reasons"]), ("ALLOW", []))
         # The Sol MAX declaration does not cover a non-Sol-MAX model or an unlisted site.
