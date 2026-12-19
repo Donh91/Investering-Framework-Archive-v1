@@ -150,11 +150,10 @@ def build(root: Path = ROOT) -> dict:
         raw, identity[label] = read_public(root, rel)
         values[label] = (list(csv.DictReader(raw.decode().splitlines()))
                          if label == "m1" else json.loads(raw))
-    # Frozen as-of replays use the original research scorer, whose source and
-    # outcome hash/clock validations are still authoritative within its scope.
+    # Reproduce historical diagnostics only. Their endpoint was one bar late.
     source, _ = prior.read_sources(root)
-    earlier = prior.audit_e2(source, prior.utc(OLD_ASOF))
-    later = prior.audit_e2(source, prior.utc(NEW_ASOF))
+    earlier = prior.replay_frozen_e2(source, prior.utc(OLD_ASOF))
+    later = prior.replay_frozen_e2(source, prior.utc(NEW_ASOF))
     summary = prior.build(root, prior.utc(NEW_ASOF))
     clock = cfgiclock.audit()
     r1, official, gate, iron = (values[k] for k in ("r1","official","gate","ironflow"))
@@ -226,6 +225,8 @@ def build(root: Path = ROOT) -> dict:
                 "state":"CORRELATED_EX_POST_DEVELOPMENT_ONLY"
             },
             "L04_shared_row":{
+                "endpoint_clock":"FROZEN_ONE_BAR_LATE_INVALID_FOR_SCORING",
+                "admissible_for_current_evidence":False,
                 "exposed_cost_frontier":exposed_binary_decision_cost_frontier(later["models"]),
                 "frozen_earlier_7d":{key:measures(old[key]) for key in ("C02_BREADTH","C07_SIMPLE_3","B0_ALWAYS_POSITIVE")},
                 "frozen_later_7d":{key:measures(new[key]) for key in ("C02_BREADTH","C07_SIMPLE_3","B0_ALWAYS_POSITIVE")},
