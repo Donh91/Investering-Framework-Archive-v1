@@ -108,6 +108,15 @@ def load_range_rows(root: Path, public_issue: int, forecast_week: str) -> list[d
         rows.append(row)
     keys = {(str(r["asset"]), str(r["window"])) for r in rows}
     expected = {(asset, window) for asset in ("BTC", "ETH") for window in ("day_1_2", "day_3_4", "day_5_7")}
+    # The append-only issuer registers one immutable row per issue/week/asset/window.
+    # A set equality check alone lets next() silently choose a duplicate by file order.
+    if len(rows) != len(keys):
+        raise SystemExit("public_live_precision_range_ledger_duplicate:" + json.dumps({
+            "public_issue_number": public_issue,
+            "forecast_week": forecast_week,
+            "rows": len(rows),
+            "unique_keys": len(keys),
+        }, sort_keys=True))
     if keys != expected:
         raise SystemExit("public_live_precision_range_ledger_incomplete:" + json.dumps({
             "public_issue_number": public_issue,
