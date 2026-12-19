@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import subprocess
+import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -414,6 +415,40 @@ def run(root: Path, asof: datetime, scope: str) -> dict:
     }
 
 
+def daily_supplement(root, output, now, scope):
+    """One bounded observer inside the optional native daily report. No new writer."""
+    import os
+
+    env = os.environ
+    date = now.astimezone(ZoneInfo("Europe/Copenhagen"))
+    expected = OUTPUT_ROOT / "daily" / date.strftime("%Y/%m/%d/%Y-%m-%d_ROLLING14.json")
+    if (scope != "rolling14" or env.get("GITHUB_ACTIONS") != "true"
+            or env.get("GITHUB_EVENT_NAME") not in {"schedule", "workflow_dispatch"}
+            or env.get("GITHUB_REF") != "refs/heads/main"
+            or env.get("GITHUB_WORKFLOW") != "Official Compass Outcomes"
+            or env.get("GITHUB_REPOSITORY") != "Donh91/Investering-Framework-Archive-v1"
+            or root.resolve() != Path(__file__).resolve().parents[2]
+            or output != (root / expected).resolve()
+            or not timedelta(0) <= datetime.now(timezone.utc)-now < timedelta(minutes=5)):
+        return None
+    try:
+        # Keep network and history inspection off the existing scorer's critical path.
+        child = subprocess.run(
+            [sys.executable, "-m", "research.pullback_forensics.daily_shadow", iso(now)],
+            cwd=root, capture_output=True, timeout=75, check=True,
+            env={k: env[k] for k in ("PATH", "LANG", "LC_ALL") if k in env},
+        )
+        result = json.loads(child.stdout)
+        if (result["contract"] == "ROLLING14_WIDTH_OBSERVATION_V1"
+                and result["status"] == "RESEARCH_ONLY"
+                and result["promotion"] is False and result["trading"] is False
+                and len(json.dumps(result, indent=2, allow_nan=False)) <= 100_000):
+            return result
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        return {"status": "UNKNOWN_OBSERVER_UNAVAILABLE"}
+    return {"status": "UNKNOWN_OBSERVER_UNAVAILABLE"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", type=Path, default=Path("."))
@@ -435,6 +470,15 @@ def main() -> int:
         return 0
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)+"\n"
+    supplement = daily_supplement(args.repo, output, now, args.scope)
+    if supplement is not None:
+        enriched = json.dumps({**report, "daily_shadow_calibration": supplement},
+                              ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)+"\n"
+        if len(enriched.encode("utf-8")) <= 8_000_000:
+            payload = enriched
+            print("Daily shadow calibration:", supplement.get("status", "UNKNOWN"), file=sys.stderr)
+        else:
+            print("Daily shadow calibration skipped: size budget", file=sys.stderr)
     if len(payload.encode("utf-8")) > 8_000_000:
         raise ValueError("RESEARCH_REPORT_TOO_LARGE_SKIP_PUBLICATION")
     # Publish the complete report only after serialization and size checks.

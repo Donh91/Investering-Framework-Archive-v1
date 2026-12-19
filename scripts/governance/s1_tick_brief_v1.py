@@ -1339,6 +1339,43 @@ def head_commit_time(commits, head):
     raise ValueError("HEAD_COMMIT_NOT_IN_LIST")
 
 
+class PRIssueOriginError(ValueError):
+    """The native issue cannot establish the opening application's identity."""
+
+
+def pr_with_native_origin(gh, pr, expected_n):
+    """Bind the matching native PR issue. The Pull REST objects omit this app field."""
+    n = pr.get("number")
+    repo = f"https://api.github.com/repos/{gh.repo}"
+    if type(n) is not int or n != expected_n or n <= 0 or pr.get("url") != f"{repo}/pulls/{n}" or pr.get("issue_url") != f"{repo}/issues/{n}" \
+            or not isinstance(pr.get("node_id"), str) or not pr["node_id"]:
+        raise PRIssueOriginError("pull_identity")
+    issue = gh.get(f"issues/{n}")
+    if not isinstance(issue, dict) or type(issue.get("number")) is not int or issue["number"] != n \
+            or issue.get("node_id") != pr["node_id"] or issue.get("url") != pr["issue_url"] \
+            or issue.get("repository_url") != repo or not isinstance(issue.get("pull_request"), dict) \
+            or issue["pull_request"].get("url") != pr["url"] or "performed_via_github_app" not in issue:
+        raise PRIssueOriginError("issue_identity")
+    app = issue["performed_via_github_app"]
+    prior = pr.get("performed_via_github_app")
+
+    def app_identity(row):
+        if row is None:
+            return None
+        if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0 \
+                or not isinstance(row.get("slug"), str) or not row["slug"]:
+            raise PRIssueOriginError("issue_app_unreadable")
+        known = {1144995: "chatgpt-codex-connector", 1236702: "claude"}
+        if any((row["id"] == app_id) != (row["slug"] == slug) for app_id, slug in known.items()):
+            raise PRIssueOriginError("issue_app_disagreement")
+        return row["id"], row["slug"]
+
+    actual = app_identity(app)
+    if prior is not None and app_identity(prior) != actual:
+        raise PRIssueOriginError("pull_issue_app_disagreement")
+    return dict(pr, performed_via_github_app=app)
+
+
 def authorship(pr, commits, commits_complete, comments):
     ref = ((pr.get("head") or {}).get("ref") or "")
     if not commits_complete or len(commits) > 250:
@@ -1492,7 +1529,8 @@ def claude_written(pr, commits, commits_complete):
     """Is this head marked as written by Claude (branch name, commit trailer, body)? An unreadable commit list: yes."""
     if not commits_complete or len(commits) > 250:
         return True
-    return bool(CLAUDE_BRANCH.match(str((pr.get("head") or {}).get("ref") or "")) or CLAUDE_BODY.search(str(pr.get("body") or ""))
+    return bool((pr.get("performed_via_github_app") or {}).get("slug") == "claude"
+                or CLAUDE_BRANCH.match(str((pr.get("head") or {}).get("ref") or "")) or CLAUDE_BODY.search(str(pr.get("body") or ""))
                 or any(CLAUDE_TRAILER.search(str((c.get("commit") or {}).get("message") or "")) for c in commits))
 
 
@@ -1840,9 +1878,12 @@ def pr_entry(pr, data, ctx):
     rc = bool(data.get("review_reads_complete"))
     commits, cc = data.get("commits") or [], bool(data.get("commits_complete"))
     e["author"] = authorship(pr, commits, cc, comments if rc else None)
+    if (d1.get("performed_via_github_app") or {}).get("slug") == "chatgpt-codex-connector":
+        e["author"]["codex"] = True  # native origin can add a marker, never mask existing authorship evidence
     e["thin"]["ai"] = ai_authored(pr, commits, cc, e["author"])                   # section 0.2i: never merged unreviewed
     e["thin"]["claude"] = claude_receipt(head, comments if rc else None)          # review route (b)
-    e["thin"]["claude_written"] = claude_written(pr, commits, cc)
+    e["thin"]["claude_written"] = claude_written(pr, commits, cc) or (d1.get("performed_via_github_app") or {}).get("slug") == "claude"
+    e["thin"]["claude_request_pending"] = (any(is_owner_unedited(c) and request_for(head, c) for c in comments) if rc else None)
     e["thin"]["data_route"] = decision_v1.data_route(pr, files, fc, commits, cc, ctx.get("allowlist"))[0]   # addendum c: route (c) scope
     e["thin"]["p01_named"] = p01_named(comments if rc else None, reviews if rc else None, (data.get("inline") or []) if rc else None)   # route (c): PARK on a P0/P1 anybody wrote
     e["writer"] = concurrent_writer(commits, cc, comments, head, ctx["now"], ctx["quiet_minutes"]) if rc else "comments_unreadable"
@@ -2053,6 +2094,8 @@ def review_request_kind(e, codex_ok=True):
     if cx["status"] == "FINAL":
         return None
     if e["author"].get("codex") or cx["status"] in ("UNAVAILABLE", "SILENT", "INADMISSIBLE", "FINDINGS") or not codex_ok:
+        if (e.get("thin") or {}).get("claude_request_pending") is True:
+            return None
         return "BRIDGE_REQUEST"
     if cx["status"] == "NONE" and not cx.get("requested_after_head"):
         return "CODEX_REVIEW"
@@ -3098,6 +3141,17 @@ def decision_of(body):
     return d
 
 
+def with_root_verdict_shadow(brief):
+    """Optional observation only; the native decision remains authoritative."""
+    try:
+        from s1_root_verdict_v1 import build_root_verdict
+
+        return dict(brief, root_verdict=build_root_verdict(brief))
+    except Exception:  # noqa: BLE001 - optional evidence must not interrupt publication
+        print("S1_ROOT_VERDICT_SHADOW OMITTED")
+        return brief
+
+
 def render_issue(brief):
     """(issue body, decision): the decision block first, then the brief block of render(). The decision is computed
     from the brief AS PUBLISHED (after any shrink), so publish(), the executor and any reader can recompute it from the
@@ -3137,6 +3191,9 @@ def render(brief):
     body = dump(brief)
     if len(body) <= MAX_BODY:
         return body
+    if "root_verdict" in brief:
+        # Optional evidence must never force the authoritative brief to shrink.
+        return render({key: value for key, value in brief.items() if key != "root_verdict"})
     b = json.loads(json.dumps(brief))
     ranked = {x.get("pr") for x in (b.get("ranked") or b["next"])}   # section 0.2i: while the executor is LIVE the list is B.ranked
     for e in b["prs"]:                                         # 1: drop detail of PRs that are not ranked
@@ -3825,7 +3882,9 @@ def read_pr(gh, pr, ctx, snap_errors, derive_isolation):
     n, head = pr["number"], pr["head"]["sha"]
     d = {}
     try:
-        d["detail"] = gh.get(f"pulls/{n}")
+        d["detail"] = pr_with_native_origin(gh, gh.get(f"pulls/{n}"), n)
+        if pr.get("node_id") is not None and d["detail"]["node_id"] != pr["node_id"]:
+            raise PRIssueOriginError("pull_list_identity")
         d["files"], d["files_complete"] = gh.pages(f"pulls/{n}/files", max_pages=31)
         d["commits"], d["commits_complete"] = gh.pages(f"pulls/{n}/commits", max_pages=3)
         comments, c1 = gh.pages(f"issues/{n}/comments", max_pages=10)
@@ -3882,6 +3941,8 @@ def read_pr(gh, pr, ctx, snap_errors, derive_isolation):
         already, _floor = path_exclusions(d["files"], bool(d["files_complete"]), ctx["policy"], ctx["gate_isolation_live"], {"owner_gated": [], "high_floor": []})
         d["isolation"] = {"owner_gated": [], "high_floor": [], "not_derived": "already_owner_gated"} if already else derive_isolation(head, changed)
         d["detail2"] = gh.get(f"pulls/{n}")                    # the second head read, AFTER every other read of this PR
+        if d["detail2"].get("number") != n or d["detail2"].get("node_id") != d["detail"]["node_id"]:
+            raise PRIssueOriginError("pull_reread_identity")
     except StopReading:
         raise                                                    # the cap or a rate limit: collect() stops every further read
     except Exception as exc:                                     # noqa: BLE001
@@ -4296,7 +4357,7 @@ def main(argv):
         brief["api_calls"] = gh.calls
         brief["generated_at"] = iso(datetime.now(timezone.utc))  # the end of the reads: the age S1 measures starts here
         log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
-        body, _decision = render_issue(brief)
+        body, _decision = render_issue(with_root_verdict_shadow(brief))
         out.write_text(body, encoding="utf-8")
         print(f"S1_TICK_BRIEF_BUILD run={run['id']} main={brief['main']} prs={len(brief['prs'])} next={len(brief['next'])} "
               f"complete={brief['complete']} calls={gh.calls} bytes={len(body)}")

@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-14T06:49:58Z",
+  "generated_at_utc": "2026-12-19T10:28:58Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,13 +13,36 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": null,
+  "luna_triage": {
+    "evidence_against": [
+      "Only one recent failure is supplied (failure_streak 1; recent_failure_count 1), so persistence is not established.",
+      "No run logs, error message, job or step details, or dependency-health evidence are supplied; a specific code defect or shared dependency failure cannot be identified.",
+      "The existing remediation is already OBSERVED with route OBSERVE; no new remediation authority is indicated."
+    ],
+    "evidence_for": [
+      "Workflow cycle-navigator-weekly-publication.yml has a supplied latest-run failure (run 49466894846).",
+      "The workflow is scheduled and targets DIRECT_MAIN; the supplied existing writer group is framework-main-writer.",
+      "The failure is currently recorded as LATEST_RUN_FAILED, with an existing remediation signature and state OBSERVED."
+    ],
+    "forecast_candidates": [],
+    "hypotheses": [
+      "Most likely classification: unconfirmed single-run execution failure; transient noise is possible, but the supplied evidence cannot distinguish it from missing evidence, dependency failure, or a code defect.",
+      "The existing framework-main-writer owner should inspect the failed run details next, using the existing OBSERVE remediation record rather than opening duplicate remediation."
+    ],
+    "status": "DEGRADED",
+    "summary": "One current failure is reported for cycle-navigator-weekly-publication.yml. The single-failure history does not establish persistence, and no diagnostic details support a more specific cause. Existing owner for next inspection: framework-main-writer. Existing remediation remains OBSERVED.",
+    "uncertainties": [
+      "Failure logs and failing job or step are absent.",
+      "No dependency status or comparison with other workflows is supplied.",
+      "No evidence establishes whether the failure was transient or will recur."
+    ]
+  },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
+  "plan_fingerprint": "f5f65344bc8f720a05ea40ca98a20c194f40ba1ec138e5cfabb33b94fc199315",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 0,
-    "luna_triage_count": 0,
+    "existing_remediation_count": 1,
+    "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -29,5 +52,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-14T06:36:10.162899Z"
+  "source_health_generated_at_utc": "2026-12-19T10:14:06.098346Z"
 }
