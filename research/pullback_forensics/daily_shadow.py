@@ -531,6 +531,42 @@ def radar(now, market, records):
     return result
 
 
+def rebound(now):
+    """Reuse the public RQS owner. Count clusters and pending/missing follow-ups only."""
+    from scripts.research import rebound_quality_shadow as rqs
+
+    paths = [
+        rqs.PUBLIC_OWNER_ROOT / (now - n * DAY).strftime("%Y/%m/%Y-%m-%d.csv")
+        for n in range(9)
+    ]
+    rows = rqs.read_public_owner(ROOT, [p for p in paths if (ROOT / p).is_file()])
+    census = rqs.replay_census(rows, iso(now))
+    require(
+        census["evaluated_cutoffs"] == 168
+        and census["official_action_permission"] == "NONE"
+    )
+    clusters = {}
+    for gap, panel in census["cluster_sensitivity_NOT_CHOSEN_OR_CALIBRATED"].items():
+        counts = {h: Counter() for h in ("6h", "24h", "72h")}
+        for group in panel["groups"]:
+            follow = rqs.due_only_outcome_preview(rows, group["first_utc"], iso(now))
+            require(
+                follow["trade_permission"] == "NONE"
+                and follow["prediction_or_skill_scored"] is False
+            )
+            for h, count in counts.items():
+                count[follow["horizons"][h]["status"]] += 1
+        clusters[gap] = {"episodes": len(panel["groups"]), "follow_up": counts}
+    return {
+        "status": "REPLAY_COVERAGE_ONLY",
+        "cutoffs": census["evaluated_cutoffs"],
+        "eligible": census["eligible_complete_cutoffs"],
+        "excluded": census["excluded_cutoffs_by_reason"],
+        "candidate_hours": census["raw_rebound_candidate_cutoffs"],
+        "overlapping_groupings": clusters,
+    }
+
+
 def inventory(now):
     from scripts.research import shadow_registry_weekly as sw
 
@@ -556,6 +592,14 @@ def inventory(now):
             "forward_enabled": s["forward_observation_enabled"],
             "missing": state["missing_path_count"],
         }
+        if "entry_signal_summary" in state:
+            src = state["entry_signal_summary"]
+            require(utc(src["generated_at_utc"]) <= now)
+            readiness[sid]["asof"] = src["generated_at_utc"]
+            readiness[sid]["activations"] = src["activation_event_count"]
+            readiness[sid]["matured"] = {
+                h: x["matured_event_count"] for h, x in src["horizons"].items()
+            }
     recovered = audit.read(sw.REGISTRY.parent / "LEGACY_RECOVERY_QUEUE.json")
     tests = Path("04_MARKET_LEARNING/forward_tests/historical_shadow_v1")
     pending = audit.read(tests / "PROSPECTIVE_TEST_REGISTRY.json")
@@ -622,10 +666,19 @@ def skew_health(now):
     }
 
 
-def run(now):
+def registration(text):
+    # Pin only this observer. Unrelated registry entries can still be appended.
+    marker = "## Rolling14 daily width observation, supplemental to T14, CN and #1553"
+    require(text.count(marker) == 1 and text.count("test_id: " + CONTRACT) == 1)
+    section = text.split(marker)[1].split("\n## ")[0].strip()
     require(
-        "test_id: ROLLING14_WIDTH_OBSERVATION_V1" in (ROOT / LIVE.REGISTRY).read_text()
+        LIVE.K.sha256_bytes(section.encode())
+        == "bddc1e3dd9d69f0ef20d93e4d6231499a42830143cabd60a2ab74b0ff17ac78d"
     )
+
+
+def run(now):
+    registration((ROOT / LIVE.REGISTRY).read_text(encoding="utf-8"))
     market, _, quality = audit.rolling.load_market(ROOT, now - 63 * DAY, now)
     tapes = {a: guarded(tape, a, now) for a in CN.ASSETS}
     marks = {a: fingerprints(now, a, inputs(now, a, market, tapes)) for a in CN.ASSETS}
@@ -648,6 +701,7 @@ def run(now):
         "cn": guarded(weekly, now, records),
         "radar": guarded(radar, now, market, records),
         "archive": guarded(inventory, now),
+        "rebound": guarded(rebound, now),
         "public_moneyness_skew": guarded(skew_health, now),
     }
 

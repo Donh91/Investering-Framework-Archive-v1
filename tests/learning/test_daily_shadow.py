@@ -308,3 +308,32 @@ class DailyGate(unittest.TestCase):
                 rolling.daily_supplement(root, output, now, "rolling14")["status"],
                 "UNKNOWN_OBSERVER_UNAVAILABLE",
             )
+
+
+class Archive(unittest.TestCase):
+    def test_suspended_or_duplicated_registration_cannot_observe(self):
+        path = Path(rolling.__file__).resolve().parents[2] / s.LIVE.REGISTRY
+        text = path.read_text(encoding="utf-8")
+        s.registration(text + "\n## New entry\nIndependent question")
+        for changed in (
+            text.replace("PASSIVE_DESCRIPTIVE_ONLY", "SUSPENDED"),
+            text * 2,
+        ):
+            with self.assertRaises(ValueError):
+                s.registration(changed)
+
+    def test_rebound_census_includes_empty_hours_and_pending_outcomes(self):
+        from scripts.research import rebound_quality_shadow as rqs
+        from tests.research.test_rebound_quality_shadow import fixture
+
+        with patch.object(rqs, "read_public_owner", return_value=[]):
+            empty = s.rebound(AT)
+            self.assertEqual(sum(empty["excluded"].values()), 168)
+            self.assertEqual(empty["eligible"], 0)
+        with patch.object(rqs, "read_public_owner", return_value=fixture()):
+            panel = s.rebound(s.utc("2026-10-30T16:00:00Z"))
+            self.assertEqual(panel["eligible"], 1)
+            self.assertEqual(panel["candidate_hours"], 1)
+            for group in panel["overlapping_groupings"].values():
+                self.assertEqual(group["episodes"], 1)
+                self.assertEqual(group["follow_up"]["6h"], {"PENDING_NOT_MATURE": 1})
