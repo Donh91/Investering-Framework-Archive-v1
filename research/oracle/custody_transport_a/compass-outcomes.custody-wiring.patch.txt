@@ -1,0 +1,118 @@
+diff --git a/.github/workflows/compass-outcomes.yml b/.github/workflows/compass-outcomes.yml
+index f386df4f052..64748d73232 100644
+--- a/.github/workflows/compass-outcomes.yml
++++ b/.github/workflows/compass-outcomes.yml
+@@ -230,7 +230,36 @@ jobs:
+               assert pair['integrity']['selection_used_realized_return'] is False
+               assert pair['cautions']['aggregate_winner_authorized'] is False
+           PY
++      - name: Produce ORACLE settlement evidence
++        id: oracle_producer
++        # PROJECT ORACLE #722 settlement producer (owner-gated draft, Archive PR by Claude).
++        # Writes, once, the ORACLE evidence and raw legs of due targets of receipt-admitted
++        # CN publications, plus the produced list (bound to this run attempt, at a run-local
++        # path cleared first) that the staging and custody receipt steps read. Literal '0'
++        # keeps it off. Flip it only together with the other three literal sites of this
++        # switch, in one reviewed owner change, after requirements R1-R8 in
++        # research/oracle/custody_transport_a/README.md are met. An ORACLE error may not
++        # block original outcome maturation: the receipt step fails the job afterwards.
++        continue-on-error: true
++        env:
++          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
++        shell: bash
++        run: |
++          set -euo pipefail
++          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
++            echo "ORACLE_SETTLEMENT_PRODUCER_OFF"; exit 0
++          fi
++          produced="$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
++          rm -f -- "$produced"
++          python -m unittest tests.oracle.test_settlement_producer_v1 tests.oracle.test_settlement_chain_v1 -v
++          python scripts/oracle/settlement_producer_v1.py produce --repo-root . \
++            --now-utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
++            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --produced "$produced"
+       - name: Commit mature outcomes with remote readback
++        # PROJECT ORACLE #722 (owner-gated draft): the literal below gates ONLY the ORACLE
++        # staging sub-block of this step; the outcome staging, commit and push never read it.
++        env:
++          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
+         shell: bash
+         run: |
+           git config user.name framework-learning-bot
+@@ -255,6 +284,19 @@ jobs:
+           if [ -d 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 ]; then
+             find 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 -type f -name '*.json' -print0 | xargs -0 -r git add --
+           fi
++          # PROJECT ORACLE #722 (owner-gated draft): add ONLY the exact paths of the targets
++          # the producer listed as created by THIS run attempt, after the stage CLI verified
++          # all of them: the run-bound list, the exact leg set, raw SHA-256 and length, and no
++          # unlisted, planted, pre-existing, partial or already staged ORACLE path. Literal '0'
++          # runs nothing here. A refusal adds nothing, leaves no ORACLE path in the index and
++          # never blocks the outcome commit below; the receipt step then fails the job.
++          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
++            echo "ORACLE_SETTLEMENT_STAGING_OFF"
++          else
++            python scripts/oracle/custody_receipt_v1.py stage --repo-root . \
++              --produced "$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json" \
++              --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" || echo "ORACLE_SETTLEMENT_STAGING_REFUSED"
++          fi
+           if git diff --cached --quiet; then exit 0; fi
+           git commit -m "learning: mature Compass outcomes ${GITHUB_RUN_ID}"
+           pushed=false
+@@ -266,6 +308,56 @@ jobs:
+           [ "$pushed" = true ]
+           git fetch origin main
+           git merge-base --is-ancestor HEAD origin/main
++      - name: Post ORACLE settlement custody receipts
++        # PROJECT ORACLE #722 custody transport A (owner-gated draft, Archive PR by Claude).
++        # One canonical ORACLE_SETTLEMENT_RECEIPT_v1 comment per target whose settlement
++        # evidence THIS run attempt created, posted only after the commit step above pushed
++        # and read back main. Any ORACLE path left out of that commit (a refused staging)
++        # fails the job here, after the outcome push. Literal '0' keeps it off; flip it
++        # together with the same switch in "Mature eligible outcomes only", "Produce ORACLE
++        # settlement evidence" and "Commit mature outcomes with remote readback".
++        env:
++          CN_ORACLE_RECEIPT_FOLLOWUP: '0'
++          ORACLE_PRODUCER_OUTCOME: ${{ steps.oracle_producer.outcome }}
++          GH_TOKEN: ${{ github.token }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          if [ "$CN_ORACLE_RECEIPT_FOLLOWUP" != "1" ]; then
++            echo "ORACLE_SETTLEMENT_RECEIPT_OFF"; exit 0
++          fi
++          producer_failed=0
++          if [ "$ORACLE_PRODUCER_OUTCOME" != "success" ]; then producer_failed=1; fi
++          oracle_left=$(git status --porcelain --untracked-files=all --ignored=matching -- \
++            research/framework_memory/settlement_evidence/oracle research/framework_memory/settlement_raw/oracle)
++          if [ -n "$oracle_left" ]; then
++            echo "ORACLE_SETTLEMENT_EVIDENCE_NOT_ON_MAIN"; exit 1
++          fi
++          produced="$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
++          if [ ! -s "$produced" ]; then
++            echo "ORACLE_SETTLEMENT_RECEIPT_NOTHING_PRODUCED"
++            if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
++            exit 0
++          fi
++          python -m unittest tests.oracle.test_custody_receipt_v1 -v
++          issue=722
++          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$issue/comments?per_page=100" > /tmp/oracle-receipt-existing.json
++          rm -rf /tmp/oracle-receipts
++          python scripts/oracle/custody_receipt_v1.py plan --repo-root . \
++            --produced "$produced" --existing /tmp/oracle-receipt-existing.json \
++            --repository "$GITHUB_REPOSITORY" --issue "$issue" \
++            --workflow-path .github/workflows/compass-outcomes.yml \
++            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
++            --job "$GITHUB_JOB" --event "$GITHUB_EVENT_NAME" --head-sha "$GITHUB_SHA" \
++            --out-dir /tmp/oracle-receipts
++          for request in /tmp/oracle-receipts/*.json; do
++            [ -e "$request" ] || continue
++            created=$(gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$issue/comments" --input "$request" --jq .id)
++            gh api "repos/$GITHUB_REPOSITORY/issues/comments/$created" > /tmp/oracle-receipt-readback.json
++            python scripts/oracle/custody_receipt_v1.py readback --request "$request" \
++              --readback /tmp/oracle-receipt-readback.json --repository "$GITHUB_REPOSITORY" --issue "$issue"
++          done
++          if [ "$producer_failed" = 1 ]; then echo "ORACLE_SETTLEMENT_PRODUCER_FAILED"; exit 1; fi
+       - uses: actions/upload-artifact@v4
+         if: always()
+         with:
