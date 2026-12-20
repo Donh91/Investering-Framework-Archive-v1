@@ -251,6 +251,52 @@ test('Proof shows the completed-weeks strip from the public scoreboard and hides
   assert.match(h2.get('proof-status').textContent,/FORELØBIG/);
  }
 });
+test('an open Proof tab follows settlement without reloading or accepting a stale scoreboard',async()=>{
+ const receipt=(cn,week,score)=>({public_issue_number:cn,forecast_week:week,price_range_score:score,status:'FINAL_DUAL_TRACK'});
+ const first=receipt(28,'2026-W41',49.56),next=receipt(29,'2026-W42',0);
+ const row=({public_issue_number:cn,forecast_week:week,price_range_score:score})=>({
+  allow_derived_overall:false,cn,era:'PRICE_PRECISION_PLUS_STRUCTURE_ANALYSIS',overall:null,
+  provenance:'PUBLIC_CN'+cn+'_'+week+'_DUAL_TRACK_SCORECARD',range_display:'Combined '+score+' · BTC 60 · ETH 62.5',
+  structure_method:'ANALYSIS_ONLY_NOT_SCORED'});
+ const before={authority:false,contract:'CN_PUBLIC_HISTORY_SCOREBOARD_V2',
+  policy:{cross_era_aggregate:false,open_issue_excluded:true,retroactive_rescoring:false},
+  records:[row(receipt(27,'2026-W40',82.05)),row(first)]};
+ const after={...before,records:[...before.records,row(next)]};
+ let done=first,board=before,reads=0,external=0;
+ const fetcher=async url=>{
+  if(String(url).endsWith('history-scoreboard.json')){
+   reads++;if(board===null)throw Error('OFFLINE');
+   const current=board;return {ok:true,json:async()=>current};
+  }
+  if(!String(url).endsWith('latest.json'))external++;
+  const latest=snapshot();latest.public_series.latest_completed_score=done;
+  return {ok:true,json:async()=>latest};
+ };
+ const h=await harness('./proof/proof-explorer.mjs',{fetcher}),host=h.get('proof-history');
+ const refresh=async()=>{h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
+ assert.equal(host.dataset.state,'OK');assert.equal(reads,1);
+ await refresh();assert.equal(reads,1);
+ done=next;
+ await h.advance('2026-10-26T00:35:01Z');
+ assert.equal(host.hidden,true);assert.equal(host.children.length,0);
+ assert.equal(reads,2,'a newer final receipt requires its own scoreboard');
+ board=null;await refresh();assert.equal(host.hidden,true);
+ board={...after,records:[...before.records,row({...next,price_range_score:10})]};
+ await refresh();assert.equal(host.hidden,true);
+ board=after;await refresh();
+ assert.equal(host.dataset.state,'OK');assert.equal(host.children[1].children[2].children[1].textContent,'0 %');
+ h.language('en');await refresh();assert.equal(reads,5);assert.equal(external,2);
+ // A late response for the superseded receipt must neither hide nor overwrite the new strip.
+ let release;
+ done=first;board=new Promise(resolve=>{release=resolve});
+ await refresh();assert.equal(host.hidden,true);
+ await refresh();assert.equal(reads,6,'one pending read per receipt');
+ done=next;board=after;await refresh();
+ assert.equal(host.dataset.state,'OK');assert.equal(reads,7);
+ release(before);await h.settle();h.language('da');
+ assert.equal(host.dataset.state,'OK');assert.equal(host.children[1].children.length,3);
+ assert.equal(external,2,'optional external sources are read only at startup');
+});
 test('a hung scoreboard read does not hold back the source links, and the strip stays hidden meanwhile',async()=>{
  const latest=snapshot(),urls=[];
  const fetcher=async url=>{urls.push(String(url));

@@ -16,6 +16,7 @@ const scoreboardUrl=new URL('../history-scoreboard.json',latest);
 const INDEX=HOME+'v2/scorebook-index.json';
 const RECEIPT=HOME+'v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json';
 let view=null,sourceSnapshot=null,scoreboard=null,expiryTimer=null,links=[],step='freeze',requestGeneration=0;
+let completedKey=null,pendingBoard=null;
 const SOURCE_RECHECK_MS=5*60*1000;
 const label={
  freeze:['Oprindelig udstedelse og fastlåste intervaller.','Original freeze and unchanged source ranges.'],
@@ -159,7 +160,7 @@ function display(){
  // Last completed week (final score) beside the provisional current week.
  renderCompletedForecast(document,sourceSnapshot,document.documentElement.lang);
  // Earlier completed weeks from the public scoreboard; hidden when the data is missing or disagrees.
- renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
+ return renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
 }
 async function refreshLatest(){
  const request=++requestGeneration;
@@ -171,20 +172,29 @@ async function refreshLatest(){
   if(request!==requestGeneration)return;
   sourceSnapshot=null;view={status:'UNAVAILABLE'};
  }
- // Render and arm expiry before optional external Proof links finish loading.
- display();
+ // Keep an open tab aligned with a new settlement. Reuse an agreeing board, and
+ // retry a missing or disagreeing one only on an existing source recheck.
+ const done=sourceSnapshot?.public_series?.latest_completed_score;
+ const key=done?JSON.stringify([done.public_issue_number,done.forecast_week,done.status,done.price_range_score]):null;
+ if(key!==completedKey){completedKey=key;scoreboard=null;pendingBoard=null}
+ const strip=display();
+ if(!sourceSnapshot||strip?.state==='OK'||pendingBoard)return;
+ const read=json(scoreboardUrl).catch(()=>null);
+ pendingBoard=read;
+ read.then(board=>{
+  if(read!==pendingBoard)return;
+  pendingBoard=null;scoreboard=board;
+  renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
+ });
 }
 async function initialize(){
  await refreshLatest();
- // Static per deploy, so read once, beside the source links: neither read waits for the other.
- // A failed read leaves the strip hidden and nothing else changes.
- const strip=json(scoreboardUrl).then(x=>{scoreboard=x},()=>{scoreboard=null}).then(display);
+ // External links are optional and independent of the same-origin history read.
  try{
   const [index,receipt]=await Promise.all([json(INDEX),json(RECEIPT)]);
   links=sourceReadbackProofRows(index,receipt);
  }catch{links=[];}
  display();
- await strip;
 }
 document.querySelectorAll('[data-proof-step]').forEach(button=>
  button.addEventListener('click',()=>{step=button.dataset.proofStep;display()}));

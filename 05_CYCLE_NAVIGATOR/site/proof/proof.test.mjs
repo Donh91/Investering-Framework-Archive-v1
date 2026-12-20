@@ -315,6 +315,52 @@ test('sources that disagree hide the block: series index against scorecard, and 
   await rm(dir, {recursive: true, force: true});
 });
 
+test('first weekly freeze before settlement keeps verified history and withholds only the omitted evaluation', async t => {
+  // #36 is open. #35 has a package evaluating #34, but its own score is still pending.
+  const root = await makeRepo({weeks: [THREE[0], THREE[1], {...THREE[2], card: null}, THREE[3]], settled: THREE[1]});
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const index = join(root, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json');
+  const series = JSON.parse(await readFile(index, 'utf8'));
+  const latestSnapshotPath = join(root, 'latest.json');
+  const latest = {schema: 'CN_PUBLIC_SNAPSHOT_V2',
+    public_series: {contract: series.contract, current_public_projection: series.current_public_projection,
+      latest_site_freeze: {...series.current_public_projection, semantics: 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'},
+      latest_completed_score: series.latest_completed_score},
+    latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', ...series.latest_completed_score,
+      exact_ledger_issue: 34, held_up: [], missed: []}};
+  const read = async (x = latest, now = NOW) => {
+    await writeFile(latestSnapshotPath, JSON.stringify(x));
+    return buildProofData({repoRoot: root, now, latestSnapshotPath});
+  };
+  const data = await read();
+  assert.equal(data.completed_weeks.state, 'OK');
+  assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), [34, 33]);
+  assert.equal(data.open_issue.public_issue_number, 36);
+  const [last, older] = data.completed_weeks.weeks;
+  assert.equal(last.price_range_score, 74);
+  assert.deepEqual([last.held_up, last.missed, last.evaluated_in], [[], [], null]);
+  assert.equal(older.held_up[0], 'held A for 33');
+  assert.doesNotMatch(renderProofHtml(data), /held A for 34|missed A for 34|id="cn-3[56]"/);
+  const reject = async (x, now) => assert.deepEqual((await read(x, now)).completed_weeks,
+    {state: 'UNAVAILABLE', reason: 'PUBLIC_SNAPSHOT_MISMATCH'});
+  const receipt = latest.latest_completed_forecast;
+  for (const change of [{held_up: ['held A for 34', 'held B']}, {missed: ['other']}, {exact_ledger_issue: 35},
+    {status: 'FINAL'}, {price_range_score: 0}, {price_range_score: 74.0000001}, {forecast_week: '2025-W47'}, {public_issue_number: 33}])
+    await reject({...latest, latest_completed_forecast: {...receipt, ...change}});
+  const pub = latest.public_series;
+  for (const change of [{contract: 'wrong'}, {latest_site_freeze: null}, {current_public_projection: pub.latest_completed_score},
+    {latest_completed_score: {...pub.latest_completed_score, price_range_score: 73}}])
+    await reject({...latest, public_series: {...pub, ...change}});
+  await reject({...latest, schema: 'wrong'});
+  await reject(latest, isoMonday('2026-W49') - 1);
+  await reject(latest, isoMonday('2026-W50'));
+  for (const lineage of [[...series.recent_lineage, series.recent_lineage[2]], series.recent_lineage.slice(0, -1),
+    series.recent_lineage.map(r => r.public_issue_number === 35 ? {...r, forecast_week: '2025-W48'} : r)]) {
+    await writeFile(index, JSON.stringify({...series, recent_lineage: lineage}));
+    await reject(latest);
+  }
+});
+
 test('held and missed come only from the package that evaluates exactly that issue', async () => {
   // Break the lineage for the open week: its package no longer names issue 35 as the one it evaluates.
   const root = await makeRepo({weeks: THREE});
