@@ -4,7 +4,7 @@
   "canonical_effect": false,
   "contract": "RESEARCH_DECISION_IMPACT_VOI_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "bf496e3d3258772041f1615da91fa5fc33ba20825b50c1c9c780441415e6aa55",
+  "evidence_fingerprint": "6486297c38893260602143bb679b087a1bf5a89d11e096001723ae8e4345558c",
   "external_provider_calls_authorized": false,
   "paid_data_authorized": false,
   "portfolio_execution": false,
@@ -85,6 +85,21 @@
       "target": "MONTHLY_AI_LEARNING_COUNCIL"
     },
     {
+      "action": "CONTINUE_OBSERVING",
+      "canonical_effect": false,
+      "decision_surface": "CALIBRATION_QUALITY",
+      "deep_research_authorized": false,
+      "evidence_fingerprint": "",
+      "impact_tier": "LOW",
+      "novelty_verdict": null,
+      "paid_data_authorized": false,
+      "paid_review_only": false,
+      "portfolio_execution": false,
+      "reason": "Too few matured +7d rows for the first information review.",
+      "source": "SHARED_ROW",
+      "target": "CORE_C01_C07"
+    },
+    {
       "action": "DECLARE_NOT_TESTABLE",
       "canonical_effect": false,
       "decision_surface": "DATA_INTEGRITY",
@@ -98,21 +113,6 @@
       "reason": "terminal/closeout source state has no independent decision upside unless linked to a current high-value blocker",
       "source": "SOURCE_RECOVERY",
       "target": "00_ARCHIVE_CONTROL/research_runtime/CFGI_MARKET_PROVIDER_TERMINAL_RECEIPT.json"
-    },
-    {
-      "action": "INVESTIGATE_DIVERGENCE",
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "deep_research_authorized": false,
-      "evidence_fingerprint": "",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_NEAR",
-      "paid_data_authorized": false,
-      "paid_review_only": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_NEAR)",
-      "source": "SHARED_ROW",
-      "target": "CORE_C01_C07"
     }
   ],
   "queue_n": 7,

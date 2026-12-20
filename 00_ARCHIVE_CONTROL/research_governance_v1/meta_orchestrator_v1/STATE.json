@@ -83,7 +83,7 @@
   "contract": "RESEARCH_META_ORCHESTRATOR_STATE_v1",
   "controller_conflicts": [],
   "deep_research_authorized": false,
-  "evidence_fingerprint": "71d8cfc2911a5704f3729fca6e5b66f3e4e169ae288440efb8bfddcaf2eb88b5",
+  "evidence_fingerprint": "3297b9a02b306def92e723bf3af4959044a3325178f902bde91c1d69101de7a9",
   "execution_proof": {
     "action_id": "13d1b85e8767f77d95a3",
     "canonical_effect": false,
@@ -125,21 +125,6 @@
       "source": "SHADOW_REGISTRY",
       "specialist_action": "RECOVER_EVALUATOR",
       "target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
-    },
-    {
-      "canonical_effect": false,
-      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
-      "evidence_fingerprint": "",
-      "execution_mode": "AUTO_LOCAL_RESEARCH",
-      "impact_tier": "BLOCKED",
-      "novelty_verdict": "DUPLICATE_NEAR",
-      "orchestrator_action": "SUPPRESS_DUPLICATE_RESEARCH",
-      "paid_data_authorized": false,
-      "portfolio_execution": false,
-      "reason": "novelty gate blocked duplicate proposal (DUPLICATE_NEAR)",
-      "source": "SHARED_ROW",
-      "specialist_action": "INVESTIGATE_DIVERGENCE",
-      "target": "CORE_C01_C07"
     },
     {
       "canonical_effect": false,
@@ -200,6 +185,21 @@
       "source": "MONTHLY_COUNCIL",
       "specialist_action": "CONTINUE_OBSERVING",
       "target": "MONTHLY_AI_LEARNING_COUNCIL"
+    },
+    {
+      "canonical_effect": false,
+      "decision_surface": "CALIBRATION_QUALITY",
+      "evidence_fingerprint": "",
+      "execution_mode": "AUTO_OBSERVE",
+      "impact_tier": "LOW",
+      "novelty_verdict": null,
+      "orchestrator_action": "WAIT_FOR_EVIDENCE",
+      "paid_data_authorized": false,
+      "portfolio_execution": false,
+      "reason": "Too few matured +7d rows for the first information review.",
+      "source": "SHARED_ROW",
+      "specialist_action": "CONTINUE_OBSERVING",
+      "target": "CORE_C01_C07"
     },
     {
       "canonical_effect": false,
