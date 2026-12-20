@@ -4,7 +4,7 @@
  */
 import {sourceOnlyPriceRangeProof} from './price-range-proof.mjs';
 import {sourceReadbackProofRows} from './public-source-links.mjs';
-import {renderCompletedForecast} from './completed-forecast.mjs';
+import {completedForecastReceipt,renderCompletedForecast} from './completed-forecast.mjs';
 import {renderHistoryStrip} from './history-strip.mjs';
 import {SYSTEM_CUTOVER_UTC,cohortLabel,currentNewScoreCount} from '../system-cutover.mjs';
 const $=id=>document.getElementById(id);
@@ -124,7 +124,7 @@ function localizeProof(){
 
 function display(){
  // Re-derive freshness on every repaint, including language/tab interactions.
- if(sourceSnapshot)view=sourceOnlyPriceRangeProof(sourceSnapshot,{now_utc:new Date().toISOString()});
+ view=sourceOnlyPriceRangeProof(withholdLive?null:sourceSnapshot,{now_utc:new Date().toISOString()});
  if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
  if(view?.status==='PROVISIONAL_SOURCE_READBACK'&&!view.source_stale){
   const ms=Date.parse(view.source_valid_until_utc)-Date.now()+1;
@@ -158,15 +158,59 @@ function display(){
  });
  renderWindows();focus();renderSources();
  // Last completed week (final score) beside the provisional current week.
- renderCompletedForecast(document,sourceSnapshot,document.documentElement.lang);
+ renderCompletedForecast(document,withholdFinal?null:sourceSnapshot,document.documentElement.lang);
  // Earlier completed weeks from the public scoreboard; hidden when the data is missing or disagrees.
- return renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
+ return renderHistoryStrip(document,scoreboard,withholdFinal?null:sourceSnapshot,document.documentElement.lang);
+}
+// The first publication and settlement can share the same live clock.
+// Compare the two verified identities separately. Keep only the clocks
+// across a withdrawal, never combine a receipt with another snapshot.
+let observedClock=null,settledClock=null,withholdLive=false,withholdFinal=false;
+function validIdentity(row,prior){
+ const issue=row?.public_issue_number,week=row?.forecast_week;
+ return Number.isInteger(issue)&&issue>0&&issue<10000&&typeof week==='string'&&
+  /^20\d\d-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(week)&&
+  (!prior||((week===prior.forecast_week)===(issue===prior.public_issue_number)&&
+    (week<prior.forecast_week)===(issue<prior.public_issue_number)));
+}
+function acceptProof(next){
+ const current=sourceOnlyPriceRangeProof(next,{now_utc:new Date().toISOString()});
+ const done=completedForecastReceipt(next);
+ const live=current.status==='PROVISIONAL_SOURCE_READBACK',final=done.state==='FINAL';
+ const earlier=(x,y)=>x.forecast_week<y.forecast_week||x.public_issue_number<y.public_issue_number;
+ const projection=next?.public_series?.current_public_projection;
+ if((projection||live)&&!validIdentity(projection,observedClock))throw Error('INVALID_PROOF_IDENTITY');
+ if(live){
+  const start=Date.parse(current.window_items[0].start_utc),thursday=new Date(start+3*86400000);
+  const year=thursday.getUTCFullYear(),wk=Math.floor((thursday-Date.UTC(year,0,1))/604800000)+1;
+  if(start%86400000||thursday.getUTCDay()!==4||current.forecast_week!==year+'-W'+String(wk).padStart(2,'0'))
+   throw Error('INVALID_PROOF_CALENDAR');
+ }
+ if(live&&observedClock&&earlier(current,observedClock))return false;
+ const series=next?.public_series?.latest_completed_score;
+ const invalidFinal=series&&(!validIdentity(series,settledClock)||
+  (!final&&(next.latest_completed_forecast!=null||next.public_scorecard!=null||
+            (settledClock&&earlier(series,settledClock)))));
+ if(final&&!invalidFinal&&settledClock&&earlier(done,settledClock))return false;
+ const oldCutoff=live&&current.forecast_week===observedClock?.forecast_week&&
+  Date.parse(current.live_as_of_utc)<observedClock.cutoff;
+ // A valid final receipt can recover after a failure even if its own live
+ // observation is behind. Show only that receipt, never rewind the live view.
+ if(oldCutoff&&(!final||(view?.status==='PROVISIONAL_SOURCE_READBACK'&&
+    settledClock&&!earlier(settledClock,done))))return false;
+ withholdLive=oldCutoff;
+ withholdFinal=Boolean(invalidFinal);
+ const identity=x=>({forecast_week:x.forecast_week,public_issue_number:x.public_issue_number});
+ if(live&&!oldCutoff)observedClock={...identity(current),cutoff:Date.parse(current.live_as_of_utc)};
+ if(final&&!withholdFinal)settledClock=identity(done);
+ return true;
 }
 async function refreshLatest(){
  const request=++requestGeneration;
  try{
   const next=await json(latest);
   if(request!==requestGeneration)return;
+  if(!acceptProof(next)){display();return}
   sourceSnapshot=next;
  }catch{
   if(request!==requestGeneration)return;
@@ -174,11 +218,11 @@ async function refreshLatest(){
  }
  // Keep an open tab aligned with a new settlement. Reuse an agreeing board, and
  // retry a missing or disagreeing one only on an existing source recheck.
- const done=sourceSnapshot?.public_series?.latest_completed_score;
+ const done=withholdFinal?null:sourceSnapshot?.public_series?.latest_completed_score;
  const key=done?JSON.stringify([done.public_issue_number,done.forecast_week,done.status,done.price_range_score]):null;
- if(key!==completedKey){completedKey=key;scoreboard=null;pendingBoard=null}
+ if(!sourceSnapshot||withholdFinal||key!==completedKey){completedKey=key;scoreboard=null;pendingBoard=null}
  const strip=display();
- if(!sourceSnapshot||strip?.state==='OK'||pendingBoard)return;
+ if(!sourceSnapshot||withholdFinal||strip?.state==='OK'||pendingBoard)return;
  const read=json(scoreboardUrl).catch(()=>null);
  pendingBoard=read;
  read.then(board=>{
@@ -214,8 +258,23 @@ $('proof-copy-audit')?.addEventListener('click',async()=>{
  }catch{$('proof-copy-status').textContent=local('Kopiér manuelt fra kildeoversigten','Use sources above manually')}
 });
 document.addEventListener('cn:languagechange',()=>display());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLatest()});
-window.addEventListener('pageshow',()=>{refreshLatest()});
-const sourceRecheck=setInterval(()=>{if(!document.hidden)refreshLatest()},SOURCE_RECHECK_MS);
-window.addEventListener('pagehide',()=>clearInterval(sourceRecheck));
+// A restored document can receive visibilitychange before or after pageshow.
+// Resume once, even when both fire, and keep the original five-minute cadence.
+const startRecheck=()=>setInterval(()=>{if(!document.hidden)refreshLatest()},SOURCE_RECHECK_MS);
+let sourceRecheck=startRecheck(),restoredVisible=false;
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden||restoredVisible){restoredVisible=false;return}
+ if(sourceRecheck!==null)refreshLatest();
+});
+window.addEventListener('pagehide',()=>{
+ clearInterval(sourceRecheck);sourceRecheck=null;
+ ++requestGeneration;pendingBoard=null;
+});
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted||sourceRecheck!==null)return;
+ sourceRecheck=startRecheck();
+ restoredVisible=!document.hidden;
+ display();
+ if(restoredVisible)refreshLatest();
+});
 initialize();

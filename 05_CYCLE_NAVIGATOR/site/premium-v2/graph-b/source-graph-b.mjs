@@ -584,6 +584,98 @@ function historyMarkers(page,forecast,actual=null){
  const closes=Array.from(path.matchAll(/[ML][\d.]+,([\d.]+)/g),m=>Number(m[1]));
  return closes.length===actual.length&&closes.every((at,i)=>matches(at,actual[i].close));
 }
+// A forecast digest does not cover historical hourly prices. Keep an
+// independent, earlier timeline read for the lifetime of each mounted chart.
+// The pinned frame has its own request. Its rounded SVG is a display check,
+// never a claim about the bytes received by that separate request.
+const historyUrl=new URL('graph-history/timeline.json',sourceUrl);
+const historyRecords=new WeakMap();
+function mondayOf(week){
+ if(typeof week!=='string'||!/^20\d\d-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(week))return NaN;
+ const year=Number(week.slice(0,4)),jan4=Date.UTC(year,0,4);
+ const monday=jan4+(7*(Number(week.slice(-2))-1)-(new Date(jan4).getUTCDay()+6)%7)*DAY;
+ return new Date(monday+3*DAY).getUTCFullYear()===year?monday:NaN;
+}
+function historyRecord(data){
+ if(data?.contract!=='CN_GRAPH_HISTORY_TIMELINE_v1'||data.actual_unit!=='USDT'||
+    !Array.isArray(data.actual)||!Array.isArray(data.weeks)||!data.weeks.length)return null;
+ const hours=new Map(),weeks=new Map(),complete=new Set();
+ let lastWeek='',lastIssue=0,previous=0;
+ for(const w of data.weeks){
+  const monday=mondayOf(w?.week);
+  if(!Number.isFinite(monday)||w.week<=lastWeek||
+     !Number.isInteger(w.public_issue_number)||w.public_issue_number<=lastIssue||!Number.isInteger(w.observed_hours)||
+     !['PENDING','LIVE','PARTIAL','COMPLETE'].includes(w.actual_status)||
+     (w.actual_status==='COMPLETE'&&w.observed_hours!==168)||
+     (w.actual_status==='PENDING'&&w.observed_hours!==0)||
+     w.observed_hours<0||w.observed_hours>168||w.forecast_status!=='PUBLISHED'||
+     w.forecast_model_declared_quote!=='USDT'||!/^[a-f0-9]{64}$/.test(w.source_sha256)||
+     !Array.isArray(w.forecast)||w.forecast.length!==7||!w.forecast.every((p,i)=>
+      p?.day===i+1&&s(p.low)&&s(p.expected_close)&&s(p.high)&&p.low<=p.expected_close&&p.expected_close<=p.high))return null;
+  // The recorded W46 amendment has a distinct immutable archive identity.
+  // Include both, and preserve the original first-known timestamp verbatim.
+  weeks.set(w.week,JSON.stringify([w.public_issue_number,w.issued_at_utc,w.first_eligible_utc,
+   w.source_sha256,w.immutable_archive_source_sha256,w.revision_kind,
+   w.forecast.map(p=>[p.day,p.low,p.high,p.expected_close])]));
+  lastWeek=w.week;lastIssue=w.public_issue_number;
+  if(w.actual_status==='COMPLETE')complete.add(w.week);
+  for(let n=0;n<w.observed_hours;n++){
+   const point=data.actual[hours.size],ms=Date.parse(point?.time);
+   if(!s(point?.close)||!Number.isFinite(ms)||ms<=previous||ms<=monday||ms>monday+7*DAY||
+      ms%HOUR||new Date(ms).toISOString().replace('.000Z','Z')!==point.time)return null;
+   previous=ms;hours.set(point.time,point.close);
+  }
+ }
+ return hours.size===data.actual.length?{weeks,hours,complete}:null;
+}
+function historyRowsMatch(doc,rows){
+ const weeks=historyWeeks(doc),status=doc.querySelectorAll('#archive tr td:nth-child(3)');
+ return weeks.length===rows.length&&status.length===rows.length&&weeks.every((week,i)=>{
+  const row=rows.at(-i-1);
+  return week===row.week&&status[i].textContent===row.observed_hours+'/168 · '+row.actual_status;
+ });
+}
+function extendsHistory(record,prior){
+ // Late arrival of a missing hour is legitimate. A changed close or lost
+ // hour is not, even when the totals and all forecast hashes still agree.
+ if(!record||!prior)return false;
+ for(const week of prior.complete)if(!record.complete.has(week))return false;
+ for(const [week,issued] of prior.weeks)if(record.weeks.get(week)!==issued)return false;
+ for(const [time,close] of prior.hours)if(record.hours.get(time)!==close)return false;
+ return true;
+}
+function rememberHistory(frame){
+ try{
+  const doc=frame?.contentDocument;
+  if(!doc?.getElementById('period')||historyRecords.has(doc))return;
+  const bind=async()=>{
+   if(frame.contentDocument!==doc||!historyWeeks(doc).length)return null;
+   const data=await getJson(historyUrl),record=historyRecord(data);
+   if(!record||frame.contentDocument!==doc)return null;
+   const shown=historyReading(doc),last=data.actual.at(-1);
+   if(!historyRowsMatch(doc,data.weeks)||historyHours(doc)!==record.hours.size||
+      shown.time!==(last?Date.parse(last.time):null)||shown.close!==historyClose(last?.close))return null;
+   const select=doc.getElementById('period'),scroll=doc.getElementById('scroll');
+   const period=select.value,offset=scroll.scrollLeft,limited=Number(period)<data.weeks.length;
+   try{
+    if(limited){select.value='all';select.dispatchEvent(new Event('change'))}
+    return historyMarkers(doc,data.weeks.flatMap(w=>w.forecast),data.actual)?record:null;
+   }finally{
+    if(limited){select.value=period;select.dispatchEvent(new Event('change'));scroll.scrollLeft=offset}
+   }
+  };
+  // Wait for the lazy document's own load. No timer or hidden prefetch.
+  const notice=doc.getElementById('notice');
+  if(notice?.textContent.startsWith('Indlæser')){
+   const observer=new MutationObserver(()=>{observer.disconnect();rememberHistory(frame)});
+   observer.observe(notice,{childList:true});
+  }else if(historyWeeks(doc).length){
+   const pending=bind().catch(()=>null);
+   historyRecords.set(doc,pending);
+   pending.then(record=>{if(!record)historyRecords.delete(doc)});
+  }
+ }catch{/* An unavailable optional preview never prevents the main graph. */}
+}
 function historyVisible(frame){
  // A hidden tab has no usable scroll geometry. Keep its original document
  // mounted until activation, or cancel if superseded by a new source read.
@@ -658,12 +750,18 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
   const shownHours=historyHours(doc),coverage=historyCoverage(doc),hourly=next.hourly_observations;
   if(shown.week===week&&coverage[0]===hourly.length&&shownHours===coverage.reduce((a,b)=>a+b,0)&&
      (!through||(shown.time===time&&shown.close===historyClose(close)))&&historyMarkers(doc,next.forecast)){
+   rememberHistory(frame);
    historyDelay(frame,false);return;
   }
   if(frame.clientWidth===0)await historyVisible(frame);
   if(request!==requestGeneration||frame.contentDocument!==doc)return;
-  const history=await getJson(new URL('graph-history/timeline.json',sourceUrl));
+  const prior=await historyRecords.get(doc);
+  if(hasWeek&&!prior)throw Error('HISTORY_ORIGINAL_UNAVAILABLE');
   if(request!==requestGeneration||frame.contentDocument!==doc)return;
+  const history=await getJson(historyUrl);
+  if(request!==requestGeneration||frame.contentDocument!==doc)return;
+  const record=historyRecord(history);
+  if(!record||(prior&&!extendsHistory(record,prior)))throw Error('HISTORY_ORIGINAL_MISMATCH');
   const rows=history?.weeks,row=Array.isArray(rows)?rows.at(-1):null;
   const last=Array.isArray(history?.actual)?history.actual.at(-1):null;
   const live=snapshot.public_live_precision;
@@ -694,8 +792,7 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
   const painted=historyReading(page),weeks=historyWeeks(page);
   // A truncated second response must not erase previously visible weeks.
   const paintedCoverage=historyCoverage(page);
-  if(weeks.length!==rows.length||weeks[0]!==week||weeks.some((w,i)=>i>0&&w>=weeks[i-1])||
-     weeks.some((w,i)=>rows.at(-i-1).week!==w||paintedCoverage[i]!==rows.at(-i-1).observed_hours)||
+  if(!historyRowsMatch(page,rows)||
      historyWeeks(doc).some((w,i)=>!weeks.includes(w)||paintedCoverage[weeks.indexOf(w)]<coverage[i]))
    throw Error('HISTORY_WEEKS_MISMATCH');
   if(painted.week!==week||painted.time!==(last?Date.parse(last.time):null)||
@@ -706,6 +803,7 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
   const offset=scroll.scrollLeft,follow=!hasWeek||offset+scroll.clientWidth>=scroll.scrollWidth-2;
   const focus=document.activeElement===frame?doc.activeElement?.id:null;
   // Leave the loaded node in place. Moving an iframe can trigger another read.
+  historyRecords.set(page,record);
   historyDelay(frame,false);
   trial.title=frame.title;
   trial.loading=frame.loading;
@@ -719,8 +817,35 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
   if(frame&&doc&&request===requestGeneration&&frame===$('cn-graph-history-preview'))historyDelay(frame,true);
  }finally{trial?.remove()}
 }
+// A later request can still hit an older CDN copy. Keep only the clocks, not
+// quotes to display after a source rejection or across an asset change.
+let graphClock=null;
+function invalidGraphIdentity(next){
+ const issue=next.public_issue_number,week=next.forecast_week;
+ return next.source_status==='SOURCE_BOUNDED'&&(
+  !Number.isInteger(issue)||issue<1||issue>=10000||mondayOf(week)!==Date.parse(next.bands[0].window_start_utc)||
+  (graphClock&&((week===graphClock.week)!==(issue===graphClock.issue)||
+    (week<graphClock.week)!==(issue<graphClock.issue))));
+}
+function olderGraph(next){
+ if(next.source_status!=='SOURCE_BOUNDED')return false;
+ const week=next.forecast_week,issue=next.public_issue_number;
+ const cutoff=Date.parse(next.provenance_observed_through_utc);
+ const observed=Date.parse(next.last_observed_at_utc||'');
+ const before=graphClock;
+ if(before&&(week<before.week||issue<before.issue))return true;
+ if(!before||week>before.week)graphClock={week,issue,cutoff};
+ else{
+  if(cutoff<before.cutoff||observed<before[next.asset])return true;
+  graphClock.cutoff=cutoff;
+  graphClock.issue=issue;
+ }
+ if(Number.isFinite(observed))graphClock[next.asset]=observed;
+ return false;
+}
 async function refresh({background=false}={}){
  const request=++requestGeneration,selected=asset;
+ let received=false;
  cancelHistory?.();
  const oldMax=Number($('hour-slider')?.max||0);
  const followLatest=sliderHour>=oldMax;
@@ -734,10 +859,25 @@ async function refresh({background=false}={}){
  try{
   // v2.5.1: lineage is optional in the adapter; a missing/invalid lineage file must not blank the chart.
   const [snapshot,lineage]=await Promise.all([getJson(sourceUrl),getJson(lineageUrl).catch(()=>null)]);
+  received=true;
   if(request!==requestGeneration||selected!==asset)return;
   const options={now_utc:new Date().toISOString(),publication_lineage:lineage};
   const next=readOfficialGraphB(snapshot,selected,options);
   if(next.asset!==asset)return;
+  if(invalidGraphIdentity(next)){
+   clearPlaying();
+   if(staleTimer!==null){clearTimeout(staleTimer);staleTimer=null}
+   model=null;sliderHour=0;plot();return;
+  }
+  if(olderGraph(next)){
+   // Preserve the reader's hour and the original SLA. Never use an older
+   // read to advertise a current quote, or refresh History against that read.
+   if(model?.asset===selected&&model.source_status==='SOURCE_BOUNDED'){
+    model={...model,live_freshness:'STALE',is_current_quote:false};
+    plot();
+   }
+   return;
+  }
   if(staleTimer!==null){clearTimeout(staleTimer);staleTimer=null;}
   model=next;
   if(next.source_status==='SOURCE_BOUNDED'&&next.live_freshness==='FRESH'){
@@ -770,7 +910,7 @@ async function refresh({background=false}={}){
   // network/JSON transport failure must not erase genuine observed history.
   // This is a HISTORICAL read, not a live/current price or an admitted new
   // source. Explicit source-integrity rejection still produces UNAVAILABLE.
-  if(background&&model?.asset===selected&&model.source_status==='SOURCE_BOUNDED'){
+  if(!received&&background&&model?.asset===selected&&model.source_status==='SOURCE_BOUNDED'){
    model={...model,live_freshness:'STALE',is_current_quote:false,
     transport_fallback_historical:true};
   }else{model=null;sliderHour=0;}
@@ -778,8 +918,11 @@ async function refresh({background=false}={}){
  plot();
 }
 document.querySelectorAll('[data-asset]').forEach(b=>b.addEventListener('click',()=>{
- asset=b.dataset.asset==='ETH'?'ETH':'BTC';refresh();
+ asset=b.dataset.asset==='ETH'?'ETH':'BTC';refresh({background:model?.asset===asset});
 }));
+document.addEventListener('load',event=>{
+ if(event.target?.id==='cn-graph-history-preview')rememberHistory(event.target);
+},true);
 document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>{
  language=b.dataset.lang==='en'?'en':'da';plot();
  const delay=$('cn-graph-history-delay');
@@ -797,14 +940,31 @@ $('play')?.addEventListener('click',()=>{
  set('play-text',t('Stop','Pause'));
  playTimer=setInterval(()=>{sliderHour=Math.min(end,sliderHour+1);plot();if(sliderHour>=end)clearPlaying()},135);
 });
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden)clearPlaying();
- else refresh({background:model?.source_status==='SOURCE_BOUNDED'});
-});
-window.addEventListener('pagehide',clearPlaying);
 // Pages can publish a new source bundle while the iPhone tab stays open.
 // Re-read the public files; never extend a quote's freshness from a local timer.
-const sourceRecheck=setInterval(()=>{if(!document.hidden&&playTimer===null)refresh({background:true})},SOURCE_RECHECK_MS);
+const startRecheck=()=>setInterval(()=>{if(!document.hidden&&playTimer===null)refresh({background:true})},SOURCE_RECHECK_MS);
+let sourceRecheck=startRecheck(),restoredVisible=false;
+function onVisible(){
+ // A frozen timeout can still be waiting on return from the back-forward cache.
+ if(model?.live_freshness==='FRESH'&&Date.now()>=Date.parse(model.last_observed_at_utc)+model.source_freshness_sla_minutes*60000){
+  model={...model,live_freshness:'STALE',is_current_quote:false};plot();
+ }
+ refresh({background:model?.source_status==='SOURCE_BOUNDED'});
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){restoredVisible=false;clearPlaying()}
+ else if(sourceRecheck!==null&&!restoredVisible)onVisible();
+ else restoredVisible=false;
+});
+window.addEventListener('pagehide',()=>{
+ clearPlaying();clearInterval(sourceRecheck);sourceRecheck=null;
+ ++requestGeneration;cancelHistory?.();
+});
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted||sourceRecheck!==null)return;
+ sourceRecheck=startRecheck();
+ restoredVisible=!document.hidden;
+ if(restoredVisible)onVisible();
+});
 try{installInspector()}catch{/* presentation layer must never block the source chart */}
-window.addEventListener('pagehide',()=>clearInterval(sourceRecheck));
 refresh();
