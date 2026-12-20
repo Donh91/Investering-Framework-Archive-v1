@@ -545,61 +545,141 @@ async function getJson(url){
  return r.json();
 }
 // The same-origin History document has a hash-pinned renderer and reads its
-// timeline once. Refresh only an already loaded, older preview. Its displayed
-// labels can skip a redundant read, but cannot establish a source identity.
+// timeline once. Never navigate the working preview away on a network failure.
+let cancelHistory=null;
+function historyReading(doc){
+ const time=doc.getElementById('last-time')?.textContent.match(/(\d{4}-\d\d-\d\d \d\d:\d\d) UTC$/)?.[1];
+ return {week:doc.querySelector('#archive tr td')?.textContent,
+  time:time?Date.parse(time.replace(' ','T')+':00Z'):null,
+  close:doc.getElementById('last-close')?.textContent};
+}
+const historyWeeks=doc=>Array.from(doc.querySelectorAll('#archive tr td:first-child'),cell=>cell.textContent)
+ .filter(week=>/^20\d\d-W\d\d$/.test(week));
+const historyClose=value=>s(value)?value.toLocaleString('da-DK',{minimumFractionDigits:2,maximumFractionDigits:2})+' USDT':'—';
+// Validate the last seven *visible* markers against the BTC source, without
+// drawing another chart. The pinned renderer labels its five gridlines in
+// whole USDT and rounds each marker's SVG coordinate to one decimal place.
+// This is a display check only. The exact source values are checked separately.
+function historyMarkers(page,forecast){
+ const dots=Array.from(page.querySelectorAll('#plot .forecast-point'));
+ const grid=page.querySelectorAll('#plot line[stroke="#e5eaf1"]');
+ const axis=page.querySelectorAll('#plot text[text-anchor="end"]');
+ if(!dots.length||dots.length%7||grid.length!==5||axis.length<5)return false;
+ const price=i=>Number(axis[i].textContent.replaceAll('.',''));
+ const y=i=>Number(grid[i].getAttribute('y1'));
+ const scale=(price(0)-price(4))/(y(4)-y(0));
+ if(!Number.isFinite(scale)||scale<=0)return false;
+ return dots.slice(-7).every((point,i)=>{
+  const at=Number(point.getAttribute('cy'));
+  return at>=y(4)&&at<=y(0)&&
+   Math.abs(price(0)-(at-y(0))*scale-forecast[i].expected_close)<=0.50001+0.05*scale;
+ });
+}
+function historyDelay(frame,pending){
+ const prior=frame.parentElement?.querySelector('#cn-graph-history-delay');
+ if(!pending){prior?.remove();return}
+ const note=prior||document.createElement('p');
+ note.id='cn-graph-history-delay';
+ note.setAttribute('role','status');
+ note.textContent=t('Grafhistorikken afventer opdatering. Kontrollér tidspunktet på grafen.',
+   'Graph history is awaiting an update. Check the time on the chart.');
+ if(!prior)frame.before(note);
+}
+function stageHistory(frame,trial){
+ return new Promise((resolve,reject)=>{
+  let observer;
+  const deadline=AbortSignal.timeout(12000);
+  const finish=page=>{
+   if(cancelHistory!==cancel)return;
+   observer?.disconnect();
+   deadline.removeEventListener('abort',cancel);
+   cancelHistory=null;
+   if(page)resolve(page);else reject(Error('HISTORY_PENDING'));
+  };
+  const cancel=()=>finish(null);
+  cancelHistory=cancel;
+  deadline.addEventListener('abort',cancel,{once:true});
+  trial.addEventListener('load',()=>{
+   if(cancelHistory!==cancel)return;
+   try{
+    const page=trial.contentDocument,notice=page?.getElementById('notice');
+    if(!notice)return cancel();
+    // The pinned module can finish its independent fetch after the load event.
+    if(!notice.textContent.startsWith('Indlæser'))return finish(page);
+    observer=new MutationObserver(()=>finish(page));
+    observer.observe(notice,{childList:true});
+   }catch{cancel()}
+  },{once:true});
+  trial.removeAttribute('id');
+  trial.hidden=true;trial.style.height='';
+  trial.loading='eager';
+  frame.before(trial);
+ });
+}
 async function refreshHistory(selectedGraph,snapshot,options,request){
- let doc;
+ let frame,doc,trial;
  try{
-  const frame=$('cn-graph-history-preview');
+  frame=$('cn-graph-history-preview');
   doc=frame?.contentDocument;
-  const shown=doc?.querySelector('#archive tr td')?.textContent;
-  if(!/^20\d\d-W\d\d$/.test(shown))return;
+  if(!doc?.getElementById('period'))return; // Lazy preview is not loaded.
+  const shown=historyReading(doc);
+  const hasWeek=/^20\d\d-W\d\d$/.test(shown.week);
+  if(!hasWeek&&!doc.getElementById('notice')?.textContent.includes('utilgængelig'))return;
   // History always charts BTC, even while the user is inspecting ETH.
   const next=selectedGraph.asset==='BTC'?selectedGraph:readOfficialGraphB(snapshot,'BTC',options);
   const week=next.forecast_week,issue=next.public_issue_number,through=next.last_observed_at_utc;
-  if(next.source_status!=='SOURCE_BOUNDED'||next.forecast_status!=='SOURCE_ISSUED'||!week||shown>week||!next.first_known_frozen_at_utc)return;
-  const stamp=through?new Date(through).toISOString().slice(0,16).replace('T',' ')+' UTC':null;
-  if(shown===week&&(!stamp||doc.getElementById('last-time')?.textContent.includes(stamp)))return;
+  if(next.source_status!=='SOURCE_BOUNDED'||next.forecast_status!=='SOURCE_ISSUED'||!week||!next.first_known_frozen_at_utc)return;
+  const time=Date.parse(through),close=next.hourly_observations.at(-1)?.value;
+  if((hasWeek&&shown.week>week)||shown.time>time)throw Error('HISTORY_OLDER');
+  if(shown.week===week&&(!through||(shown.time===time&&shown.close===historyClose(close)))&&historyMarkers(doc,next.forecast)){
+   historyDelay(frame,false);return;
+  }
   const history=await getJson(new URL('graph-history/timeline.json',sourceUrl));
   if(request!==requestGeneration||frame.contentDocument!==doc)return;
   const rows=history?.weeks,row=Array.isArray(rows)?rows.at(-1):null;
+  const last=Array.isArray(history?.actual)?history.actual.at(-1):null;
   if(history?.contract!=='CN_GRAPH_HISTORY_TIMELINE_v1'||history.actual_unit!=='USDT'||
      row?.week!==week||row.public_issue_number!==issue||row.issued_at_utc!==next.first_known_frozen_at_utc||
      rows.filter(w=>w.week===week||w.public_issue_number===issue).length!==1||
      row.forecast_status!=='PUBLISHED'||row.forecast_model_declared_quote!=='USDT'||
      !/^[0-9a-f]{64}$/.test(row.source_sha256)||!Array.isArray(row.forecast)||row.forecast.length!==7||
      !row.forecast.every((p,i)=>['day','low','high','expected_close'].every(k=>p?.[k]===next.forecast[i][k]))||
-     !Array.isArray(history.actual)||(through&&(history.actual.at(-1)?.time!==through||
-       history.actual.at(-1).close!==next.hourly_observations.at(-1).value)))
+     !Array.isArray(history.actual)||(through?(last?.time!==through||last.close!==close):
+      last&&Date.parse(last.time)>Date.parse(next.bands[0].window_start_utc)))
    throw Error('HISTORY_PENDING');
+  trial=frame.cloneNode(false);
+  const page=await stageHistory(frame,trial);
+  if(request!==requestGeneration||frame.contentDocument!==doc||frame!==$('cn-graph-history-preview'))return;
+  const select=page.getElementById('period'),track=page.getElementById('scroll');
   const period=doc.getElementById('period'),scroll=doc.getElementById('scroll');
-  const selection=period.value,offset=scroll.scrollLeft,follow=offset+scroll.clientWidth>=scroll.scrollWidth-2;
-  const focused=document.activeElement===frame&&doc.activeElement===period;
-  frame.addEventListener('load',()=>{
-   const page=frame.contentDocument,archive=page?.getElementById('archive');
-   if(!archive)return;
-   const restore=()=>{
-    const select=page.getElementById('period'),track=page.getElementById('scroll');
-    if(!select||!track)return;
-    if(select.value!==selection){select.value=selection;select.dispatchEvent(new Event('change'))}
-    track.scrollLeft=follow?track.scrollWidth-track.clientWidth:offset;
-    if(focused&&document.activeElement===frame)select.focus({preventScroll:true});
-   };
-   // The inline module may finish its own asynchronous timeline read after load.
-   if(page.querySelector('#archive tr td')?.textContent===week)restore();
-   else{
-    const observer=new MutationObserver(()=>{observer.disconnect();restore()});
-    observer.observe(archive,{childList:true});
-   }
-  },{once:true});
-  frame.contentWindow.location.reload();
+  select.value=period.value;select.dispatchEvent(new Event('change'));
+  const painted=historyReading(page),weeks=historyWeeks(page);
+  // A truncated second response must not erase previously visible weeks.
+  if(weeks[0]!==week||weeks.some((w,i)=>i>0&&w>=weeks[i-1])||
+     weeks.some(w=>!rows.some(r=>r.week===w))||historyWeeks(doc).some(w=>!weeks.includes(w)))
+   throw Error('HISTORY_WEEKS_MISMATCH');
+  if(painted.week!==week||painted.time!==(last?Date.parse(last.time):null)||
+     painted.close!==historyClose(last?.close)||painted.time<shown.time||!historyMarkers(page,next.forecast))
+   throw Error('HISTORY_RENDER_MISMATCH');
+  const offset=scroll.scrollLeft,follow=offset+scroll.clientWidth>=scroll.scrollWidth-2;
+  const focus=document.activeElement===frame?doc.activeElement?.id:null;
+  // Leave the loaded node in place. Moving an iframe can trigger another read.
+  historyDelay(frame,false);
+  trial.title=frame.title;
+  trial.loading=frame.loading;
+  frame.remove();
+  trial.id='cn-graph-history-preview';trial.hidden=false;
+  trial=null;
+  select.dispatchEvent(new Event('change'));
+  track.scrollLeft=follow?track.scrollWidth-track.clientWidth:offset;
+  if(focus==='period'||focus==='scroll')page.getElementById(focus).focus({preventScroll:true});
  }catch{
-  const note=doc?.getElementById('notice');
-  if(note&&request===requestGeneration)note.textContent='Grafhistorikken afventer opdatering. Den tidligere historik vises med sit oprindelige tidspunkt.';
- }
+  if(frame&&doc&&request===requestGeneration&&frame===$('cn-graph-history-preview'))historyDelay(frame,true);
+ }finally{trial?.remove()}
 }
 async function refresh({background=false}={}){
  const request=++requestGeneration,selected=asset;
+ cancelHistory?.();
  const oldMax=Number($('hour-slider')?.max||0);
  const followLatest=sliderHour>=oldMax;
  const replayHour=sliderHour;

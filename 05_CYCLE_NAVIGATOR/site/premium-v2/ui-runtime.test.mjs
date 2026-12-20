@@ -322,8 +322,8 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
  live.daily_price_path.BTC={status:'PUBLISHED',points};
  const row={week:live.forecast_week,public_issue_number:30,issued_at_utc:live.frozen_at_utc,forecast_status:'PUBLISHED',
   source_sha256:'a'.repeat(64),forecast_model_declared_quote:'USDT',forecast:points};
- const timeline={contract:'CN_GRAPH_HISTORY_TIMELINE_v1',actual_unit:'USDT',weeks:[row],actual:[{time:live.live_as_of_utc,close:80168}]};
- let board=timeline,loads=0,reads=0,shown='2026-W42',clock='';
+ const timeline={contract:'CN_GRAPH_HISTORY_TIMELINE_v1',actual_unit:'USDT',weeks:[{...row,week:'2026-W42',public_issue_number:29},row],actual:[{time:live.live_as_of_utc,close:80168}]};
+ let board=timeline,loads=0,reads=0,delay=null,render={},pending;
  const fetcher=async url=>{
   if(String(url).endsWith('/data/graph-history/timeline.json')){
    reads++;const response=board;return {ok:true,json:async()=>response};
@@ -331,15 +331,40 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
   return {ok:true,json:async()=>String(url).endsWith('latest.json')?latest:null};
  };
  const h=await harness('./graph-b/source-graph-b.mjs',{latest,fetcher});
- const frame=h.get('cn-graph-history-preview');
- const period={value:'all',dispatchEvent(){}},scroll={scrollWidth:940,scrollLeft:41,clientWidth:390},notice={};
- const doc={querySelector:q=>q==='#archive tr td'?{textContent:shown}:null,
-  getElementById:id=>({period,scroll,notice,archive:{},'last-time':{textContent:clock}})[id]};
- frame.contentDocument=doc;
- frame.contentWindow={location:{reload(){
-  loads++;shown=row.week;clock='Seneste registrerede timeluk · 2026-10-26 00:00 UTC';
-  period.value='10';scroll.scrollLeft=0;frame.listeners.load();
- }}};
+ const id='cn-graph-history-preview',get=h.doc.getElementById;
+ let active=h.get(id);
+ h.doc.getElementById=k=>k===id?active:get(k);
+ const preview=({week=row.week,time='2026-10-26 00:00',close='80.168,00 USDT',dots=14,shift=0,failed=false,truncated=false}={})=>{
+  const parts={period:{id:'period',value:'10',dispatchEvent(){}},
+   scroll:{id:'scroll',scrollWidth:940,scrollLeft:0,clientWidth:390},
+   notice:{textContent:failed?'Grafhistorikken er utilgængelig.':'7 originale punkter'},
+   'last-time':{textContent:'Seneste registrerede timeluk · '+time+' UTC'},'last-close':{textContent:close}};
+  return {querySelector:q=>q==='#archive tr td'?{textContent:failed?'Afventer kilde':week}:null,
+   querySelectorAll:q=>{
+    if(q==='#archive tr td:first-child')return (failed?[]:truncated||week==='2026-W42'?[week]:[week,'2026-W42']).map(textContent=>({textContent}));
+    if(q==='#plot .forecast-point')return Array.from({length:dots},(_,i)=>({getAttribute:()=>110-i%7+(i===dots-1?shift:0)}));
+    if(q.startsWith('#plot line'))return Array.from({length:5},(_,i)=>({getAttribute:()=>210-50*i}));
+    if(q.startsWith('#plot text'))return ['80.900','80.950','81.000','81.050','81.100'].map(textContent=>({textContent}));
+    return [];
+   },getElementById:k=>parts[k]};
+ };
+ const mount=(frame,doc)=>{
+  frame.id=id;frame.contentDocument=doc;
+  frame.parentElement={querySelector:q=>q==='#cn-graph-history-delay'?delay:null};
+  frame.removeAttribute=k=>{delete frame[k]};
+  frame.cloneNode=()=>mount(new Element('iframe'),preview(render));
+  frame.before=node=>{
+   if(node.tagName==='P'){delay=node;node.remove=()=>{delay=null};return}
+   loads++;pending=node;
+   assert.equal(node.hidden,true);assert.equal(node.id,undefined);
+   if(!render.hold)node.listeners.load();
+  };
+  frame.remove=()=>{frame.removed=true;if(active===frame)active=pending};
+  return frame;
+ };
+ const original=mount(active,preview({week:'2026-W42',time:'2026-10-19 00:00'}));
+ const part=k=>active.contentDocument.getElementById(k);
+ part('period').value='all';part('scroll').scrollLeft=41;
  const refresh=async()=>{h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
  assert.equal(reads,0,'a lazy frame has no extra startup read');
  for(const bad of [{forecast:row.forecast.slice(1)},{forecast:[...points.slice(0,6),{...points[6],expected_close:81008}]},
@@ -351,23 +376,41 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
  for(const bad of [{actual:[]},{actual:[{time:live.live_as_of_utc,close:42}]},{actual_unit:'USD'},{weeks:[row,row]},{contract:'invalid'}]){
   board={...timeline,...bad};await refresh();assert.equal(loads,0);
  }
- assert.match(notice.textContent,/afventer opdatering/);
+ assert.match(delay.textContent,/afventer opdatering/);
+ part('notice').textContent='Period changed';assert.match(delay.textContent,/afventer opdatering/);
+ board=timeline;
+ for(render of [{failed:true},{week:'2026-W42'},{close:'100,00 USDT'},{time:'2026-10-25 23:00'},{dots:6},{dots:0},{shift:8},{truncated:true}]){
+  await refresh();
+  assert.equal(active,original);assert.equal(pending.removed,true);assert.ok(delay);
+ }
+ render={hold:true};await refresh();
+ const late=pending;
  let release;board=new Promise(resolve=>{release=resolve});await refresh();
- board=timeline;await refresh();
- assert.equal(loads,1);assert.equal(period.value,'all');assert.equal(scroll.scrollLeft,41);
- release(timeline);await h.settle();assert.equal(loads,1);
+ assert.equal(late.removed,true);
+ render={};board=timeline;await refresh();
+ const current=active;
+ assert.equal(loads,10);assert.ok(original.removed);assert.equal(active.hidden,false);assert.equal(active.id,id);
+ assert.equal(delay,null);assert.equal(part('period').value,'all');assert.equal(part('scroll').scrollLeft,41);
+ late.listeners.load();release(timeline);await h.settle();assert.equal(active,current);assert.equal(loads,10);
  const count=reads;await refresh();assert.equal(reads,count,'no extra read for a current chart');
+ part('last-time').textContent='Seneste registrerede timeluk · 2026-10-26 01:00 UTC';
+ await refresh();assert.equal(active,current);assert.ok(delay);assert.equal(reads,count,'never rewind an hour');
+ part('last-time').textContent='Seneste registrerede timeluk · 2026-10-26 00:00 UTC';
  // Switching to ETH with a different last observation must not change the BTC timeline clock.
  live.hourly_price_path.ETH.pop();
  h.buttons.asset[1].click();await h.settle();
- assert.equal(reads,count);assert.equal(loads,1);
+ assert.equal(reads,count);assert.equal(loads,10);assert.equal(delay,null);
  h.buttons.asset[0].click();await h.settle();
- Object.defineProperty(frame,'contentDocument',{get(){throw Error('OPTIONAL_FRAME_UNAVAILABLE')},configurable:true});
+ part('last-close').textContent='100,00 USDT';
+ await refresh();assert.equal(loads,11);assert.equal(part('last-close').textContent,'80.168,00 USDT');
+ active.contentDocument=preview({failed:true});await refresh();
+ assert.equal(loads,12);assert.equal(part('last-close').textContent,'80.168,00 USDT');
+ Object.defineProperty(active,'contentDocument',{get(){throw Error('OPTIONAL_FRAME_UNAVAILABLE')},configurable:true});
  await refresh();assert.equal(h.get('variant-panel').dataset.freshness,'fresh');
- Object.defineProperty(frame,'contentDocument',{value:doc});shown='2026-W42';
+ Object.defineProperty(active,'contentDocument',{value:preview({week:'2026-W42'})});
  h.setFetch(async()=>{throw Error('OFFLINE')});await refresh();
  h.setFetch(async()=>({ok:true,json:async()=>({})}));await refresh();
- assert.equal(loads,1,'no reload from transport fallback or rejected input');
+ assert.equal(loads,12,'no reload from transport fallback or rejected input');
 });
 test('Graph missing selected prices shows no borrowed quote and disables replay',async()=>{
  const latest=snapshot();latest.public_live_precision.hourly_price_path.BTC=[];
