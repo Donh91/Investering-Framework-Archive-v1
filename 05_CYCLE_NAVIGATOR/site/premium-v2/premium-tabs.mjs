@@ -66,10 +66,18 @@ if (nav && nodes.every(x => x.link && x.panel)) {
     entry.addEventListener('load',event=>{
       const frame=event.target;
       if(frame.tagName!=='IFRAME')return;
+      let follow=true,width=0;
       const fitHistory=()=>{
         try{
           const doc=frame.contentDocument;
           if(!doc?.body)return;
+          const track=doc.getElementById('scroll');
+          // Keep the latest week in sight on rotation without moving a reader
+          // who deliberately scrolled back. Hidden tabs report zero width.
+          if(track?.clientWidth){
+            if(width&&width!==track.clientWidth&&follow)track.scrollLeft=track.scrollWidth-track.clientWidth;
+            width=track.clientWidth;
+          }
           // documentElement includes the current viewport. Adding the margin
           // to it on each rotation would make a short frame grow indefinitely.
           const natural=doc.body.scrollHeight;
@@ -79,6 +87,10 @@ if (nav && nodes.every(x => x.link && x.panel)) {
       };
       fitHistory();
       try{
+        const track=frame.contentDocument?.getElementById('scroll');
+        track?.addEventListener('scroll',()=>{
+          if(track.clientWidth)follow=track.scrollLeft+track.clientWidth>=track.scrollWidth-2;
+        },{passive:true});
         if(frame.contentWindow?.ResizeObserver)
           new frame.contentWindow.ResizeObserver(fitHistory).observe(frame.contentDocument.body);
       }catch{/* Keep fixed-height fallback if same-origin inspection is denied. */}

@@ -24,6 +24,13 @@ test('the preview keeps both approved inline scripts byte-identical',()=>{
  ]);
 });
 
+test('the mobile scroll extent follows the scaled SVG instead of the full 440-unit drawing width',()=>{
+ const style=page.match(/#plot\{([^}]+)\}/)?.[1];
+ assert.match(style,/(?:^|;)width:auto;/);
+ assert.match(style,/(?:^|;)min-width:100%;/);
+ assert.match(javascript,/scroll\.scrollLeft=scroll\.scrollWidth-scroll\.clientWidth/);
+});
+
 function week45(){
  return {week:'2026-W45',forecast_status:'UNAVAILABLE',forecast:[],
   forecast_model_declared_quote:'UNAVAILABLE',source_sha256:'b'.repeat(64),

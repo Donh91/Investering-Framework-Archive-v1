@@ -555,34 +555,58 @@ function historyReading(doc){
 }
 const historyWeeks=doc=>Array.from(doc.querySelectorAll('#archive tr td:first-child'),cell=>cell.textContent)
  .filter(week=>/^20\d\d-W\d\d$/.test(week));
+function historyHours(doc){
+ const shown=doc.getElementById('hours')?.textContent;
+ return /^\d{1,3}(?:\.\d{3})*$/.test(shown)?Number(shown.replaceAll('.','')):NaN;
+}
+function historyCoverage(doc){
+ return Array.from(doc.querySelectorAll('#archive tr td:nth-child(3)'),cell=>Number(cell.textContent.match(/^(\d+)\/168 /)?.[1]));
+}
 const historyClose=value=>s(value)?value.toLocaleString('da-DK',{minimumFractionDigits:2,maximumFractionDigits:2})+' USDT':'—';
-// Validate the last seven *visible* markers against the BTC source, without
-// drawing another chart. The pinned renderer labels its five gridlines in
-// whole USDT and rounds each marker's SVG coordinate to one decimal place.
-// This is a display check only. The exact source values are checked separately.
-function historyMarkers(page,forecast){
+// The pinned renderer labels its five gridlines in whole USDT and rounds each
+// SVG coordinate to one decimal place. This checks visible points only. The
+// underlying source is checked independently, before the trial frame loads.
+function historyMarkers(page,forecast,actual=null){
  const dots=Array.from(page.querySelectorAll('#plot .forecast-point'));
  const grid=page.querySelectorAll('#plot line[stroke="#e5eaf1"]');
  const axis=page.querySelectorAll('#plot text[text-anchor="end"]');
  if(!dots.length||dots.length%7||grid.length!==5||axis.length<5)return false;
  const price=i=>Number(axis[i].textContent.replaceAll('.',''));
  const y=i=>Number(grid[i].getAttribute('y1'));
- const scale=(price(0)-price(4))/(y(4)-y(0));
+ const bottom=y(0),top=y(4),low=price(0),scale=(price(4)-low)/(bottom-top);
  if(!Number.isFinite(scale)||scale<=0)return false;
- return dots.slice(-7).every((point,i)=>{
-  const at=Number(point.getAttribute('cy'));
-  return at>=y(4)&&at<=y(0)&&
-   Math.abs(price(0)-(at-y(0))*scale-forecast[i].expected_close)<=0.50001+0.05*scale;
+ const matches=(at,value)=>at>=top&&at<=bottom&&Math.abs(low+(bottom-at)*scale-value)<=0.50001+0.05*scale;
+ const visible=actual?dots:dots.slice(-7);
+ if(visible.length!==forecast.length||!visible.every((p,i)=>matches(Number(p.getAttribute('cy')),forecast[i].expected_close)))return false;
+ if(!actual)return true;
+ const path=page.querySelector('#plot path[stroke="#099866"]')?.getAttribute('d');
+ if(typeof path!=='string')return false;
+ const closes=Array.from(path.matchAll(/[ML][\d.]+,([\d.]+)/g),m=>Number(m[1]));
+ return closes.length===actual.length&&closes.every((at,i)=>matches(at,actual[i].close));
+}
+function historyVisible(frame){
+ // A hidden tab has no usable scroll geometry. Keep its original document
+ // mounted until activation, or cancel if superseded by a new source read.
+ return new Promise(resolve=>{
+  const observer=new ResizeObserver(()=>{if(frame.clientWidth>0)finish()});
+  const finish=()=>{
+   observer.disconnect();
+   if(cancelHistory===finish)cancelHistory=null;
+   resolve();
+  };
+  cancelHistory=finish;
+  observer.observe(frame);
  });
 }
+const historyDelayText=()=>t('Grafhistorikken afventer opdatering. Kontrollér tidspunktet på grafen.',
+ 'Graph history is awaiting an update. Check the time on the chart.');
 function historyDelay(frame,pending){
  const prior=frame.parentElement?.querySelector('#cn-graph-history-delay');
  if(!pending){prior?.remove();return}
  const note=prior||document.createElement('p');
  note.id='cn-graph-history-delay';
  note.setAttribute('role','status');
- note.textContent=t('Grafhistorikken afventer opdatering. Kontrollér tidspunktet på grafen.',
-   'Graph history is awaiting an update. Check the time on the chart.');
+ note.textContent=historyDelayText();
  if(!prior)frame.before(note);
 }
 function stageHistory(frame,trial){
@@ -631,36 +655,54 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
   if(next.source_status!=='SOURCE_BOUNDED'||next.forecast_status!=='SOURCE_ISSUED'||!week||!next.first_known_frozen_at_utc)return;
   const time=Date.parse(through),close=next.hourly_observations.at(-1)?.value;
   if((hasWeek&&shown.week>week)||shown.time>time)throw Error('HISTORY_OLDER');
-  if(shown.week===week&&(!through||(shown.time===time&&shown.close===historyClose(close)))&&historyMarkers(doc,next.forecast)){
+  const shownHours=historyHours(doc),coverage=historyCoverage(doc),hourly=next.hourly_observations;
+  if(shown.week===week&&coverage[0]===hourly.length&&shownHours===coverage.reduce((a,b)=>a+b,0)&&
+     (!through||(shown.time===time&&shown.close===historyClose(close)))&&historyMarkers(doc,next.forecast)){
    historyDelay(frame,false);return;
   }
+  if(frame.clientWidth===0)await historyVisible(frame);
+  if(request!==requestGeneration||frame.contentDocument!==doc)return;
   const history=await getJson(new URL('graph-history/timeline.json',sourceUrl));
   if(request!==requestGeneration||frame.contentDocument!==doc)return;
   const rows=history?.weeks,row=Array.isArray(rows)?rows.at(-1):null;
   const last=Array.isArray(history?.actual)?history.actual.at(-1):null;
+  const live=snapshot.public_live_precision;
   if(history?.contract!=='CN_GRAPH_HISTORY_TIMELINE_v1'||history.actual_unit!=='USDT'||
      row?.week!==week||row.public_issue_number!==issue||row.issued_at_utc!==next.first_known_frozen_at_utc||
+     (live.freeze_sha256!==undefined&&row.source_sha256!==live.freeze_sha256)||
+     row.first_eligible_utc!==live.scoring_valid_from_utc||
      rows.filter(w=>w.week===week||w.public_issue_number===issue).length!==1||
      row.forecast_status!=='PUBLISHED'||row.forecast_model_declared_quote!=='USDT'||
      !/^[0-9a-f]{64}$/.test(row.source_sha256)||!Array.isArray(row.forecast)||row.forecast.length!==7||
      !row.forecast.every((p,i)=>['day','low','high','expected_close'].every(k=>p?.[k]===next.forecast[i][k]))||
-     !Array.isArray(history.actual)||(through?(last?.time!==through||last.close!==close):
+     !Array.isArray(history.actual)||history.actual.length<shownHours||row.observed_hours!==hourly.length||
+     rows.reduce((sum,w)=>sum+w.observed_hours,0)!==history.actual.length||
+     !hourly.every((p,i)=>{
+      const actual=history.actual.at(i-hourly.length);
+      return actual?.time===p.observed_at_utc&&actual.close===p.value;
+     })||(through?(last?.time!==through||last.close!==close):
       last&&Date.parse(last.time)>Date.parse(next.bands[0].window_start_utc)))
    throw Error('HISTORY_PENDING');
   trial=frame.cloneNode(false);
   const page=await stageHistory(frame,trial);
+  if(request===requestGeneration&&frame.clientWidth===0)await historyVisible(frame);
   if(request!==requestGeneration||frame.contentDocument!==doc||frame!==$('cn-graph-history-preview'))return;
   const select=page.getElementById('period'),track=page.getElementById('scroll');
   const period=doc.getElementById('period'),scroll=doc.getElementById('scroll');
-  select.value=period.value;select.dispatchEvent(new Event('change'));
+  // Validate the entire rendered archive before restoring the selected period.
+  select.value='all';select.dispatchEvent(new Event('change'));
   const painted=historyReading(page),weeks=historyWeeks(page);
   // A truncated second response must not erase previously visible weeks.
-  if(weeks[0]!==week||weeks.some((w,i)=>i>0&&w>=weeks[i-1])||
-     weeks.some(w=>!rows.some(r=>r.week===w))||historyWeeks(doc).some(w=>!weeks.includes(w)))
+  const paintedCoverage=historyCoverage(page);
+  if(weeks.length!==rows.length||weeks[0]!==week||weeks.some((w,i)=>i>0&&w>=weeks[i-1])||
+     weeks.some((w,i)=>rows.at(-i-1).week!==w||paintedCoverage[i]!==rows.at(-i-1).observed_hours)||
+     historyWeeks(doc).some((w,i)=>!weeks.includes(w)||paintedCoverage[weeks.indexOf(w)]<coverage[i]))
    throw Error('HISTORY_WEEKS_MISMATCH');
   if(painted.week!==week||painted.time!==(last?Date.parse(last.time):null)||
-     painted.close!==historyClose(last?.close)||painted.time<shown.time||!historyMarkers(page,next.forecast))
+     painted.close!==historyClose(last?.close)||painted.time<shown.time||
+     historyHours(page)!==history.actual.length||!historyMarkers(page,rows.flatMap(w=>w.forecast),history.actual))
    throw Error('HISTORY_RENDER_MISMATCH');
+  select.value=period.value;
   const offset=scroll.scrollLeft,follow=offset+scroll.clientWidth>=scroll.scrollWidth-2;
   const focus=document.activeElement===frame?doc.activeElement?.id:null;
   // Leave the loaded node in place. Moving an iframe can trigger another read.
@@ -740,6 +782,8 @@ document.querySelectorAll('[data-asset]').forEach(b=>b.addEventListener('click',
 }));
 document.querySelectorAll('[data-lang]').forEach(b=>b.addEventListener('click',()=>{
  language=b.dataset.lang==='en'?'en':'da';plot();
+ const delay=$('cn-graph-history-delay');
+ if(delay)delay.textContent=historyDelayText();
  document.dispatchEvent(new CustomEvent('cn:languagechange',{detail:{language}}));
 }));
 $('hour-slider')?.addEventListener('input',e=>{clearPlaying();sliderHour=Number(e.currentTarget.value);plot()});
