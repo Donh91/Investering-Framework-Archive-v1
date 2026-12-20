@@ -23,6 +23,7 @@
 import {createHash} from 'node:crypto';
 import {readFile, readdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {projectPullbackReport} from '../build-pullback-research.mjs';
 import {validateChallengerPublic} from '../premium-v2/challenger-a-panel.mjs';
 import {comparisonHold, faultSlotsThrough, scorecardHold, scoreHold, settledHold} from '../premium-v2/proof/score-disposition.mjs';
@@ -264,13 +265,17 @@ export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
   const scored = [], faults = [], withheld = [];
   for (const w of weeks) {
     const card = cards.get(w.public_issue_number);
-    const latest = latestSnapshot && w.public_issue_number === newest.public_issue_number;
+    // The builder copies the entire raw card into latest.json. Require that
+    // same parsed object for a new final, even if the snapshot failed to load.
+    const latest = w.public_issue_number === newest.public_issue_number;
     const pointer = latestSnapshot?.public_series?.latest_completed_score;
+    const projection = latestSnapshot?.public_series?.current_public_projection;
     const unattested = latest && w.forecast_week >= '2026-W52' &&
-      (pointer?.public_issue_number !== w.public_issue_number || pointer.forecast_week !== w.forecast_week ||
+      (receipt.state !== 'OK' || latestSnapshot?.schema !== 'CN_PUBLIC_SNAPSHOT_V2' ||
+       projection?.public_issue_number !== open.public_issue_number || projection.forecast_week !== open.forecast_week ||
+       pointer?.public_issue_number !== w.public_issue_number || pointer.forecast_week !== w.forecast_week ||
        pointer.price_range_score !== w.price_range_score || pointer.status !== w.status ||
-       card.lineage?.public_proof?.freeze_sha256 !== latestSnapshot.public_scorecard?.lineage?.public_proof?.freeze_sha256 ||
-       card.lineage?.machine_issue_number !== latestSnapshot.public_scorecard?.lineage?.machine_issue_number);
+       !isDeepStrictEqual(card, latestSnapshot.public_scorecard));
     const hold = unattested ? 'IDENTITY_CONFLICT' : scorecardHold(card) || (latest && settledHold(w, latestSnapshot, now));
     if (!hold) scored.push(w);
     else if (hold === 'SYSTEM_FAULT' && scoreHold(w) === hold) faults.push(w);

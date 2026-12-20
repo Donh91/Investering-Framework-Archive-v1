@@ -6,7 +6,7 @@ import {sourceOnlyPriceRangeProof} from './price-range-proof.mjs';
 import {sourceReadbackProofRows} from './public-source-links.mjs';
 import {completedForecastReceipt,renderCompletedForecast} from './completed-forecast.mjs';
 import {renderHistoryStrip} from './history-strip.mjs';
-import {unscoredLabel} from './score-disposition.mjs';
+import {settledHold,unscoredLabel,weekStart} from './score-disposition.mjs';
 import {SYSTEM_CUTOVER_UTC,cohortLabel,currentNewScoreCount} from '../system-cutover.mjs';
 const $=id=>document.getElementById(id);
 const HOME='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/';
@@ -181,7 +181,7 @@ let observedClock=null,settledClock=null,withholdLive=false,withholdFinal=false;
 function validIdentity(row,prior){
  const issue=row?.public_issue_number,week=row?.forecast_week;
  return Number.isInteger(issue)&&issue>0&&issue<10000&&typeof week==='string'&&
-  /^20\d\d-W(?:0[1-9]|[1-4]\d|5[0-3])$/.test(week)&&
+  Number.isFinite(weekStart(week))&&
   (!prior||((week===prior.forecast_week)===(issue===prior.public_issue_number)&&
     (week<prior.forecast_week)===(issue<prior.public_issue_number)));
 }
@@ -203,19 +203,23 @@ function acceptProof(next){
  const invalidFinal=series&&(!validIdentity(series,settledClock)||
   (!final&&(next.latest_completed_forecast!=null||next.public_scorecard!=null||
             (settledClock&&earlier(series,settledClock)))));
+ // A conflicting or premature receipt can explain a missing score, but must
+ // never move the recovery watermark. An actual fault week did settle.
+ const disposition=final&&settledHold(done,next,Date.now());
+ const verified=final&&!invalidFinal&&(!disposition||disposition==='SYSTEM_FAULT');
  if(final&&!invalidFinal&&settledClock&&earlier(done,settledClock))return false;
  const oldCutoff=live&&current.forecast_week===observedClock?.forecast_week&&
   Date.parse(current.live_as_of_utc)<observedClock.cutoff;
  // A valid final receipt can recover after a failure even if its own live
  // observation is behind. Show only that receipt, never rewind the live view.
- if(oldCutoff&&(!final||(view?.status==='PROVISIONAL_SOURCE_READBACK'&&
+ if(oldCutoff&&(!verified||(view?.status==='PROVISIONAL_SOURCE_READBACK'&&
     settledClock&&!earlier(settledClock,done))))return false;
  withholdLive=oldCutoff;
  withholdFinal=Boolean(invalidFinal);
  const identity=x=>({forecast_week:x.forecast_week,public_issue_number:x.public_issue_number});
  if(live&&!oldCutoff&&current.score_hold!=='IDENTITY_CONFLICT')
   observedClock={...identity(current),cutoff:Date.parse(current.live_as_of_utc)};
- if(final&&!withholdFinal)settledClock=identity(done);
+ if(verified)settledClock=identity(done);
  return true;
 }
 async function refreshLatest(){

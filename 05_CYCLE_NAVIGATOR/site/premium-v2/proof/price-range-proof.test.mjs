@@ -134,6 +134,11 @@ test('an original public #39 is distinct from machine #39. A verified zero is st
  // A legitimate freeze exactly on the hour may use that same boundary.
  m.frozen_at_utc=m.scoring_valid_from_utc;
  assert.equal(read().window_items[0].source_reported_score_to_date,0);
+ m.frozen_at_utc='2026-12-21T12:00:00.000123Z';
+ assert.equal(read().score_hold,'NOT_YET_SCORED');
+ m.frozen_at_utc='2026-12-21T12:00:00.000000Z';
+ assert.equal(read().window_items[0].source_reported_score_to_date,0);
+ assert.equal(sourceOnlyPriceRangeProof(s,{now_utc:m.live_as_of_utc}).score_hold,'NOT_YET_SCORED');
 });
 test('future interim figures need both hourly series, an eligible close and agreeing rows',()=>{
  for(const change of [
@@ -144,6 +149,9 @@ test('future interim figures need both hourly series, an eligible close and agre
   m=>{m.hourly_price_path.BTC.push(m.hourly_price_path.BTC[1])},
   m=>{m.hourly_price_path.ETH[1].close=1},
   m=>{m.hourly_price_path.ETH[1].observed_at_utc='2026-12-21T12:59:59Z'},
+  m=>{m.hourly_price_path.BTC[1].observed_at_utc='2026-12-21T13:00:00.000003Z'},
+  m=>{m.window_scores.day_1_2.window_start_utc='2026-12-21'},
+  m=>{m.frozen_at_utc='2026-12-21T11:29:04'},
   m=>{m.hourly_price_path.forecast_week='2026-W51'},
   m=>{m.rows[0].hourly_rows_observed=0},m=>{m.rows[1].coverage_complete_to_date=false},
   m=>{m.rows[0].score_to_date=null},m=>{m.scored_rows=0},

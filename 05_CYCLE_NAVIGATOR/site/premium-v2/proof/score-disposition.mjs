@@ -45,10 +45,21 @@ export function weekStart(week) {
   return new Date(start + 3 * 86400000).getUTCFullYear() === year ? start : NaN;
 }
 
+// Date.parse alone accepts a bare date, local time and normalized dates.
+// Neither a start hour nor a snapshot clock may be inferred this way.
+export function utcTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value)) return NaN;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === value.slice(0, 19) ? ms : NaN;
+}
+export function utcHour(value) {
+  return typeof value === 'string' && /:00:00(?:\.0+)?Z$/.test(value) ? utcTime(value) : NaN;
+}
+
 export function scorecardHold(card) {
   const {forecast_week: week, public_issue_number: issue, lineage, price_range_precision: p} = card;
   const hold = scoreHold(card, lineage?.machine_issue_number, lineage?.public_proof?.freeze_sha256);
-  if (hold) return hold;
+  if (hold === 'IDENTITY_CONFLICT') return hold;
   if (!Number.isFinite(weekStart(week))) return 'IDENTITY_CONFLICT';
   const path = week.replace('-', '/'), base = '05_CYCLE_NAVIGATOR/weekly/' + path + '/';
   // Migrated editions may omit a field. A different edition's explicit
@@ -60,14 +71,14 @@ export function scorecardHold(card) {
       differs(card.public_series_binding, base + 'CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json') ||
       differs(p?.actuals, '03_DAILY_CAPTURE_LOGS/weekly/' + path + '.json')) return 'IDENTITY_CONFLICT';
   if (week >= '2026-W52') {
-    const start = weekStart(week), from = Date.parse(p?.scoring_valid_from_utc);
+    const start = weekStart(week), from = utcHour(p?.scoring_valid_from_utc);
     if (!card.outcome_week || !p?.actuals || !card.public_series_binding ||
         !lineage?.machine_issue_number || !lineage?.public_proof?.freeze_sha256 ||
         p.score_window_policy !== 'FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1' ||
-        !(from >= start && from < start + 48 * 3600000 && from % 3600000 === 0) ||
+        !(from >= start && from < start + 48 * 3600000) ||
         p.actuals_hourly_coverage !== 168) return 'IDENTITY_CONFLICT';
   }
-  return null;
+  return hold;
 }
 
 // Keep the raw settlement key for chronology. The latest displayed result also
@@ -86,8 +97,14 @@ export function settledHold(row, snapshot, now = Date.now()) {
   if (!(now >= end)) return 'NOT_YET_SCORED';
   if (latest) {
     const receipt = snapshot.latest_completed_forecast;
-    if (!card || !(Date.parse(snapshot.generated_at) >= end) ||
-        card.lineage?.machine_issue_number >= snapshot.pointer?.issue_number ||
+    const generated = utcTime(snapshot.generated_at), current = snapshot.public_series.current_public_projection;
+    const lines = a => Array.isArray(a) && a.every(x => typeof x === 'string');
+    if (!card || !(generated >= end && generated <= now) ||
+        snapshot.public_series.contract !== 'CN_PUBLIC_SERIES_INDEX_v1' ||
+        !Number.isInteger(snapshot.pointer?.issue_number) || projectionConflict(snapshot, current) ||
+        snapshot.public_series.latest_site_freeze?.semantics !== 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD' ||
+        card.lineage?.machine_issue_number >= snapshot.pointer.issue_number ||
+        !lines(receipt?.held_up) || !lines(receipt?.missed) ||
         receipt?.exact_ledger_issue !== row.public_issue_number || receipt.public_issue_number !== row.public_issue_number ||
         receipt.forecast_week !== row.forecast_week || done.forecast_week !== row.forecast_week ||
         card.contract !== 'CN_PUBLIC_WEEKLY_SCORECARD_v1' || receipt.contract !== 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1' ||
@@ -103,8 +120,8 @@ export const comparisonHold = week => byWeek(week) ? 'SYSTEM_FAULT' : null;
 
 // Compare the explicit public identities before either panel advances its
 // clock. A machine issue only joins to another machine field, never to CN #.
-function projectionConflict(snapshot) {
-  const live = snapshot.public_live_precision, pointer = snapshot.pointer;
+function projectionConflict(snapshot, live = snapshot.public_live_precision) {
+  const pointer = snapshot.pointer;
   const current = snapshot.public_series?.current_public_projection, site = snapshot.public_series?.latest_site_freeze;
   const agrees = row => row?.public_issue_number === live?.public_issue_number && row?.forecast_week === live?.forecast_week;
   if (!live || !agrees(current) || (site && !agrees(site))) return true;
@@ -124,7 +141,7 @@ export function liveHold(snapshot) {
   if (reason !== 'SYSTEM_FAULT') return reason;
   const match = byWeek(live.forecast_week);
   return pointer?.status === 'DEGRADED' && pointer.issue_number === match.machine &&
-    live.freeze_sha256 === match.digest ? reason : 'IDENTITY_CONFLICT';
+    matchesDigest(match, live.freeze_sha256) ? reason : 'IDENTITY_CONFLICT';
 }
 
 // Derive gaps from the independently published slots, even during the first

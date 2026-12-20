@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {completedForecastReceipt,renderCompletedForecast} from './completed-forecast.mjs';
-import {scorecardHold} from './score-disposition.mjs';
+import {liveHold,scorecardHold} from './score-disposition.mjs';
 
 // Shape copied from the public /data/latest.json of 2026-12-01 (CN #36 current, CN #35 completed,
 // with the stale latest_published CN #28/W41 and range_score W39 pointers present).
@@ -91,6 +91,8 @@ test('new final needs full coverage, actual maturity and its own agreeing receip
  s.generated_at=new Date(end).toISOString();
  const final={forecast_week:'2026-W52',public_issue_number:39};
  Object.assign(s.public_series.current_public_projection,{forecast_week:'2026-W53',public_issue_number:40});
+ s.pointer={issue_number:41,public_issue_number:40,iso_year:2026,iso_week:53};
+ s.public_series.latest_site_freeze={...s.public_series.current_public_projection,semantics:'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'};
  Object.assign(s.public_series.latest_completed_score,final);
  Object.assign(s.latest_completed_forecast,final,{exact_ledger_issue:39});
  Object.assign(s.public_scorecard,final,{outcome_week:final.forecast_week,
@@ -107,6 +109,14 @@ test('new final needs full coverage, actual maturity and its own agreeing receip
   x=>{x.public_scorecard.price_range_precision.actuals_hourly_coverage=167},
   x=>{x.public_scorecard.price_range_precision.scoring_valid_from_utc='2026-12-30T00:00:00Z'},
   x=>{x.public_scorecard.price_range_precision.scoring_valid_from_utc='2026-12-21T01:00:01Z'},
+  x=>{x.public_scorecard.price_range_precision.scoring_valid_from_utc='2026-12-21'},
+  x=>{x.public_scorecard.price_range_precision.scoring_valid_from_utc='2026-12-21T01:00:00.000199Z'},
+  x=>{x.generated_at=new Date(end+1).toISOString()},
+  x=>{x.generated_at='2026-12-28'},
+  x=>{delete x.pointer},
+  x=>{x.package={issue_number:40}},
+  x=>{x.public_series.current_public_projection.machine_issue_number=40},
+  x=>{delete x.latest_completed_forecast.held_up},
   x=>{x.pointer={issue_number:41};x.public_scorecard.lineage.machine_issue_number=41},
   x=>{x.public_scorecard.price_range_precision.actuals='03_DAILY_CAPTURE_LOGS/weekly/2026/W51.json'},
   x=>{x.public_scorecard.lineage.public_proof.freeze_sha256='4da02ac161c1bbb966ef66c7f77a489c3e851d562a2961a511001db7acd72f1e'},
@@ -117,6 +127,16 @@ test('new final needs full coverage, actual maturity and its own agreeing receip
   const {view,text}=paint(copy);assert.equal(view.state,'UNSCORED',String(change));
   assert.doesNotMatch(text,/Systemfejl|%|55,11/);
  }
+});
+test('both the archived W46 and the corrected chart identify the same unscored edition',()=>{
+ const edition={public_issue_number:33,forecast_week:'2026-W46'};
+ const source={pointer:{status:'DEGRADED',issue_number:34,public_issue_number:33,iso_year:2026,iso_week:46},
+  public_series:{current_public_projection:edition,latest_site_freeze:edition}};
+ for(const freeze_sha256 of [
+  '990d518786ad841d52c5fe41fe267b4c823c996b468383b3d0d356350ff6243b',
+  '1cee0508f21b7974f3200f60dc65ea51c81c536f7f9c155c89e58fec39ba7f0b'
+ ])assert.equal(liveHold({...source,public_live_precision:{...edition,freeze_sha256}}),'SYSTEM_FAULT');
+ assert.equal(liveHold({...source,public_live_precision:{...edition,freeze_sha256:'e'.repeat(64)}}),'IDENTITY_CONFLICT');
 });
 test('an imported fault keeps its exclusion when older labels are substituted',()=>{
  const card={forecast_week:'2026-W44',public_issue_number:31};

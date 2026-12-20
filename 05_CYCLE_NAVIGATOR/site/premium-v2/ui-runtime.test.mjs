@@ -9,7 +9,7 @@ import {readOfficialGraphB,replayObservedUntil} from './graph-b/official-source-
 import {sourceOnlyPriceRangeProof} from './proof/price-range-proof.mjs';
 import {completedForecastReceipt,renderCompletedForecast} from './proof/completed-forecast.mjs';
 import {renderHistoryStrip} from './proof/history-strip.mjs';
-import {unscoredLabel} from './proof/score-disposition.mjs';
+import {settledHold,unscoredLabel,weekStart} from './proof/score-disposition.mjs';
 
 function snapshot({last=168}={}){
  const start=Date.parse('2026-10-19T00:00:00Z'),hour=3600000;
@@ -83,7 +83,7 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
   setTimeout:timer,clearTimeout:id=>timers.delete(id),
   setInterval:(fn,ms)=>{const id=timer(fn,ms);timers.get(id).every=ms;return id},clearInterval:id=>timers.delete(id),
   readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,completedForecastReceipt,renderCompletedForecast,renderHistoryStrip,
-  SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,unscoredLabel,
+  SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,settledHold,unscoredLabel,weekStart,
   sourceReadbackProofRows:()=>[],console,navigator:{}};
  let source=(await readFile(new URL(path,import.meta.url),'utf8'))
   .replace(/^import .*;\n/gm,'').replaceAll('import.meta.url',JSON.stringify('https://test.invalid/next/assets/app.js'));
@@ -389,6 +389,69 @@ test('an earlier or contradictory scoreboard pointer cannot undo an independentl
   assert.equal(h.get('proof-completed').dataset.state,'UNAVAILABLE');
   await update(pair());assert.equal(host.dataset.state,'OK');
  }
+});
+// Synthetic recovery sequences for the first two handoffs after W51.
+const freeze50='7a98628da6c60472dade05dce680714403cad0b41e818f0201e5a7b9a3d0b290';
+const freeze51='4da02ac161c1bbb966ef66c7f77a489c3e851d562a2961a511001db7acd72f1e';
+function settlementPacket(issue,digest,open=39){
+ const week='2026-W'+(issue+13),current={forecast_week:'2026-W'+(open+13),public_issue_number:open};
+ const done={public_issue_number:issue,forecast_week:week,status:'FINAL_DUAL_TRACK',price_range_score:issue===37?42.12:0};
+ return {schema:'CN_PUBLIC_SNAPSHOT_V2',generated_at:'2026-12-28T00:00:00Z',
+  pointer:{issue_number:open+1,public_issue_number:open,iso_year:2026,iso_week:open+13},
+  public_series:{contract:'CN_PUBLIC_SERIES_INDEX_v1',current_public_projection:current,latest_completed_score:done,
+   latest_site_freeze:{...current,semantics:'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'}},
+  latest_completed_forecast:{contract:'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1',...done,exact_ledger_issue:issue,held_up:[],missed:[]},
+  public_scorecard:{contract:'CN_PUBLIC_WEEKLY_SCORECARD_v1',...done,outcome_week:week,
+   public_series_binding:'05_CYCLE_NAVIGATOR/weekly/'+week.replace('-','/')+'/CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json',
+   lineage:{machine_issue_number:issue+1,public_proof:{freeze_sha256:digest}},
+   price_range_precision:{score:done.price_range_score,actuals_hourly_coverage:168,actuals:'03_DAILY_CAPTURE_LOGS/weekly/'+week.replace('-','/')+'.json',
+    score_window_policy:'FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1',scoring_valid_from_utc:'2026-12-21T11:00:00Z'}}};
+}
+test('only an authenticated settlement can displace an earlier raw anchor, including during recovery',async()=>{
+ const board={authority:false,contract:'CN_PUBLIC_HISTORY_SCOREBOARD_V2',
+  policy:{cross_era_aggregate:false,open_issue_excluded:true,retroactive_rescoring:false},
+  records:[36,37].map(cn=>({cn,allow_derived_overall:false,era:'PRICE_PRECISION_PLUS_STRUCTURE_ANALYSIS',
+   overall:null,provenance:'PUBLIC_CN'+cn+'_2026-W'+(cn+13)+'_DUAL_TRACK_SCORECARD',
+   range_display:'Combined '+(cn===37?42.12:35.76)+' · BTC 60 · ETH 62.5',structure_method:'ANALYSIS_ONLY_NOT_SCORED'}))};
+ const initial=settlementPacket(37,freeze50);
+ for(const digest of [freeze50,freeze51]){
+  let latest=initial;
+  const h=await harness('./proof/proof-explorer.mjs',{fetcher:async url=>{
+   if(!latest)throw Error('offline');
+   return {ok:true,json:async()=>String(url).endsWith('history-scoreboard.json')?board:latest};
+  }});
+  const read=async value=>{latest=value;h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
+  const status=()=>h.get('proof-history').dataset.state;
+  assert.equal(status(),'OK');
+  await read(settlementPacket(38,digest));
+  assert.equal(h.get('proof-completed').dataset.state,'UNSCORED');
+  assert.equal(status(),'UNAVAILABLE');
+  for(const outage of [false,true]){
+   if(outage)await read(null);
+   await read(initial);
+   assert.equal(status(),digest===freeze50?'OK':'UNAVAILABLE');
+   if(digest===freeze50)assert.equal(h.get('proof-completed').dataset.state,'UNSCORED');
+  }
+ }
+});
+test('a premature W52 receipt does not block the genuine W51 settlement',async()=>{
+ let source=settlementPacket(39,'e'.repeat(64),40);
+ const h=await harness('./proof/proof-explorer.mjs',{fetcher:async()=>({ok:true,json:async()=>source})});
+ await h.advance('2026-12-27T23:59:59Z');
+ const card=()=>h.get('proof-completed').children.at(-1);
+ assert.match(card().children[1].textContent,/Ikke scoret endnu/);
+ source=settlementPacket(38,freeze51,40);
+ h.doc.dispatchEvent({type:'visibilitychange'});await h.settle();
+ assert.match(card().children[0].textContent,/2026-W51/);
+ assert.match(card().children[1].textContent,/Systemfejl/);
+ source=settlementPacket(39,'e'.repeat(64),40);
+ await h.advance('2026-12-28T00:00:00Z');
+ h.doc.dispatchEvent({type:'visibilitychange'});await h.settle();
+ assert.match(card().children[1].textContent,/^0 %$/);
+ source=settlementPacket(38,freeze51,40);
+ h.doc.dispatchEvent({type:'visibilitychange'});await h.settle();
+ assert.match(card().children[0].textContent,/2026-W52/);
+ assert.match(card().children[1].textContent,/^0 %$/);
 });
 test('malformed or conflicting identities never become a clock that blocks the next verified read',async()=>{
  for(const path of ['./graph-b/source-graph-b.mjs','./proof/proof-explorer.mjs']){

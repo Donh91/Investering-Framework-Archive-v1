@@ -1018,6 +1018,50 @@ test('first freeze, raw settlement and display admission are independent across 
   }
 });
 
+test('a new final needs its matching full snapshot even when the file is absent or unreadable', async t => {
+  const end = Date.parse('2026-12-28T00:00:00Z');
+  const card = scorecard(39, 52, {
+    public_series_binding: '05_CYCLE_NAVIGATOR/weekly/2026/W52/CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json',
+    lineage: {machine_issue_number: 40, public_proof: {freeze_sha256: 'e'.repeat(64)}},
+  });
+  Object.assign(card.price_range_precision, {actuals: '03_DAILY_CAPTURE_LOGS/weekly/2026/W52.json',
+    scoring_valid_from_utc: '2026-12-21T11:00:00Z', score_window_policy: 'FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1'});
+  const root = await makeRepo({weeks: [{issue: 32, wk: 45}, {issue: 39, wk: 52, card}, {issue: 40, wk: 53}]});
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const series = JSON.parse(await readFile(join(root, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json'), 'utf8'));
+  const good = {schema: 'CN_PUBLIC_SNAPSHOT_V2', generated_at: new Date(end).toISOString(),
+    pointer: {issue_number: 41, public_issue_number: 40, iso_year: 2026, iso_week: 53}, public_scorecard: card,
+    public_series: {...series, latest_site_freeze: {...series.current_public_projection, semantics: 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'}},
+    latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', ...series.latest_completed_score, exact_ledger_issue: 39,
+      held_up: ['held A for 39', 'held B'], missed: ['missed A for 39', 'missed B']}};
+  const out = join(root, 'output'), file = join(out, 'data/latest.json');
+  await mkdir(join(out, 'data'), {recursive: true});
+  const check = async (label, raw, expected) => {
+    if (raw !== undefined) await writeFile(file, raw);
+    const summary = await buildProofPage({repoRoot: root, outputDir: out, now: new Date(end), log: quiet});
+    const data = JSON.parse(await readFile(join(out, 'data/proof.json'), 'utf8'));
+    const html = await readFile(join(out, 'proof/index.html'), 'utf8');
+    assert.equal(summary.completed_weeks, expected ? 2 : 1, label);
+    assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), expected ? [39, 32] : [32], label);
+    assert.equal(data.scores_repository.shown_n, summary.completed_weeks, label);
+    assert.equal(html.includes('<details class="week" id="cn-39"'), expected, label);
+  };
+  await check('missing', undefined, false);
+  for (const raw of ['{', 'null', '0', '{}']) await check(raw, raw, false);
+  await check('published', JSON.stringify(good), true);
+  for (const change of [
+    x => { x.public_scorecard.price_range_precision.scoring_valid_from_utc = '2026-12-21T12:00:00Z'; },
+    x => { x.public_scorecard.price_range_precision.rows[0].score = 0; },
+    x => { x.generated_at = new Date(end + 1).toISOString(); },
+    x => { delete x.latest_completed_forecast.held_up; },
+    x => { x.public_series.current_public_projection.public_issue_number = 41; },
+  ]) {
+    const copy = structuredClone(good);
+    change(copy);
+    await check(String(change), JSON.stringify(copy), false);
+  }
+});
+
 test('the real public artifacts of this repository read without a mismatch', async () => {
   const repoRoot = resolve(here, '../../..');
   const data = await buildProofData({repoRoot, now: Date.now(), trailPath: join(here, 'scores-repo-trail.json')});
@@ -1028,10 +1072,14 @@ test('the real public artifacts of this repository read without a mismatch', asy
     ['2026-W45', '2026-W44', '2026-W43', '2026-W42', '2026-W41', '2026-W40', '2026-W39', '2026-W38']);
   assert.deepEqual(block.weeks.filter(w => w.forecast_week >= '2026-W46' && w.forecast_week <= '2026-W51'), []);
   assert.equal(data.scores_repository.shown_n, block.n);
-  assert.deepEqual(block.withheld, []);
   const series = JSON.parse(await readFile(resolve(repoRoot, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json'), 'utf8'));
   const settled = series.latest_completed_score;
-  const raw = [...block.weeks, ...block.fault_slots.filter(w => w.source)].sort((a, b) => b.public_issue_number - a.public_issue_number);
+  // This read of checked-in artifacts deliberately has no generated latest.json.
+  // From W52 the newest card must remain traceable but withheld on that path.
+  assert.deepEqual(block.withheld.map(w => w.public_issue_number),
+    settled.forecast_week >= '2026-W52' ? [settled.public_issue_number] : []);
+  const raw = [...block.weeks, ...block.fault_slots.filter(w => w.source), ...block.withheld]
+    .sort((a, b) => b.public_issue_number - a.public_issue_number);
   assert.ok(raw.length >= 13);
   assert.equal(raw[0].public_issue_number, settled.public_issue_number);
   const dir = join(repoRoot, '05_CYCLE_NAVIGATOR/public_scorecards');
