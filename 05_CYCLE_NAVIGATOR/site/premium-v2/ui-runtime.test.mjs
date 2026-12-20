@@ -427,6 +427,7 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
  await refresh();assert.equal(loads,accepted+1);assert.equal(part('last-close').textContent,'80.168,00 USDT');
  active.contentDocument=preview({failed:true});await refresh();
  assert.equal(loads,accepted+2);assert.equal(part('last-close').textContent,'80.168,00 USDT');
+ assert.equal(part('scroll').scrollLeft,550,'start at the newest week after a failed first read');
  Object.defineProperty(active,'contentDocument',{get(){throw Error('OPTIONAL_FRAME_UNAVAILABLE')},configurable:true});
  await refresh();assert.equal(h.get('variant-panel').dataset.freshness,'fresh');
  Object.defineProperty(active,'contentDocument',{value:preview({week:'2026-W42'})});

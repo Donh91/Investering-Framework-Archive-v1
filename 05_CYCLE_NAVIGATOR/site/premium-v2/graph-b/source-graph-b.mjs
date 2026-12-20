@@ -703,7 +703,7 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
      historyHours(page)!==history.actual.length||!historyMarkers(page,rows.flatMap(w=>w.forecast),history.actual))
    throw Error('HISTORY_RENDER_MISMATCH');
   select.value=period.value;
-  const offset=scroll.scrollLeft,follow=offset+scroll.clientWidth>=scroll.scrollWidth-2;
+  const offset=scroll.scrollLeft,follow=!hasWeek||offset+scroll.clientWidth>=scroll.scrollWidth-2;
   const focus=document.activeElement===frame?doc.activeElement?.id:null;
   // Leave the loaded node in place. Moving an iframe can trigger another read.
   historyDelay(frame,false);
