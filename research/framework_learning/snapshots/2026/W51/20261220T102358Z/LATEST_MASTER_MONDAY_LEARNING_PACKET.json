@@ -1,0 +1,155 @@
+{
+  "authority": "ADVISORY_ONLY",
+  "c5_context": {
+    "as_of_utc": "2026-12-20T10:23:58.987007Z",
+    "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+    "context_sha256": "8567ff17b9333fcb96405a464b714bf02e8f7792f811b97d5bf1deb84711721e",
+    "contract": "C5_MM_CONTEXT_v1",
+    "macro": {
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "context_sha256": "6c9a5ca7438116c75c0eea79f61db29bf0d78cf2b0a71cb770d4082fa589db48",
+      "reason": "FRED_CAPTURE_FAILED",
+      "scoring_allowed": false,
+      "status": "UNAVAILABLE"
+    },
+    "realized_liquidations": {
+      "as_of_utc": "2026-12-20T06:49:55.548174Z",
+      "assets": {
+        "BTC": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 1237000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 3701000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 23722000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 24921000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        },
+        "ETH": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 2141000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 2807000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 25754000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 25832000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        }
+      },
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "capture_run_id": "pfr-50592979179-1",
+      "context_sha256": "8d19f2757be3004903c41abac216795d3e10a71180aea130dbdbf8d6fd36d18a",
+      "pit_method": "NATIVE_CAPTURE",
+      "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
+      "scoring_allowed": false,
+      "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
+      "source_sha256": "2b62ec52b2d51b2d5c232d6b21cc35e6b0af559c1335ea1090e621eb34e7e39c",
+      "status": "AVAILABLE_LOWER_BOUND"
+    },
+    "scoring_allowed": false,
+    "status": "PARTIAL"
+  },
+  "contract": "MASTER_MONDAY_LEARNING_PACKET_v1",
+  "contradictions": [],
+  "cross_domain_shadow_weekly": {
+    "authority": "ADVISORY_ONLY",
+    "automatic_model_calls": false,
+    "freshness_state": "CURRENT",
+    "hold_reason": null,
+    "lanes": [
+      {
+        "lane_id": "COMPASS",
+        "next_review_question": "WATCH_MATURATION_AND_DELIVERED_AFTER_COST_OUTCOMES",
+        "owner": "Official Compass / EDGE #1530 / risk-to-action #1553",
+        "scientific_edge": "UNPROVEN",
+        "source_status": "SOURCE_OBSERVED"
+      },
+      {
+        "lane_id": "AUTO_TRADING",
+        "next_review_question": "REPAIR_GLOBAL_TRIAL_DENOMINATOR_BEFORE_BROAD_SEARCH",
+        "owner": "AUTO_TRADING #1557 / Experiment Lifecycle",
+        "scientific_edge": "UNPROVEN",
+        "source_status": "SOURCE_INCOMPLETE"
+      },
+      {
+        "lane_id": "ALPHA_LAB",
+        "next_review_question": "AWAIT_AUTHENTICATED_PUBLIC_SAFE_CROSS_REPO_OWNER_RECEIPT",
+        "owner": "Meme-Alpha-Lab domain owners / Archive #1340",
+        "scientific_edge": "UNPROVEN",
+        "source_status": "PRIVATE_REPO_SOURCE_NOT_IMPORTED"
+      }
+    ],
+    "pointer_generated_at_utc": "2026-12-15T02:39:14.615728+00:00",
+    "pointer_week": "2026-W51",
+    "portfolio_execution": false,
+    "reason": "OWNER_REVIEW_AND_INDEPENDENT_ACCEPTANCE_REQUIRED",
+    "status": "WEEKLY_RESEARCH_ADVISORY_ONLY",
+    "week": "2026-W51",
+    "weeks_behind": 0
+  },
+  "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
+  "generated_at_utc": "2026-12-20T10:23:58.987007Z",
+  "iso_week": 51,
+  "iso_year": 2026,
+  "live_consumption_allowed": false,
+  "method_improvement_candidates": [],
+  "negative_findings": [],
+  "new_learning": [],
+  "range_context": [],
+  "scientific_status": "FORECAST_SKILL_UNPROVEN",
+  "skill_calibration_advisory": {
+    "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
+    "contract": "WEEKLY_SKILL_CALIBRATION_v1",
+    "evaluated_week": "2026-W50",
+    "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
+    "independent_value_proven": false,
+    "live_execution_allowed": false,
+    "original_owner": "Framework Learning Supervisor / #1157",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W50.json",
+    "source_scorecard_sha256": "b64797b54d6f429944aa026dcd026daf1a0acad65245dd02d23e81e2c5b353e4",
+    "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
+  },
+  "strengthened": [],
+  "weakened": [],
+  "weekly_forensics_authority": "ADVISORY_ONLY",
+  "weekly_forensics_delta": {
+    "authority": "ADVISORY_ONLY",
+    "items": [
+      {
+        "module": "PULLBACK_REENTRY",
+        "reason": "pullback episode eligibility is suspended; descriptive learning may continue but episode creation/maturation must remain blocked",
+        "route": "GOVERNANCE_REVIEW",
+        "severity": "HIGH"
+      },
+      {
+        "module": "CONSUMPTION_HEALTH",
+        "reason": "high-value advisory evidence exists but is intentionally/not yet consumed by Master Monday",
+        "route": "SOURCE_OWNER",
+        "severity": "MEDIUM"
+      }
+    ],
+    "source_iso_week": 50,
+    "source_iso_year": 2026,
+    "source_mode": "FINAL"
+  }
+}

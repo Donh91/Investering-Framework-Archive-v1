@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-20T09:54:38Z",
+  "generated_at_utc": "2026-12-20T10:33:08Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,27 +13,7 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": {
-    "evidence_against": [
-      "Only one recent failure and a failure streak of 1 are reported, so persistence is not established.",
-      "No supplied evidence identifies a shared dependency failure or a specific code defect."
-    ],
-    "evidence_for": [
-      "The latest run of `cycle-navigator-weekly-publication.yml` failed (run 49466894846).",
-      "The existing remediation record is `OBSERVED` with route `OBSERVE`; no further remediation authority is indicated."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "Most likely class is undetermined from the supplied summary; a transient execution failure is plausible given the single-failure streak, but is not confirmed.",
-      "The existing `framework-main-writer` owner should inspect the failed run next."
-    ],
-    "status": "DEGRADED",
-    "summary": "Triage one workflow failure. Treat as an isolated failure for now, not evidence of a persistent issue. The existing framework-main-writer owner should inspect run 49466894846; preserve the current OBSERVED remediation state.",
-    "uncertainties": [
-      "Run logs, failed job and step, error message, and execution environment details were not supplied.",
-      "No evidence distinguishes transient execution noise from missing evidence, dependency failure, or a code defect."
-    ]
-  },
+  "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
   "plan_fingerprint": "2c081655274c4cac6396cbf55e9dfe4dd75258d9212340a89d01948360bfbd24",
   "routing_summary": {
@@ -49,5 +29,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-19T19:56:04.194598Z"
+  "source_health_generated_at_utc": "2026-12-20T10:18:27.525100Z"
 }
