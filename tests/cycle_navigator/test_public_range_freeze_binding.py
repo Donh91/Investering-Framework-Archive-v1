@@ -99,6 +99,8 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                            and r["asset"] == "BTC" and r["window"] == "day_1_2")
                 current = json.loads(series.read_text())["current_public_projection"]
 
+                no_path = {k: v for k, v in current.items() if k != "site_publication_receipt"}
+
                 def change_ledger(**fields):
                     return "".join(json.dumps({**r, **fields} if r is row else r) + "\n" for r in rows)
 
@@ -112,6 +114,10 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                     (w50 / builder.RECEIPT, {"status": "FAILED"}),
                     (w50 / builder.RECEIPT, {"public_site_is_valid_distribution_channel": False}),
                     (series, {"current_public_projection": {**current, "public_issue_number": 38.9}}),
+                    (series, {"current_public_projection": {**no_path, "machine_issue_number": 38}}),
+                    (series, {"current_public_projection": {**no_path, "machine_issue_number": 39.0}}),
+                    (series, {"current_public_projection": {**no_path, "site_publication_status": "FAILED"}}),
+                    (series, {"recent_lineage": [{**no_path, "site_publication_status": "SITE_FROZEN_SOURCE_OF_RECORD"}]}),
                     (series, {"current_public_projection": {**current, "machine_issue_number": 38}}),
                     (series, {"current_public_projection": {**current, "site_publication_receipt": str(w50 / builder.RECEIPT)}}),
                     (series, {"current_public_projection": {**current, "site_publication_status": "FAILED"}}),

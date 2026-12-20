@@ -370,6 +370,9 @@ def copy_public_freeze_archive(root: Path, dist_data: Path, series: dict[str, An
         if not isinstance(item, dict):
             raise SystemExit("public_freeze_archive_lineage_invalid")
         if "site_publication_receipt" not in item:
+            if (item.get("site_publication_status") == "SITE_FROZEN_SOURCE_OF_RECORD"
+                    or (item is series["current_public_projection"] and "site_publication_status" in item)):
+                raise SystemExit("public_freeze_archive_lineage_mismatch")
             continue  # Older publication-only records have no site receipt.
         path = item["site_publication_receipt"]
         original = verified.get(path) if isinstance(path, str) else None
@@ -407,7 +410,10 @@ def main() -> None:
 
     binding_path = root / binding_rel
     binding = read_json(binding_path)
-    if int(binding.get("public_issue_number", -1)) != public_issue or str(binding.get("forecast_week")) != forecast_week:
+    if (binding.get("public_issue_number") != public_issue or binding.get("forecast_week") != forecast_week
+            or ("machine_issue_number" in current and (
+                type(current["machine_issue_number"]) is not int
+                or current["machine_issue_number"] != binding.get("machine_issue_number")))):
         raise SystemExit("public_live_precision_binding_mismatch")
 
     week_dir = binding_path.parent
