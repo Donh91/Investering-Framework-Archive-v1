@@ -159,7 +159,7 @@ def classify_ping(row: dict[str, Any]) -> str:
     return "qa_and_research_only"
 
 
-def macro_status(row: Any) -> str:
+def macro_status(row: Any, captured_at: Any) -> str:
     """Use the compact FRED observation as captured, never the preflight clock."""
     if not isinstance(row, dict):
         return "UNAVAILABLE"
@@ -180,7 +180,11 @@ def macro_status(row: Any) -> str:
     try:
         source = datetime.fromisoformat(row.get("source_timestamp"))
         retrieved = datetime.fromisoformat(row.get("retrieval_timestamp"))
-        if source.tzinfo is None or retrieved.tzinfo is None or source.astimezone(timezone.utc).date() != day:
+        captured = datetime.fromisoformat(captured_at)
+        # FRED dates map to UTC midnight. The anchor truncates its clock to seconds.
+        if source != datetime(day.year, day.month, day.day, tzinfo=timezone.utc):
+            return "PARTIAL"
+        if retrieved.tzinfo is None or captured.tzinfo is None or retrieved.replace(microsecond=0) > captured:
             return "PARTIAL"
         if retrieved < source or int((retrieved - source).total_seconds()) != age:
             return "PARTIAL"
@@ -384,7 +388,7 @@ def main() -> None:
 
     for aid, name in (("A49", "DGS2"), ("A50", "DGS10"), ("A51", "VIXCLS"), ("A52", "DTWEXBGS")):
         value = macro.get(name)
-        status = macro_status(value)
+        status = macro_status(value, (cap or {}).get("captured_at_utc"))
         # The complete series is already supplied in macro. Do not copy it into missing.
         evidence = {"date": value["date"]} if status != "UNAVAILABLE" else None
         add(aid, "macro", name, status, f"macro.{name}", evidence, "latest source observation + date", "FRED live anchor")
