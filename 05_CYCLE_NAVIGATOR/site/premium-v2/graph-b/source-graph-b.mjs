@@ -584,6 +584,15 @@ async function refresh({background=false}={}){
   const latestHour=Number.isFinite(start)&&Number.isFinite(end)?
    Math.max(0,Math.min(168,Math.floor((end-start)/HOUR))):0;
   sliderHour=background&&!followLatest?Math.min(replayHour,latestHour):latestHour;
+  // The already-loaded same-origin preview reads its own timeline. Pass only
+  // the source identity and clock, never prices, and keep it optional.
+  if(next.source_status==='SOURCE_BOUNDED'){
+   try{
+    $('cn-graph-history-preview')?.contentDocument?.dispatchEvent(new CustomEvent('cn:graphsource',{detail:{
+     week:next.forecast_week,issue:next.public_issue_number,issued:next.first_known_frozen_at_utc,through:next.last_observed_at_utc
+    }}));
+   }catch{/* An unavailable frame must never interrupt the main graph. */}
+  }
  }catch{
   if(request!==requestGeneration||selected!==asset)return;
   clearPlaying();

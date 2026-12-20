@@ -78,7 +78,7 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
  let fetchImpl=fetcher||((url)=>Promise.resolve({ok:true,json:async()=>String(url).endsWith('compass.json')?compass():String(url).endsWith('publication-lineage.json')?null:latest}));
  class Clock extends Date {constructor(...args){super(...(args.length?args:[now]))} static now(){return now}}
  const context={document:doc,window:{addEventListener(){},matchMedia:()=>({matches:false})},
-  fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,CustomEvent:class{constructor(type){this.type=type}},
+  fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail}},
   setTimeout:timer,clearTimeout:id=>timers.delete(id),setInterval:timer,clearInterval:id=>timers.delete(id),
   readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,renderCompletedForecast,renderHistoryStrip,
   SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,
@@ -313,6 +313,23 @@ test('P2-C failed Proof source exposes unavailable freshness, no leftover score'
  h.language('en');assert.equal(h.get('proof-freshness').dataset.freshness,'unavailable');
  assert.equal(h.get('proof-status').textContent,'SOURCE MISSING');
  assert.equal(h.get('proof-windows').children.length,0);
+});
+test('Graph signals only source identity to an existing preview, independent of optional frame access',async()=>{
+ const latest=snapshot(),events=[];
+ const h=await harness('./graph-b/source-graph-b.mjs',{latest});
+ const frame=h.get('cn-graph-history-preview');
+ frame.contentDocument={dispatchEvent:e=>events.push(e)};
+ const refresh=async()=>{h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
+ await refresh();
+ assert.equal(events.length,1);assert.equal(events[0].type,'cn:graphsource');
+ assert.deepEqual({...events[0].detail},{week:'2026-W43',issue:30,issued:latest.public_live_precision.frozen_at_utc,
+  through:latest.public_live_precision.live_as_of_utc});
+ Object.defineProperty(frame,'contentDocument',{get(){throw Error('OPTIONAL_FRAME_UNAVAILABLE')},configurable:true});
+ await refresh();assert.equal(h.get('variant-panel').dataset.freshness,'fresh');
+ Object.defineProperty(frame,'contentDocument',{value:{dispatchEvent:e=>events.push(e)}});
+ h.setFetch(async()=>{throw Error('OFFLINE')});await refresh();
+ h.setFetch(async()=>({ok:true,json:async()=>({})}));await refresh();
+ assert.equal(events.length,1,'no signals from transport fallback or rejected input');
 });
 test('Graph missing selected prices shows no borrowed quote and disables replay',async()=>{
  const latest=snapshot();latest.public_live_precision.hourly_price_path.BTC=[];

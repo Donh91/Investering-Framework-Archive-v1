@@ -55,7 +55,8 @@ async function run(value,{clientWidth=390,fetchError=false}={}){
  elements.get('scroll').scrollWidth=880;
  elements.get('scroll').clientWidth=clientWidth;
  elements.get('scroll').scrollLeft=0;
- const document={getElementById:id=>{
+ const events={};
+ const document={addEventListener:(type,fn)=>{events[type]=fn},getElementById:id=>{
   assert.ok(elements.has(id),'UNEXPECTED_ELEMENT_'+id);return elements.get(id);
  },createElement:tag=>new Element(tag),createElementNS:(ns,tag)=>{
   assert.equal(ns,'http://www.w3.org/2000/svg');return new Element(tag);
@@ -63,16 +64,62 @@ async function run(value,{clientWidth=390,fetchError=false}={}){
  const fetched=[];
  const fetch=async (url)=>{fetched.push(url);if(fetchError)throw Error('OFFLINE');
   assert.equal(url,'../data/graph-history/timeline.json');
-  return {ok:true,json:async()=>clone(value)};
+  const response=value;
+  return {ok:true,json:async()=>clone(await response)};
  };
  await vm.runInNewContext('(async()=>{'+javascript+'\n})()',{document,fetch,Date,Intl,console},{timeout:3500});
  const paths=elements.get('plot').children.filter(x=>x.tag==='path');
- return {elements,fetched,paths,
+ return {elements,fetched,paths,update:(payload,detail)=>{
+   value=payload;return events['cn:graphsource']?.({detail});
+  },
   blue:paths.filter(x=>x.attrs.stroke==='#2563eb'),
   green:paths.filter(x=>x.attrs.stroke==='#099866'),
   amber:paths.filter(x=>x.attrs.stroke==='#e9ae65'),
   dividers:elements.get('plot').children.filter(x=>x.tag==='line'&&x.attrs.stroke==='#9aa8bb')};
 }
+test('open preview follows a new bound freeze from its own timeline and ignores stale or conflicting reads',async()=>{
+ const previous=fixture();previous.start_week='2026-W46';
+ previous.weeks[1].public_issue_number=33;
+ const next=clone(previous);
+ const row={...syntheticWeek46(),week:'2026-W47',public_issue_number:34,
+  issued_at_utc:'2026-11-16T07:20:00Z',first_eligible_utc:'2026-11-16T08:00:00Z',source_sha256:'c'.repeat(64)};
+ next.weeks.push(row);
+ next.actual.push({time:'2026-11-16T07:00:00Z',close:76234});
+ const signal={week:row.week,issue:34,issued:row.issued_at_utc,through:next.actual.at(-1).time};
+ const r=await run(previous);
+ const latest=()=>r.elements.get('archive').firstChild.firstChild.textContent;
+ const blue=()=>r.elements.get('plot').children.filter(x=>x.attrs.class==='forecast-point').length;
+ assert.equal(latest(),'2026-W46');assert.equal(blue(),7);
+ r.elements.get('period').value='all';
+ for(const bad of [{forecast:row.forecast.slice(1)},{public_issue_number:35},{forecast_model_declared_quote:'USD'},
+  {issued_at_utc:'2026-11-16T07:25:00Z'},{source_sha256:''}]){
+  await r.update({...next,weeks:[...previous.weeks,{...row,...bad}]},signal);
+  assert.equal(latest(),'2026-W46');assert.equal(blue(),7);
+ }
+ for(const bad of [{actual:[]},{actual_unit:'USD'},{weeks:[...next.weeks,row]},
+  {weeks:next.weeks.map(w=>w.week==='2026-W46'?{...w,source_sha256:'1'.repeat(64)}:w)}]){
+  await r.update({...next,...bad},signal);
+  assert.equal(latest(),'2026-W46');assert.equal(blue(),7);
+  r.elements.get('period').listeners.change();
+  assert.match(r.elements.get('notice').textContent,/afventer opdatering/);
+ }
+ let finish;
+ const pending=r.update(new Promise(resolve=>{finish=resolve}),signal);
+ const newer=clone(next);newer.actual.push({time:'2026-11-16T08:00:00Z',close:76100});
+ const updated={...signal,through:newer.actual.at(-1).time};
+ await r.update(newer,updated);
+ assert.equal(latest(),'2026-W47');assert.equal(blue(),14);
+ assert.doesNotMatch(r.elements.get('notice').textContent,/afventer opdatering/);
+ assert.equal(r.elements.get('period').value,'all');
+ finish(next);await pending;
+ assert.match(r.elements.get('last-time').textContent,/08:00 UTC/);
+ const count=r.fetched.length;
+ await r.update(null,updated);
+ assert.equal(r.fetched.length,count,'no extra read for the same source');
+ assert.equal(latest(),'2026-W47');
+ await r.update(next,signal);
+ assert.equal(r.fetched.length,count,'an older clock cannot roll the timeline back');
+});
 test('PUBLIC W46-only start removes W45 actual-only weeks without erasing source archive',async()=>{
  const d=fixture();d.start_week='2026-W46';
  d.actual.push({time:'2026-11-09T01:00:00Z',close:74600});
