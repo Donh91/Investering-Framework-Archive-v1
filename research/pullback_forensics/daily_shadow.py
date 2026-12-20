@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import re
 import subprocess
 import sys
 import urllib.request
@@ -631,37 +632,136 @@ def inventory(now):
     }
 
 
+def _tenors(asset, observed, legs):
+    """Report the nearest calendar legs. No interpolation or substitution."""
+    require(isinstance(legs, list) and 0 < len(legs) <= 60)
+    chain = {}
+    for leg in legs:
+        expiry = utc(leg["expiration_timestamp_utc"])
+        require(expiry not in chain and expiry.time() == dt.time(8))
+        days = (expiry - observed) / DAY
+        keys = (
+            "days_to_expiry",
+            "put_90m_mark_iv",
+            "call_110m_mark_iv",
+            "put_90m_actual_moneyness",
+            "call_110m_actual_moneyness",
+            "moneyness_skew_points",
+        )
+        for field in keys:
+            value = leg[field]
+            require(type(value) in (int, float) and math.isfinite(value))
+            require(field == "moneyness_skew_points" or value > 0)
+        require(
+            1 <= leg["days_to_expiry"] <= 60
+            and abs(days - leg["days_to_expiry"]) <= 0.000051
+        )
+        month = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split()[
+            expiry.month - 1
+        ]
+        date = f"{expiry.day}{month}{expiry.year % 100:02d}"
+        for prefix, kind in (("put_90m", "P"), ("call_110m", "C")):
+            name, maturity, strike, side = leg[prefix + "_instrument"].split("-")
+            require((name, maturity, side) == (asset, date, kind))
+            require(
+                re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", strike)
+                and 0 < float(strike) < math.inf
+            )
+        iv_difference = leg["put_90m_mark_iv"] - leg["call_110m_mark_iv"]
+        require(abs(iv_difference - leg["moneyness_skew_points"]) <= 0.00000051)
+        chain[expiry] = leg
+
+    result = {}
+    for days in (7, 30):
+        target = observed + days * DAY
+        expiry = min(chain, key=lambda x: (abs(x - target), x))
+        leg = chain[expiry]
+        put, call = leg["put_90m_actual_moneyness"], leg["call_110m_actual_moneyness"]
+        result[f"{days}d"] = {
+            "expiry_utc": iso(expiry),
+            "offset_hours": round((expiry - target) / H, 6),
+            "put_moneyness": put,
+            "call_moneyness": call,
+            "within_window": abs(expiry - target) <= DAY
+            and 0.88 <= put <= 0.92
+            and 1.08 <= call <= 1.12,
+        }
+    return result
+
+
 def skew_health(now):
     # Existing public passive pilot only. Never inspect a restricted chain or score skew.
     from scripts.daily_capture import pullback_forensics_collector as pilot
 
-    doc = audit.read(ROOT / "03_DAILY_CAPTURE_LOGS/pullback_forensics/LATEST.json")
+    base = ROOT / "03_DAILY_CAPTURE_LOGS/pullback_forensics"
+    latest = base / "LATEST.json"
+    require(
+        latest.resolve() == latest.absolute()
+        and latest.is_file()
+        and latest.stat().st_size <= 1_000_000
+    )
+    raw = latest.read_bytes()
+    doc = json.loads(raw, object_pairs_hook=audit.unique)
+    observed = utc(doc["observed_at_utc"])
+    require(re.fullmatch(r"pfr-[0-9]+-[0-9]+", doc["run_id"]))
+    source = (
+        base
+        / observed.strftime("runs/%Y/%m/%d")
+        / doc["run_id"]
+        / "PULLBACK_FORENSICS.json"
+    )
+    require(
+        source.resolve() == source.absolute()
+        and source.is_file()
+        and source.stat().st_size <= 1_000_000
+    )
+    require(source.read_bytes() == raw)
     digest = doc.pop("payload_sha256")
     require(
         digest == pilot.sha256_bytes(pilot.canonical_bytes(doc))
         and doc["contract"] == "PULLBACK_FORENSICS_PASSIVE_CAPTURE_v1"
         and doc["authority"] == pilot.AUTHORITY
     )
-    age = (now - utc(doc["observed_at_utc"])) / H
+    age = (now - observed) / H
     require(0 <= age <= 24)
-    health = {}
+    health, nearest = {}, {}
     for asset in CN.ASSETS:
         entry = doc["lane2b_moneyness_skew"][asset]
         require(
             entry["status"] == "PASS"
             and entry["method"] == "MONEYNESS_BUCKET_SKEW_NOT_25_DELTA"
         )
-        require(
-            all(
-                utc(entry["source_receipts"][k]["retrieved_at_utc"]) <= now
-                for k in ("summary", "instruments")
+        for key, suffix in (
+            ("summary", f"get_book_summary_by_currency?currency={asset}&kind=option"),
+            (
+                "instruments",
+                f"get_instruments?currency={asset}&kind=option&expired=false",
+            ),
+        ):
+            receipt = entry["source_receipts"][key]
+            require(observed <= utc(receipt["retrieved_at_utc"]) <= now)
+            require(
+                receipt["http_status"] == 200
+                and receipt["url"] == pilot.DERIBIT + "/public/" + suffix
             )
-        )
+            require(
+                type(receipt["payload_bytes"]) is int and receipt["payload_bytes"] > 0
+            )
+            require(re.fullmatch(r"[a-f0-9]{64}", receipt["payload_sha256"]))
+        nearest[asset] = _tenors(asset, observed, entry["expiries_1_to_60d"])
         health[asset] = len(entry["expiries_1_to_60d"])
     return {
         "status": "COVERAGE_ONLY",
         "age_hours": round(age, 2),
         "expiries": health,
+        "asof_capture_utc": doc["observed_at_utc"],
+        "method": "MONEYNESS_BUCKET_SKEW_NOT_25_DELTA",
+        "nearest": nearest,
+        "common_expiry_coverage": {
+            h: all(v[h]["within_window"] for v in nearest.values())
+            and len({v[h]["expiry_utc"] for v in nearest.values()}) == 1
+            for h in ("7d", "30d")
+        },
         "source_sha256": digest,
     }
 
