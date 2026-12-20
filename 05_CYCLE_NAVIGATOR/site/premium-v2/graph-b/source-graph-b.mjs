@@ -544,6 +544,60 @@ async function getJson(url){
  if(!r.ok)throw Error('PUBLIC_FEED_HTTP_'+r.status);
  return r.json();
 }
+// The same-origin History document has a hash-pinned renderer and reads its
+// timeline once. Refresh only an already loaded, older preview. Its displayed
+// labels can skip a redundant read, but cannot establish a source identity.
+async function refreshHistory(selectedGraph,snapshot,options,request){
+ let doc;
+ try{
+  const frame=$('cn-graph-history-preview');
+  doc=frame?.contentDocument;
+  const shown=doc?.querySelector('#archive tr td')?.textContent;
+  if(!/^20\d\d-W\d\d$/.test(shown))return;
+  // History always charts BTC, even while the user is inspecting ETH.
+  const next=selectedGraph.asset==='BTC'?selectedGraph:readOfficialGraphB(snapshot,'BTC',options);
+  const week=next.forecast_week,issue=next.public_issue_number,through=next.last_observed_at_utc;
+  if(next.source_status!=='SOURCE_BOUNDED'||next.forecast_status!=='SOURCE_ISSUED'||!week||shown>week||!next.first_known_frozen_at_utc)return;
+  const stamp=through?new Date(through).toISOString().slice(0,16).replace('T',' ')+' UTC':null;
+  if(shown===week&&(!stamp||doc.getElementById('last-time')?.textContent.includes(stamp)))return;
+  const history=await getJson(new URL('graph-history/timeline.json',sourceUrl));
+  if(request!==requestGeneration||frame.contentDocument!==doc)return;
+  const rows=history?.weeks,row=Array.isArray(rows)?rows.at(-1):null;
+  if(history?.contract!=='CN_GRAPH_HISTORY_TIMELINE_v1'||history.actual_unit!=='USDT'||
+     row?.week!==week||row.public_issue_number!==issue||row.issued_at_utc!==next.first_known_frozen_at_utc||
+     rows.filter(w=>w.week===week||w.public_issue_number===issue).length!==1||
+     row.forecast_status!=='PUBLISHED'||row.forecast_model_declared_quote!=='USDT'||
+     !/^[0-9a-f]{64}$/.test(row.source_sha256)||!Array.isArray(row.forecast)||row.forecast.length!==7||
+     !row.forecast.every((p,i)=>['day','low','high','expected_close'].every(k=>p?.[k]===next.forecast[i][k]))||
+     !Array.isArray(history.actual)||(through&&(history.actual.at(-1)?.time!==through||
+       history.actual.at(-1).close!==next.hourly_observations.at(-1).value)))
+   throw Error('HISTORY_PENDING');
+  const period=doc.getElementById('period'),scroll=doc.getElementById('scroll');
+  const selection=period.value,offset=scroll.scrollLeft,follow=offset+scroll.clientWidth>=scroll.scrollWidth-2;
+  const focused=document.activeElement===frame&&doc.activeElement===period;
+  frame.addEventListener('load',()=>{
+   const page=frame.contentDocument,archive=page?.getElementById('archive');
+   if(!archive)return;
+   const restore=()=>{
+    const select=page.getElementById('period'),track=page.getElementById('scroll');
+    if(!select||!track)return;
+    if(select.value!==selection){select.value=selection;select.dispatchEvent(new Event('change'))}
+    track.scrollLeft=follow?track.scrollWidth-track.clientWidth:offset;
+    if(focused&&document.activeElement===frame)select.focus({preventScroll:true});
+   };
+   // The inline module may finish its own asynchronous timeline read after load.
+   if(page.querySelector('#archive tr td')?.textContent===week)restore();
+   else{
+    const observer=new MutationObserver(()=>{observer.disconnect();restore()});
+    observer.observe(archive,{childList:true});
+   }
+  },{once:true});
+  frame.contentWindow.location.reload();
+ }catch{
+  const note=doc?.getElementById('notice');
+  if(note&&request===requestGeneration)note.textContent='Grafhistorikken afventer opdatering. Den tidligere historik vises med sit oprindelige tidspunkt.';
+ }
+}
 async function refresh({background=false}={}){
  const request=++requestGeneration,selected=asset;
  const oldMax=Number($('hour-slider')?.max||0);
@@ -559,7 +613,8 @@ async function refresh({background=false}={}){
   // v2.5.1: lineage is optional in the adapter; a missing/invalid lineage file must not blank the chart.
   const [snapshot,lineage]=await Promise.all([getJson(sourceUrl),getJson(lineageUrl).catch(()=>null)]);
   if(request!==requestGeneration||selected!==asset)return;
-  const next=readOfficialGraphB(snapshot,selected,{now_utc:new Date().toISOString(),publication_lineage:lineage});
+  const options={now_utc:new Date().toISOString(),publication_lineage:lineage};
+  const next=readOfficialGraphB(snapshot,selected,options);
   if(next.asset!==asset)return;
   if(staleTimer!==null){clearTimeout(staleTimer);staleTimer=null;}
   model=next;
@@ -584,15 +639,7 @@ async function refresh({background=false}={}){
   const latestHour=Number.isFinite(start)&&Number.isFinite(end)?
    Math.max(0,Math.min(168,Math.floor((end-start)/HOUR))):0;
   sliderHour=background&&!followLatest?Math.min(replayHour,latestHour):latestHour;
-  // The already-loaded same-origin preview reads its own timeline. Pass only
-  // the source identity and clock, never prices, and keep it optional.
-  if(next.source_status==='SOURCE_BOUNDED'){
-   try{
-    $('cn-graph-history-preview')?.contentDocument?.dispatchEvent(new CustomEvent('cn:graphsource',{detail:{
-     week:next.forecast_week,issue:next.public_issue_number,issued:next.first_known_frozen_at_utc,through:next.last_observed_at_utc
-    }}));
-   }catch{/* An unavailable frame must never interrupt the main graph. */}
-  }
+  if(next.source_status==='SOURCE_BOUNDED')void refreshHistory(next,snapshot,options,request);
  }catch{
   if(request!==requestGeneration||selected!==asset)return;
   clearPlaying();

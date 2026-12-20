@@ -78,7 +78,7 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
  let fetchImpl=fetcher||((url)=>Promise.resolve({ok:true,json:async()=>String(url).endsWith('compass.json')?compass():String(url).endsWith('publication-lineage.json')?null:latest}));
  class Clock extends Date {constructor(...args){super(...(args.length?args:[now]))} static now(){return now}}
  const context={document:doc,window:{addEventListener(){},matchMedia:()=>({matches:false})},
-  fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail}},
+  fetch:(...args)=>fetchImpl(...args),URL,Date:Clock,Intl,AbortSignal,Event,CustomEvent:class{constructor(type){this.type=type}},
   setTimeout:timer,clearTimeout:id=>timers.delete(id),setInterval:timer,clearInterval:id=>timers.delete(id),
   readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,renderCompletedForecast,renderHistoryStrip,
   SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,
@@ -314,22 +314,60 @@ test('P2-C failed Proof source exposes unavailable freshness, no leftover score'
  assert.equal(h.get('proof-status').textContent,'SOURCE MISSING');
  assert.equal(h.get('proof-windows').children.length,0);
 });
-test('Graph signals only source identity to an existing preview, independent of optional frame access',async()=>{
- const latest=snapshot(),events=[];
- const h=await harness('./graph-b/source-graph-b.mjs',{latest});
+test('Graph updates one loaded preview only for a matching timeline and keeps frame failures isolated',async()=>{
+ const latest=snapshot(),live=latest.public_live_precision;
+ live.price_quote_labels={contract:'CN_PUBLIC_PRICE_QUOTE_LABELS_v1',actual_native_spot:{BTC:'USDT',ETH:'USDT'},
+  forecast_model_declared:{BTC:'USDT',ETH:'USDT'},conversion_applied:false,proof_authority:false,comparison_precision_eligible:false};
+ const points=Array.from({length:7},(_,i)=>({day:i+1,expected_close:81000+i,low:80000,high:90000}));
+ live.daily_price_path.BTC={status:'PUBLISHED',points};
+ const row={week:live.forecast_week,public_issue_number:30,issued_at_utc:live.frozen_at_utc,forecast_status:'PUBLISHED',
+  source_sha256:'a'.repeat(64),forecast_model_declared_quote:'USDT',forecast:points};
+ const timeline={contract:'CN_GRAPH_HISTORY_TIMELINE_v1',actual_unit:'USDT',weeks:[row],actual:[{time:live.live_as_of_utc,close:80168}]};
+ let board=timeline,loads=0,reads=0,shown='2026-W42',clock='';
+ const fetcher=async url=>{
+  if(String(url).endsWith('/data/graph-history/timeline.json')){
+   reads++;const response=board;return {ok:true,json:async()=>response};
+  }
+  return {ok:true,json:async()=>String(url).endsWith('latest.json')?latest:null};
+ };
+ const h=await harness('./graph-b/source-graph-b.mjs',{latest,fetcher});
  const frame=h.get('cn-graph-history-preview');
- frame.contentDocument={dispatchEvent:e=>events.push(e)};
+ const period={value:'all',dispatchEvent(){}},scroll={scrollWidth:940,scrollLeft:41,clientWidth:390},notice={};
+ const doc={querySelector:q=>q==='#archive tr td'?{textContent:shown}:null,
+  getElementById:id=>({period,scroll,notice,archive:{},'last-time':{textContent:clock}})[id]};
+ frame.contentDocument=doc;
+ frame.contentWindow={location:{reload(){
+  loads++;shown=row.week;clock='Seneste registrerede timeluk · 2026-10-26 00:00 UTC';
+  period.value='10';scroll.scrollLeft=0;frame.listeners.load();
+ }}};
  const refresh=async()=>{h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
- await refresh();
- assert.equal(events.length,1);assert.equal(events[0].type,'cn:graphsource');
- assert.deepEqual({...events[0].detail},{week:'2026-W43',issue:30,issued:latest.public_live_precision.frozen_at_utc,
-  through:latest.public_live_precision.live_as_of_utc});
+ assert.equal(reads,0,'a lazy frame has no extra startup read');
+ for(const bad of [{forecast:row.forecast.slice(1)},{forecast:[...points.slice(0,6),{...points[6],expected_close:81008}]},
+  {public_issue_number:31},{forecast_model_declared_quote:'USD'},
+  {issued_at_utc:'2026-10-19T00:00:00Z'},{source_sha256:''},{forecast_status:'UNAVAILABLE'}]){
+  board={...timeline,weeks:[{...row,...bad}]};await refresh();
+  assert.equal(loads,0);
+ }
+ for(const bad of [{actual:[]},{actual:[{time:live.live_as_of_utc,close:42}]},{actual_unit:'USD'},{weeks:[row,row]},{contract:'invalid'}]){
+  board={...timeline,...bad};await refresh();assert.equal(loads,0);
+ }
+ assert.match(notice.textContent,/afventer opdatering/);
+ let release;board=new Promise(resolve=>{release=resolve});await refresh();
+ board=timeline;await refresh();
+ assert.equal(loads,1);assert.equal(period.value,'all');assert.equal(scroll.scrollLeft,41);
+ release(timeline);await h.settle();assert.equal(loads,1);
+ const count=reads;await refresh();assert.equal(reads,count,'no extra read for a current chart');
+ // Switching to ETH with a different last observation must not change the BTC timeline clock.
+ live.hourly_price_path.ETH.pop();
+ h.buttons.asset[1].click();await h.settle();
+ assert.equal(reads,count);assert.equal(loads,1);
+ h.buttons.asset[0].click();await h.settle();
  Object.defineProperty(frame,'contentDocument',{get(){throw Error('OPTIONAL_FRAME_UNAVAILABLE')},configurable:true});
  await refresh();assert.equal(h.get('variant-panel').dataset.freshness,'fresh');
- Object.defineProperty(frame,'contentDocument',{value:{dispatchEvent:e=>events.push(e)}});
+ Object.defineProperty(frame,'contentDocument',{value:doc});shown='2026-W42';
  h.setFetch(async()=>{throw Error('OFFLINE')});await refresh();
  h.setFetch(async()=>({ok:true,json:async()=>({})}));await refresh();
- assert.equal(events.length,1,'no signals from transport fallback or rejected input');
+ assert.equal(loads,1,'no reload from transport fallback or rejected input');
 });
 test('Graph missing selected prices shows no borrowed quote and disables replay',async()=>{
  const latest=snapshot();latest.public_live_precision.hourly_price_path.BTC=[];

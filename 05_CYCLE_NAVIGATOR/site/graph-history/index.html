@@ -145,12 +145,12 @@ function smoothPath(points,xf,yf){
  for(let i=0;i<n-1;i++){const h=dx[i]/3;d+=' C'+(p[i][0]+h).toFixed(1)+','+(p[i][1]+t[i]*h).toFixed(1)+' '+(p[i+1][0]-h).toFixed(1)+','+(p[i+1][1]-t[i+1]*h).toFixed(1)+' '+p[i+1][0].toFixed(1)+','+p[i+1][1].toFixed(1);}
  return d+' ';
 }
-function comparableOriginal(w,unit=data?.actual_unit){
+function comparableOriginal(w){
  // Graph history is USDT-native. A model-declared USD or unknown weekly
  // quote cannot share a USDT price axis without a source-owned FX conversion.
  const monday=isoWeekStart(w?.week);
  const issued=Date.parse(w?.issued_at_utc||''),first=Date.parse(w?.first_eligible_utc||'');
- return unit==='USDT'&&w?.forecast_model_declared_quote==='USDT'&&
+ return data?.actual_unit==='USDT'&&w?.forecast_model_declared_quote==='USDT'&&
    w?.forecast_status==='PUBLISHED'&&/^[0-9a-f]{64}$/.test(w?.source_sha256||'')&&
    Number.isFinite(monday)&&Number.isFinite(issued)&&Number.isFinite(first)&&
    monday<=issued&&issued<first&&issued<monday+DAY&&first<monday+7*DAY&&
@@ -243,7 +243,7 @@ function draw(){
  }
 function table(){
  $('weeks').textContent=data.weeks.length;
- $('forecasts').textContent=data.weeks.filter(w=>comparableOriginal(w)).length;
+ $('forecasts').textContent=data.weeks.filter(comparableOriginal).length;
  $('hours').textContent=data.actual.length.toLocaleString('da-DK');
  const body=$('archive');body.replaceChildren();
  for(const w of [...data.weeks].reverse()){
@@ -257,54 +257,25 @@ function table(){
  }
  if(!data.weeks.length){const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=3;td.textContent='Starter mandag 9. november 2026 med første kildeverificerede W46-dagsprognose';tr.append(td);body.append(tr);}
 }
-// A loaded preview can outlive a weekly publication. Only the existing graph
-// recheck can request another read, always from this page's own public URL.
-let generation=0,behind=false;
-const delayed='Grafhistorikken afventer opdatering. Den tidligere historik vises med sit oprindelige tidspunkt.';
-function matches(timeline,source){
- const last=timeline?.weeks.at(-1),through=Date.parse(source.through);
- return last?.week===source.week&&last.public_issue_number===source.issue&&last.issued_at_utc===source.issued&&
-  (!Number.isFinite(through)||Date.parse(timeline.actual.at(-1)?.time)>=through);
-}
-async function loadHistory(source){
- const request=++generation;
- try {
+$('period').addEventListener('change',draw);
+try {
  const resp=await fetch(URL,{cache:'no-store'});
  if(!resp.ok)throw Error('Kildedata kan ikke hentes');
  const value=await resp.json();
- if(request!==generation)return;
  if(value?.contract!=='CN_GRAPH_HISTORY_TIMELINE_v1'||!Array.isArray(value.weeks)||!Array.isArray(value.actual))throw Error('Ugyldig historikkontrakt');
- let next=value;
+ data=value;
  // Only a weekly source-issued BLUE 7/7 forecast earns a place in the site
  // history. Older actual-only weeks remain in the immutable archive, not UI.
- if(value.start_week==='2026-W46'){
-  const visible=value.weeks.filter(w=>w.week>='2026-W46'&&comparableOriginal(w,value.actual_unit));
-  next={...value,weeks:visible,first_honest_midweek_research:null,
-   actual:value.actual.filter(p=>visible.some(w=>{
+ if(data.start_week==='2026-W46'){
+  const visible=data.weeks.filter(w=>w.week>='2026-W46'&&comparableOriginal(w));
+  data={...data,weeks:visible,first_honest_midweek_research:null,
+   actual:data.actual.filter(p=>visible.some(w=>{
     const t=Date.parse(p.time),start=isoWeekStart(w.week);
     return Number.isFinite(t)&&t>start&&t<=start+7*DAY;
    }))};
  }
- if(source&&(next.start_week!=='2026-W46'||!matches(next,source)||
-   value.weeks.filter(w=>w.week===source.week||w.public_issue_number===source.issue).length!==1||
-   data?.weeks.some((old,i)=>old.week!==next.weeks[i]?.week||old.source_sha256!==next.weeks[i]?.source_sha256)))
-   throw Error('Afventer samme udstedelse');
- const follow=!data||scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-2;
- data=next;behind=false;
- table();draw();if(follow)scroll.scrollLeft=scroll.scrollWidth-scroll.clientWidth;
- }catch(error){
-  if(request!==generation)return;
-  if(data){behind=true;$('notice').textContent=delayed;return}
-  $('notice').textContent='Grafhistorikken er utilgængelig. Sidste verificerede data er ikke blevet erstattet med estimerede kurser.';
-  svgText(28,100,'Kildedata utilgængelige',18);
- }
-}
-$('period').addEventListener('change',()=>{draw();if(behind)$('notice').textContent=delayed});
-document.addEventListener('cn:graphsource',({detail})=>{
- if(!detail?.week||!Number.isInteger(detail.issue)||!detail.issued||matches(data,detail))return;
- return loadHistory(detail);
-});
-await loadHistory();
+ table();draw();scroll.scrollLeft=scroll.scrollWidth-scroll.clientWidth;
+}catch(error){$('notice').textContent='Grafhistorikken er utilgængelig. Sidste verificerede data er ikke blevet erstattet med estimerede kurser.'; svgText(28,100,'Kildedata utilgængelige',18);}
 </script>
 </body>
 </html>
