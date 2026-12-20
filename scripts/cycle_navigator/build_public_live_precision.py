@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -127,6 +128,28 @@ def load_range_rows(root: Path, public_issue: int, forecast_week: str) -> list[d
     return rows
 
 
+def verify_intraday_prices(rows: list[dict[str, Any]], intraday: dict[str, Any]) -> None:
+    """Check selected ledger prices against the hash-verified freeze, before scoring."""
+    price = r"((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)"
+    for row in rows:
+        asset, window = row["asset"], row["window"]
+        error = f"public_live_precision_range_freeze_mismatch:{asset}:{window}"
+        text = intraday.get(window)
+        if not isinstance(text, str):
+            raise SystemExit(error)
+        # Bind one complete issuer range, never a wrapped asset or partial number.
+        matches = re.findall(
+            rf"(?<!\w){asset}\s*\$?{price}\s*[–-]\s*\$?{price}(?!\w|[.,]\d)", text, re.I,
+        )
+        if len(matches) != 1:
+            raise SystemExit(error)
+        low, high = (float(value.replace(",", "")) for value in matches[0])
+        prices = (row.get("forecast_low"), row.get("forecast_high"))
+        if (not all(type(v) in (int, float) for v in prices)
+                or not 0 < low < high < math.inf or prices != (low, high)):
+            raise SystemExit(error)
+
+
 def fmt_iso(stamp: datetime | None) -> str | None:
     if stamp is None:
         return None
@@ -143,13 +166,35 @@ def window_bounds(year: int, week: int) -> dict[str, tuple[datetime, datetime]]:
 
 
 def scoring_start_for_window(receipt: dict[str, Any], window: str, start: datetime) -> datetime:
-    policy = str(receipt.get("score_window_policy") or "LEGACY_WEEK_BOUNDARY_v1")
-    if policy != "FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1" or window != "day_1_2":
+    if window != "day_1_2":
         return start
-    value = str(receipt.get("scoring_valid_from_utc") or "")
-    if not value:
-        raise SystemExit("public_live_precision_scoring_valid_from_missing")
-    return max(start, parse_utc(value))
+    # public_scorecards/README.md: only the migrated W40 receipt used week start.
+    if start.isocalendar()[:2] == (2026, 40):
+        if "score_window_policy" in receipt or "scoring_valid_from_utc" in receipt:
+            raise SystemExit("public_live_precision_migration_clock_conflict")
+        return start
+    if receipt.get("score_window_policy") != "FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1":
+        raise SystemExit("public_live_precision_scoring_policy_invalid")
+    # Use the site issue clock, including W46's amended issue, not the range ledger.
+    frozen = receipt.get("frozen_unix")
+    monday = int(start.timestamp())
+    if type(frozen) is not int or not monday <= frozen < monday + 2 * 86400:
+        raise SystemExit("public_live_precision_freeze_clock_invalid")
+    issued = datetime.fromtimestamp(frozen, timezone.utc)
+    product = receipt.get("daily_product_acceptance")
+    if product is not None:
+        if not isinstance(product, dict):
+            raise SystemExit("public_live_precision_product_clock_invalid")
+        try:
+            issued = verified_product_clock(receipt, product)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise SystemExit(str(exc)) from exc
+    eligible = issued.replace(minute=0, second=0, microsecond=0)
+    if eligible < issued:
+        eligible += timedelta(hours=1)
+    if receipt.get("scoring_valid_from_utc") != fmt_iso(eligible):
+        raise SystemExit("public_live_precision_scoring_valid_from_mismatch")
+    return eligible
 
 
 def numeric(row: dict[str, str], key: str) -> float | None:
@@ -237,28 +282,43 @@ def public_hourly_price_path(
 
 def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
     archive = dist_data / "public-freezes"
-    archive.mkdir(parents=True, exist_ok=True)
+    # Stage in memory: a later invalid week must not leave a partially updated public bundle.
+    exports: dict[Path, dict[str, Any]] = {}
     index: list[dict[str, Any]] = []
     for receipt_path in sorted((root / "05_CYCLE_NAVIGATOR/weekly").glob("*/W*/" + RECEIPT)):
-        try:
-            receipt = read_json(receipt_path)
-        except Exception:
-            continue
-        if receipt.get("contract") != "CN_SITE_PUBLIC_FREEZE_RECEIPT_v1":
-            continue
         year = receipt_path.parent.parent.name
         week = receipt_path.parent.name
-        issue = int(receipt.get("public_issue_number", 0) or 0)
-        if issue <= 0:
-            continue
-        rel_dir = archive / year / week
-        rel_dir.mkdir(parents=True, exist_ok=True)
-        out = rel_dir / f"CN{issue}_PUBLIC_FREEZE.json"
+        forecast_week = f"{year}-{week}"
+        freeze_path = receipt_path.with_name("CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
+        binding_path = receipt_path.with_name("CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json")
+        try:
+            receipt = read_json(receipt_path)
+            binding = read_json(binding_path)
+            raw = freeze_path.read_bytes()
+            freeze = json.loads(raw)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"public_freeze_archive_unreadable:{forecast_week}") from exc
+        if (not all(isinstance(v, dict) for v in (receipt, binding, freeze))
+                or receipt.get("contract") != "CN_SITE_PUBLIC_FREEZE_RECEIPT_v1"
+                or binding.get("contract") != "CN_PUBLIC_SERIES_BINDING_v1"
+                or receipt.get("forecast_week") != forecast_week or binding.get("forecast_week") != forecast_week
+                or receipt.get("source_binding_path") != str(binding_path.relative_to(root))
+                or binding.get("site_publication_receipt") != str(receipt_path.relative_to(root))
+                or receipt.get("source_forecast_freeze_path") != str(freeze_path.relative_to(root))
+                or receipt.get("source_forecast_freeze_sha256") != sha256_bytes(raw)):
+            raise SystemExit(f"public_freeze_archive_source_mismatch:{forecast_week}")
+        for key in ("public_issue_number", "machine_issue_number"):
+            if (type(receipt.get(key)) is not int or receipt[key] <= 0
+                    or type(binding.get(key)) is not int or binding[key] != receipt[key]):
+                raise SystemExit(f"public_freeze_archive_identity_mismatch:{forecast_week}")
+        issue = receipt["public_issue_number"]
+        out = archive / year / week / f"CN{issue}_PUBLIC_FREEZE.json"
         payload = dict(receipt)
-        freeze_rel = str(receipt.get("source_forecast_freeze_path") or "")
-        freeze = read_json(root / freeze_rel) if freeze_rel.startswith("05_CYCLE_NAVIGATOR/weekly/") and ".." not in freeze_rel else {}
-        forecast_week = str(receipt.get("forecast_week") or "")
         range_rows = load_range_rows(root, issue, forecast_week)
+        intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
+        verify_intraday_prices(range_rows, intraday)
+        monday = window_bounds(int(year), int(week[1:]))["day_1_2"][0]
+        scoring_start_for_window(receipt, "day_1_2", monday)
         payload["public_frozen_price_ranges"] = {
             "score_family": "PRICE_RANGE_PRECISION",
             "formula": FORMULA,
@@ -276,7 +336,6 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
                 "ETH": {"low": freeze.get("eth_range_low"), "high": freeze.get("eth_range_high")},
             },
         }
-        intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
         payload["public_frozen_sequence"] = [
             {
                 "window": window,
@@ -286,7 +345,7 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
             for window in ("day_1_2", "day_3_4", "day_5_7")
         ]
         payload["archive_path"] = f"data/public-freezes/{year}/{week}/CN{issue}_PUBLIC_FREEZE.json"
-        out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+        exports[out] = payload
         index.append({
             "public_issue_number": issue,
             "forecast_week": receipt.get("forecast_week"),
@@ -295,6 +354,10 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
             "record_kind": "MIGRATED_VERIFIED_FREEZE" if receipt.get("migration_note") else "SITE_NATIVE_SOURCE_OF_RECORD",
             "path": payload["archive_path"],
         })
+    archive.mkdir(parents=True, exist_ok=True)
+    for out, payload in exports.items():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     (archive / "index.json").write_text(json.dumps({
         "contract": "CN_SITE_PUBLIC_FREEZE_INDEX_v1",
         "authority": "PUBLIC_FORECAST_ACCOUNTABILITY_ONLY_NO_MARKET_OR_PORTFOLIO_AUTHORITY",
@@ -346,6 +409,7 @@ def main() -> None:
 
     ledger_rows = load_range_rows(root, public_issue, forecast_week)
     frozen_intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
+    verify_intraday_prices(ledger_rows, frozen_intraday)
     daily_path = validate_daily_path(freeze.get("daily_price_path"), freeze, iso_year, iso_week)
     daily_ranges = validate_daily_range_plan(freeze.get("daily_range_plan"), freeze, iso_year, iso_week)
     hourly = load_hourly_rows(root, iso_year, iso_week)
@@ -523,9 +587,8 @@ def main() -> None:
         "finalization_rule": "Final score locks only after 168h weekly actuals and canonical weekly settlement.",
         "x_distribution_required": False,
     }
-    dist_latest.write_text(json.dumps(snapshot, indent=2) + "\n")
-
     archive_count = copy_public_freeze_archive(root, dist_latest.parent)
+    dist_latest.write_text(json.dumps(snapshot, indent=2) + "\n")
     print(json.dumps({
         "status": "PASS",
         "public_issue_number": public_issue,
