@@ -581,8 +581,20 @@ function historyMarkers(page,forecast,actual=null){
  if(!actual)return true;
  const path=page.querySelector('#plot path[stroke="#099866"]')?.getAttribute('d');
  if(typeof path!=='string')return false;
- const closes=Array.from(path.matchAll(/[ML][\d.]+,([\d.]+)/g),m=>Number(m[1]));
- return closes.length===actual.length&&closes.every((at,i)=>matches(at,actual[i].close));
+ // A duplicated or shifted hour can leave every close unchanged but move
+ // the line or introduce a false break. Compare the pinned renderer's time
+ // scale and its gap rule, including genuine missing hours in older weeks.
+ const weeks=historyWeeks(page).reverse(),start=mondayOf(weeks[0]),end=mondayOf(weeks.at(-1))+7*DAY;
+ const width=Number(page.getElementById('plot')?.getAttribute('width'));
+ if(!(width>=320&&end>start)||dots.length!==7*weeks.length)return false;
+ const x=time=>(78+(time-start)/(end-start)*(width-78-25)).toFixed(1);
+ if(!dots.every((dot,i)=>dot.getAttribute('cx')===x(mondayOf(weeks[Math.floor(i/7)])+(i%7+1)*DAY)))return false;
+ const points=path.trim().split(/\s+/).filter(Boolean);
+ return points.length===actual.length&&points.every((point,i)=>{
+  const at=Date.parse(actual[i].time),move=!i||at-Date.parse(actual[i-1].time)>1.5*HOUR;
+  const [stamp,price]=point.split(',');
+  return stamp===(move?'M':'L')+x(at)&&matches(Number(price),actual[i].close);
+ });
 }
 // A forecast digest does not cover historical hourly prices. Keep an
 // independent, earlier timeline read for the lifetime of each mounted chart.
@@ -820,10 +832,18 @@ async function refreshHistory(selectedGraph,snapshot,options,request){
 // A later request can still hit an older CDN copy. Keep only the clocks, not
 // quotes to display after a source rejection or across an asset change.
 let graphClock=null;
-function invalidGraphIdentity(next){
+function invalidGraphIdentity(next,snapshot){
  const issue=next.public_issue_number,week=next.forecast_week;
+ const pointer=snapshot?.pointer,site=snapshot?.public_series?.latest_site_freeze;
+ // The optional publication-lineage file cannot arbitrate a disagreement
+ // between the explicit identities inside latest.json itself.
  return next.source_status==='SOURCE_BOUNDED'&&(
   !Number.isInteger(issue)||issue<1||issue>=10000||mondayOf(week)!==Date.parse(next.bands[0].window_start_utc)||
+  (site&&(site.forecast_week!==week||site.public_issue_number!==issue))||
+  (pointer&&(pointer.public_issue_number!==issue||pointer.iso_year!==Number(week.slice(0,4))||
+    pointer.iso_week!==Number(week.slice(-2))||
+    [snapshot.package?.issue_number,snapshot.public_series?.current_public_projection?.machine_issue_number,site?.machine_issue_number]
+     .some(machine=>machine!==undefined&&machine!==pointer.issue_number)))||
   (graphClock&&((week===graphClock.week)!==(issue===graphClock.issue)||
     (week<graphClock.week)!==(issue<graphClock.issue))));
 }
@@ -864,7 +884,7 @@ async function refresh({background=false}={}){
   const options={now_utc:new Date().toISOString(),publication_lineage:lineage};
   const next=readOfficialGraphB(snapshot,selected,options);
   if(next.asset!==asset)return;
-  if(invalidGraphIdentity(next)){
+  if(invalidGraphIdentity(next,snapshot)){
    clearPlaying();
    if(staleTimer!==null){clearTimeout(staleTimer);staleTimer=null}
    model=null;sliderHour=0;plot();return;

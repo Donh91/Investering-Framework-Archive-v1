@@ -3,10 +3,52 @@
  * Source owner: public CN live_precision only.
  * Edge claims and accuracy are a separate, independent score family.
  */
+import {liveHold,weekStart} from './score-disposition.mjs';
 const WINS=['day_1_2','day_3_4','day_5_7'];
 const valid=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100;
 const safePos=x=>typeof x==='number'&&Number.isFinite(x)&&x>0;
 const parse=x=>typeof x==='string'?Date.parse(x):NaN;
+const HOUR=3600000;
+// The first issue can already contain closes from before its freeze. Only
+// observed hours after the scoring boundary can support an interim number.
+// Validate the producer's evidence, never calculate a replacement score.
+function observedWindow(snapshot,id,w,rows){
+ const m=snapshot.public_live_precision,path=m.hourly_price_path;
+ const start=weekStart(m.forecast_week),issued=parse(m.frozen_at_utc),cutoff=parse(m.live_as_of_utc);
+ const first=parse(m.scoring_valid_from_utc),i=WINS.indexOf(id);
+ const begin=start+i*48*HOUR,from=i===0?first:begin,end=i===2?start+168*HOUR:begin+48*HOUR;
+ const count=(Math.min(end,cutoff)-from)/HOUR;
+ if(!(start<=issued&&first===Math.ceil(issued/HOUR)*HOUR&&first<start+48*HOUR&&
+     cutoff<=start+168*HOUR&&cutoff<=parse(snapshot.generated_at)&&Number.isInteger(count)&&count>0)||
+    snapshot.public_series.contract!=='CN_PUBLIC_SERIES_INDEX_v1'||!snapshot.pointer||
+    !/^[a-f0-9]{64}$/i.test(m.freeze_sha256)||
+    m.freeze_receipt_public_path!=='data/public-freezes/'+m.forecast_week.replace('-','/')+'/CN'+m.public_issue_number+'_PUBLIC_FREEZE.json'||
+    m.score_window_policy!=='FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1'||
+    path?.contract!=='CN_PUBLIC_HOURLY_PRICE_PATH_v1'||path.source!=='HOURLY_SPOT_PASS_ONLY'||
+    path.semantics!=='OBSERVED_HOURLY_CLOSE_NOT_A_PROSPECTIVE_FORECAST'||
+    path.forecast_week!==m.forecast_week||path.public_issue_number!==m.public_issue_number||
+    path.observed_through_utc!==m.live_as_of_utc||parse(w.window_start_utc)!==begin||
+    parse(w.scoring_start_utc)!==from||parse(w.window_end_utc)!==end||
+    w.observed_hours!==count||w.expected_hours_so_far!==count||w.expected_hours_final!==(end-from)/HOUR||
+    w.rows_scored!==2||w.rows_total!==2||m.rows.length!==6||m.final_row_count!==6||
+    m.scored_rows!==m.rows.filter(r=>valid(r?.score_to_date)).length)return false;
+ return rows.every(row=>{
+  if(row.window_phase!==w.phase||row.hourly_rows_observed!==count||row.hourly_rows_expected_so_far!==count||
+     row.coverage_complete_to_date!==true||!valid(row.score_to_date)||
+     !safePos(row.actual_low_to_date)||!safePos(row.actual_high_to_date)||row.actual_low_to_date>row.actual_high_to_date||
+     !Array.isArray(path[row.asset])||path[row.asset].length>168)return false;
+  let previous=start,seen=0;
+  for(const p of path[row.asset]){
+   const time=parse(p?.observed_at_utc);
+   if(!(time>previous&&time<=cutoff&&time%HOUR===0&&safePos(p.close)))return false;
+   previous=time;
+   if(time<=from||time>end)continue;
+   if(p.close<row.actual_low_to_date||p.close>row.actual_high_to_date)return false;
+   seen++;
+  }
+  return seen===count;
+ });
+}
 function gone(reason){return{contract:'CN_PREMIUM_V2_PRICE_RANGE_PROOF_v1',
  status:'UNAVAILABLE',reason,window_items:[],price_range_family:null,public_issue_number:null,
  forecast_week:null,score_sealed:false,proof_sealed:false}}
@@ -22,8 +64,9 @@ export function sourceOnlyPriceRangeProof(snapshot,{now_utc}={}){
     m.formula!=='70pct_containment_plus_30pct_jaccard')
    return bad('LIVE_SOURCE_OR_SCORE_FAMILY_UNVERIFIED');
  const issued=parse(m.frozen_at_utc),first=parse(m.scoring_valid_from_utc),cutoff=parse(m.live_as_of_utc);
- if(!Number.isFinite(issued)||!Number.isFinite(first)||issued>=first||
+ if(!Number.isFinite(issued)||!Number.isFinite(first)||issued>first||
     !Number.isFinite(cutoff)||cutoff>now)return bad('ISSUANCE_OR_OBSERVATION_CLOCK_UNVERIFIED');
+ const hold=liveHold(snapshot);
  const freshnessSlaMinutes=Math.max(30,Number(m.freshness_sla_minutes)||90);
  const results=[];
  for(const id of WINS){
@@ -49,8 +92,10 @@ export function sourceOnlyPriceRangeProof(snapshot,{now_utc}={}){
   const rows=['BTC','ETH'].map(asset=>(m.rows||[]).find(row=>row.asset===asset&&row.window===id));
   if(rows.some(row=>!row||!safePos(row.forecast_low)||!safePos(row.forecast_high)||
     row.forecast_low>=row.forecast_high))return bad('FROZEN_RANGE_INVALID');
-  const recorded=phase!=='PENDING'&&scored===2&&valid(w.score_to_date);
-  if(phase==='COMPLETE'&&!recorded)return bad('COMPLETE_SCORE_MISSING');
+  const reported=phase!=='PENDING'&&scored===2&&valid(w.score_to_date);
+  if(phase==='COMPLETE'&&!reported)return bad('COMPLETE_SCORE_MISSING');
+  const recorded=reported&&!hold&&count>0&&w.coverage_complete_to_date===true&&
+    (m.forecast_week<'2026-W52'||observedWindow(snapshot,id,w,rows));
   results.push({
    window:id,state:complete?'WINDOW_OBSERVED_COMPLETE':phase==='LIVE'?'WINDOW_IN_PROGRESS':'PENDING',
    start_utc:w.window_start_utc,end_utc:w.window_end_utc,
@@ -63,11 +108,12 @@ export function sourceOnlyPriceRangeProof(snapshot,{now_utc}={}){
    coverage_ratio:count/expected,
    observed_complete:complete,
    source_reported_score_to_date:recorded?w.score_to_date:null,
-   source_score_status:recorded?'SOURCE_REPORTED_NOT_INDEPENDENTLY_SEALED':'UNAVAILABLE'
+   source_score_status:recorded?'SOURCE_REPORTED_NOT_INDEPENDENTLY_SEALED':hold||'NOT_YET_SCORED'
   });
  }
  return {
   contract:'CN_PREMIUM_V2_PRICE_RANGE_PROOF_v1',status:'PROVISIONAL_SOURCE_READBACK',
+  score_hold:hold||(results.some(w=>w.source_reported_score_to_date!==null)?null:'NOT_YET_SCORED'),
   forecast_week:m.forecast_week,public_issue_number:m.public_issue_number,
   freeze_issued_at_utc:m.frozen_at_utc,scoring_valid_from_utc:m.scoring_valid_from_utc,
   live_as_of_utc:m.live_as_of_utc,

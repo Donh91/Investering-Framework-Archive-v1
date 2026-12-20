@@ -5,6 +5,7 @@
  * Never reads public_series.latest_published (last optional X post) or range_score
  * (a separately maintained pointer that can lag); those are not the completed week.
  */
+import {faultSlotsThrough,settledHold,unscoredLabel} from './score-disposition.mjs';
 const WEEK=/^\d{4}-W\d{2}$/;
 const pct=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=100;
 const off=reason=>({contract:'CN_PREMIUM_V2_COMPLETED_FORECAST_v1',state:'UNAVAILABLE',reason});
@@ -39,7 +40,7 @@ export function completedForecastReceipt(snapshot){
   proof_sealed:false};
 }
 /** Renders into a host element; the host is created after #proof-windows when absent. */
-export function renderCompletedForecast(doc,snapshot,lang='da'){
+export function renderCompletedForecast(doc,snapshot,lang='da',now=Date.now()){
  const en=lang==='en',t=(da,e)=>en?e:da;
  let host=doc.getElementById('proof-completed');
  if(!host){
@@ -54,6 +55,26 @@ export function renderCompletedForecast(doc,snapshot,lang='da'){
  host.replaceChildren();host.dataset.state=m.state;
  host.setAttribute('aria-label',t('Senest afsluttede uge','Last completed week'));
  const card=node('article','proof-window');card.dataset.status=m.state==='FINAL'?'complete':'pending';
+ // There can be a new freeze before the previous scorecard exists. Keep
+ // excluded weeks in that gap visible, without inserting a fictitious
+ // settlement into the scoreboard or changing its newest raw identity.
+ if(m.state==='FINAL'){
+  const open=snapshot.public_series.current_public_projection;
+  for(const slot of faultSlotsThrough(open,[])){
+   if(slot.public_issue_number<=m.public_issue_number||slot.forecast_week<=m.forecast_week)continue;
+   const gap=node('p','proof-history-note','CN #'+slot.public_issue_number+' · '+slot.forecast_week+' · '+unscoredLabel(slot.score_hold,lang));
+   gap.dataset.state='unscored';host.append(gap);
+  }
+ }
+ const hold=m.state==='FINAL'&&settledHold(m,snapshot,now);
+ if(hold){
+  host.dataset.state='UNSCORED';card.dataset.status='unscored';
+  card.append(node('span','proof-kicker',t('SENESTE UGE I KILDEN','LATEST WEEK IN THE SOURCE')+' · CN #'+
+   m.public_issue_number+' · '+m.forecast_week));
+  card.append(node('p','',unscoredLabel(hold,lang)));
+  host.append(card);
+  return {state:'UNSCORED',forecast_week:m.forecast_week,public_issue_number:m.public_issue_number,score_hold:hold};
+ }
  if(m.state!=='FINAL'){
   card.append(node('span','proof-kicker',t('SENEST AFSLUTTEDE UGE','LAST COMPLETED WEEK')));
   card.append(node('strong','proof-score','—'));

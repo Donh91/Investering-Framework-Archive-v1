@@ -22,10 +22,11 @@ const snap=(done={public_issue_number:35,forecast_week:'2026-W48',price_range_sc
  current={public_issue_number:36,forecast_week:'2026-W49',publication_status:'X_READY_NOT_CONFIRMED_PUBLISHED'})=>
  ({schema:'CN_PUBLIC_SNAPSHOT_V2',public_series:{latest_completed_score:done,current_public_projection:current}});
 
-test('normal: the last eight completed weeks, oldest first, with the published scores unchanged',()=>{
+test('last eight published slots, oldest first, with eligible scores unchanged and named gaps',()=>{
  const m=completedWeeksStrip(board(),snap());
  assert.equal(m.state,'OK');assert.equal(HISTORY_STRIP_MAX,8);
- assert.deepEqual(m.weeks.map(w=>[w.public_issue_number,w.forecast_week,w.price_range_score,w.btc_score,w.eth_score]),LIVE.slice(1));
+ assert.deepEqual(m.weeks.slice(0,5).map(w=>[w.public_issue_number,w.forecast_week,w.price_range_score,w.btc_score,w.eth_score]),LIVE.slice(1,6));
+ assert.deepEqual(m.weeks.slice(5),LIVE.slice(6).map(([public_issue_number,forecast_week])=>({public_issue_number,forecast_week,score_hold:'SYSTEM_FAULT'})));
  // No derived number of any kind: no average, hit rate, held/missed class or rank.
  assert.equal(m.aggregate,null);assert.equal(m.score_family,'PRICE_RANGE_PRECISION');
  assert.deepEqual(Object.keys(m.weeks[0]).sort(),['btc_score','eth_score','forecast_week','price_range_score','public_issue_number']);
@@ -120,7 +121,10 @@ test('the checked-in public scoreboard yields a strip whose every number is prin
  assert.equal(m.weeks.at(-1).public_issue_number,last.cn);
  for(const w of m.weeks){
   const source=file.records.find(r=>r.cn===w.public_issue_number);
-  assert.equal(source.range_display,'Combined '+w.price_range_score+' · BTC '+w.btc_score+' · ETH '+w.eth_score);
+  if(w.score_hold){
+   assert.equal('price_range_score' in w||'btc_score' in w||'eth_score' in w,false);
+   if(w.public_issue_number>=33&&w.public_issue_number<=38)assert.equal(w.score_hold,'SYSTEM_FAULT');
+  }else assert.equal(source.range_display,'Combined '+w.price_range_score+' · BTC '+w.btc_score+' · ETH '+w.eth_score);
   assert.ok(source.provenance.includes('_'+w.forecast_week+'_'));
  }
 });
@@ -137,7 +141,7 @@ function dom({withHost=true,withAnchor=true}={}){
 }
 const flat=n=>[n.textContent,...n.children.flatMap(flat)].filter(Boolean);
 
-test('render: a labelled list in Danish and English, and the newest week marked',()=>{
+test('render: bilingual labelled gaps have no score, track, latest marker or score count',()=>{
  const doc=dom();
  const m=renderHistoryStrip(doc,board(),snap(),'da');
  const host=doc.ids['proof-history'];
@@ -145,24 +149,27 @@ test('render: a labelled list in Danish and English, and the newest week marked'
  assert.equal(host.attrs['aria-labelledby'],'proof-history-title');
  const [title,list,note]=host.children;
  assert.equal(title.tagName,'h3');assert.equal(title.id,'proof-history-title');
- assert.equal(title.textContent,'SENESTE 8 AFSLUTTEDE UGER · PRICE RANGE-PRÆCISION');
+ assert.equal(title.textContent,'UGEHISTORIK · PRICE RANGE-PRÆCISION');
  assert.equal(list.tagName,'ol');assert.equal(list.children.length,8);
  assert.equal(list.attrs['aria-label'],'Afsluttede uger fra 2026-W41 til 2026-W48, ældste først');
- assert.deepEqual(flat(list.children[7]),['W48','CN #35','55,11 %']);
+ assert.deepEqual(flat(list.children[7]),['W48','CN #35','Systemfejl – fallback, ikke scoret']);
  assert.deepEqual(flat(list.children[0]),['W41','CN #28','49,56 %']);
- assert.equal(list.children[7].dataset.latest,'true');assert.equal(list.children[6].dataset.latest,undefined);
+ for(const gap of list.children.slice(5)){
+  assert.equal(gap.dataset.latest,undefined);assert.equal(gap.children.length,2);
+  assert.doesNotMatch(flat(gap).join(' '),/%|afventer|55,11|47,38|33,69/i);
+ }
  // The full week (with year) is on the abbreviation; the bar is decorative and mirrors the printed score.
  assert.equal(list.children[7].children[0].children[0].attrs.title,'2026-W48');
- const track=list.children[5].children[2];
- assert.equal(track.attrs['aria-hidden'],'true');assert.equal(track.children[0].style.width,'33.69%');
+ const track=list.children[4].children[2];
+ assert.equal(track.attrs['aria-hidden'],'true');assert.equal(track.children[0].style.width,'81.81%');
  assert.match(note.textContent,/uændrede\. Den igangværende uge er ikke med, og der beregnes intet gennemsnit/);
  // The unit is named so a row of percentages does not read as a success rate.
  assert.match(note.textContent,/Hver score er en formelscore 0–100 \(70 % dækning \+ 30 % Jaccard\), ikke en træfrate eller sandsynlighed\.$/);
  assert.doesNotMatch(flat(host).join(' '),/W49|#36|gennemsnit: |Holdt|Missede/);
  renderHistoryStrip(doc,board(),snap(),'en');
- assert.equal(host.children[0].textContent,'LAST 8 COMPLETED WEEKS · PRICE RANGE PRECISION');
+ assert.equal(host.children[0].textContent,'WEEKLY HISTORY · PRICE RANGE PRECISION');
  assert.match(host.children[2].textContent,/Each score is a 0–100 formula score \(70% containment \+ 30% Jaccard\), not a hit rate or a probability\.$/);
- assert.deepEqual(flat(host.children[1].children[7]),['W48','CN #35','55.11 %']);
+ assert.deepEqual(flat(host.children[1].children[7]),['W48','CN #35','System fault – fallback, not scored']);
  assert.equal(host.children.length,3,'a repaint replaces, never appends');
 });
 

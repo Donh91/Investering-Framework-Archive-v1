@@ -9,6 +9,7 @@ import {readOfficialGraphB,replayObservedUntil} from './graph-b/official-source-
 import {sourceOnlyPriceRangeProof} from './proof/price-range-proof.mjs';
 import {completedForecastReceipt,renderCompletedForecast} from './proof/completed-forecast.mjs';
 import {renderHistoryStrip} from './proof/history-strip.mjs';
+import {unscoredLabel} from './proof/score-disposition.mjs';
 
 function snapshot({last=168}={}){
  const start=Date.parse('2026-10-19T00:00:00Z'),hour=3600000;
@@ -82,7 +83,7 @@ async function harness(path,{latest=snapshot(),fetcher=null,sourceTransform=null
   setTimeout:timer,clearTimeout:id=>timers.delete(id),
   setInterval:(fn,ms)=>{const id=timer(fn,ms);timers.get(id).every=ms;return id},clearInterval:id=>timers.delete(id),
   readOfficialCompassPath,readOfficialGraphB,replayObservedUntil,sourceOnlyPriceRangeProof,completedForecastReceipt,renderCompletedForecast,renderHistoryStrip,
-  SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,
+  SYSTEM_CUTOVER_UTC,SYSTEM_CUTOVER_MS,cohortLabel,currentNewScoreCount,unscoredLabel,
   sourceReadbackProofRows:()=>[],console,navigator:{}};
  let source=(await readFile(new URL(path,import.meta.url),'utf8'))
   .replace(/^import .*;\n/gm,'').replaceAll('import.meta.url',JSON.stringify('https://test.invalid/next/assets/app.js'));
@@ -408,6 +409,42 @@ test('malformed or conflicting identities never become a clock that blocks the n
   }
  }
 });
+test('a machine number in the next public projection cannot lock either clock against the true issue',async()=>{
+ const first=snapshot({last:0}),live=first.public_live_precision;
+ live.price_quote_labels={contract:'CN_PUBLIC_PRICE_QUOTE_LABELS_v1',actual_native_spot:{BTC:'USDT',ETH:'USDT'},
+  forecast_model_declared:{BTC:'USDT',ETH:'USDT'},conversion_applied:false,proof_authority:false,comparison_precision_eligible:false};
+ first.package.issue_number=32;
+ first.pointer={iso_year:2026,iso_week:44,issue_number:32,public_issue_number:31};
+ first.public_series.latest_site_freeze={public_issue_number:31,forecast_week:'2026-W44',semantics:'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'};
+ for(const p of [first.public_series.current_public_projection,live,live.hourly_price_path,live.daily_price_path]){
+  p.forecast_week='2026-W44';p.public_issue_number=31;
+ }
+ for(const w of Object.values(live.window_scores))for(const k of ['window_start_utc','window_end_utc','scoring_start_utc']){
+  w[k]=new Date(Date.parse(w[k])+7*86400000).toISOString();
+ }
+ live.frozen_at_utc='2026-10-26T00:15:00Z';live.scoring_valid_from_utc='2026-10-26T01:00:00Z';
+ live.daily_observations.observed_through_utc=live.hourly_price_path.observed_through_utc=live.live_as_of_utc='2026-10-26T00:00:00Z';
+ const bad=structuredClone(first),m=bad.public_live_precision;
+ for(const p of [bad.public_series.current_public_projection,m,m.hourly_price_path,m.daily_price_path])p.public_issue_number=32;
+ for(const path of ['./graph-b/source-graph-b.mjs','./proof/proof-explorer.mjs']){
+  const h=await harness(path);
+  const update=async packet=>{
+   h.setFetch(async url=>({ok:true,json:async()=>String(url).endsWith('latest.json')?packet:null}));
+   h.doc.dispatchEvent({type:'visibilitychange'});await h.settle();
+  };
+  await update(bad);
+  if(path.includes('proof'))assert.match(h.get('proof-status').textContent,/Modstridende kilder/);
+  else assert.equal(h.get('variant-panel').dataset.freshness,'unavailable');
+  for(let i=0;i<2;i++){
+   await update(first);
+   if(path.includes('proof')){
+    h.language('da');assert.match(h.get('proof-status').textContent,/W44 · Ikke scoret endnu/);
+    h.language('en');assert.match(h.get('proof-status').textContent,/W44 · Not yet scored/);
+    assert.doesNotMatch(h.get('proof-method').textContent,/excluded|fault|%/);
+   }else assert.notEqual(h.get('variant-panel').dataset.freshness,'unavailable');
+  }
+ }
+});
 test('P2-C failed Proof source exposes unavailable freshness, no leftover score',async()=>{
  const h=await harness('./proof/proof-explorer.mjs',{fetcher:async()=>{throw Error('TEST_OFFLINE')}});
  h.language('en');assert.equal(h.get('proof-freshness').dataset.freshness,'unavailable');
@@ -444,8 +481,9 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
  let active=h.get(id);
  h.doc.getElementById=k=>k===id?active:k==='cn-graph-history-delay'?delay:get(k);
  const preview=({week=row.week,time='2026-10-26 00:00',close='80.168,00 USDT',dots=14,shift=0,failed=false,truncated=false,status='LIVE',
-  hours=week==='2026-W42'?1:3,line='M1,196.8 L2,196.6 L3,196.4',priorShift=0}={})=>{
+  hours=week==='2026-W42'?1:3,line='M246.0,196.8 M413.0,196.6 L414.0,196.4',priorShift=0,dayShift=0}={})=>{
   const parts={hours:{textContent:String(failed?0:hours)},period:{id:'period',value:'10',dispatchEvent(){}},
+   plot:{getAttribute:()=>439},
    scroll:{id:'scroll',scrollWidth:940,scrollLeft:0,clientWidth:390},
    notice:{textContent:failed?'Grafhistorikken er utilgængelig.':'7 originale punkter'},
    'last-time':{textContent:'Seneste registrerede timeluk · '+time+' UTC'},'last-close':{textContent:close}};
@@ -454,7 +492,8 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
    querySelectorAll:q=>{
     if(q==='#archive tr td:nth-child(3)')return (failed?[]:week==='2026-W42'?[1]:[2,1]).map(n=>({textContent:n+'/168 · '+status}));
     if(q==='#archive tr td:first-child')return (failed?[]:truncated||week==='2026-W42'?[week]:[week,'2026-W42']).map(textContent=>({textContent}));
-    if(q==='#plot .forecast-point')return Array.from({length:dots},(_,i)=>({getAttribute:()=>30-(i%7)/5+(i===dots-1?shift:i===1?priorShift:0)}));
+    if(q==='#plot .forecast-point')return Array.from({length:dots},(_,i)=>({getAttribute:key=>key==='cx'?
+     (78+(i+1)*336/dots+dayShift).toFixed(1):30-(i%7)/5+(i===dots-1?shift:i===1?priorShift:0)}));
     if(q.startsWith('#plot line'))return Array.from({length:5},(_,i)=>({getAttribute:()=>210-50*i}));
     if(q.startsWith('#plot text'))return ['80.100','80.350','80.600','80.850','81.100'].map(textContent=>({textContent}));
     return [];
@@ -474,7 +513,7 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
   frame.remove=()=>{frame.removed=true;if(active===frame)active=pending};
   return frame;
  };
- const original=mount(active,preview({week:'2026-W42',time:'2026-10-19 00:00',close:'80.166,00 USDT',dots:7,line:'M1,196.8'}));
+ const original=mount(active,preview({week:'2026-W42',time:'2026-10-19 00:00',close:'80.166,00 USDT',dots:7,line:'M414.0,196.8'}));
  const part=k=>active.contentDocument.getElementById(k);
  part('period').value='all';part('scroll').scrollLeft=41;
  const refresh=async()=>{h.doc.dispatchEvent({type:'visibilitychange'});await h.settle()};
@@ -512,7 +551,9 @@ test('Graph updates one loaded preview only for a matching timeline and keeps fr
  part('notice').textContent='Period changed';assert.match(delay.textContent,/afventer opdatering/);
  board=timeline;
  const badRenders=[{failed:true},{week:'2026-W42'},{close:'100,00 USDT'},{time:'2026-10-25 23:00'},{status:'COMPLETE'},
-  {dots:6},{dots:0},{shift:8},{priorShift:8},{truncated:true},{hours:1},{line:'M3,196.4'},{line:'M1,196.8 L2,91.0 L3,196.4'}];
+  {dots:6},{dots:0},{shift:8},{priorShift:8},{dayShift:1},{truncated:true},{hours:1},{line:'M414.0,196.4'},
+  {line:'M246.0,196.8 M413.0,91.0 L414.0,196.4'}, {line:'M246.0,196.8 M412.0,196.6 L414.0,196.4'},
+  {line:'M246.0,196.8 L413.0,196.6 L414.0,196.4'}, {line:'M246.0,196.8 M413.0,196.6 M414.0,196.4'}];
  for(render of badRenders){
   await refresh();
   assert.equal(active,original);assert.equal(pending.removed,true);assert.ok(delay);
