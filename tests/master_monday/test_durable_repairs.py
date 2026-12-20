@@ -73,6 +73,9 @@ class DurableRepairTests(unittest.TestCase):
             self.assertNotEqual(row['expected_sha256'],row['readback_sha256'])
 
     def _run_master_monday_cfgi(self, cfgi_value):
+        return self._run_master_monday({'sentiment': {'cfgi': cfgi_value}})
+
+    def _run_master_monday(self, market_metrics):
         with tempfile.TemporaryDirectory() as td:
             repo=Path(td)
             captures=repo/'03_DAILY_CAPTURE_LOGS/captures/2026/09/03'
@@ -80,7 +83,7 @@ class DurableRepairTests(unittest.TestCase):
             capture={
                 'contract':'DAILY_LIVE_ANCHOR_INDEX_v3',
                 'captured_at_utc':'2026-09-03T12:50:06Z',
-                'market_metrics':{'sentiment':{'cfgi':cfgi_value}},
+                'market_metrics':market_metrics,
             }
             (captures/'capture.json').write_text(json.dumps(capture))
             out=repo/'preflight.json'
@@ -92,6 +95,68 @@ class DurableRepairTests(unittest.TestCase):
                 '--output',str(out),
             ],capture_output=True,text=True)
             return p, json.loads(out.read_text()) if out.exists() else None
+
+    def test_master_monday_preserves_per_series_macro_quality(self):
+        # Same pattern as W49. The collector can succeed with one stale series.
+        fresh = {
+            'date': '2026-08-27', 'value': 0.0, 'status': 'PASS',
+            'source_timestamp': '2026-08-27T00:00:00Z', 'retrieval_timestamp': '2026-09-03T00:00:00Z',
+            'freshness_seconds': 604800, 'stale_after_seconds': 604800,
+        }
+        stale = {
+            'date': '2026-08-24', 'value': 123.9881, 'status': 'STALE',
+            'source_timestamp': '2026-08-24T00:00:00Z', 'retrieval_timestamp': '2026-09-03T00:31:43.821372Z',
+            'freshness_seconds': 865903, 'stale_after_seconds': 864000,
+        }
+        macro = {'DGS2': fresh, 'DGS10': dict(fresh, value=4.2), 'DTWEXBGS': stale}
+        p, package = self._run_master_monday({'macro': macro})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(package['macro'], macro)
+        rows = {r['action_id']: r for r in package['source_ledgers']}
+        self.assertEqual(len(rows), 60)
+        self.assertEqual([rows[k]['status'] for k in ('A49', 'A50', 'A51', 'A52')],
+                         ['PASS', 'PASS', 'UNAVAILABLE', 'STALE'])
+        self.assertTrue(rows['A52']['optional'])
+        self.assertEqual(rows['A52']['error_evidence_id'], 'A52_STALE')
+        gaps = [g for g in package['missing'] if g['action_id'] == 'A52']
+        self.assertEqual(len(gaps), 1)
+        gap = gaps[0]
+        self.assertEqual((gap['reason'], gap['blocking_level']), ('STALE', 'CONFIDENCE_REDUCING'))
+        self.assertEqual(gap['existing_evidence'], {'date': stale['date']})
+        self.assertEqual(package['quality']['STALE'], 1)
+
+        updated = dict(stale, retrieval_timestamp='2026-09-03T00:00:00Z', freshness_seconds=864000, status='PASS')
+        p, control = self._run_master_monday({'macro': dict(macro, DTWEXBGS=updated)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(package['packet'], control['packet'])
+        self.assertEqual(package['quality']['required_capabilities'], control['quality']['required_capabilities'])
+        self.assertEqual(package['meta']['blocking_gap_count'], control['meta']['blocking_gap_count'])
+        self.assertEqual(package['meta']['confidence_reducing_gap_count'],
+                         control['meta']['confidence_reducing_gap_count'] + 1)
+        self.assertEqual(package['quality']['PASS'], control['quality']['PASS'] - 1)
+
+    def test_master_monday_does_not_infer_freshness_from_a_macro_value(self):
+        legacy = {'date': '2026-09-01', 'value': 0.0}
+        marked = dict(legacy, status='PASS', source_timestamp='2026-09-01T00:00:00Z',
+                      retrieval_timestamp='2026-09-03T00:00:00Z',
+                      freshness_seconds=172800, stale_after_seconds=604800)
+        for value, expected in (
+            (legacy, 'PARTIAL'), (dict(legacy, status='PASS'), 'PARTIAL'),
+            (dict(legacy, status=['PASS']), 'PARTIAL'), (dict(legacy, value=True), 'UNAVAILABLE'),
+            (dict(marked, freshness_seconds=False), 'PARTIAL'), (dict(marked, stale_after_seconds=1), 'PARTIAL'),
+            (dict(marked, source_timestamp='bad'), 'PARTIAL'), (dict(marked, freshness_seconds=0), 'PARTIAL'),
+            ({'status': 'PASS'}, 'UNAVAILABLE'), ('invalid', 'UNAVAILABLE'),
+        ):
+            with self.subTest(value=value):
+                p, package = self._run_master_monday({'macro': {'DGS2': value}})
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(package['macro']['DGS2'], value)
+                self.assertEqual([(g['reason'], g['blocking_level']) for g in package['missing']
+                                  if g['action_id'] == 'A49'], [(expected, 'CONFIDENCE_REDUCING')])
+        p, package = self._run_master_monday({'macro': ['invalid']})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(package['macro'], {})
+        self.assertEqual(package['source_ledgers'][48]['status'], 'UNAVAILABLE')
 
     def test_master_monday_reads_current_live_anchor_cfgi_symbols(self):
         symbols={
