@@ -44,7 +44,7 @@ def guarded(fn, *args):
         return {"status": "UNKNOWN", "error_class": type(exc).__name__}
 
 
-def endpoint(asset, start, end):
+def endpoint(asset, start, end, reads=None):
     require(asset in CN.ASSETS)
     route = (
         f"/api/v2/public/get_volatility_index_data?currency={asset}"
@@ -55,20 +55,29 @@ def endpoint(asset, start, end):
         def redirect_request(self, *args, **kwargs):
             return None
 
-    with urllib.request.build_opener(NoRedirect).open(
+    opener = urllib.request.build_opener(NoRedirect)
+    started = dt.datetime.now(UTC)
+    with opener.open(
         "https://www.deribit.com" + route, timeout=7
     ) as response:
         require(response.status == 200)
         body = response.read(256001)
+        received = dt.datetime.now(UTC)
         require(len(body) <= 256000)
+        if reads is not None:
+            reads[asset] = {
+                "request_started_utc": started.isoformat(),
+                "body_read_utc": received.isoformat(),
+                "sha256": LIVE.K.sha256_bytes(body),
+            }
         return json.loads(body, object_pairs_hook=audit.unique)
 
 
-def tape(asset, now):
+def tape(asset, now, reads=None):
     # Current bar excluded. At most 33 days, within one provider page.
     end = int((now.replace(minute=0, second=0, microsecond=0) - H).timestamp()) * 1000
     start = end - 33 * 86400000
-    payload = endpoint(asset, start, end - 1)
+    payload = endpoint(asset, start, end - 1, reads)
     result = payload["result"]
     require("error" not in payload and result["continuation"] is None)
     data = {}
@@ -824,7 +833,7 @@ def _seven_scale(vol):
     return None
 
 
-def freeze_seven(now, market, tapes, completed, registry):
+def freeze_seven(now, market, tapes, completed, registry, reads):
     """Fixed pre-issue width terms, never outcomes. Admission needs later main proof."""
     require(registry.count(SEVEN_TITLE) == 1)
     section = SEVEN_TITLE + registry.split(SEVEN_TITLE)[1].split("\n## ")[0]
@@ -842,6 +851,10 @@ def freeze_seven(now, market, tapes, completed, registry):
         delayed = audit.dvol(tape_data, lag)
         controls[asset] = {"RV30": _seven_scale(rv), "DVOL_lag7": _seven_scale(delayed)}
         if delayed is not None:
+            receipt = reads[asset]
+            require(now <= utc(receipt["request_started_utc"])
+                    <= utc(receipt["body_read_utc"]) <= completed)
+            require(re.fullmatch(r"[a-f0-9]{64}", receipt["sha256"]))
             key = str(int((lag - H).timestamp()) * 1000)
             tape_digests[asset] = CN.digest([asset, key, tape_data[key]])
     return {
@@ -855,6 +868,7 @@ def freeze_seven(now, market, tapes, completed, registry):
         "rv_close_utc": iso(closed),
         "lag_close_utc": iso(lag),
         "tapes_read_by_utc": completed.isoformat(),
+        "dvol_receipts": reads,
         "lag_bar_sha256": tape_digests,
         "controls": controls,
         "options": guarded(_seven_options, now, anchor),
@@ -882,8 +896,9 @@ def run(now):
     registry = (ROOT / LIVE.REGISTRY).read_text(encoding="utf-8")
     registration(registry)
     market, _, quality = audit.rolling.load_market(ROOT, now - 63 * DAY, now)
-    tapes = {a: guarded(tape, a, now) for a in CN.ASSETS}
-    seven = guarded(freeze_seven, now, market, tapes, dt.datetime.now(UTC), registry)
+    reads = {}
+    tapes = {a: guarded(tape, a, now, reads) for a in CN.ASSETS}
+    seven = guarded(freeze_seven, now, market, tapes, dt.datetime.now(UTC), registry, reads)
     marks = {a: fingerprints(now, a, inputs(now, a, market, tapes)) for a in CN.ASSETS}
     records, census = history(now, market, tapes)
     cn = guarded(weekly, now, records)

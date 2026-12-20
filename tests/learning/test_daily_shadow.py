@@ -39,6 +39,26 @@ def candles():
 
 
 class Provider(unittest.TestCase):
+    def test_per_request_clock_is_bound_to_the_actual_response(self):
+        from unittest.mock import MagicMock
+
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        data = {"data": [[KEY, *BAR]], "continuation": None}
+        raw = json.dumps({"result": data}).encode()
+        response.read.return_value = raw
+        reads = {}
+        with patch.object(s.urllib.request, "build_opener", return_value=opener):
+            for asset in s.CN.ASSETS:
+                self.assertEqual(s.tape(asset, AT, reads), TAPES[asset])
+        self.assertEqual(opener.open.call_count, 2)
+        for asset in s.CN.ASSETS:
+            receipt = reads[asset]
+            self.assertLessEqual(s.utc(receipt["request_started_utc"]), s.utc(receipt["body_read_utc"]))
+            self.assertEqual(receipt["sha256"], s.LIVE.K.sha256_bytes(raw))
+        self.assertLessEqual(s.utc(reads["BTC"]["body_read_utc"]), s.utc(reads["ETH"]["request_started_utc"]))
+
     def test_strict_closed_bars(self):
         row = [KEY, *BAR]
         result = {"data": [row], "continuation": None}
@@ -474,7 +494,10 @@ class SkewCoverage(unittest.TestCase):
         with patch.object(s.audit.a, "_git", return_value="b" * 40), patch.object(
             s, "endpoint", side_effect=AssertionError("no extra request")
         ):
-            return s.freeze_seven(now, market, tapes, completed or now, registry)
+            reads = {a: {"request_started_utc": now.isoformat(),
+                         "body_read_utc": now.isoformat(), "sha256": "c" * 64}
+                     for a in s.CN.ASSETS}
+            return s.freeze_seven(now, market, tapes, completed or now, registry, reads)
 
     def test_locked_terms_and_original_registration(self):
         registry = (Path(rolling.__file__).resolve().parents[2] / s.LIVE.REGISTRY).read_text()
@@ -545,7 +568,7 @@ class SkewCoverage(unittest.TestCase):
                          "radar", "rebound", "skew_health"):
                 stack.enter_context(patch.object(s, name, return_value={"original": name}))
             stack.enter_context(patch.object(s, "history", return_value=([], {})))
-            tape = stack.enter_context(patch.object(s, "tape", side_effect=lambda a, _: TAPES[a]))
+            tape = stack.enter_context(patch.object(s, "tape", side_effect=lambda a, *_: TAPES[a]))
             freeze = stack.enter_context(patch.object(s, "freeze_seven", side_effect=ValueError()))
             out = s.run(AT)
             self.assertEqual(tape.call_count, 2)
