@@ -280,10 +280,11 @@ def public_hourly_price_path(
     return result
 
 
-def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
+def copy_public_freeze_archive(root: Path, dist_data: Path, series: dict[str, Any]) -> int:
     archive = dist_data / "public-freezes"
     # Stage in memory: a later invalid week must not leave a partially updated public bundle.
     exports: dict[Path, dict[str, Any]] = {}
+    verified = {}
     index: list[dict[str, Any]] = []
     for receipt_path in sorted((root / "05_CYCLE_NAVIGATOR/weekly").glob("*/W*/" + RECEIPT)):
         year = receipt_path.parent.parent.name
@@ -300,7 +301,10 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
             raise SystemExit(f"public_freeze_archive_unreadable:{forecast_week}") from exc
         if (not all(isinstance(v, dict) for v in (receipt, binding, freeze))
                 or receipt.get("contract") != "CN_SITE_PUBLIC_FREEZE_RECEIPT_v1"
+                or receipt.get("status") != "SITE_FROZEN_SOURCE_OF_RECORD"
+                or receipt.get("public_site_is_valid_distribution_channel") is not True
                 or binding.get("contract") != "CN_PUBLIC_SERIES_BINDING_v1"
+                or binding.get("site_publication_status") != receipt["status"]
                 or receipt.get("forecast_week") != forecast_week or binding.get("forecast_week") != forecast_week
                 or receipt.get("source_binding_path") != str(binding_path.relative_to(root))
                 or binding.get("site_publication_receipt") != str(receipt_path.relative_to(root))
@@ -315,6 +319,13 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
         out = archive / year / week / f"CN{issue}_PUBLIC_FREEZE.json"
         payload = dict(receipt)
         range_rows = load_range_rows(root, issue, forecast_week)
+        for row in range_rows:
+            if (row.get("contract") != "CN_FORWARD_RANGE_FREEZE_v2"
+                    or row.get("source") != "CYCLE_NAVIGATOR_FORECAST_FREEZE"
+                    or any(type(row.get(k)) is not int or row[k] != receipt[k]
+                           for k in ("public_issue_number", "machine_issue_number"))):
+                raise SystemExit(f"public_freeze_archive_ledger_mismatch:{forecast_week}")
+        verified[str(receipt_path.relative_to(root))] = receipt
         intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
         verify_intraday_prices(range_rows, intraday)
         monday = window_bounds(int(year), int(week[1:]))["day_1_2"][0]
@@ -354,6 +365,19 @@ def copy_public_freeze_archive(root: Path, dist_data: Path) -> int:
             "record_kind": "MIGRATED_VERIFIED_FREEZE" if receipt.get("migration_note") else "SITE_NATIVE_SOURCE_OF_RECORD",
             "path": payload["archive_path"],
         })
+    # A glob alone cannot detect a missing receipt still named in the public series.
+    for item in [*series.get("recent_lineage", []), series["current_public_projection"]]:
+        if not isinstance(item, dict):
+            raise SystemExit("public_freeze_archive_lineage_invalid")
+        if "site_publication_receipt" not in item:
+            continue  # Older publication-only records have no site receipt.
+        path = item["site_publication_receipt"]
+        original = verified.get(path) if isinstance(path, str) else None
+        if (not original or item.get("forecast_week") != original["forecast_week"]
+                or item.get("site_publication_status", original["status"]) != original["status"]
+                or any(type(item.get(k)) is not int or item[k] != original[k]
+                       for k in ("public_issue_number", "machine_issue_number"))):
+            raise SystemExit("public_freeze_archive_lineage_mismatch")
     archive.mkdir(parents=True, exist_ok=True)
     for out, payload in exports.items():
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -374,10 +398,11 @@ def main() -> None:
 
     series = read_json(root / "05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json")
     current = series.get("current_public_projection") or {}
-    public_issue = int(current.get("public_issue_number", 0) or 0)
+    public_issue = current.get("public_issue_number")
     forecast_week = str(current.get("forecast_week") or "")
     binding_rel = str(current.get("binding_path") or "")
-    if public_issue <= 0 or not forecast_week or not binding_rel.startswith("05_CYCLE_NAVIGATOR/weekly/") or ".." in binding_rel:
+    if (type(public_issue) is not int or public_issue <= 0 or not forecast_week
+            or not binding_rel.startswith("05_CYCLE_NAVIGATOR/weekly/") or ".." in binding_rel):
         raise SystemExit("public_live_precision_current_projection_invalid")
 
     binding_path = root / binding_rel
@@ -587,7 +612,7 @@ def main() -> None:
         "finalization_rule": "Final score locks only after 168h weekly actuals and canonical weekly settlement.",
         "x_distribution_required": False,
     }
-    archive_count = copy_public_freeze_archive(root, dist_latest.parent)
+    archive_count = copy_public_freeze_archive(root, dist_latest.parent, series)
     dist_latest.write_text(json.dumps(snapshot, indent=2) + "\n")
     print(json.dumps({
         "status": "PASS",

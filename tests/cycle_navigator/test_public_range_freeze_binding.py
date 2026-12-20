@@ -77,9 +77,13 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
             shutil.copyfile(builder.LEDGER, ledger)
             series = root / cn / "public_series/CN_PUBLIC_SERIES_INDEX.json"
             series.parent.mkdir(parents=True)
-            series.write_text(json.dumps({"current_public_projection": {
-                "forecast_week": "2026-W51", "public_issue_number": 38,
-                "binding_path": str(weekly / "W51" / binding),
+            lineage = [{
+                "forecast_week": f"2026-W{week}",
+                "site_publication_receipt": str(weekly / f"W{week}" / builder.RECEIPT),
+                "public_issue_number": week - 13, "machine_issue_number": week - 12,
+            } for week in range(40, 52)]
+            series.write_text(json.dumps({"recent_lineage": lineage, "current_public_projection": {
+                **lineage[-1], "binding_path": str(weekly / "W51" / binding),
             }}))
             dist = root / cn / "site/dist/data"
             dist.mkdir(parents=True)
@@ -88,15 +92,30 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                 latest.write_text("{}")
                 builder.main()
                 self.assertEqual(len(json.loads((dist / "public-freezes/index.json").read_text())["records"]), 12)
-                for path in dist.rglob("*.json"):
-                    path.write_text("{}")
+                outputs = {path: path.read_bytes() for path in dist.rglob("*.json")}
                 w50 = weekly / "W50"
                 rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
                 row = next(r for r in rows if r["forecast_week"] == "2026-W50"
                            and r["asset"] == "BTC" and r["window"] == "day_1_2")
-                row["forecast_low"] += 1
+                current = json.loads(series.read_text())["current_public_projection"]
+
+                def change_ledger(**fields):
+                    return "".join(json.dumps({**r, **fields} if r is row else r) + "\n" for r in rows)
+
                 for path, replacement in (
-                    (ledger, "".join(json.dumps(r) + "\n" for r in rows)),
+                    (ledger, change_ledger(forecast_low=row["forecast_low"] + 1)),
+                    (ledger, change_ledger(public_issue_number=37.9)),
+                    (ledger, change_ledger(machine_issue_number=99)),
+                    (ledger, change_ledger(source="REPLAY")),
+                    (ledger, change_ledger(contract="OTHER")),
+                    (w50 / builder.RECEIPT, None),
+                    (w50 / builder.RECEIPT, {"status": "FAILED"}),
+                    (w50 / builder.RECEIPT, {"public_site_is_valid_distribution_channel": False}),
+                    (series, {"current_public_projection": {**current, "public_issue_number": 38.9}}),
+                    (series, {"current_public_projection": {**current, "machine_issue_number": 38}}),
+                    (series, {"current_public_projection": {**current, "site_publication_receipt": str(w50 / builder.RECEIPT)}}),
+                    (series, {"current_public_projection": {**current, "site_publication_status": "FAILED"}}),
+                    (series, {"recent_lineage": [{**lineage[-2], "public_issue_number": 38}]}),
                     (w50 / freeze, (w50 / freeze).read_text() + " "),
                     (w50 / binding, {"machine_issue_number": 39}),
                     (w50 / builder.RECEIPT, {"scoring_valid_from_utc": "2026-12-08T00:00:00Z"}),
@@ -107,9 +126,12 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                         replacement = json.dumps({**json.loads(original), **replacement})
                     with self.subTest(path=path):
                         try:
-                            path.write_text(replacement)
+                            if replacement is None:
+                                path.unlink()
+                            else:
+                                path.write_text(replacement)
                             with self.assertRaises(SystemExit):
                                 builder.main()
-                            self.assertTrue(all(p.read_text() == "{}" for p in dist.rglob("*.json")))
+                            self.assertEqual({p: p.read_bytes() for p in dist.rglob("*.json")}, outputs)
                         finally:
                             path.write_bytes(original)
