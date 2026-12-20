@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-20T10:33:08Z",
+  "generated_at_utc": "2026-12-20T20:28:10Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,9 +13,32 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": null,
+  "luna_triage": {
+    "evidence_against": [
+      "Only one recent failure is supplied (failure_streak: 1; recent_failure_count: 1), so persistence or a shared dependency failure is not established.",
+      "No error message, failed step, dependency status, or execution logs are supplied to identify a specific cause."
+    ],
+    "evidence_for": [
+      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846).",
+      "The item is already recorded as OBSERVED with route OBSERVE; preserve that state and avoid duplicating remediation.",
+      "The supplied existing writer group is framework-main-writer."
+    ],
+    "forecast_candidates": [],
+    "hypotheses": [
+      "Most consistent with an isolated execution failure or transient noise; confidence is low because the failure details are absent.",
+      "A code defect or dependency failure cannot be ruled out without the failed-step and dependency evidence.",
+      "The existing framework-main-writer should inspect the failed run details next; no new remediation authority is indicated."
+    ],
+    "status": "DEGRADED",
+    "summary": "One current workflow failure is reported, with no supplied diagnostic details and no evidence of a recurring pattern. Retain the existing OBSERVED/OBSERVE state. Existing owner for next inspection: framework-main-writer.",
+    "uncertainties": [
+      "The failing step, error, and execution environment are unknown.",
+      "It is unknown whether the failure cleared on a subsequent run.",
+      "No evidence distinguishes a transient runner issue from a dependency failure or code defect."
+    ]
+  },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "2c081655274c4cac6396cbf55e9dfe4dd75258d9212340a89d01948360bfbd24",
+  "plan_fingerprint": "e68b3476376cc94edbc26d045d4491ddf456b58a9ccfa728f0936517a01b25a2",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 2,
@@ -29,5 +52,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-20T10:18:27.525100Z"
+  "source_health_generated_at_utc": "2026-12-20T20:14:06.220626Z"
 }
