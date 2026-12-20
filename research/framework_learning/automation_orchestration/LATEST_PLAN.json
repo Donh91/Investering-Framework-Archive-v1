@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "f5f65344bc8f720a05ea40ca98a20c194f40ba1ec138e5cfabb33b94fc199315",
+  "fingerprint": "2c081655274c4cac6396cbf55e9dfe4dd75258d9212340a89d01948360bfbd24",
   "fleet": {
     "amber_count": 8,
-    "green_count": 198,
-    "red_count": 2,
+    "green_count": 197,
+    "red_count": 3,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-19T10:19:21Z",
+  "generated_at_utc": "2026-12-20T09:43:34Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -63,20 +63,44 @@
         "signature": "d15b736c1a1d967ca3e1",
         "state": "CODEX_READY"
       },
-      "failure_streak": 2,
+      "failure_streak": 3,
       "findings": [
         "LATEST_RUN_FAILED",
         "REPEATED_CONSECUTIVE_FAILURES"
       ],
-      "latest_head_sha": "1716148a8dbe327cc609d78017cdb8e133a83f6c",
-      "latest_run_id": 50307976876,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50307976876",
+      "latest_head_sha": "6d5184e3e14dd1c371dd4ee5b816f1221b5c4b84",
+      "latest_run_id": 50491012743,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50491012743",
       "model_lane": "NONE",
       "openai_enabled": false,
-      "recent_failure_count": 2,
+      "recent_failure_count": 3,
       "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": true,
       "workflow": "daily-settled-etf-calibration.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "CODEX_PR_IN_PROGRESS",
+        "signature": "4653647393e51710b1af",
+        "state": "IN_REMEDIATION"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "3ac292dfd800ca4b6bc9460a584624ed35d801d9",
+      "latest_run_id": 50478985384,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50478985384",
+      "model_lane": "NONE",
+      "openai_enabled": false,
+      "recent_failure_count": 1,
+      "route": "FOLLOW_EXISTING_REMEDIATION",
+      "scheduled": true,
+      "workflow": "daily-slow-cycle-shadow.yml",
       "write_target_class": "DIRECT_MAIN",
       "writer_group": "framework-main-writer"
     }
@@ -84,7 +108,7 @@
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 2,
     "luna_triage_count": 1,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -94,6 +118,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-19T10:14:06.098346Z",
+  "source_health_generated_at_utc": "2026-12-19T19:56:04.194598Z",
   "source_health_status": "RED"
 }
