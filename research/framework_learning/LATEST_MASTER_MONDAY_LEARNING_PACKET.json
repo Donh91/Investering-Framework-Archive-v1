@@ -1,9 +1,9 @@
 {
   "authority": "ADVISORY_ONLY",
   "c5_context": {
-    "as_of_utc": "2026-12-21T12:14:59.359396Z",
+    "as_of_utc": "2026-12-21T18:11:36.355052Z",
     "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-    "context_sha256": "25f754625291b43c8427cc7640f304111341b2260654822d7fa5a34f52a27fa5",
+    "context_sha256": "ddaa462a786a0d63faa5c429741bdf2d2a4f75884db6ead1ec8f1edb8e3e6a45",
     "contract": "C5_MM_CONTEXT_v1",
     "macro": {
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
@@ -13,25 +13,25 @@
       "status": "UNAVAILABLE"
     },
     "realized_liquidations": {
-      "as_of_utc": "2026-12-21T10:36:06.204116Z",
+      "as_of_utc": "2026-12-21T15:33:46.830359Z",
       "assets": {
         "BTC": {
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 5283000,
+            "long_notional_usd": 6957000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 2486000,
+            "short_notional_usd": 2689000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 25295000,
+            "long_notional_usd": 27473000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 24859000,
+            "short_notional_usd": 24158000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         },
@@ -39,31 +39,31 @@
           "24h": {
             "baseline_windows_available": 28,
             "baseline_windows_required": 28,
-            "long_notional_usd": 2504000,
+            "long_notional_usd": 2424000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 3500000,
+            "short_notional_usd": 3629000,
             "status": "AVAILABLE_LOWER_BOUND"
           },
           "7d": {
             "baseline_windows_available": 4,
             "baseline_windows_required": 4,
-            "long_notional_usd": 24849000,
+            "long_notional_usd": 24928000,
             "pressure_class": "NORMAL",
             "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
-            "short_notional_usd": 27140000,
+            "short_notional_usd": 26085000,
             "status": "AVAILABLE_LOWER_BOUND"
           }
         }
       },
       "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
-      "capture_run_id": "pfr-50781306095-1",
-      "context_sha256": "7b557acd0d0385554f4f4a5f1cf531313725eab2d335c3af0d231499b972b17a",
+      "capture_run_id": "pfr-50834842094-1",
+      "context_sha256": "ba87f329b3b544bdd7f675b37c38cadfb9b14c86270cb8bf3f1d46ee2bf811d2",
       "pit_method": "NATIVE_CAPTURE",
       "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
       "scoring_allowed": false,
       "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
-      "source_sha256": "9af9cdfdbf7fdeaf13471a5d9edac3c56cc6abc95ee6756bf48c0e23032a1800",
+      "source_sha256": "087c347319d9aef315ac7c82e2176cba72b78b0e58901b3413557b85514c65c0",
       "status": "AVAILABLE_LOWER_BOUND"
     },
     "scoring_allowed": false,
@@ -86,13 +86,64 @@
     "weeks_behind": 1
   },
   "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
-  "generated_at_utc": "2026-12-21T12:14:59.359396Z",
+  "generated_at_utc": "2026-12-21T18:11:36.355052Z",
   "iso_week": 52,
   "iso_year": 2026,
   "live_consumption_allowed": false,
   "method_improvement_candidates": [],
   "negative_findings": [],
-  "new_learning": [],
+  "new_learning": [
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 0,
+      "semantic_identity": "0a1eb49db63ad19d9a1aeac0a0419ab0e300628d20b26ef16af99fec1fcf4d6c",
+      "titles": [
+        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 1,
+      "semantic_identity": "24e76f8205348c4775d27e69321510c7b2ceeca10208be0812921703cb71fd4a",
+      "titles": [
+        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 1,
+      "semantic_identity": "30f6f14c968a0a75ef910d932f96e264aae56e3328d2b95b2c547f36ef4eb355",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price UP"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 1,
+      "semantic_identity": "357630be6f40ad2e17a3fcf76b59fa9b0c6e33e0b0a2e00ca3ebf8cc0a067461",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 1,
+      "semantic_identity": "3a6e17f7e16709f08d4d3a4212c96d48af80022f45d522cbb36e65d71a76a126",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    }
+  ],
   "range_context": [],
   "scientific_status": "FORECAST_SKILL_UNPROVEN",
   "skill_calibration_advisory": {
