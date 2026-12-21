@@ -74,8 +74,21 @@ def probe(repo_id, pr, head, *, head_at, request, reviews, commits,
                     and isinstance(v.get("state"), str) for v in reviews)
             and len({v["id"] for v in reviews}) == len(reviews)):
         return result("REVIEW_CENSUS_UNPROVEN")
-    if any(v["state"] == "CHANGES_REQUESTED" for v in reviews):
-        return result("VETO_OR_VETO_UNKNOWN")
+    # A complete native history retains resolved change requests. Clear one
+    # only on a strictly later, exact-head approval from that same principal.
+    vetoers = {person(v, "user") for v in reviews if v["state"] == "CHANGES_REQUESTED"}
+    for reviewer_id in vetoers:
+        states = [v for v in reviews
+                  if person(v, "user") == reviewer_id and v["state"] != "COMMENTED"]
+        timed = [(time_value(v.get("submitted_at")), v) for v in states]
+        if not all(positive(t) for t, _ in timed):
+            return result("REVIEW_CENSUS_UNPROVEN")
+        last_time = max(t for t, _ in timed)
+        last = [v for t, v in timed if t == last_time]
+        if len(last) != 1:
+            return result("REVIEW_ORDER_UNPROVEN")
+        if last[0]["state"] != "APPROVED" or last[0].get("commit_id") != head:
+            return result("VETO_OR_VETO_UNKNOWN")
     who = request["reviewer_id"]
     matching = [v for v in reviews if person(v, "user") == who]
     if not matching:

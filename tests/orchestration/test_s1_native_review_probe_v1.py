@@ -100,6 +100,45 @@ class NativeReviewProbeTests(unittest.TestCase):
         x["reviews"].append(dict(x["reviews"][0], id=103))
         self.assert_probe(x, "REVIEW_ORDER_UNPROVEN")
 
+    def test_strictly_later_same_reviewer_clears_historical_veto(self):
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                x = fixture()
+                previous = dict(x["reviews"][0], id=103, state="CHANGES_REQUESTED",
+                                commit_id="b" * 40, submitted_at=D.format(2))
+                x["reviews"].append(previous)
+                if reverse:
+                    x["reviews"].reverse()
+                self.assert_probe(x, "SHADOW_CONTRACT_MATCH")
+
+    def test_historical_veto_is_not_cleared_by_other_identity_or_comment(self):
+        for state in ("APPROVED", "COMMENTED", "DISMISSED"):
+            with self.subTest(state=state):
+                x = fixture()
+                prev = dict(x["reviews"][0], id=103, state="CHANGES_REQUESTED",
+                            user={"id": 13}, submitted_at=D.format(2))
+                x["reviews"].append(prev)
+                if state != "APPROVED":
+                    x["reviews"].append(dict(prev, id=104, state=state,
+                                             submitted_at=D.format(4)))
+                self.assert_probe(x, "VETO_OR_VETO_UNKNOWN")
+
+    def test_veto_requires_provable_time_order(self):
+        for time, status in ((None, "REVIEW_CENSUS_UNPROVEN"),
+                             (D.format(3), "REVIEW_ORDER_UNPROVEN")):
+            with self.subTest(time=time):
+                x = fixture()
+                x["reviews"].append(dict(x["reviews"][0], id=103, state="CHANGES_REQUESTED",
+                                         submitted_at=time))
+                self.assert_probe(x, status)
+
+    def test_stale_approval_does_not_clear_veto(self):
+        x = fixture()
+        x["reviews"].append(dict(x["reviews"][0], id=103, state="CHANGES_REQUESTED",
+                                 submitted_at=D.format(2)))
+        x["reviews"][0]["commit_id"] = "b" * 40
+        self.assert_probe(x, "VETO_OR_VETO_UNKNOWN")
+
     def test_cli_makes_replay_non_authoritative(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "evidence.json"
