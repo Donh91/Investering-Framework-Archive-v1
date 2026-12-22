@@ -213,3 +213,82 @@ def test_original_artifact_redirect_strips_bearer_and_rejects_http():
     with pytest.raises(PriceEvidenceError, match="SOURCE_ARTIFACT_UNSAFE_REDIRECT"):
         handler.redirect_request(request, None, 302, "Found", {},
                                  "http://storage.example.invalid/insecure")
+
+
+def _neutral14_synthetic():
+    from scripts.cycle_navigator import price_input_attestation as mod
+    start=datetime(2026,11,3,tzinfo=UTC); end=start+timedelta(hours=26)
+    cut=end+timedelta(minutes=15)
+    iso_at=lambda mins:iso(end+timedelta(minutes=mins))
+    git=lambda raw:hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\x00"+raw).hexdigest()
+    wf=b"synthetic workflow"; collector=b"synthetic collector"; action=b"synthetic action"
+    records=[]; zz=io.BytesIO()
+    with zipfile.ZipFile(zz,"w") as archive:
+        for a in ("BTC","ETH"):
+            symbol=a+"USDT"; bars=[]
+            for i in range(26):
+                at=int((start+timedelta(hours=i)).timestamp()*1000)
+                bars.append([at,10,12,9,11,1,at+3599999,11,1,1,11,0])
+            raw=json.dumps(bars).encode();archive.writestr(symbol+"_spot.json",raw)
+            records.append({"name":symbol+"_spot","venue":"BINANCE_SPOT","status":"PASS","row_count":26,"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest(),"url":f"https://data-api.binance.vision/api/v3/klines?symbol={symbol}&interval=1h&startTime={int(start.timestamp()*1000)}&endTime={int(end.timestamp()*1000)-1}"})
+    csv_bytes=b"timestamp_utc,source_window_end_utc,spot_status,btc_open,btc_high,btc_low,btc_close,eth_open,eth_high,eth_low,eth_close\n2026-11-04T00:00:00Z,2026-11-04T01:00:00Z,PASS,10,12,9,11,10,12,9,11\n2026-11-04T01:00:00Z,2026-11-04T02:00:00Z,PASS,10,12,9,11,10,12,9,11\n"
+    path="03_DAILY_CAPTURE_LOGS/hourly/2026/11/2026-11-04.csv"
+    manifest={"contract":"HOURLY_SEQUENCE_CAPTURE_v2_2","status":"COMPLETE","spot_status":"PASS","spot_venue":"BINANCE","forward_fill":False,"interpolation":False,"window_start_utc":iso(start),"window_end_utc":iso(end),"retrieved_at_utc":iso_at(2),"requested_hours":26,"spot_complete_hours":26,"source_records":records,"permanent_outputs":[path],"permanent_output_receipts":[{"logical_path":"HOURLY_SEQUENCE_ROOT/2026/11/2026-11-04.csv","bytes":len(csv_bytes),"raw_payload_sha256":hashlib.sha256(csv_bytes).hexdigest()}]}
+    mb=json.dumps(manifest).encode(); head="a"*40; commit="b"*40
+    expected={"snapshot_sha":"c"*40,"csv_path":path,"csv_blob_sha":git(csv_bytes),"manifest_path":"03_DAILY_CAPTURE_LOGS/hourly/runs/2026/11/04/native.json","manifest_blob_sha":git(mb),"commit_sha":commit,"commit_subject":"data: materialize hourly sequence 1"}
+    run={"id":1,"path":".github/workflows/hourly-sequence-capture.yml","branch":"main","attempt":1,"head":head,"status":"completed","conclusion":"success","updated":iso_at(14)}
+    job={"id":2,"run_id":1,"run_attempt":1,"head_sha":head,"name":"sequence","status":"completed","conclusion":"success","completed_at":iso_at(11),"steps":[{"name":"Commit compact hourly sequence with verified readback","status":"completed","conclusion":"success","started_at":iso_at(9),"completed_at":iso_at(10)}]}
+    readback={"matched":True,"commit":commit,"run":1,"push":iso_at(9),"readback":iso_at(10)}
+    artifact=zz.getvalue(); digest=hashlib.sha256(artifact).hexdigest(); name="hourly-sequence-source-evidence-1-1"
+    native=mod.Neutral14NativeRead(checkout_sha=head,checkout_log_excerpt=f"{iso_at(1)} [command]/usr/bin/git log -1 --format=%H\n{iso_at(1)} {head}",event_workflow_bytes=wf,checkout_workflow_bytes=wf,collector_bytes=collector,intraday_action_bytes=action,event_workflow_sha=git(wf),checkout_workflow_sha=git(wf),collector_sha=git(collector),intraday_action_sha=git(action),native_jobs=({"id":2,"name":"sequence","run_id":1,"conclusion":"success","steps":[(n,"success",None) for n in mod._NEUTRAL14_REQUIRED_STEPS]},{"id":3,"name":"intraday","run_id":1,"conclusion":"success","steps":[]},{"id":4,"name":"notify","run_id":1,"conclusion":"skipped"}),artifact_creation={"id":5,"name":name,"bytes":len(artifact),"sha256":digest,"created_at":iso_at(8)},artifact_metadata=({"id":5,"name":name,"size_in_bytes":len(artifact),"digest":"sha256:"+digest,"expired":False,"created_at":iso_at(8),"workflow_run":{"id":1,"head_sha":head}},),artifact_zip=artifact,observed_at=cut,sibling_changed_paths=("04_MARKET_LEARNING/intraday_execution/LATEST.json",))
+    return mod,(csv_bytes,mb,expected,run,job,readback),native,cut
+
+def test_neutral14_durable_source_separate_and_typed(monkeypatch):
+    from dataclasses import replace
+    mod,args,native,cut=_neutral14_synthetic()
+    monkeypatch.setattr(mod,"_NEUTRAL14_WORKFLOWS",frozenset({native.checkout_workflow_sha}))
+    monkeypatch.setattr(mod,"_NEUTRAL14_COLLECTOR",native.collector_sha)
+    monkeypatch.setattr(mod,"_NEUTRAL14_INTRADAY",native.intraday_action_sha)
+    rows,e=mod.replay_neutral14_native_day(*args,native,issued_at=cut)
+    assert len(rows)==4 and e["same_window_raw_pairs"]==e["earlier_window_corroborated_pairs"]==1
+    assert e["artifact_custody"]=="AVAILABLE_ZIP_BYTES_VERIFIED"
+    with pytest.raises(mod.PriceEvidenceError,match="SOURCE_POLICY_REQUIRES_NATIVE_ADAPTER"):
+        mod.validate_neutral14_durable_day(*args,issued_at=cut,source_policy=mod.NEUTRAL14_DURABLE_SOURCE_CLASS)
+    for n,reason in (
+        (replace(native,checkout_log_excerpt="unbound"),"SOURCE_NATIVE_CHECKOUT_LOG_MISMATCH"),
+        (replace(native,checkout_workflow_bytes=b"changed"),"SOURCE_NATIVE_CODE_BLOB_MISMATCH"),
+        (replace(native,collector_bytes=b"changed"),"SOURCE_NATIVE_CODE_BLOB_MISMATCH"),
+        (replace(native,artifact_zip=b"changed"),"SOURCE_ARTIFACT_ZIP_MISMATCH"),
+        (replace(native,sibling_changed_paths=None),"SOURCE_NATIVE_SIBLING_PATH_UNKNOWN"),
+        (replace(native,sibling_changed_paths=("03_DAILY_CAPTURE_LOGS/hourly/changed.csv",)),"SOURCE_NATIVE_SIBLING_PATH_UNKNOWN"),
+        (replace(native,artifact_zip=None,artifact_metadata=()),"SOURCE_ARTIFACT_EXPIRY_UNPROVED"),
+        (replace(native,native_jobs=native.native_jobs[:2]),"SOURCE_NATIVE_JOB_CENSUS"),
+        (replace(native,native_jobs=(dict(native.native_jobs[0],steps=[x for x in native.native_jobs[0]["steps"] if x[0]!="Run actions/upload-artifact@v4"]),*native.native_jobs[1:])),"SOURCE_NATIVE_REQUIRED_STEP"),
+    ):
+        with pytest.raises(mod.PriceEvidenceError,match=reason):
+            mod.replay_neutral14_native_day(*args,n,issued_at=cut)
+    with pytest.raises(mod.PriceEvidenceError,match="SOURCE_READBACK_AFTER_CUT"):
+        mod.replay_neutral14_native_day(*args,native,issued_at=cut-timedelta(minutes=5))
+    expired=replace(native,artifact_zip=None,artifact_metadata=(),observed_at=cut+timedelta(days=15))
+    _,e=mod.replay_neutral14_native_day(*args,expired,issued_at=cut)
+    assert e["artifact_custody"]=="RETENTION_ELAPSED_NATIVE_RECEIPT_ONLY" and e["raw_provider_bytes_reverified"] is False
+
+def test_neutral14_native_replay_cannot_masquerade_as_original_issue():
+    from scripts.cycle_navigator import price_input_attestation as mod
+    cut=datetime(2026,12,22,2,15,tzinfo=UTC); end=int(cut.timestamp()*1000)//3600000*3600000
+    start=end-673*3600000; snapshot="d"*40; days={}
+    for at in range(start,end,3600000):
+        day=datetime.fromtimestamp(at/1000,tz=UTC).strftime("%Y-%m-%d")
+        if day not in days: days[day]=([],{"snapshot_sha":snapshot,"csv_path":day,"known_ms":at+3600000,"source_policy":mod.NEUTRAL14_DURABLE_SOURCE_CLASS,"run_id":1,"run_attempt":1})
+        r,e=days[day];e["known_ms"]=at+3600000
+        for symbol in ("BTCUSDT","ETHUSDT"):r.append({"open_ms":at,"symbol":symbol})
+    grouped=list(days.values())
+    selected,proof,evidence=mod.bind_neutral14_durable_snapshot(grouped,issued_at=cut,snapshot_sha=snapshot)
+    assert len(selected)==1346 and len(evidence)==29
+    assert proof["contract"]=="CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1"
+    assert proof["contract"]!="CN_NC_VOL50_PIT_INPUT_RECEIPT_v1"
+    with pytest.raises(mod.PriceEvidenceError,match="SOURCE_DAY_COUNT"):
+        mod.bind_neutral14_durable_snapshot(grouped[:-1],issued_at=cut,snapshot_sha=snapshot)
+    bad=copy.deepcopy(grouped);bad[-1][0].pop()
+    with pytest.raises(mod.PriceEvidenceError,match="SOURCE_PAIRED_GRID"):
+        mod.bind_neutral14_durable_snapshot(bad,issued_at=cut,snapshot_sha=snapshot)
