@@ -1308,7 +1308,7 @@ def path_exclusions(files, files_complete, policy, gate_isolation_live, isolatio
             if status != "removed" and not p.lower().endswith(BINARY_SUFFIXES) and not (status == "renamed" and (f.get("changes") or 0) == 0):
                 add(11, f"{p}:no_patch")
         else:
-            added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+            added = "\n".join(line[1:] for line in patch.split("\n") if line.startswith("+"))
             if _WRITER_RE.search(added):
                 add(10, p)
             if _FORGERY_RE.search(added):

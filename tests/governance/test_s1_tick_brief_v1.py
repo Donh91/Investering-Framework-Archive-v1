@@ -572,6 +572,19 @@ class LanePaths(unittest.TestCase):
         self.assertIn("x7:04_X/episodes/e.jsonl.gz", self.lane(filename="04_X/episodes/e.jsonl.gz", patch=None, additions=0, deletions=0, changes=0)[0]["x"])   # R3-2
         self.assertEqual(self.lane(filename="docs/img/chart.png", patch=None, additions=0, deletions=0, changes=0)[0]["x"], [])
 
+    def test_a_hidden_line_break_does_not_hide_the_rest_of_an_added_line(self):
+        # str.splitlines() also breaks on form feed, CR and others; the text after one carries no "+" and was never read
+        for c in "\x0c\r\x0b\x1c\x1d\x1e\x85\u2028\u2029":
+            for rule, token in (("x10", "/git/" + "refs"), ("x11", "GITHUB" + "_STEP_SUMMARY")):
+                with self.subTest(c=repr(c), rule=rule):
+                    self.assertIn(f"{rule}:docs/notes/a.md", self.lane(patch=f"@@\n+x = 1;{c}print('{token}')")[0]["x"])
+        self.assertTrue(self.lane(patch="@@\n+plain text\r\n+more\r\n")[0]["eligible"])                # CRLF alone is no finding
+
+    def test_an_added_line_that_starts_with_plus_plus_is_read(self):
+        # GitHub's per-file patch has no "+++ b/file" header: "+++x" is the added line "++x", which is valid Python
+        for rule, token in (("x10", "/git/" + "refs"), ("x11", "GITHUB" + "_STEP_SUMMARY")):
+            self.assertIn(f"{rule}:docs/notes/a.md", self.lane(patch=f"@@\n+++x; print('{token}')")[0]["x"], rule)
+
     def test_repository_writer_and_gate_forgery_tokens_on_added_lines(self):
         writers = ["subprocess.run(['git', 'push'])", "git -C x commit -m y", "os.system('gh pr merge')", "url = 'https://api.github.com/x'",
                    "token = os.environ['GITHUB" + "_TOKEN']", "open('.git/config')", "git config user.name x", "persist-credentials: true"]
