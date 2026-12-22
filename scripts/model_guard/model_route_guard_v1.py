@@ -271,9 +271,7 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
                             and "COMPAT_READBACK" not in str(row.get("routing_note") or ""))
             if via_registry:
                 check_verified("registry model_refresh.verified_at_utc_date", refresh.get("verified_at_utc_date"))
-            elif via_sol_max:
-                check_verified("sol_max %s verified_utc_date" % model, sol_row.get("verified_utc_date"))
-            else:
+            elif not declared:  # a declared Sol MAX route was date-checked above; the site alone qualifies nothing
                 add(UNQUALIFIED_ROUTE)
         if expected is not None and model != expected and not declared:
             add(HIDDEN_FALLBACK)
@@ -316,6 +314,11 @@ def guard_post(site: str, payload: Any, *, task: str | None = None, declared_mod
     if mode == "OFF":
         return {"contract": CONTRACT, "site": site, "mode": "OFF", "action": "ALLOW", "verdict": None, "reasons": []}
     model = payload.get("model") if isinstance(payload, dict) else None
+    if override == SOL_MAX_SELECTION:
+        # The request decides, not the caller's word: an effort the payload does not carry counts as missing.
+        reasoning = payload.get("reasoning") if isinstance(payload, dict) else None
+        sent = reasoning.get("effort") if isinstance(reasoning, dict) else None
+        reasoning_effort = reasoning_effort if sent == reasoning_effort else None
     try:
         decision = evaluate(site, model, task=task, declared_model=declared_model, override=override,
                             reasoning_effort=reasoning_effort, today=today, sources=load_sources(root, pins_path))

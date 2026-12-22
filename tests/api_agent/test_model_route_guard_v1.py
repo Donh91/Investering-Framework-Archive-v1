@@ -81,6 +81,7 @@ TODAY = date(2026, 12, 8)
 SITE_GW = "scripts/api_agent/api_gateway.py"
 SITE_BG = "scripts/api_agent/recoverable_responses_v1.py"
 SITE_DIRECT = "scripts/api_agent/some_direct_transport.py"
+SOL_MAX = {"task": guard.SOL_MAX_RESEARCH_TASK, "override": guard.SOL_MAX_SELECTION, "reasoning_effort": "max"}
 
 
 def synthetic_tree(tmp: Path, *, pins_extra=None, price_source=None, registry_date=VERIFIED, sol_date="2026-11-18") -> Path:
@@ -202,8 +203,8 @@ class ReasonCodeTest(SyntheticBase):
             self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"], model)
         d = self.ev(SITE_GW, "m-cur", task="TASK_NOT_IN_REGISTRY")
         self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"])
-        # A Sol MAX model qualifies only at a listed Sol MAX site, never at a direct transport.
-        self.assertEqual(self.ev(SITE_BG, "m-max")["verdict"], "ALLOW")
+        # A Sol MAX model qualifies only when declared, and only at a listed Sol MAX site, never at a direct transport.
+        self.assertEqual(self.ev(SITE_BG, "m-max", **SOL_MAX)["verdict"], "ALLOW")
         self.assertIn(guard.UNQUALIFIED_ROUTE, self.ev(SITE_DIRECT, "m-max")["reasons"])
         # Astra stays forbidden even at a Sol MAX site.
         self.assertIn(guard.UNQUALIFIED_ROUTE, self.ev(SITE_BG, "m-astra")["reasons"])
@@ -222,8 +223,8 @@ class ReasonCodeTest(SyntheticBase):
 
     def test_expired_route_sol_max_window(self):
         sol = date(2026, 11, 18)
-        self.assertEqual(self.ev(SITE_BG, "m-max", today=sol + timedelta(days=90))["verdict"], "ALLOW")
-        self.assertEqual(self.ev(SITE_BG, "m-max", today=sol + timedelta(days=91))["reasons"], [guard.EXPIRED_ROUTE])
+        self.assertEqual(self.ev(SITE_BG, "m-max", today=sol + timedelta(days=90), **SOL_MAX)["verdict"], "ALLOW")
+        self.assertEqual(self.ev(SITE_BG, "m-max", today=sol + timedelta(days=91), **SOL_MAX)["reasons"], [guard.EXPIRED_ROUTE])
 
     def test_expired_route_pins(self):
         self.assertEqual(self.ev(SITE_DIRECT, "m-legacy", today=date(2027, 1, 31))["verdict"], "ALLOW")
@@ -276,6 +277,17 @@ class ReasonCodeTest(SyntheticBase):
         self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"])
         # An undeclared label is not an override.
         self.assertIn(guard.HIDDEN_FALLBACK, self.ev(SITE_GW, "m-sol", task="TASK_CUR", override="TRUST_ME")["reasons"])
+
+    def test_sol_max_model_needs_the_full_declaration_to_be_qualified(self):
+        # Chief 7946209555 finding 1: without task or override the selected model was allowed on an approved site.
+        self.assertEqual(self.ev(SITE_GW, "m-max", **SOL_MAX)["verdict"], "ALLOW")
+        for site in (SITE_GW, SITE_BG):
+            for kw in ({}, {"reasoning_effort": "max"}, {"declared_model": "m-max"}, {**SOL_MAX, "task": None},
+                       {**SOL_MAX, "override": None}, {**SOL_MAX, "reasoning_effort": None}):
+                with self.subTest(site=site, **kw):
+                    d = self.ev(site, "m-max", **kw)
+                    self.assertEqual(d["verdict"], "BLOCK")
+                    self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"])
 
     def test_every_reason_code_is_exercised_and_classified(self):
         self.assertEqual(guard.BLOCKING_REASONS & guard.INFO_REASONS, frozenset())
@@ -358,6 +370,38 @@ class ModeTest(SyntheticBase):
         self.assertEqual(send("m-cur", task="TASK_CUR"), {"ok": True})
         self.assertEqual(len(calls), 1)
 
+    def test_sol_max_effort_is_read_from_the_outgoing_payload(self):
+        # Chief 7946209555 finding 2: the caller's argument was trusted although the request said something else.
+        def post(reasoning, effort="max", mode="ENFORCE", **kw):
+            payload = self.payload("m-max")
+            if reasoning is not None:
+                payload["reasoning"] = reasoning
+            kw = kw or {"task": guard.SOL_MAX_RESEARCH_TASK, "override": guard.SOL_MAX_SELECTION}
+            before = copy.deepcopy(payload)
+            try:
+                return guard.guard_post(SITE_GW, payload, mode=mode, today=TODAY, root=self.root,
+                                        stream=io.StringIO(), reasoning_effort=effort, **kw)
+            finally:
+                self.assertEqual(payload, before)
+
+        self.assertEqual(post({"effort": "max"})["action"], "ALLOW")
+        self.assertEqual(post({"effort": "max", "context": "current_turn"})["action"], "ALLOW")
+        for reasoning, effort in ((None, "max"), ({}, "max"), ({"effort": "low"}, "max"), ({"effort": None}, "max"),
+                                  ({"effort": ["max"]}, "max"), ("max", "max"), (["max"], "max"),
+                                  ({"effort": "MAX"}, "max"), ({"effort": "max"}, None), ({"effort": "max"}, "low"),
+                                  ({"effort": "low"}, "low"), (None, None)):
+            with self.subTest(reasoning=reasoning, effort=effort):
+                with self.assertRaises(guard.ModelRouteBlocked) as ctx:
+                    post(reasoning, effort)
+                self.assertIn(guard.UNQUALIFIED_ROUTE, ctx.exception.decision["reasons"])
+                self.assertEqual(post(reasoning, effort, mode="WARN")["action"], "WARN")
+
+    def test_ordinary_registry_route_does_not_need_an_effort_match(self):
+        payload = {**self.payload("m-cur"), "reasoning": {"effort": "low"}}
+        d = guard.guard_post(SITE_GW, payload, task="TASK_CUR", reasoning_effort="high", mode="ENFORCE", today=TODAY,
+                             root=self.root, stream=io.StringIO())
+        self.assertEqual((d["action"], d["reasons"]), ("ALLOW", []))
+
     def test_enforce_fails_closed_on_internal_error(self):
         with self.assertRaises(guard.ModelRouteBlocked) as ctx:
             guard.guard_post(SITE_DIRECT, self.payload("m-cur"), mode="ENFORCE", root=Path(self._tmp.name) / "nope", stream=io.StringIO())
@@ -424,7 +468,7 @@ class ReviewFindingsTest(SyntheticBase):
     def test_future_sol_max_verification_date_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = self.tree(tmp, sol_date=(TODAY + timedelta(days=1)).isoformat())
-            d = guard.evaluate(SITE_BG, "m-max", today=TODAY, sources=src)
+            d = guard.evaluate(SITE_BG, "m-max", today=TODAY, sources=src, **SOL_MAX)
         self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.FUTURE_VERIFICATION_DATE]))
         self.assertTrue(any("verified_utc_date" in x for x in d["details"]), d["details"])
 
