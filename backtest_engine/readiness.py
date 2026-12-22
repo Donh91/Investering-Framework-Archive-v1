@@ -8,14 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from .package_audit import audit_confirmed_final, audit_zip
+from .signature_replay import SIGNATURES as W30_SIGNATURES
 from .w30_replay import replay_w30
 
 
-W30_CHECK_IDS = frozenset({
-    "W30_BTC_VOLATILITY", "W30_ETH_VOLATILITY", "W30_BTC_DRAWDOWN", "W30_ETH_DRAWDOWN",
-    "W30_BTC_DAILY_UTC", "W30_ETH_DAILY_UTC", "W30_ETHBTC_DERIVED", "W30_BTC_ETF_TRAILING",
-    "W30_ETH_ETF_TRAILING", "W30_ETF_DIVERGENCE",
-})
+W30_CHECK_IDS = frozenset(W30_SIGNATURES)
 
 
 def _w30_replay_passed(replay: dict[str, Any]) -> bool:
@@ -27,7 +24,10 @@ def _w30_replay_passed(replay: dict[str, Any]) -> bool:
         if not isinstance(check, dict) or check.get("status") != "PASS":
             return False
         check_id = check.get("check_id")
-        if not isinstance(check_id, str):
+        if not isinstance(check_id, str) or check_id not in W30_CHECK_IDS:
+            return False
+        rows = check.get("rows")
+        if type(rows) is not int or rows != W30_SIGNATURES[check_id]["rows"]:
             return False
         seen.add(check_id)
     return seen == W30_CHECK_IDS

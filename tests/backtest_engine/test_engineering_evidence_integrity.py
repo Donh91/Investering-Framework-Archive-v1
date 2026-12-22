@@ -23,7 +23,10 @@ class EngineeringEvidenceTests(unittest.TestCase):
         register = (Path(__file__).resolve().parents[2]
                     / "04_MARKET_LEARNING/backtests/framework_backtest_readiness_build_v1"
                     / "engineering/2026-07-27__W30-replay-signatures.json")
-        self.checks = [{"check_id": key, "status": "PASS"} for key in json.loads(register.read_bytes())["signatures"]]
+        self.checks = [
+            {"check_id": key, "status": "PASS", "rows": spec["rows"]}
+            for key, spec in json.loads(register.read_bytes())["signatures"].items()
+        ]
 
     def invoke(self, replay, continuation=None):
         args = ["backtest-engine", "run-engineering-gates", str(self.root), str(self.package)]
@@ -56,6 +59,20 @@ class EngineeringEvidenceTests(unittest.TestCase):
                 gates = {row["gate"]: row["status"] for row in report["gates"]}
                 self.assertEqual(gates["E09_W30_GOLDEN_REPLAY"], "FAIL")
                 self.assertEqual(code, 1)
+
+    def test_replay_requires_native_row_counts(self):
+        for check in self.checks:
+            rows = check["rows"]
+            for bad in (None, 0, -1, True, float(rows), str(rows), rows - 1, rows + 1):
+                with self.subTest(check=check["check_id"], bad=bad):
+                    altered = dict(check, rows=bad)
+                    if bad is None:
+                        del altered["rows"]
+                    checks = [altered if item is check else item for item in self.checks]
+                    code, report = self.invoke({"status": "PASS", "checks": checks})
+                    gates = {row["gate"]: row["status"] for row in report["gates"]}
+                    self.assertEqual(gates["E09_W30_GOLDEN_REPLAY"], "FAIL")
+                    self.assertEqual(code, 1)
 
     def test_complete_replay_cannot_substitute_for_continuation(self):
         replay = {"status": "PASS", "checks": self.checks}
