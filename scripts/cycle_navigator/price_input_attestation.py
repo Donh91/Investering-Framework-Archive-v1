@@ -474,7 +474,7 @@ class Neutral14NativeRead:
     # canceled pre-commit sibling; None if unknown. Notify must be skipped.
     sibling_changed_paths: tuple | None
 
-def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readback, native, *, issued_at):
+def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readback, native, *, issued_at, prospective_window=None):
     """Pure evidence check, not an authenticated GitHub transport. Unwired."""
     def need(ok, reason):
         if not ok: raise PriceEvidenceError(reason)
@@ -520,7 +520,16 @@ def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readbac
     need(created["name"]==name and type(created["id"]) is int and created["id"]>0
          and type(created["bytes"]) is int and created["bytes"]>0 and re.fullmatch(r"[0-9a-f]{64}",created["sha256"])
          and _clock(created["created_at"])<=_clock(job["completed_at"]),"SOURCE_ARTIFACT_CREATION")
-    need(native.observed_at.utcoffset() is not None and native.observed_at>=issued_at,"SOURCE_ARTIFACT_OBSERVATION_CLOCK")
+    need(native.observed_at.utcoffset() is not None,"SOURCE_ARTIFACT_OBSERVATION_CLOCK")
+    if prospective_window is None:
+        need(native.observed_at>=issued_at,"SOURCE_ARTIFACT_OBSERVATION_CLOCK")
+    else:
+        need(prospective_window.started_utc<=native.observed_at<=prospective_window.completed_utc<=issued_at
+             and _clock(job["completed_at"])+timedelta(seconds=1)<=native.observed_at
+             and run.get("status")=="completed" and _clock(run["updated"])+timedelta(seconds=1)<=native.observed_at,
+             "SOURCE_PROSPECTIVE_OBSERVATION_CLOCK")
+        require_graph=(run.get("conclusion")=="success" and sibling["conclusion"]=="success") or (run.get("conclusion")=="cancelled" and sibling["conclusion"]=="cancelled")
+        need(require_graph,"SOURCE_PROSPECTIVE_OUTER_JOB_GRAPH_CONTRADICTION")
     raw_pairs={}
     if native.artifact_zip is not None:
         need(len(native.artifact_metadata)==1,"SOURCE_ARTIFACT_METADATA_COUNT")
@@ -579,3 +588,79 @@ def replay_neutral14_native_day(*args, **kwargs):
     except PriceEvidenceError: raise
     except (AttributeError,KeyError,TypeError,ValueError,OverflowError,OSError,zipfile.BadZipFile) as exc:
         raise PriceEvidenceError("SOURCE_NATIVE_MALFORMED") from exc
+
+@dataclass(frozen=True)
+class Neutral14ProspectiveReadWindow:
+    """Native reader observation window, not a credential or issuance receipt.
+    Caller must independently capture wall UTC and monotonic deadline from the
+    actual authorized source reader. The reader completes BEFORE owner issue.
+    """
+    started_utc: datetime
+    completed_utc: datetime
+    started_monotonic_ns: int
+    completed_monotonic_ns: int
+    deadline_monotonic_ns: int
+
+def prepare_neutral14_prospective_candidate(day_inputs, *, window, issued_at, snapshot_sha):
+    """Detached, no issuer authority. Reject the 14D candidate only on timeout,
+    rollover, stale/incomplete graph, or invalid source. Never alter 7D.
+    day_inputs are exact native-read byte observations, not replay receipts.
+    """
+    def require(ok,reason):
+        if not ok: raise PriceEvidenceError(reason)
+    try:
+        require(isinstance(window,Neutral14ProspectiveReadWindow)
+             and all(x.utcoffset() is not None for x in (window.started_utc,window.completed_utc,issued_at))
+             and window.started_utc<=window.completed_utc<=issued_at,"SOURCE_PROSPECTIVE_ISSUE_CLOCK")
+        ns=(window.started_monotonic_ns,window.completed_monotonic_ns,window.deadline_monotonic_ns)
+        require(all(type(x) is int and x>=0 for x in ns) and ns[0]<=ns[1]<=ns[2]
+             and ns[2]-ns[0]<=120_000_000_000,"SOURCE_PROSPECTIVE_TOTAL_DEADLINE")
+        wall_elapsed=(window.completed_utc-window.started_utc).total_seconds()*1_000_000_000
+        require(abs(wall_elapsed-(ns[1]-ns[0]))<=2_000_000_000 and wall_elapsed<=ns[2]-ns[0]+2_000_000_000,
+             "SOURCE_PROSPECTIVE_CLOCK_DISAGREEMENT")
+        require(int(window.started_utc.timestamp())//3600==int(window.completed_utc.timestamp())//3600==int(issued_at.timestamp())//3600,
+             "SOURCE_PROSPECTIVE_HOUR_ROLLOVER")
+        require(len(day_inputs)==29,"SOURCE_DAY_COUNT")
+        results=[_neutral14_native_day(*args,issued_at=issued_at,prospective_window=window) for args in day_inputs]
+        rows,proof,aggregate=bind_neutral14_durable_snapshot(results,issued_at=issued_at,snapshot_sha=snapshot_sha)
+        # Explicitly cannot be passed to the existing original candidate issuer.
+        # An independently authenticated ORIGINAL preflight/issue binding is separate.
+        prov={"contract":"CN_NEUTRAL14_NATIVE_PROSPECTIVE_INPUT_CANDIDATE_v1",
+              "source_class":NEUTRAL14_DURABLE_SOURCE_CLASS,
+              "actual_cut_unix_ms":proof["cut_unix_ms"],"snapshot_sha":proof["snapshot_sha"],
+              "source_receipt_sha256":proof["original_receipt_sha256"],"tape_sha256":proof["tape_sha256"],
+              "snapshot_known_ms":proof["snapshot_known_ms"],
+              "read_started_utc":window.started_utc.isoformat(),
+              "read_completed_utc":window.completed_utc.isoformat(),
+              "elapsed_ns":ns[1]-ns[0],"deadline_ns":ns[2]-ns[0]}
+        return {"status":"PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE","provenance":prov,"rows":rows,"day_evidence":aggregate}
+    except (PriceEvidenceError,AttributeError,TypeError,KeyError,ValueError,OverflowError,OSError) as exc:
+        reason=str(exc)
+        return {"status":"UNAVAILABLE_14D_ONLY","reason":reason if re.fullmatch(r"[A-Z0-9_]+",reason) else "SOURCE_PROSPECTIVE_MALFORMED"}
+
+def measure_neutral14_read_only_batch(read_batch, *, limit_seconds=120):
+    """Transport seam: capture wall and monotonic clocks in this process, not
+    from a transport response. read_batch must be the independently authorized
+    native reader and enforce the supplied absolute monotonic deadline at each
+    HTTP request; this final check catches overruns even after its last read.
+    No token, publication or source authority is obtained by this wrapper.
+    """
+    import time
+    if type(limit_seconds) is not int or not 1<=limit_seconds<=120:
+        raise PriceEvidenceError("SOURCE_PROSPECTIVE_TOTAL_DEADLINE")
+    started_utc=datetime.now(timezone.utc)
+    started_ns=time.monotonic_ns()
+    deadline=started_ns+limit_seconds*1_000_000_000
+    day_inputs,snapshot_sha=read_batch(deadline)
+    completed_ns=time.monotonic_ns()
+    completed_utc=datetime.now(timezone.utc)
+    if completed_ns<started_ns or completed_ns>deadline:
+        raise PriceEvidenceError("SOURCE_PROSPECTIVE_TOTAL_DEADLINE")
+    if completed_utc<started_utc:
+        raise PriceEvidenceError("SOURCE_PROSPECTIVE_CLOCK_DISAGREEMENT")
+    elapsed_wall=(completed_utc-started_utc).total_seconds()*1_000_000_000
+    if abs(elapsed_wall-(completed_ns-started_ns))>2_000_000_000:
+        raise PriceEvidenceError("SOURCE_PROSPECTIVE_CLOCK_DISAGREEMENT")
+    if int(started_utc.timestamp())//3600!=int(completed_utc.timestamp())//3600:
+        raise PriceEvidenceError("SOURCE_PROSPECTIVE_HOUR_ROLLOVER")
+    return day_inputs,Neutral14ProspectiveReadWindow(started_utc,completed_utc,started_ns,completed_ns,deadline),snapshot_sha

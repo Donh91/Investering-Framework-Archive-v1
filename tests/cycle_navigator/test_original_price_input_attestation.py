@@ -318,3 +318,98 @@ def test_neutral14_native_replay_cannot_masquerade_as_original_issue():
     for _,e in all_flipped: del e["source_class"]
     _,still_replay,_=mod.bind_neutral14_durable_snapshot(all_flipped,issued_at=cut,snapshot_sha=snapshot)
     assert still_replay["contract"]=="CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1"
+
+
+
+def test_neutral14_prospective_graph_time_and_valid_zip_grid():
+    """Offline synthetic bytes; prospective source candidate only, never issuance."""
+    from scripts.cycle_navigator import price_input_attestation as mod
+    from unittest.mock import patch
+    import json,hashlib,io,zipfile,copy
+    from dataclasses import replace
+    from datetime import datetime,timedelta,timezone
+    UTC=timezone.utc; issue=datetime(2026,12,22,2,15,tzinfo=UTC); end=issue.replace(minute=0); snap="c"*40
+    stamp=lambda x:x.isoformat().replace("+00:00","Z")
+    sha=lambda b:hashlib.sha256(b).hexdigest()
+    git=lambda b:hashlib.sha1(b"blob "+str(len(b)).encode()+b"\x00"+b).hexdigest()
+    wf=b"synthetic wf"; collector=b"synthetic collector"; action=b"synthetic action"
+    with patch.object(mod,"_NEUTRAL14_WORKFLOWS",frozenset({git(wf)})), patch.object(mod,"_NEUTRAL14_COLLECTOR",git(collector)), patch.object(mod,"_NEUTRAL14_INTRADAY",git(action)):
+        start_read=issue-timedelta(seconds=90); done=issue-timedelta(seconds=20)
+        window=mod.Neutral14ProspectiveReadWindow(start_read,done,1_000_000_000,71_000_000_000,121_000_000_000)
+        days=[]
+        for i in range(29):
+         day=datetime(2026,11,24,tzinfo=UTC)+timedelta(days=i); stop=min(day+timedelta(days=1),end); start=stop-timedelta(hours=26)
+         retrieved=stop+timedelta(minutes=2); token=retrieved.strftime("HOURLY_SEQUENCE_%Y%m%dT%H%M%SZ_")+"0123456789ab"
+         manifest_path=retrieved.strftime("03_DAILY_CAPTURE_LOGS/hourly/runs/%Y/%m/%d/%H%M%S_")+token+".json"
+         path=day.strftime("03_DAILY_CAPTURE_LOGS/hourly/%Y/%m/%Y-%m-%d.csv")
+         rows=["timestamp_utc,source_window_end_utc,spot_status,btc_open,btc_high,btc_low,btc_close,eth_open,eth_high,eth_low,eth_close"]
+         for j in range(int((stop-day).total_seconds()/3600)):
+          at=day+timedelta(hours=j); rows.append(f"{stamp(at)},{stamp(stop)},PASS,10,12,9,11,10,12,9,11")
+         csv_bytes=("\n".join(rows)+"\n").encode()
+         records=[]; zz=io.BytesIO()
+         with zipfile.ZipFile(zz,"w") as z:
+          for symbol in ("BTCUSDT","ETHUSDT"):
+           raw=[]
+           for j in range(26):
+            at=int((start+timedelta(hours=j)).timestamp()*1000);raw.append([at,10,12,9,11,1,at+3599999,11,1,1,11,0])
+           body=json.dumps(raw).encode();z.writestr(symbol+"_spot.json",body)
+           records.append({"name":symbol+"_spot","venue":"BINANCE_SPOT","status":"PASS","row_count":26,"bytes":len(body),"sha256":sha(body),"url":f"https://data-api.binance.vision/api/v3/klines?symbol={symbol}&interval=1h&startTime={int(start.timestamp()*1000)}&endTime={int(stop.timestamp()*1000)-1}"})
+         blob=zz.getvalue();rid=i+1; jid=1000+i; commit=f"{rid:040x}"; head="a"*40
+         m={"run_id":token,"contract":"HOURLY_SEQUENCE_CAPTURE_v2_2","status":"COMPLETE","spot_status":"PASS","spot_venue":"BINANCE","forward_fill":False,"interpolation":False,"window_start_utc":stamp(start),"window_end_utc":stamp(stop),"retrieved_at_utc":stamp(retrieved),"requested_hours":26,"spot_complete_hours":26,"source_records":records,"permanent_outputs":[path],"permanent_output_receipts":[{"logical_path":"HOURLY_SEQUENCE_ROOT/"+path.split("/hourly/")[1],"bytes":len(csv_bytes),"raw_payload_sha256":sha(csv_bytes)}]}
+         mb=json.dumps(m).encode();expected={"snapshot_sha":snap,"csv_path":path,"csv_blob_sha":git(csv_bytes),"manifest_path":manifest_path,"manifest_blob_sha":git(mb),"commit_sha":commit,"commit_subject":f"data: materialize hourly sequence {rid}"}
+         at=lambda n:stamp(stop+timedelta(minutes=n))
+         run={"id":rid,"path":".github/workflows/hourly-sequence-capture.yml","branch":"main","attempt":1,"head":head,"status":"completed","conclusion":"success","updated":at(12)}
+         job={"id":jid,"run_id":rid,"run_attempt":1,"head_sha":head,"name":"sequence","status":"completed","conclusion":"success","completed_at":at(11),"steps":[{"name":"Commit compact hourly sequence with verified readback","status":"completed","conclusion":"success","started_at":at(9),"completed_at":at(10)}]}
+         rb={"matched":True,"commit":commit,"run":rid,"push":at(9),"readback":at(10)}
+         name=f"hourly-sequence-source-evidence-{rid}-1"; art={"id":rid+4000,"name":name,"bytes":len(blob),"sha256":sha(blob),"created_at":at(8)}
+         metadata={"id":art["id"],"name":name,"size_in_bytes":len(blob),"digest":"sha256:"+sha(blob),"expired":False,"created_at":at(8),"workflow_run":{"id":rid,"head_sha":head}}
+         expired=start_read>=stop+timedelta(minutes=8,days=14,seconds=1)
+         fs=((path,git(csv_bytes)),(manifest_path,git(mb)))
+         n=mod.Neutral14NativeRead(checkout_sha=head,checkout_log_excerpt=f"{at(1)} [command]/usr/bin/git log -1 --format=%H\n{at(1)} {head}",event_workflow_bytes=wf,checkout_workflow_bytes=wf,collector_bytes=collector,intraday_action_bytes=action,event_workflow_sha=git(wf),checkout_workflow_sha=git(wf),collector_sha=git(collector),intraday_action_sha=git(action),native_jobs=({"id":jid,"name":"sequence","run_id":rid,"status":"completed","conclusion":"success","steps":[(x,"success",None) for x in mod._NEUTRAL14_REQUIRED_STEPS]},{"id":jid+100,"name":"intraday","run_id":rid,"status":"completed","conclusion":"success","steps":[]},{"id":jid+200,"name":"notify","run_id":rid,"status":"completed","conclusion":"skipped"}),source_commit_sha=commit,source_commit_files=fs,source_snapshot_sha=snap,source_snapshot_files=fs,artifact_creation=art,artifact_metadata=() if expired else (metadata,),artifact_zip=None if expired else blob,observed_at=start_read,sibling_changed_paths=("04_MARKET_LEARNING/intraday_execution/LATEST.json",))
+         days.append((csv_bytes,mb,expected,run,job,rb,n))
+        def call(ds=days,w=window,cut=issue):return mod.prepare_neutral14_prospective_candidate(ds,window=w,issued_at=cut,snapshot_sha=snap)
+        out=call()
+        assert out["status"]=="PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE",out
+        assert len(out["rows"])==1346 and len(out["day_evidence"])==29
+        print("PROSPECTIVE_29_PASS",sum(x["raw_provider_bytes_reverified"] for x in out["day_evidence"]),len(out["rows"]))
+        def bad(ds,w,cut,reason):
+         r=call(ds,w,cut);assert r=={"status":"UNAVAILABLE_14D_ONLY","reason":reason},r;print("REJECT",reason)
+        bad(days,replace(window,completed_monotonic_ns=122_000_000_000),issue,"SOURCE_PROSPECTIVE_TOTAL_DEADLINE")
+        bad(days,replace(window,completed_monotonic_ns=20_000_000_000),issue,"SOURCE_PROSPECTIVE_CLOCK_DISAGREEMENT")
+        bad(days,window,issue+timedelta(hours=1),"SOURCE_PROSPECTIVE_HOUR_ROLLOVER")
+        bad(days,replace(window,completed_utc=issue+timedelta(seconds=1)),issue,"SOURCE_PROSPECTIVE_ISSUE_CLOCK")
+        bad(days[:-1],window,issue,"SOURCE_DAY_COUNT")
+        a=list(days);a[-1]=(*a[-1][:-1],replace(a[-1][-1],artifact_zip=None,artifact_metadata=()))
+        bad(a,window,issue,"SOURCE_ARTIFACT_EXPIRY_UNPROVED")
+        a=list(days);a[-1]=(*a[-1][:-1],replace(a[-1][-1],observed_at=issue+timedelta(seconds=1)))
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_OBSERVATION_CLOCK")
+        a=list(days);a[-1]=(*a[-1][:3],dict(a[-1][3],updated=stamp(issue+timedelta(seconds=1))),*a[-1][4:])
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_OBSERVATION_CLOCK")
+        try:mod.replay_neutral14_native_day(*days[-1],issued_at=issue);raise AssertionError("historical accepted prospective")
+        except mod.PriceEvidenceError as e:assert str(e)=="SOURCE_ARTIFACT_OBSERVATION_CLOCK";print("REPLAY_BOUNDARY_UNCHANGED")
+        
+        # Outer status must agree with the exact terminal graph on prospective path.
+        a=list(days);a[-1]=(*a[-1][:3],dict(a[-1][3],conclusion="failure"),*a[-1][4:])
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_OUTER_JOB_GRAPH_CONTRADICTION")
+        a=list(days);a[-1]=(*a[-1][:3],dict(a[-1][3],conclusion="cancelled"),*a[-1][4:])
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_OUTER_JOB_GRAPH_CONTRADICTION")
+        a=list(days);n=a[-1][-1];jobs=list(n.native_jobs)
+        jobs[1]=dict(jobs[1],conclusion="cancelled",steps=[("Commit prospective observations","skipped",None)])
+        cancelled=replace(n,native_jobs=tuple(jobs),sibling_changed_paths=())
+        a[-1]=(*a[-1][:-1],cancelled)
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_OUTER_JOB_GRAPH_CONTRADICTION")
+        a[-1]=(*a[-1][:3],dict(a[-1][3],conclusion="cancelled"),*a[-1][4:])
+        r=call(a);assert r["status"]=="PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE";print("COHERENT_CANCELLED_GRAPH_PASS")
+        # Measure actual monotonic completion in the transport seam, not a supplied
+        # clock object; no external I/O, no source or owner token.
+        import time
+        def fast_mock(deadline):
+         assert type(deadline) is int and deadline>=time.monotonic_ns()
+         return days,snap
+        raw,measured,ss=mod.measure_neutral14_read_only_batch(fast_mock)
+        assert len(raw)==29 and ss==snap and measured.started_monotonic_ns<=measured.completed_monotonic_ns<=measured.deadline_monotonic_ns
+        print("ACTUAL_MONOTONIC_READ_COMPLETION_PASS")
+        def slow_mock(deadline):
+         time.sleep(1.05);return days,snap
+        try:mod.measure_neutral14_read_only_batch(slow_mock,limit_seconds=1);raise AssertionError("late transport accepted")
+        except mod.PriceEvidenceError as e:assert str(e)=="SOURCE_PROSPECTIVE_TOTAL_DEADLINE";print("ACTUAL_MONOTONIC_TIMEOUT_REJECTED")
