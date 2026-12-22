@@ -295,6 +295,19 @@ def request_timeout_seconds(task_cfg: dict[str, Any]) -> int:
         raise ValueError("invalid_request_timeout_seconds")
     return timeout
 
+def _model_route_guard(site: str, payload: dict, **kwargs: Any) -> None:
+    """D4 pre-POST model route guard. OFF by default: with MODEL_ROUTE_GUARD_MODE unset this returns before any
+    import or file read. WARN only logs to stderr; ENFORCE (owner decision) raises before the POST."""
+    if not os.environ.get("MODEL_ROUTE_GUARD_MODE"):
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "model_route_guard_v1", Path(__file__).resolve().parents[1] / "model_guard/model_route_guard_v1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.guard_post(site, payload, **kwargs)
+
+
 def call_api(api_key: str, payload: dict[str, Any], timeout_seconds: int = 180) -> dict[str, Any]:
     request = urllib.request.Request("https://api.openai.com/v1/responses", data=canonical_bytes(payload), headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}, method="POST")
     try:
@@ -399,6 +412,8 @@ def main() -> None:
             responses.append(response)
             output = extract_output(response, args.task)
         else:
+            _model_route_guard("scripts/api_agent/api_gateway.py", request_payload, task=args.task,
+                               override=task_cfg.get("route_override"))
             for attempt in range(api_attempt_limit(task_cfg)):
                 payload = dict(request_payload)
                 if attempt == 1:

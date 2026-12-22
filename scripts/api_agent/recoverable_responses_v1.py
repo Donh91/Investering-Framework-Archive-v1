@@ -55,6 +55,19 @@ def _validate_payload(payload: dict) -> None:
         raise ValueError("BACKGROUND_PAYLOAD_NOT_ADMITTED")
 
 
+def _model_route_guard(site: str, payload: dict, **kwargs: Any) -> None:
+    """D4 pre-POST model route guard. OFF by default: with MODEL_ROUTE_GUARD_MODE unset this returns before any
+    import or file read. WARN only logs to stderr; ENFORCE (owner decision) raises before the POST."""
+    if not os.environ.get("MODEL_ROUTE_GUARD_MODE"):
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "model_route_guard_v1", Path(__file__).resolve().parents[1] / "model_guard/model_route_guard_v1.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.guard_post(site, payload, **kwargs)
+
+
 def start(payload: dict, api_key: str, output_dir: Path, *,
           post: Callable = urllib.request.urlopen) -> dict:
     """Persist a one-use claim BEFORE network I/O, and the ID before any GET.
@@ -64,6 +77,7 @@ def start(payload: dict, api_key: str, output_dir: Path, *,
     _validate_payload(payload)
     if not api_key:
         raise ValueError("BACKGROUND_API_KEY_MISSING")
+    _model_route_guard("scripts/api_agent/recoverable_responses_v1.py", payload)
     if output_dir.exists() and any(output_dir.iterdir()):
         raise ValueError("BACKGROUND_ATTEMPT_EXISTS_NO_REPOST")
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -182,6 +182,9 @@ def run_gateway_with_effective_registry(
 ) -> dict[str, Any]:
     routed_registry = deepcopy(registry)
     task_cfg = routed_registry["tasks"][task]
+    if effective["model"] != task_cfg.get("model"):
+        # Declares the receipted router override to the D4 pre-POST guard (not a hidden fallback).
+        task_cfg["route_override"] = "CAPABILITY_ROUTED_QUALIFIED_OVERRIDE"
     task_cfg["model"] = effective["model"]
     task_cfg["reasoning_effort"] = effective["reasoning_effort"]
 
