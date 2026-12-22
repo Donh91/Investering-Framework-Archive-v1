@@ -153,6 +153,39 @@ class CleanWorld(unittest.TestCase):
         with patch.object(B, "MAX_BODY", len(plain)):
             self.assertEqual(B.render(wrapped), plain)
 
+    def test_live_root_shadow_uses_published_decision_not_proposal(self):
+        def live(w):
+            w["switch"].update(executor="LIVE", live_scope="MERGE_LOW_NORMAL_REVIEWED")
+
+        # A ranked proposal with an unknown push filter is NOT an eligible native decision.
+        blocked = brief_of(live)
+        self.assertEqual(len(blocked["ranked"]), 1)
+        self.assertEqual(blocked["next"], [])
+        blocked_body, blocked_decision = B.render_issue(B.with_root_verdict_shadow(blocked))
+        self.assertEqual(blocked_decision["action"], "NOOP")
+        self.assertEqual(B.parse_body(blocked_body)["root_verdict"]["candidate"]["kind"], "NONE")
+
+        def live_with_known_filters(w):
+            live(w)
+            w["push_filters"] = []
+
+        clear = brief_of(live_with_known_filters)
+        self.assertEqual(clear["next"], [])
+        expected = B.render_issue(clear)[1]
+        self.assertEqual(expected["action"], "MERGE")
+        wrapped = B.with_root_verdict_shadow(clear)
+        body, actual = B.render_issue(wrapped)
+        self.assertTrue(B.decision_v1.same_decision(expected, actual))
+        self.assertTrue(B.decision_v1.same_decision(actual, B.decision_of(body)))
+        shadow = B.parse_body(body)["root_verdict"]
+        self.assertEqual(shadow["candidate"], {"kind": "MERGE", "pr": 7, "head": HEAD})
+        self.assertEqual(shadow["next_action"], "NONE")
+        self.assertEqual(shadow["preconditions"]["execution_authority"]["state"], "FAIL")
+
+        # Removing the optional field must make the authoritative issue byte-identical.
+        with patch.object(B, "MAX_BODY", len(B.render(clear))):
+            self.assertEqual(B.render_issue(wrapped), B.render_issue(clear))
+
     def test_root_verdict_shadow_failure_preserves_brief(self):
         brief = brief_of()
         with patch("s1_root_verdict_v1.build_root_verdict", side_effect=ValueError("test")), patch("builtins.print") as log:
