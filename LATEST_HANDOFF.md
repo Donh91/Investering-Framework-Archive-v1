@@ -1,7 +1,7 @@
 # LATEST HANDOFF
 
-Generated: 2026-12-22T11:59:17.487244Z
-Hash: `5aed3f3273296e66fbb420a75f1efc5aa4e983a1ec35b4b3ce3b1f2ecacac450`
+Generated: 2026-12-22T12:30:49.601832Z
+Hash: `baf05ab3972f950ac88fcfcf8a3c13141538d497770ac242853d612a836af75c`
 
 - **latest_capture**: `03_DAILY_CAPTURE_LOGS/captures/LATEST.json`
 - **latest_director_output**: `research/api_agent/outputs/daily/2026/12/22/032928/DAILY_DIRECTOR_OUTPUT.json`
@@ -22,4 +22,4 @@ Pending candidate files scanned: 491
 Legacy candidates quarantined: 21
 Duplicate candidate files excluded: 113
 Experiment candidates: 983
-Codex-ready tasks: 7
+Codex-ready tasks: 11
