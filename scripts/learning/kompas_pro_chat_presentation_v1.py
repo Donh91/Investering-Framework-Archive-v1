@@ -558,7 +558,12 @@ def _render_original_weekly_ranges(
     status = "HISTORICAL_FROZEN_WEEK" if historical else "CURRENT_FROZEN_WEEK"
     label = "Historisk uge" if historical else "Frosset ugeinterval"
     if latest["status"] == "DEGRADED":
-        label += " · begrænset kildedækning"
+        reasons = latest.get("status_reason_codes")
+        fallback = isinstance(reasons, list) and "CONTINUITY_FALLBACK" in reasons
+        if fallback:
+            label += " · kontinuitetsfallback"
+        if not fallback or "COVERAGE_LIMITATION" in reasons:
+            label += " · begrænset kildedækning"
     lines = ["", "## Prisintervaller · Cycle Navigator",
              f"{label} {week_id} · udstedt {product['issued_at_utc']}.",
              "Oprindelige dagsintervaller. Ikke sandsynligheder eller ny prognose.",
