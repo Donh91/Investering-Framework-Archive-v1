@@ -161,22 +161,24 @@ def strict_build_features(mod, conn: sqlite3.Connection, cfg: dict, out: Path) -
         raw[str(sym)][int(ts)] = {"close":float(close),"quote_volume":None if qv is None else float(qv),"trades":None if trades is None else int(trades),"taker_share":None if taker is None else float(taker)}
     all_ts = sorted({ts for rows in raw.values() for ts in rows})
     core = {sym:{int(ts):float(c) for ts,c in conn.execute("SELECT ts,close FROM bars WHERE symbol=?",(sym,))} for sym in cfg["core_symbols"]}
-    panel_rows=[]; features=[]; ew_index=100.0; prev_ts=None; prev_window=None; segment=-1
+    panel_rows=[]; features=[]; ew_index=100.0; prev_ts=None; prev_window=None; segment=-1; segment_start_ms=None
     recent_by_segment: deque[dict] = deque(maxlen=73)
     for ts in all_ts:
         wid=_window_for_ts(cfg,ts)
         if wid is None: continue
         gap = None if prev_ts is None else (ts-prev_ts)//HOUR_MS
-        discontinuity = prev_ts is None or wid != prev_window or gap != 1
+        discontinuity = prev_ts is None or wid != prev_window or ts-prev_ts != HOUR_MS
         if discontinuity:
             segment += 1; ew_index=100.0; recent_by_segment.clear()
+            segment_start_ms=ts
         rows=[]
         for sym in alts:
             x=raw.get(sym,{}).get(ts)
             if not x: continue
             rec={"timestamp_utc":_ms_iso(ts),"timestamp_ms":ts,"research_window_id":wid,"continuity_segment_id":segment,"symbol":sym,"close":x["close"],"quote_volume":x["quote_volume"],"trade_count":x["trades"],"taker_buy_share":x["taker_share"]}
             for h in (1,6,24):
-                p=raw[sym].get(ts-h*HOUR_MS)
+                prior_ts=ts-h*HOUR_MS
+                p=raw[sym].get(prior_ts) if prior_ts >= segment_start_ms else None
                 rec[f"return_{h}h_pct"]=_exact_return(x["close"], None if not p else p["close"])
             rows.append(rec)
         r1=[r["return_1h_pct"] for r in rows if r["return_1h_pct"] is not None]
@@ -206,7 +208,10 @@ def strict_build_features(mod, conn: sqlite3.Connection, cfg: dict, out: Path) -
         }
         for asset in ("btc_usdt","eth_usdt","ethbtc"):
             sym={"btc_usdt":"BTCUSDT","eth_usdt":"ETHUSDT","ethbtc":"ETHBTC"}[asset]
-            for h in (1,3,6,12,24,48,72): feat[f"{asset}_return_{h}h_pct"]=_exact_return(feat[asset],core.get(sym,{}).get(ts-h*HOUR_MS))
+            for h in (1,3,6,12,24,48,72):
+                prior_ts=ts-h*HOUR_MS
+                prior=core.get(sym,{}).get(prior_ts) if prior_ts >= segment_start_ms else None
+                feat[f"{asset}_return_{h}h_pct"]=_exact_return(feat[asset],prior)
         feat["eth_minus_btc_24h_pp"]=None if feat["btc_usdt_return_24h_pct"] is None or feat["eth_usdt_return_24h_pct"] is None else feat["eth_usdt_return_24h_pct"]-feat["btc_usdt_return_24h_pct"]
         prior6=next((x for x in reversed(recent_by_segment) if x["timestamp_ms"]==ts-6*HOUR_MS),None)
         prior12=next((x for x in reversed(recent_by_segment) if x["timestamp_ms"]==ts-12*HOUR_MS),None)
