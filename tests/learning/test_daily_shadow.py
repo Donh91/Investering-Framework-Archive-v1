@@ -337,3 +337,122 @@ class Archive(unittest.TestCase):
             for group in panel["overlapping_groupings"].values():
                 self.assertEqual(group["episodes"], 1)
                 self.assertEqual(group["follow_up"]["6h"], {"PENDING_NOT_MATURE": 1})
+
+
+class SkewCoverage(unittest.TestCase):
+    def setUp(self):
+        from scripts.daily_capture import pullback_forensics_collector as pilot
+
+        self.pilot = pilot
+        self.t0 = s.utc("2026-12-01T08:00:00Z")
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        base = Path(root.name)
+        patched = patch.object(s, "ROOT", base)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.folder = base / "03_DAILY_CAPTURE_LOGS/pullback_forensics"
+        self.run = self.folder / "runs/2026/12/01/pfr-100-1/PULLBACK_FORENSICS.json"
+        self.run.parent.mkdir(parents=True)
+        self.doc = {
+            "authority": pilot.AUTHORITY,
+            "contract": "PULLBACK_FORENSICS_PASSIVE_CAPTURE_v1",
+            "run_id": "pfr-100-1",
+            "observed_at_utc": s.iso(self.t0),
+            "lane2b_moneyness_skew": {},
+        }
+        for a in s.CN.ASSETS:
+            self.doc["lane2b_moneyness_skew"][a] = {
+                "status": "PASS",
+                "method": "MONEYNESS_BUCKET_SKEW_NOT_25_DELTA",
+                "source_receipts": {
+                    k: {
+                        "retrieved_at_utc": s.iso(self.t0 + dt.timedelta(seconds=1)),
+                        "url": pilot.DERIBIT + "/public/" + suffix,
+                        "http_status": 200,
+                        "payload_sha256": "a" * 64,
+                        "payload_bytes": 100,
+                    }
+                    for k, suffix in {
+                        "summary": f"get_book_summary_by_currency?currency={a}&kind=option",
+                        "instruments": f"get_instruments?currency={a}&kind=option&expired=false",
+                    }.items()
+                },
+                "expiries_1_to_60d": [self.leg(a, d) for d in (8, 6, 30)],
+            }
+        self.btc = self.doc["lane2b_moneyness_skew"]["BTC"]
+
+    def leg(self, a, d):
+        return {
+            "expiration_timestamp_utc": s.iso(self.t0 + d * s.DAY),
+            "days_to_expiry": d,
+            "put_90m_instrument": f"{a}-{1 + d}DEC26-900-P",
+            "call_110m_instrument": f"{a}-{1 + d}DEC26-1100-C",
+            "put_90m_actual_moneyness": 0.88,
+            "call_110m_actual_moneyness": 1.12,
+            "put_90m_mark_iv": 58.2,
+            "call_110m_mark_iv": 53,
+            "moneyness_skew_points": 5.2,
+        }
+
+    def project(self, age=H, write=True):
+        p = self.pilot
+        doc = dict(self.doc, payload_sha256=p.sha256_bytes(p.canonical_bytes(self.doc)))
+        raw = p.canonical_bytes(doc) + b"\n"
+        (self.folder / "LATEST.json").write_bytes(raw)
+        if write:
+            self.run.write_bytes(raw)
+        return s.guarded(s.skew_health, self.t0 + age)
+
+    def test_calendar_tie_inclusive_boundaries_and_no_reselection(self):
+        out = self.project(s.DAY)
+        self.assertEqual(out["status"], "COVERAGE_ONLY")
+        self.assertTrue(out["common_expiry_coverage"]["7d"])
+        self.assertTrue(out["common_expiry_coverage"]["30d"])
+        self.assertEqual(out["nearest"]["BTC"]["7d"]["offset_hours"], -24)
+        self.btc["expiries_1_to_60d"][1]["put_90m_actual_moneyness"] = 0.879999
+        self.assertFalse(self.project()["common_expiry_coverage"]["7d"])
+
+    def test_mismatched_dates_and_missing_tenor(self):
+        self.btc["expiries_1_to_60d"] = [self.leg("BTC", 8)]
+        out = self.project()
+        self.assertTrue(out["nearest"]["BTC"]["7d"]["within_window"])
+        self.assertFalse(out["common_expiry_coverage"]["7d"])
+        self.assertFalse(out["common_expiry_coverage"]["30d"])
+        self.assertFalse(out["nearest"]["BTC"]["30d"]["within_window"])
+
+    def test_degraded_capture_not_a_zero_or_a_match(self):
+        for age in (s.DAY + dt.timedelta(seconds=1), dt.timedelta(0)):
+            self.assertEqual(self.project(age)["status"], "UNKNOWN")
+        self.btc["expiries_1_to_60d"].append(self.leg("BTC", 8))
+        self.assertEqual(self.project()["status"], "UNKNOWN")
+        self.btc["expiries_1_to_60d"] = []
+        self.assertEqual(self.project()["status"], "UNKNOWN")
+
+    def test_integrity_of_link_and_legs(self):
+        self.project()
+        self.doc["unbound"] = True
+        self.assertEqual(self.project(write=False)["status"], "UNKNOWN")
+        for field, value in [
+            ("days_to_expiry", 9),
+            ("moneyness_skew_points", 0),
+            ("put_90m_instrument", "ETH-9DEC26-900-P"),
+            ("put_90m_instrument", "BTC-8DEC26-900-P"),
+            ("call_110m_instrument", "BTC-9DEC26-1100-P"),
+            ("call_110m_actual_moneyness", True),
+            ("put_90m_mark_iv", 0),
+        ]:
+            with (
+                self.subTest(field=field),
+                patch.dict(self.btc["expiries_1_to_60d"][0], {field: value}),
+            ):
+                self.assertEqual(self.project()["status"], "UNKNOWN")
+        receipt = self.btc["source_receipts"]["summary"]
+        for field, value in [
+            ("http_status", 400),
+            ("url", "wrong"),
+            ("payload_sha256", "x" * 64),
+            ("retrieved_at_utc", s.iso(self.t0 - H)),
+        ]:
+            with patch.dict(receipt, {field: value}):
+                self.assertEqual(self.project()["status"], "UNKNOWN")
