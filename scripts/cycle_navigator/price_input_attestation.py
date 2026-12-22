@@ -582,9 +582,9 @@ def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readbac
             "source_snapshot_files":native.source_snapshot_files}))})
     return rows,evidence
 
-def replay_neutral14_native_day(*args, **kwargs):
+def replay_neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readback, native, *, issued_at):
     """Only historical replay: no original issuance or score exists here."""
-    try: return _neutral14_native_day(*args, **kwargs)
+    try: return _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readback, native, issued_at=issued_at)
     except PriceEvidenceError: raise
     except (AttributeError,KeyError,TypeError,ValueError,OverflowError,OSError,zipfile.BadZipFile) as exc:
         raise PriceEvidenceError("SOURCE_NATIVE_MALFORMED") from exc
@@ -634,7 +634,7 @@ def prepare_neutral14_prospective_candidate(day_inputs, *, window, issued_at, sn
               "read_completed_utc":window.completed_utc.isoformat(),
               "elapsed_ns":ns[1]-ns[0],"deadline_ns":ns[2]-ns[0]}
         return {"status":"PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE","provenance":prov,"rows":rows,"day_evidence":aggregate}
-    except (PriceEvidenceError,AttributeError,TypeError,KeyError,ValueError,OverflowError,OSError) as exc:
+    except (PriceEvidenceError,AttributeError,TypeError,KeyError,ValueError,OverflowError,OSError,zipfile.BadZipFile) as exc:
         reason=str(exc)
         return {"status":"UNAVAILABLE_14D_ONLY","reason":reason if re.fullmatch(r"[A-Z0-9_]+",reason) else "SOURCE_PROSPECTIVE_MALFORMED"}
 

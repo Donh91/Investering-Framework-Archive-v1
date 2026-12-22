@@ -388,6 +388,19 @@ def test_neutral14_prospective_graph_time_and_valid_zip_grid():
         try:mod.replay_neutral14_native_day(*days[-1],issued_at=issue);raise AssertionError("historical accepted prospective")
         except mod.PriceEvidenceError as e:assert str(e)=="SOURCE_ARTIFACT_OBSERVATION_CLOCK";print("REPLAY_BOUNDARY_UNCHANGED")
         
+        # A self-consistent native digest is not proof of ZIP structure.
+        a=list(days);n=a[-1][-1];malformed=b"not a zip"
+        creation=dict(n.artifact_creation,bytes=len(malformed),sha256=sha(malformed))
+        meta=dict(n.artifact_metadata[0],size_in_bytes=len(malformed),digest="sha256:"+sha(malformed))
+        a[-1]=(*a[-1][:-1],replace(n,artifact_zip=malformed,artifact_creation=creation,artifact_metadata=(meta,)))
+        bad(a,window,issue,"SOURCE_PROSPECTIVE_MALFORMED")
+        # Replay convenience API cannot opt into the prospective clock class.
+        try:
+         mod.replay_neutral14_native_day(*days[-1],issued_at=issue,prospective_window=window)
+         raise AssertionError("replay accepted a prospective window")
+        except TypeError:
+         print("REPLAY_PROSPECTIVE_ARGUMENT_REFUSED")
+
         # Outer status must agree with the exact terminal graph on prospective path.
         a=list(days);a[-1]=(*a[-1][:3],dict(a[-1][3],conclusion="failure"),*a[-1][4:])
         bad(a,window,issue,"SOURCE_PROSPECTIVE_OUTER_JOB_GRAPH_CONTRADICTION")
