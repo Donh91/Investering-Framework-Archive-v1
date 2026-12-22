@@ -244,7 +244,7 @@ def analytical_translation(context:dict[str,Any],freeze:dict[str,Any],
           'portfolio_action':False,'model_weight_change':False,
           'model_utilization_verified':False}
     if api_status!='success':
-        return {**base,'reason':'API_FAILED'}
+        return {**base,'reason':'NO_INFERENCE' if api_status=='no_inference' else 'ARTIFACT_LOST' if api_status=='artifact_lost' else 'API_FAILED'}
     try:
         if not calibration_context_matches_freeze(context,freeze):
             return {**base,'reason':'CONTEXT_FREEZE_MISMATCH'}
@@ -301,6 +301,62 @@ def analytical_translation(context:dict[str,Any],freeze:dict[str,Any],
                 'gateway_context_sha256':receipt['context_hash'],'gateway_output_sha256':receipt['output_hash']}
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):
         return {**base,'reason':'OUTPUT_CONTRACT_INVALID'}
+
+def inference_decision_record(path:Path|None)->dict[str,Any]|None:
+    """What the pre-inference offer selector decided, by digest; no inference is ever re-derived here."""
+    if path is None or not path.is_file():
+        return None
+    raw=path.read_bytes();value=json.loads(raw)
+    chosen=value.get('chosen') if isinstance(value.get('chosen'),dict) else {}
+    return {'contract':value.get('contract'),'decision':value.get('decision'),'reasons':value.get('reasons'),
+            'chosen_offer':chosen.get('offer'),'chosen_model':chosen.get('model'),
+            'primary_trigger':(value.get('primary') or {}).get('trigger'),'decision_sha256':hashlib.sha256(raw).hexdigest()}
+
+def artifact_recovery_record(path:Path|None,freeze:dict[str,Any],context:dict[str,Any],api_status:str,
+                             receipt:dict[str,Any],api:dict[str,Any])->dict[str,Any]|None:
+    """A lost calibration artifact: bound to this freeze and context, with no receipt, no output and no zero cost."""
+    if path is None and api_status!='artifact_lost':
+        return None
+    if path is None or api_status!='artifact_lost' or not path.is_file():
+        raise ValueError('ARTIFACT_RECOVERY_STATUS_AND_RECORD_REQUIRED_TOGETHER')
+    if receipt or api:
+        raise ValueError('ARTIFACT_RECOVERY_WITH_RECEIPT_OR_OUTPUT')
+    raw=path.read_bytes();record=json.loads(raw)
+    usage=record.get('prior_usage') if isinstance(record,dict) else None
+    marker=record.get('write_ahead_marker') if isinstance(record,dict) else None
+    if (not isinstance(record,dict) or record.get('contract')!='MASTER_MONDAY_ARTIFACT_RECOVERY_v1'
+            or record.get('record_sha256')!=sha({k:v for k,v in record.items() if k!='record_sha256'})
+            or record.get('freeze_sha256')!=freeze.get('freeze_sha256')
+            or record.get('context_hash')!=context.get('context_hash')
+            or record.get('iso_year')!=freeze.get('iso_year') or record.get('iso_week')!=freeze.get('iso_week')
+            or not calibration_context_matches_freeze(context,freeze)
+            or record.get('analysis_status')!='UNAVAILABLE_ARTIFACT_LOST'
+            or record.get('inference_calls_by_recovery')!=0 or record.get('release_marker_called') is not False
+            or not isinstance(usage,dict) or usage.get('status')!='UNKNOWN_UNRECONCILED'
+            or usage.get('estimated_cost_usd') is not None or not isinstance(marker,dict)):
+        raise ValueError('ARTIFACT_RECOVERY_RECORD_NOT_BOUND')
+    return record
+
+SHADOW_ADMISSION_PATH=Path('research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json')
+RECOVERY_OMITTED='OMITTED_UNBOUND_TO_FREEZE_IN_RECOVERY'
+# Current-time readback in a recovered package: never part of its substantive, freeze-bound content.
+RECOVERY_READBACK_FIELDS=('c5_context','consumer_receipt','created_at_utc','package_sha256')
+
+def supplemental_inputs(recovery:dict[str,Any]|None,learning_path:Path,shadow_path:Path)->tuple[dict[str,Any]|None,dict[str,Any]]:
+    """The learning packet and the shadow-admission decision are mutable LATEST files, not part of the freeze. A
+    recovered report uses only inputs bound to the frozen week, so it omits both explicitly instead of reading
+    whatever they hold at recovery time. The normal publication path is unchanged."""
+    if recovery is not None:
+        return None,{'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':RECOVERY_OMITTED,'candidate_decisions':[],
+                     'master_monday_summary':'Not included: this report was recovered from the frozen week, and the current shadow-admission decision is not bound to that freeze.'}
+    learning=load(learning_path) if learning_path.exists() else None
+    shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
+    return learning,shadow
+
+def status_steps(freeze:dict[str,Any],api_status:str,receipt:dict[str,Any])->dict[str,str]:
+    """Freeze, report and calibration are separate facts: a published report never implies an AI calibration."""
+    calibration={'success':'AI_ANALYSIS_DELIVERED','no_inference':'NO_INFERENCE','skipped':'SKIPPED_NO_ELIGIBLE_INPUT','artifact_lost':'AI_ANALYSIS_UNAVAILABLE_ARTIFACT_LOST'}.get(api_status,'AI_ANALYSIS_UNAVAILABLE_API_FAILURE')
+    return {'freeze':'FROZEN' if freeze.get('freeze_sha256') else 'UNVERIFIED','report':'PUBLISHED_DETERMINISTIC','calibration':calibration}
 
 def effective_delivery_status(api_status: str, api: dict[str, Any],
                               receipt: dict[str, Any], context: dict[str, Any],
@@ -452,21 +508,28 @@ def weekly_scorecard(context,freeze,api,receipt,api_status):
 
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'));a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--inference-decision',type=Path);ap.add_argument('--artifact-recovery',type=Path);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'));a=ap.parse_args()
     freeze=load(a.freeze);preflight=load(a.preflight);context=load(a.context);api=load(a.api_output) if a.api_output and a.api_output.exists() else {};receipt=load(a.api_receipt) if a.api_receipt and a.api_receipt.exists() else {}
-    learning=load(a.learning_packet) if a.learning_packet.exists() else None
+    recovery=artifact_recovery_record(a.artifact_recovery,freeze,context,a.api_status,receipt,api)
+    learning,shadow=supplemental_inputs(recovery,a.learning_packet,SHADOW_ADMISSION_PATH)
     learning_impact=build_learning_decision_impact(context,learning,receipt,int(freeze['iso_year']),int(freeze['iso_week']))
-    analysis=api.get('analysis') or api.get('calibration') or api.get('summary') or {'status':'UNAVAILABLE_API_FAILURE' if a.api_status!='success' else 'UNAVAILABLE_NOT_PRODUCED'}
+    if recovery is not None:
+        learning_impact={**learning_impact,'assessment_status':RECOVERY_OMITTED,
+                         'reason':'Learning packet omitted: a recovered report uses only inputs bound to the frozen week.'}
+    analysis=api.get('analysis') or api.get('calibration') or api.get('summary') or {'status':'UNAVAILABLE_NO_INFERENCE' if a.api_status=='no_inference' else 'UNAVAILABLE_ARTIFACT_LOST' if a.api_status=='artifact_lost' else 'UNAVAILABLE_API_FAILURE' if a.api_status!='success' else 'UNAVAILABLE_NOT_PRODUCED'}
+    decision=inference_decision_record(a.inference_decision)
+    steps=status_steps(freeze,a.api_status,receipt)
     translation=analytical_translation(context,freeze,api,receipt,a.api_status)
     scorecard=weekly_scorecard(context,freeze,api,receipt,a.api_status)
     if not calibration_context_matches_freeze(context,freeze):
         scorecard={'status':'DEGRADED','experiment_registry_status':'UNVERIFIED',
                    'matured_outcome_count':None,'analysis_layer':{},'operational_translation_layer':{},
                    'reason':'Calibration context and freeze identity mismatch.'}
-    shadow_path=Path('research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json')
-    shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
     shadow_reporting={'mode':'REPORT_AFTER_DECISION_NO_APPROVAL_PROMPT','human_confirmation_required':False,'decision':shadow}
-    machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':a.api_status,'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
+    machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':a.api_status,'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'inference_decision':decision,'status_steps':steps,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
+    if recovery is not None:
+        machine['artifact_recovery']=recovery
+        machine['readback_not_bound_to_freeze']=list(RECOVERY_READBACK_FIELDS)
     # Narrative/readback only, after all frozen inputs and API analysis are fixed.
     if str(Path.cwd().resolve()) not in sys.path:
         sys.path.insert(0, str(Path.cwd().resolve()))
@@ -496,12 +559,12 @@ def main():
     machine=load(machine_path)
     consumer_receipt=machine.get('consumer_receipt') if isinstance(machine.get('consumer_receipt'),dict) else {}
     consumer_verified=consumer_receipt.get('consumption_state')=='VERIFIED'
-    producer_status='READY' if a.api_status=='success' else 'READY_WITH_API_FAILURE'
+    producer_status='READY' if a.api_status=='success' else 'READY_WITHOUT_AI_ANALYSIS' if a.api_status=='no_inference' else 'READY_WITHOUT_AI_ANALYSIS' if a.api_status=='artifact_lost' else 'READY_WITH_API_FAILURE'
     effective_status=effective_delivery_status(a.api_status,api,receipt,context,freeze,consumer_verified)
     experiment_status=(context.get('experiment_learning') or {}).get('status','UNAVAILABLE_CONTEXT') if isinstance(context.get('experiment_learning'),dict) else 'UNAVAILABLE_CONTEXT'
-    report=f"# MASTER MONDAY — {freeze['iso_year']}-W{int(freeze['iso_week']):02d}\n\nPreflight: **{preflight['packet']['status']}**\n\nAPI calibration: **{a.api_status.upper()}**\n\nExperiment registry evidence: **{experiment_status}**\n\nConsumer receipt: **{consumer_receipt.get('status','UNAVAILABLE')}**\n\nLearning decision impact: **{learning_impact.get('assessment_status','UNKNOWN')}**\n\n## Analysis layer\n\n```json\n{json.dumps(analysis,ensure_ascii=False,indent=2)}\n```\n\n## Operational translation\n\n```json\n{json.dumps(translation,ensure_ascii=False,indent=2)}\n```\n\n## Calibration scorecard\n\n```json\n{json.dumps(scorecard,ensure_ascii=False,indent=2)}\n```\n\n## Learning decision impact — 8 week shadow measurement\n\n```json\n{json.dumps(learning_impact,ensure_ascii=False,indent=2)}\n```\n\n## Autonomous shadow admission\n\nThis section is reporting-only. The OpenAI API lifecycle decision does not require owner confirmation.\n\n```json\n{json.dumps(shadow,ensure_ascii=False,indent=2)}\n```\n"
+    report=f"# MASTER MONDAY — {freeze['iso_year']}-W{int(freeze['iso_week']):02d}\n\nPreflight: **{preflight['packet']['status']}**\n\nAPI calibration: **{a.api_status.upper()}**\n\nStatus steps: freeze **{steps['freeze']}**, report **{steps['report']}**, calibration **{steps['calibration']}**\n\n{'Prior inference usage: **'+recovery['prior_usage']['status']+'** (calibration artifact lost; no AI call, no receipt)'+chr(10)+chr(10) if recovery else ''}Experiment registry evidence: **{experiment_status}**\n\nConsumer receipt: **{consumer_receipt.get('status','UNAVAILABLE')}**\n\nLearning decision impact: **{learning_impact.get('assessment_status','UNKNOWN')}**\n\n## Analysis layer\n\n```json\n{json.dumps(analysis,ensure_ascii=False,indent=2)}\n```\n\n## Operational translation\n\n```json\n{json.dumps(translation,ensure_ascii=False,indent=2)}\n```\n\n## Calibration scorecard\n\n```json\n{json.dumps(scorecard,ensure_ascii=False,indent=2)}\n```\n\n## Learning decision impact — 8 week shadow measurement\n\n```json\n{json.dumps(learning_impact,ensure_ascii=False,indent=2)}\n```\n\n## Autonomous shadow admission\n\nThis section is reporting-only. The OpenAI API lifecycle decision does not require owner confirmation.\n\n```json\n{json.dumps(shadow,ensure_ascii=False,indent=2)}\n```\n"
     (a.output_dir/'MASTER_MONDAY_REPORT.md').write_text(report)
-    pointer={'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'status':effective_status,'producer_status':producer_status,'machine_package_path':str(machine_path),'machine_package_sha256':machine['package_sha256'],'report_path':str(a.output_dir/'MASTER_MONDAY_REPORT.md'),'preflight_status':preflight['packet']['status'],'freeze_sha256':freeze['freeze_sha256'],'experiment_learning_status':experiment_status,'scorecard_status':scorecard.get('status','UNKNOWN'),'operational_translation_status':translation.get('status','UNKNOWN'),'translation_readiness_status':translation.get('status','UNKNOWN'),'shadow_admission_status':shadow.get('overall_status','UNKNOWN'),'shadow_admission_human_confirmation_required':False,'consumer_receipt_status':consumer_receipt.get('status','UNAVAILABLE'),'consumer_receipt_state':consumer_receipt.get('consumption_state','UNKNOWN'),'learning_decision_impact_status':learning_impact.get('assessment_status'),'learning_changed_calibration_decision':learning_impact.get('changed_calibration_decision')}
+    pointer={'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'status':effective_status,'producer_status':producer_status,'machine_package_path':str(machine_path),'machine_package_sha256':machine['package_sha256'],'report_path':str(a.output_dir/'MASTER_MONDAY_REPORT.md'),'preflight_status':preflight['packet']['status'],'freeze_sha256':freeze['freeze_sha256'],'experiment_learning_status':experiment_status,'scorecard_status':scorecard.get('status','UNKNOWN'),'operational_translation_status':translation.get('status','UNKNOWN'),'translation_readiness_status':translation.get('status','UNKNOWN'),'shadow_admission_status':shadow.get('overall_status','UNKNOWN'),'shadow_admission_human_confirmation_required':False,'consumer_receipt_status':consumer_receipt.get('status','UNAVAILABLE'),'consumer_receipt_state':consumer_receipt.get('consumption_state','UNKNOWN'),'learning_decision_impact_status':learning_impact.get('assessment_status'),'learning_changed_calibration_decision':learning_impact.get('changed_calibration_decision'),'status_steps':steps}
     pointer_path=a.output_dir/'MASTER_MONDAY_DELIVERY_POINTER.json'
     pointer_path.write_bytes(canon(pointer))
     # Version by exact delivered pointer bytes: retries or receipt corrections

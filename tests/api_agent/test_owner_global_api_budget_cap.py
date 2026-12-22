@@ -120,14 +120,15 @@ class OwnerGlobalBudgetTests(unittest.TestCase):
         shadow_selector = shadow.split("--hard-stop-usd ", 1)[1].splitlines()[0]
         weekly = (workflows / "weekly-api-calibration-shadow.yml").read_text()
         weekly_step = weekly.split(
-            "name: Enforce weekly calibration lane and global budgets", 1,
+            "name: Select one priced offer within the weekly lane and global budgets", 1,
         )[1]
         weekly_selector = weekly_step.split("run: |\n", 1)[1].split(
-            "python scripts/api_agent/check_api_lane_budget.py", 1,
+            "python scripts/api_agent/weekly_offer_selector_v1.py select", 1,
         )[0]
         selectors = (
             ("Shadow admission", 'printf "%s" ' + shadow_selector, 1.0),
-            ("Weekly calibration", weekly_selector + 'printf "%s" "$monthly_hard_stop_usd"', 4.0),
+            # The policy lane-cap read is stubbed; only the monthly hard-stop selection is under test here.
+            ("Weekly calibration", 'python() { printf 15.0; }; ' + weekly_selector + 'printf "%s" "$monthly_hard_stop_usd"', 4.0),
         )
         for caller, selector, reserve in selectors:
             for month, expected in (("2026-11", 46), ("2026-12", 40)):
