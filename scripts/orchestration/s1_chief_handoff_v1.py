@@ -24,7 +24,22 @@ def _time(value):
     return datetime.fromisoformat(value[:-1] + "+00:00")
 
 
-def handoff(decision, brief, now):
+def _native_classifier():
+    """Load only the existing classifier beside this trusted checkout, never PR code."""
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "scripts/governance/s1_decision_v1.py"
+    if path.resolve() != path:
+        raise ValueError("classifier path")
+    spec = spec_from_file_location("_s1_handoff_native_classifier", path)
+    if spec is None or spec.loader is None:
+        raise ValueError("classifier loader")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.pr_gates, module.unverified_gate
+
+
+def handoff(decision, brief, now, *, require_native=True):
     """Project a verified reader's snapshot; the caller authenticates its source.
 
     An empty result on invalid data is unknown, never permission to close a case.
@@ -74,6 +89,29 @@ def handoff(decision, brief, now):
         value = container.get(field, default) if isinstance(container, dict) else default
         return value if value in allowed else "UNCLEAR"
 
+    # A native decision summary contains at most six first blockers. Read the
+    # full existing classifier, not a second approximation of merge policy.
+    # Legacy replay is opt-in and never an authenticated complete gate census.
+    native = require_native or "review_policy" in decision or "thin" in brief
+    reader = None
+    unread_gate = None
+    cfg = brief.get("thin")
+    intent_prs = set()
+    if native:
+        try:
+            if (not isinstance(cfg, dict)
+                    or cfg.get("review_policy") != decision.get("review_policy")
+                    or cfg.get("review_policy") not in ("CODEX_FINAL_REQUIRED", "CODEX_CLAUDE_OR_OFFLINE_RECALL", "NATIVE_GATES")
+                    or cfg.get("fallback_route") not in ("OFF", "ON")
+                    or cfg.get("executor") != decision.get("executor")
+                    or cfg.get("executor") not in ("OFF", "SHADOW", "LIVE")
+                    or not isinstance(brief.get("open_intents"), list)
+                    or not all(isinstance(i, dict) and _positive(i.get("pr")) for i in brief["open_intents"])):
+                raise ValueError("native config")
+            intent_prs = {i["pr"] for i in brief["open_intents"]}
+            reader, unread_gate = _native_classifier()
+        except Exception:  # diagnostic only: a broken local classifier cannot clear work
+            unknown += 1
     stops = {}
     raw = decision.get("skipped", [])
     if not isinstance(raw, list):
@@ -111,6 +149,27 @@ def handoff(decision, brief, now):
                     gates.add(match[1])
                 else:
                     incomplete = True
+        review_only = False
+        if native:
+            try:
+                if reader is None:
+                    raise ValueError("classifier unavailable")
+                reasons = reader(entry, cfg, intent_prs)
+                if not isinstance(reasons, list):
+                    raise ValueError("native gates")
+                classified = set()
+                for reason in reasons:
+                    match = isinstance(reason, str) and re.fullmatch(r"(C[1-9]|B1):([^\r\n]+)", reason)
+                    if not match or not match[2].strip():
+                        raise ValueError("native gate")
+                    classified.add(match[1])
+                if any(unread_gate(reason) for reason in reasons) or not gates.issubset(classified):
+                    incomplete = True
+                gates.update(classified)
+                review_only = (isinstance(entry.get("author"), dict) and entry["author"].get("s1") is False
+                               and reasons in (["C5:independent_review_required"], ["C5:codex_authored"]))
+            except Exception:  # malformed native evidence must not hide a case
+                incomplete = True
         if entry.get("skip") or "UNCLEAR" in risks or incomplete:
             unknown += 1
         thin = entry.get("thin")
@@ -133,12 +192,13 @@ def handoff(decision, brief, now):
             kind = "HIGH_EVIDENCE" if high else "BLOCKED"
             key = hashlib.sha256(f"{REPO}#{pr}:{head}:{kind}".encode()).hexdigest()
             cases.append({"pr": pr, "head": head, "key": key,
-                          "next": flags[0] if flags else "CHIEF_RECHECK_NON_OWNER_GATES",
+                          "next": flags[0] if flags else ("CHIEF_RECHECK_INDEPENDENT_REVIEW" if review_only else "CHIEF_RECHECK_NON_OWNER_GATES"),
                           "gates": sorted(gates), "flags": flags,
                           "risk_floor": risks[0], "observed_risk": risks[1],
                           "item_risk": risks[2]})
     return dict(out, status="SHADOW_PARTIAL" if unknown else "SHADOW_ONLY",
                 cases=cases, skipped_entries=skipped, unknown_entries=unknown,
+                native_gate_census=("CLASSIFIED" if native and not unknown else "UNVERIFIED" if native else "LEGACY_UNCLASSIFIED"),
                 run=decision["run_id"], attempt=decision["run_attempt"], main=decision["main"])
 
 
@@ -188,7 +248,7 @@ def research_checks(queue, ready, now):
     return checks
 
 
-def completion(body, now, queue=None, ready=None):
+def completion(body, now, queue=None, ready=None, *, require_native=True):
     """Caller supplies authenticated #2218 bytes and optional same-checkout queues."""
     def block(tag):
         start, end = (f"<!-- {tag} {side} -->" for side in ("BEGIN", "END"))
@@ -205,7 +265,7 @@ def completion(body, now, queue=None, ready=None):
     result = handoff(None, None, now)
     try:
         decision, brief = block("S1_DECISION_V1"), block("S1_TICK_BRIEF_V1")
-        result = handoff(decision, brief, now)
+        result = handoff(decision, brief, now, require_native=require_native)
         if result["status"] not in ("SHADOW_ONLY", "SHADOW_PARTIAL"):
             return result
         result["issued"] = decision["generated_at"]
@@ -217,7 +277,8 @@ def completion(body, now, queue=None, ready=None):
             raise ValueError("drafts")
         result["drafts_to_read"] = sorted(drafts)
         result["coordination"] = "RECHECK_CLAIMS" if (
-            result["status"] == "SHADOW_ONLY" and brief.get("open_intents") == []
+            result["status"] == "SHADOW_ONLY" and result.get("native_gate_census") == "CLASSIFIED"
+            and brief.get("open_intents") == []
             and decision.get("executor") == "LIVE" and decision.get("action") == "NOOP"
             and "halt" in decision and decision.get("merge", True) is None
             and decision.get("unverified") == [] and decision.get("halt") is None
@@ -256,13 +317,13 @@ def _unique(pairs):
     return result
 
 
-def build_checks(body, now, queue, ready, census, root, expected):
+def build_checks(body, now, queue, ready, census, root, expected, *, require_native=True):
     """Use only the build's existing list read. Mentions are untrusted leads.
 
     This is pre-publication evidence. No write, reservation or review authority.
     Never treat a missing reference or an old timestamp as an available claim.
     """
-    result = completion(body, now, queue, ready)
+    result = completion(body, now, queue, ready, require_native=require_native)
     if result["status"] not in ("SHADOW_ONLY", "SHADOW_PARTIAL"):
         return result
     try:
@@ -349,10 +410,10 @@ if __name__ == "__main__":
             import os
             expected = (int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]),
                         os.environ["GITHUB_SHA"])
-            output = build_checks(*args, read(Path(sys.argv[2]).resolve()), root, expected)
+            output = build_checks(*args, read(Path(sys.argv[2]).resolve()), root, expected, require_native=True)
         else:
-            output = completion(*args)
+            output = completion(*args, require_native=True)
     else:
         envelope = json.load(sys.stdin)
-        output = handoff(envelope["decision"], envelope["brief"], envelope["now"])
+        output = handoff(envelope["decision"], envelope["brief"], envelope["now"], require_native=True)
     print(json.dumps(output, sort_keys=True))
