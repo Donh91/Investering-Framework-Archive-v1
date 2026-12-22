@@ -310,6 +310,494 @@ class SituationRoomOwnerTests(unittest.TestCase):
             owner.write_outputs(root, daily)
             self.assertEqual(len(intake.read_text().splitlines()), 1)
 
+    def _transaction_fixture(self):
+        receipt = {
+            "source_id": "TREASURY", "role": "PRIMARY", "status": "PASS",
+            "retrieval_end_utc": "2026-11-16T10:00:06Z",
+            "sha256": "a" * 64,
+            "url": "https://home.treasury.gov/news/press-releases/test",
+        }
+        event = {
+            "event_id": "EVT_FRESH", "event_family_id": "EVF_NEW",
+            "verification_status": "PRIMARY_SOURCE_VERIFIED",
+            "detection_time_utc": "2026-11-16T10:00:00Z",
+            "event_time_utc": "2026-11-16T09:00:00Z",
+            "event_time_precision": "TIMESTAMP",
+            "source_receipts": [receipt],
+        }
+        return {
+            "observation_date_utc": "2026-11-16", "detection_time_utc": "2026-11-16T10:00:00Z",
+            "daily_result": "MATERIAL_CATALYSTS_FOUND", "run_status": "PASS",
+            "run_id": "R1", "events": [event],
+        }
+
+    def test_interrupted_owner_publication_retries_original_evidence_once(self):
+        for filename in ("LATEST.json", "EVENT_LEDGER.jsonl", "NEWSFT_PROSPECTIVE_INTAKE.jsonl"):
+            with self.subTest(boundary=filename), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                daily = self._transaction_fixture()
+                original_open = Path.open
+                triggered = False
+
+                def interrupt(path, mode="r", *args, **kwargs):
+                    nonlocal triggered
+                    target = path.name == filename or path.name.startswith("." + filename + ".")
+                    if target and any(flag in mode for flag in "wax") and not triggered:
+                        triggered = True
+                        raise OSError("injected publication interruption")
+                    return original_open(path, mode, *args, **kwargs)
+
+                with patch.object(Path, "open", interrupt):
+                    with self.assertRaises(OSError):
+                        owner.write_outputs(root, daily)
+                self.assertTrue(triggered, "publication boundary was not exercised")
+                owner.write_outputs(root, daily)
+                latest = root / "LATEST.json"
+                ledger = root / "EVENT_LEDGER.jsonl"
+                intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+                self.assertEqual(json.loads(latest.read_text())["run_id"], "R1")
+                self.assertEqual(len(ledger.read_text().splitlines()), 1)
+                rows = [json.loads(line) for line in intake.read_text().splitlines()]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["event_family_id"], "EVF_NEW")
+                self.assertEqual(rows[0]["source_run_id"], "R1")
+                self.assertEqual(rows[0]["first_local_evidence_usable_utc"], "2026-11-16T10:00:06Z")
+                self.assertFalse(rows[0]["admitted_to_N50"])
+                self.assertFalse(rows[0]["outcome_scoring_authorized"])
+                before = [p.read_bytes() for p in (latest, ledger, intake)]
+                owner.write_outputs(root, daily)
+                self.assertEqual(before, [p.read_bytes() for p in (latest, ledger, intake)])
+
+    def _pause_transaction(self, root, daily):
+        original = owner._publication_replace
+        def fail_ledger(path, content):
+            if path.name == "EVENT_LEDGER.jsonl":
+                raise OSError("injected ledger interruption")
+            return original(path, content)
+        with patch.object(owner, "_publication_replace", side_effect=fail_ledger):
+            with self.assertRaises(OSError):
+                owner.write_outputs(root, daily)
+
+    def test_conflicting_pending_target_preflights_before_other_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            ledger = root / "EVENT_LEDGER.jsonl"
+            ledger.write_text('{"event_id":"OTHER"}\n')
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            with self.assertRaisesRegex(ValueError, "publication conflict"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_same_run_changed_evidence_rejected_pending_and_completed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            changed = {**daily, "detection_time_utc": "2026-11-16T10:01:00Z"}
+            before = (root / "OWNER_WRITE_INTENT.json").read_bytes()
+            with self.assertRaisesRegex(ValueError, "different evidence"):
+                owner.write_outputs(root, changed)
+            self.assertEqual(before, (root / "OWNER_WRITE_INTENT.json").read_bytes())
+            owner.write_outputs(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            before = receipt.read_bytes()
+            with self.assertRaisesRegex(ValueError, "completed owner run identity"):
+                owner.write_outputs(root, changed)
+            self.assertEqual(before, receipt.read_bytes())
+
+    def test_later_run_recovers_original_intake_before_new_family(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            rows = owner._publication_rows((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes())
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["source_run_id"], "R1")
+            self.assertEqual(rows[0]["first_local_evidence_usable_utc"], "2026-11-16T10:00:06Z")
+            self.assertEqual(json.loads((root / "LATEST.json").read_bytes())["run_id"], "R2")
+            self.assertFalse((root / "OWNER_WRITE_INTENT.json").exists())
+
+    def test_atomic_replace_failure_preserves_pending_and_no_partial_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            replace = owner.os.replace
+            def fail_replace(source, dest):
+                if Path(dest).name == "EVENT_LEDGER.jsonl":
+                    raise OSError("injected replace failure")
+                return replace(source, dest)
+            with patch.object(owner.os, "replace", side_effect=fail_replace):
+                with self.assertRaises(OSError):
+                    owner.write_outputs(root, daily)
+            self.assertTrue((root / "OWNER_WRITE_INTENT.json").exists())
+            self.assertFalse((root / "EVENT_LEDGER.jsonl").exists())
+            self.assertFalse((root / "LATEST.json").exists())
+            owner.write_outputs(root, daily)
+            self.assertEqual(len((root / "EVENT_LEDGER.jsonl").read_text().splitlines()), 1)
+
+    def test_conflicting_terminal_receipt_rejected_before_publication_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            self._pause_transaction(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            receipt.parent.mkdir(parents=True)
+            receipt.write_text('{"status":"CONFLICT"}\n')
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            with self.assertRaisesRegex(ValueError, "conflicting owner publication receipt"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_completed_receipt_integrity_is_checked_without_rewriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            receipt = owner._publication_receipt_path(root, "R1")
+            original = json.loads(receipt.read_bytes())
+            original["github_main_publication_verified"] = True
+            receipt.write_text(json.dumps(original))
+            before = receipt.read_bytes()
+            with self.assertRaisesRegex(ValueError, "completed owner run identity"):
+                owner.write_outputs(root, daily)
+            self.assertEqual(before, receipt.read_bytes())
+
+    def test_completed_retry_rejects_lost_or_changed_published_evidence(self):
+        for case in ("dated", "latest", "ledger", "intake", "malformed_tail"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                daily = self._transaction_fixture()
+                owner.write_outputs(root, daily)
+                dated = root / "2026/11/2026-11-16.json"
+                if case == "dated":
+                    dated.write_bytes(owner._publication_json({**daily, "run_status": "CHANGED"}))
+                elif case == "latest":
+                    latest = root / "LATEST.json"
+                    latest.write_bytes(owner._publication_json({**json.loads(latest.read_bytes()), "run_status": "CHANGED"}))
+                elif case == "ledger":
+                    (root / "EVENT_LEDGER.jsonl").write_text('{"event_id":"REPLACED"}\n')
+                elif case == "intake":
+                    (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").unlink()
+                else:
+                    ledger = root / "EVENT_LEDGER.jsonl"
+                    ledger.write_bytes(ledger.read_bytes() + b"bad")
+                before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+                with self.assertRaises(ValueError):
+                    owner.write_outputs(root, daily)
+                self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_completed_retry_preserves_legitimate_later_append(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_LATER", "event_family_id": "EVF_LATER"}]}
+            owner.write_outputs(root, later)
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            owner.write_outputs(root, daily)
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+            self.assertEqual(json.loads((root / "LATEST.json").read_bytes())["run_id"], "R2")
+            self.assertEqual(len(owner._publication_rows((root / "EVENT_LEDGER.jsonl").read_bytes())), 2)
+
+    def test_readback_failure_recovers_committed_target_without_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            read = Path.read_bytes
+            failed = False
+            def wrong_readback(path):
+                nonlocal failed
+                data = read(path)
+                if path.name == "EVENT_LEDGER.jsonl" and not failed:
+                    failed = True
+                    return b"incorrect readback"
+                return data
+            with patch.object(Path, "read_bytes", wrong_readback):
+                with self.assertRaisesRegex(OSError, "readback mismatch"):
+                    owner.write_outputs(root, daily)
+            self.assertTrue(failed)
+            self.assertTrue((root / "OWNER_WRITE_INTENT.json").exists())
+            self.assertFalse((root / "LATEST.json").exists())
+            owner.write_outputs(root, daily)
+            self.assertEqual(len((root / "EVENT_LEDGER.jsonl").read_text().splitlines()), 1)
+            self.assertEqual(len((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_text().splitlines()), 1)
+
+    def test_terminal_registry_exact_intake_binding_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+            raw = intake.read_bytes()
+            row = json.loads(raw)
+            blob = owner.hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\x00" + raw).hexdigest()
+            terminal = {
+                "contract": "NEWSFT_INTAKE_TERMINAL_RECEIPT_v1",
+                "authority": owner.AUTHORITY,
+                "event_id": row["event_id"], "event_family_id": row["event_family_id"],
+                "source_run_id": row["source_run_id"],
+                "original_intake_path": "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/NEWSFT_PROSPECTIVE_INTAKE.jsonl",
+                "original_intake_git_blob_sha": blob, "original_intake_line": 1,
+                "primary_source_sha256": row["primary_source_sha256"],
+                "first_local_evidence_usable_utc": row["first_local_evidence_usable_utc"],
+                "recorded_utc": "2026-11-17T10:00:00Z",
+                "adjudication_reference": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1563#issuecomment-1",
+                "status": "MISSED_NO_TIMELY_FREEZE",
+                "outcome_retrieval_performed": False, "outcome_scoring_authorized": False,
+                "admitted_to_N50": False, "official_compass_effect": False,
+                "market_or_portfolio_effect": False,
+            }
+            path = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            path.write_bytes(owner._publication_append([terminal]))
+            original = path.read_bytes()
+            self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+            self.assertEqual(path.read_bytes(), original)
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(intake.read_bytes(), raw)
+            path.write_bytes(owner._publication_append([{**terminal, "admitted_to_N50": True}]))
+            third = {**later, "run_id": "R3", "observation_date_utc": "2026-11-18"}
+            before = (root / "LATEST.json").read_bytes()
+            with self.assertRaises(ValueError):
+                owner.write_outputs(root, third)
+            self.assertEqual((root / "LATEST.json").read_bytes(), before)
+
+    def test_newsft_abstention_requires_census_and_preserves_original_intake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            owner.write_outputs(root, daily)
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-16T14:00:06+00:00")
+            # An unknown census is never proof of absence.
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, None, set(), None, now, "a" * 40)
+            # Just before the earliest possible outcome: do not close.
+            before = owner.datetime.fromisoformat("2026-11-16T14:00:05+00:00")
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, set(), set(), before, "a" * 40), [])
+            # A matching frozen card, even unqualified, prevents auto terminalization.
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, set(), {"EVF_NEW"}, now, "a" * 40), [])
+            # Only a complete, untimed native census and expired opportunity permit abstention.
+            rows = owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "a" * 40)
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row["status"], "ABSTAINED")
+            self.assertEqual(row["event_family_id"], "EVF_NEW")
+            self.assertEqual(row["earliest_possible_outcome_utc"], "2026-11-16T14:00:06Z")
+            self.assertEqual(row["recorded_utc"], "2026-11-16T14:00:06Z")
+            self.assertFalse(row["admitted_to_N50"])
+            self.assertFalse(row["outcome_retrieval_performed"])
+            self.assertFalse(row["outcome_scoring_authorized"])
+            path = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            path.write_bytes(owner._publication_append(rows))
+            self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+            self.assertEqual(owner.plan_newsft_abstentions(raw, raw, {"EVF_NEW"}, set(), now, "a" * 40), [])
+            self.assertEqual((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes(), raw)
+
+    def test_newsft_abstention_rejects_modified_prefix_and_uncommitted_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner.write_outputs(root, self._transaction_fixture())
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-17T10:00:00+00:00")
+            self.assertEqual(owner.plan_newsft_abstentions(raw, b"", set(), set(), now, "a" * 40), [])
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, raw.replace(b"EVF_NEW", b"EVF_BAD"), set(), set(), now, "a" * 40)
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "not-a-commit")
+            row = json.loads(raw)
+            row["B0_HEADLINE_POLARITY"] = "BULLISH"
+            changed = owner._publication_append([row])
+            with self.assertRaises(ValueError):
+                owner.plan_newsft_abstentions(changed, changed, set(), set(), now, "a" * 40)
+
+    def test_newsft_automatic_abstention_receipt_cannot_claim_early_or_scored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner.write_outputs(root, self._transaction_fixture())
+            raw = (root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").read_bytes()
+            now = owner.datetime.fromisoformat("2026-11-17T10:00:00+00:00")
+            row = owner.plan_newsft_abstentions(raw, raw, set(), set(), now, "a" * 40)[0]
+            target = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            for change in ({"recorded_utc": "2026-11-16T13:59:59Z"},
+                           {"earliest_possible_outcome_utc": "2026-11-16T10:00:07Z"},
+                           {"outcome_scoring_authorized": True},
+                           {"census_main_sha": "fake"},
+                           {"status": "MISSED_NO_TIMELY_FREEZE"}):
+                with self.subTest(change=change):
+                    target.write_bytes(owner._publication_append([{**row, **change}]))
+                    with self.assertRaises(ValueError):
+                        owner.validate_newsft_terminal_receipts(root)
+
+    def _native_reconciliation_fixture(self, repo):
+        import subprocess
+        from scripts.experiments import source_git_anchor
+        def git(*args):
+            return subprocess.run(("git", "-C", str(repo), *args), check=True,
+                                  capture_output=True).stdout.strip().decode()
+        git("init", "-b", "main")
+        git("config", "user.name", "NEWSFT test fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("remote", "add", "origin", str(repo))
+        root = (repo / owner.NEWSFT_INTAKE_PATH).parent
+        root.mkdir(parents=True)
+        owner.write_outputs(root, self._transaction_fixture())
+        card = repo / owner.NEWSFT_FORWARD_ROOT / "2026/10/NEWSFT-20261007-001.json"
+        card.parent.mkdir(parents=True)
+        card.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                    "row_id": "NEWSFT-20261007-001"}))
+        git("add", ".")
+        git("commit", "-m", "synthetic native census fixture")
+        return root, card, git, patch.object(source_git_anchor, "ALLOWED_ORIGINS", {str(repo)})
+
+    def test_native_reconciliation_census_and_atomic_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            intake = root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl"
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            raw = intake.read_bytes()
+            replace = owner.os.replace
+            def fail_before_replace(source, dest):
+                if Path(dest) == terminal:
+                    raise OSError("injected reconciliation replace failure")
+                return replace(source, dest)
+            with origin:
+                with patch.object(owner.os, "replace", fail_before_replace):
+                    with self.assertRaises(OSError):
+                        owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                result = owner.reconcile_newsft_abstentions(repo, root)
+                self.assertEqual(result["terminal_rows_appended"], 1)
+                self.assertEqual(result["census_main_sha"], git("rev-parse", "HEAD"))
+                self.assertFalse(result["github_main_publication_verified"])
+                saved = terminal.read_bytes()
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), saved)
+                self.assertEqual(intake.read_bytes(), raw)
+                self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+
+    def test_native_reconciliation_retry_after_terminal_readback_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            original = Path.read_bytes
+            failed = False
+            def wrong_readback(path):
+                nonlocal failed
+                data = original(path)
+                if path == terminal and not failed:
+                    failed = True
+                    return b"wrong terminal readback"
+                return data
+            with origin:
+                with patch.object(Path, "read_bytes", wrong_readback):
+                    with self.assertRaisesRegex(OSError, "readback mismatch"):
+                        owner.reconcile_newsft_abstentions(repo, root)
+                self.assertTrue(failed)
+                before = terminal.read_bytes()
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), before)
+                self.assertEqual(owner.validate_newsft_terminal_receipts(root), {"EVF_NEW"})
+
+    def test_native_reconciliation_rejects_lost_main_terminal_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                owner.reconcile_newsft_abstentions(repo, root)
+                before = terminal.read_bytes()
+                git("add", str(terminal))
+                git("commit", "-m", "synthetic published terminal receipt")
+                terminal.unlink()
+                with self.assertRaisesRegex(ValueError, "terminal history"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                terminal.write_bytes(before)
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                self.assertEqual(terminal.read_bytes(), before)
+
+    def test_native_census_pending_local_freeze_and_changed_card_block(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            pending = card.parent / "NEWSFT-pending.json"
+            pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                           "event_family_id": "EVF_NEW"}))
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                with self.assertRaises(ValueError):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+                git("add", str(pending))
+                git("commit", "-m", "synthetic matching main card")
+                self.assertEqual(owner.reconcile_newsft_abstentions(repo, root)["terminal_rows_appended"], 0)
+                pending.write_text("{}")
+                with self.assertRaises(ValueError):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertFalse(terminal.exists())
+
+    def test_native_census_change_during_reconciliation_blocks_append(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            original = owner.plan_newsft_abstentions
+            def change_after_plan(*args, **kwargs):
+                rows = original(*args, **kwargs)
+                pending = card.parent / "NEWSFT-pending.json"
+                pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                               "event_family_id": "EVF_NEW"}))
+                git("add", str(pending))
+                git("commit", "-m", "synthetic concurrent main card")
+                return rows
+            with origin, patch.object(owner, "plan_newsft_abstentions", change_after_plan):
+                with self.assertRaisesRegex(ValueError, "census changed"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+            self.assertFalse(terminal.exists())
+
+    def test_native_census_rejects_terminal_and_frozen_family_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            root, card, git, origin = self._native_reconciliation_fixture(repo)
+            terminal = root / "NEWSFT_INTAKE_TERMINAL_RECEIPTS.jsonl"
+            with origin:
+                owner.reconcile_newsft_abstentions(repo, root)
+                before = terminal.read_bytes()
+                pending = card.parent / "NEWSFT-pending.json"
+                pending.write_text(json.dumps({"contract": "NEWS_EVIDENCE_CARD_v1",
+                                               "event_family_id": "EVF_NEW"}))
+                git("add", str(pending))
+                git("commit", "-m", "synthetic conflicting main card")
+                with self.assertRaisesRegex(ValueError, "terminal/frozen conflict"):
+                    owner.reconcile_newsft_abstentions(repo, root)
+                self.assertEqual(terminal.read_bytes(), before)
+
+    def test_legacy_retained_record_without_intent_is_not_backfilled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            daily = self._transaction_fixture()
+            dated = root / "2026" / "11" / "2026-11-16.json"
+            dated.parent.mkdir(parents=True)
+            dated.write_text(json.dumps(daily))
+            (root / "EVENT_LEDGER.jsonl").write_text(json.dumps(daily["events"][0]) + "\n")
+            owner.write_outputs(root, daily)
+            self.assertFalse((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").exists())
+            later = {**daily, "run_id": "R2", "observation_date_utc": "2026-11-17",
+                     "events": [{**daily["events"][0], "event_id": "EVT_SAME_FAMILY"}]}
+            owner.write_outputs(root, later)
+            self.assertFalse((root / "NEWSFT_PROSPECTIVE_INTAKE.jsonl").exists())
+
     def test_forward_intake_drops_unknown_clock_unverified_and_future_claims(self):
         base = {
             "event_id": "EVT_X", "event_family_id": "EVF_X",
