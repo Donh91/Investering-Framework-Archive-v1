@@ -1152,5 +1152,116 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     return out
 
 
+def propose_neutral_14d(rows, source_proof, *, expected_binding, generated_unix, machine_issue_number):
+    """Pure candidate; caller must independently verify original source receipt.
+    expected_binding is independently authenticated by the original owner:
+    exact native run/attempt, committed snapshot, original receipt bytes, and
+    normalized tape bytes. An input proof cannot establish its own authority.
+    Caller must verify every original row hash/known-by clock against that
+    snapshot before invoking. This helper is unwired and cannot publish.
+    No publication, calibrated probability, directional edge or action authority.
+    """
+    from statistics import stdev
+    try:
+        if (type(generated_unix) is not int or generated_unix <= 0
+                or type(machine_issue_number) is not int or machine_issue_number <= 0):
+            raise ValueError('CLOCK_IDENTITY_INVALID')
+        clock = build_strategic_target_clock(generated_unix, machine_issue_number)
+        for stamp in (generated_unix, clock['origin_unix'], clock['target_unix']['14']):
+            datetime.fromtimestamp(stamp, timezone.utc)
+    except (ValueError,TypeError,OverflowError,OSError):
+        return {'contract':'CN_ORIGINAL_14D_CANDIDATE_v1', 'authority':'CANDIDATE_ONLY_NO_RELEASE',
+                'status':'UNAVAILABLE', 'method':'NC_VOL50_14D_V1', 'reason':'CLOCK_IDENTITY_INVALID', 'assets':{}}
+    result = {
+        'contract': 'CN_ORIGINAL_14D_CANDIDATE_v1',
+        'authority': 'CANDIDATE_ONLY_NO_RELEASE',
+        'status': 'UNAVAILABLE', 'method': 'NC_VOL50_14D_V1',
+        'semantics': 'NEUTRAL_TERMINAL_SENSITIVITY_NOT_CALIBRATED_INTERVAL',
+        'machine_issue_number': clock['machine_issue_number'],
+        'generated_unix': clock['generated_unix'],
+        'origin_unix': clock['origin_unix'],
+        'target_unix': clock['target_unix']['14'],
+        'horizon_days': 14, 'source_proof': None, 'assets': {},
+    }
+    def refuse(reason):
+        return {**result, 'reason': reason}
+    cut = generated_unix * 1000
+    hour = 3600000
+    end = cut // hour * hour
+    keys = {'contract', 'tape_sha256', 'original_receipt_sha256', 'cut_unix_ms',
+            'snapshot_sha', 'run_id', 'run_attempt', 'snapshot_known_ms'}
+    rowkeys = {'symbol', 'venue', 'quote', 'open_ms', 'close_ms', 'known_ms', 'close', 'original_row_sha256'}
+    def digest_ok(x):
+        return isinstance(x, str) and re.fullmatch(r'[0-9a-f]{64}', x) is not None
+    if type(source_proof) is not dict or set(source_proof) != keys:
+        return refuse('SOURCE_PROOF_SHAPE')
+    if (source_proof['contract'] != 'CN_NC_VOL50_PIT_INPUT_RECEIPT_v1'
+            or type(source_proof['cut_unix_ms']) is not int or source_proof['cut_unix_ms'] != cut
+            or not digest_ok(source_proof['tape_sha256'])
+            or not digest_ok(source_proof['original_receipt_sha256'])
+            or not isinstance(source_proof['snapshot_sha'], str)
+            or re.fullmatch(r'[0-9a-f]{40}', source_proof['snapshot_sha']) is None
+            or any(type(source_proof[k]) is not int or source_proof[k] <= 0
+                   for k in ('run_id','run_attempt','snapshot_known_ms'))
+            or source_proof['snapshot_known_ms'] > cut):
+        return refuse('SOURCE_PROOF_INVALID')
+    if type(expected_binding) is not dict or set(expected_binding) != keys - {'contract','cut_unix_ms'}:
+        return refuse('SOURCE_BINDING_REQUIRED')
+    if any(type(expected_binding[k]) is not type(source_proof[k]) or expected_binding[k] != source_proof[k]
+           for k in expected_binding):
+        return refuse('SOURCE_BINDING_MISMATCH')
+    if type(rows) is not list or len(rows) != 2 * 673:
+        return refuse('SOURCE_GRID_INCOMPLETE')
+    try:
+        if hashlib.sha256(_canonical(rows)).hexdigest() != source_proof['tape_sha256']:
+            return refuse('SOURCE_BYTES_UNBOUND')
+        by_symbol = {'BTCUSDT': {}, 'ETHUSDT': {}}
+        for row in rows:
+            if type(row) is not dict or set(row) != rowkeys:
+                return refuse('SOURCE_ROW_SHAPE')
+            symbol = row['symbol']
+            if (symbol not in by_symbol or row['venue'] != 'BINANCE_SPOT'
+                    or row['quote'] != 'USDT' or not digest_ok(row['original_row_sha256'])):
+                return refuse('SOURCE_IDENTITY_INVALID')
+            opened, closed, known, price = (row[k] for k in ('open_ms','close_ms','known_ms','close'))
+            if (any(type(x) is not int for x in (opened,closed,known))
+                    or closed != opened + hour - 1 or opened % hour
+                    or not closed < known <= source_proof['snapshot_known_ms'] <= cut or closed >= end):
+                return refuse('SOURCE_CLOCK_INVALID')
+            if type(price) not in (int,float) or not isfinite(price) or price <= 0:
+                return refuse('SOURCE_PRICE_INVALID')
+            if opened in by_symbol[symbol]:
+                return refuse('SOURCE_GRID_DUPLICATE')
+            by_symbol[symbol][opened] = row
+        grid = list(range(end - 673 * hour, end, hour))
+        assets = {}
+        for symbol, values in by_symbol.items():
+            if sorted(values) != grid:
+                return refuse('SOURCE_GRID_INCOMPLETE')
+            points = [values[t] for t in grid]
+            log_prices = [log(row['close']) for row in points]
+            returns = [b-a for a,b in zip(log_prices,log_prices[1:])]
+            sigma = stdev(returns)
+            p0 = points[-1]['close']
+            width = 0.674490 * sigma * sqrt(336)
+            if not isfinite(sigma) or sigma < 0 or not isfinite(width) or width < 0:
+                return refuse('SOURCE_BAND_INVALID')
+            low, high = p0 * exp(-width), p0 * exp(width)
+            if not all(isfinite(x) and x > 0 for x in (p0,low,high)) or not low <= p0 <= high:
+                return refuse('SOURCE_BAND_INVALID')
+            assets[symbol.removesuffix('USDT')] = {
+                'quote': 'USDT', 'venue': 'BINANCE_SPOT', 'reference': p0,
+                'reference_close_ms': points[-1]['close_ms'],
+                'reference_known_ms': points[-1]['known_ms'],
+                'reference_to_target_ms': clock['target_unix']['14'] * 1000 - points[-1]['close_ms'],
+                'reference_row_sha256': points[-1]['original_row_sha256'],
+                'return_count': len(returns), 'hourly_sample_sigma': sigma,
+                'base': p0, 'lower_sensitivity': low, 'upper_sensitivity': high,
+            }
+    except (ValueError,TypeError,KeyError,OverflowError,ZeroDivisionError):
+        return refuse('SOURCE_NUMERIC_OR_SHAPE_INVALID')
+    return {**result, 'status': 'SOURCE_BOUND_CANDIDATE', 'source_proof': dict(source_proof), 'assets': assets}
+
+
 if __name__ == "__main__":
     raise SystemExit(vdr_shadow_readback_main())

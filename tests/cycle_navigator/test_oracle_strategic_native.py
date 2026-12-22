@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical
 from scripts.cycle_navigator.weekly_offline_issuer import (
-    CLOCK, FIELD, METHOD, STRATEGIC_METHOD_V2, finalize_strategic,
+    CLOCK, FIELD, METHOD, STRATEGIC_METHOD_V2, finalize_strategic, propose_neutral_14d,
 )
 
 
@@ -213,6 +213,131 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         with patch.object(issuer, "STRATEGIC_ADMISSION_WINDOW", timedelta(days=365)):
             with self.assertRaisesRegex(AssertionError, "EXPERIMENTAL.*UNAVAILABLE"):
                 self.test_late_week_admission_reason()
+
+
+class Neutral14CandidateTests(unittest.TestCase):
+    """Synthetic tape, no original forecasts, no live publication or outcomes."""
+    def setUp(self):
+        from math import exp
+        self.generated = int(datetime(2026, 12, 22, 2, 15, tzinfo=timezone.utc).timestamp())
+        self.cut = self.generated * 1000
+        self.hour = 3600000
+        self.end = self.cut // self.hour * self.hour
+        self.rows = []
+        for symbol, scale in (('BTCUSDT', 100.), ('ETHUSDT', 10.)):
+            for i, t in enumerate(range(self.end - 673 * self.hour, self.end, self.hour)):
+                self.rows.append({
+                    'symbol': symbol, 'venue': 'BINANCE_SPOT', 'quote': 'USDT',
+                    'open_ms': t, 'close_ms': t + self.hour - 1, 'known_ms': t + self.hour,
+                    'close': scale * exp((i % 5) * .01),
+                    'original_row_sha256': hashlib.sha256(f'{symbol}:{i}'.encode()).hexdigest(),
+                })
+
+    def proof(self, rows):
+        return {
+            'contract': 'CN_NC_VOL50_PIT_INPUT_RECEIPT_v1',
+            'tape_sha256': hashlib.sha256(_canonical(rows)).hexdigest(),
+            'original_receipt_sha256': 'b' * 64, 'cut_unix_ms': self.cut,
+            'snapshot_sha': 'c' * 40, 'run_id': 123, 'run_attempt': 1,
+            'snapshot_known_ms': self.end,
+        }
+
+    def binding(self, proof):
+        # Synthetic independent context injection. Native auth is not inferred.
+        return {k:v for k,v in proof.items() if k not in ('contract','cut_unix_ms')}
+
+    def run_candidate(self, rows, proof=None, binding=None, generated=None, issue=40):
+        p = self.proof(rows) if proof is None else proof
+        b = self.binding(p) if binding is None else binding
+        return propose_neutral_14d(rows, p, expected_binding=b,
+            generated_unix=self.generated if generated is None else generated,
+            machine_issue_number=issue)
+
+    def test_neutral_exact_grid_clock_no_authority(self):
+        from math import log, exp, sqrt
+        from statistics import stdev
+        before = copy.deepcopy(self.rows)
+        result = self.run_candidate(self.rows)
+        self.assertEqual(self.rows, before)
+        self.assertEqual(result['status'], 'SOURCE_BOUND_CANDIDATE')
+        self.assertEqual(result['authority'], 'CANDIDATE_ONLY_NO_RELEASE')
+        self.assertEqual(result['target_unix'] - result['origin_unix'], 336 * 3600)
+        self.assertEqual(set(result['assets']), {'BTC','ETH'})
+        self.assertNotIn('direction', json.dumps(result))
+        self.assertNotIn('probability', json.dumps(result))
+        for a, offset in (('BTC',0),('ETH',673)):
+            row = result['assets'][a]
+            leg = self.rows[offset:offset+673]
+            sigma = stdev([log(v['close']) - log(u['close']) for u,v in zip(leg,leg[1:])])
+            self.assertEqual(row['return_count'], 672)
+            self.assertEqual(row['reference_close_ms'], self.end - 1)
+            self.assertEqual(row['reference_known_ms'], self.end)
+            self.assertEqual(row['base'], leg[-1]['close'])
+            self.assertEqual(row['hourly_sample_sigma'], sigma)
+            self.assertEqual(row['upper_sensitivity'], row['base'] * exp(.674490 * sigma * sqrt(336)))
+            self.assertEqual(row['lower_sensitivity'], row['base'] * exp(-.674490 * sigma * sqrt(336)))
+            self.assertEqual(row['reference_to_target_ms'], result['target_unix']*1000 - row['reference_close_ms'])
+
+    def test_neutral_independent_binding_refuses_self_asserted_receipt(self):
+        proof = self.proof(self.rows)
+        expected = self.binding(proof)
+        for key, value in (('tape_sha256','d'*64),('original_receipt_sha256','d'*64),
+                           ('run_id',124),('run_attempt',True),('snapshot_sha','d'*40),
+                           ('snapshot_known_ms',self.end-1)):
+            changed = dict(expected, **{key:value})
+            r = self.run_candidate(self.rows, proof, changed)
+            self.assertEqual(r['reason'], 'SOURCE_BINDING_MISMATCH')
+            self.assertEqual(r['assets'], {})
+        forged = copy.deepcopy(self.rows)
+        forged[-1]['close'] *= 1.01
+        self.assertEqual(self.run_candidate(forged, self.proof(forged), expected)['reason'], 'SOURCE_BINDING_MISMATCH')
+        self.assertEqual(self.run_candidate(self.rows, proof, {})['reason'], 'SOURCE_BINDING_REQUIRED')
+        self.assertEqual(self.run_candidate(forged, proof, expected)['reason'], 'SOURCE_BYTES_UNBOUND')
+
+    def test_neutral_pair_and_clock_negatives(self):
+        mutations = [
+            lambda r:r.pop(), lambda r:r.__setitem__(1, copy.deepcopy(r[0])),
+            lambda r:r[672].__setitem__('known_ms', self.cut+1),
+            lambda r:r[672].__setitem__('known_ms', self.end+1),
+            lambda r:r[672].__setitem__('known_ms', r[672]['close_ms']),
+            lambda r:r[0].__setitem__('venue','BINANCE_FUTURES'),
+            lambda r:r[0].__setitem__('quote','USD'),
+            lambda r:r[0].__setitem__('symbol','BTCUSD'),
+            lambda r:r[0].__setitem__('close',True),
+            lambda r:r[0].__setitem__('close',0),
+            lambda r:r[0].__setitem__('open_ms',r[0]['open_ms']+1),
+            lambda r:r[0].__setitem__('close_ms',r[0]['close_ms']+1),
+            lambda r:r[0].__setitem__('close',10**400),
+            lambda r:r[672].__setitem__('open_ms',r[672]['open_ms']-self.hour),
+        ]
+        for n, change in enumerate(mutations):
+            with self.subTest(mutation=n):
+                rows = copy.deepcopy(self.rows)
+                change(rows)
+                result = self.run_candidate(rows)
+                self.assertEqual(result['status'], 'UNAVAILABLE')
+                self.assertEqual(result['assets'], {})
+        rows = copy.deepcopy(self.rows)
+        rows[0]['close'] = float('nan')
+        self.assertEqual(self.run_candidate(rows,self.proof(self.rows))['assets'], {})
+        for generated,issue in ((True,40),(0,40),(-1,40),(10**50,40),(253402300799,40),
+                                (self.generated,0),(self.generated,False)):
+            with self.subTest(generated=generated,issue=issue):
+                result = self.run_candidate(self.rows,generated=generated,issue=issue)
+                self.assertEqual(result['reason'], 'CLOCK_IDENTITY_INVALID')
+                self.assertNotIn('target_unix',result)
+                self.assertEqual(result['assets'], {})
+
+    def test_neutral_zero_sigma_is_valid(self):
+        rows = copy.deepcopy(self.rows)
+        for row in rows:
+            row['close'] = 100.
+        result = self.run_candidate(rows)
+        self.assertEqual(result['status'],'SOURCE_BOUND_CANDIDATE')
+        for asset in result['assets'].values():
+            self.assertEqual(asset['hourly_sample_sigma'], 0)
+            self.assertEqual(asset['lower_sensitivity'], 100.)
+            self.assertEqual(asset['upper_sensitivity'], 100.)
 
 
 if __name__ == "__main__":
