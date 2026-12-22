@@ -192,6 +192,25 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
      expected={"owner":"OWNER_NATIVE_CONTEXT_MOVED","deadline":"SOURCE_PROSPECTIVE_TOTAL_DEADLINE","final":"SOURCE_FINAL_NOT_QUALIFIED"}.get(defect,"SOURCE_FINAL_PRESEAL_EVIDENCE_MOVED")
      with self.assertRaisesRegex(lineage.LineageError,expected):exec(code,ns)
      self.assertNotIn("binding",order)
+ def test_native_bounded_git_worker_rejects_nonread_commands_before_spawn(self):
+  prefix=("git","--no-optional-locks","-c","protocol.allow=never","-C","/nonexistent/synthetic-only")
+  sha="a"*40
+  bad=(("python","-c","print(1)"),prefix+("push","origin","HEAD:main"),prefix+("remote","set-url","origin","https://example.invalid"),prefix+("rev-parse","--verify","--exec=invalid"),prefix+("show",sha+":../outside"),prefix+("log","--ext-diff",sha),prefix+("ls-tree",sha,"--","/outside"),prefix+("cat-file","blob","\x00"),prefix+("diff-tree","--no-commit-id","--name-only","--ext-diff","-r",sha),("git","--no-optional-locks","-c","protocol.allow=always","-C","/synthetic","remote","get-url","origin"))
+  for argv in bad:
+   with self.subTest(argv=argv),patch.object(subprocess,"Popen",side_effect=AssertionError("invalid command spawned")) as spawn:
+    with self.assertRaisesRegex(transport.NativeEvidenceError,"NATIVE_WORKER_COMMAND"):
+     transport.run_bounded_owner_worker(argv,deadline_ns=time.monotonic_ns()+1_000_000_000)
+    spawn.assert_not_called()
+  with patch.object(subprocess,"Popen",side_effect=AssertionError("expired command spawned")) as spawn:
+   with self.assertRaisesRegex(transport.NativeEvidenceError,"NATIVE_DEADLINE"):
+    transport.run_bounded_owner_worker(prefix+("remote","get-url","origin"),deadline_ns=time.monotonic_ns()-1)
+   spawn.assert_not_called()
+  with tempfile.TemporaryDirectory() as td:
+   subprocess.run(["git","init","-q",td],check=True,capture_output=True,stdin=subprocess.DEVNULL)
+   argv=prefix[:5]+(td,"rev-parse","--is-shallow-repository")
+   self.assertEqual(transport.run_bounded_owner_worker(argv,deadline_ns=time.monotonic_ns()+5_000_000_000),b"false\n")
+   with self.assertRaisesRegex(transport.NativeEvidenceError,"NATIVE_WORKER_OUTPUT_LIMIT"):
+    transport.run_bounded_owner_worker(argv,deadline_ns=time.monotonic_ns()+5_000_000_000,max_output_bytes=1)
  def test_combined_workflow_late_path_does_not_issue(self):
   import yaml
   root=Path(__file__).resolve().parents[2]

@@ -247,9 +247,29 @@ def run_bounded_owner_worker(argv, *, deadline_ns, max_output_bytes=64_000_000,m
  Reads stdout/stderr incrementally and kills own process group on any failure."""
  import subprocess,os,signal,selectors
  need(type(deadline_ns) is int and deadline_ns>time.monotonic_ns(),"NATIVE_DEADLINE")
- need(type(argv) is tuple and len(argv)>=2 and all(isinstance(x,str) and x for x in argv),"NATIVE_WORKER_COMMAND")
+ need(type(argv) is tuple and len(argv)>=7 and all(type(x) is str and x and "\x00" not in x and "\n" not in x and "\r" not in x for x in argv),"NATIVE_WORKER_COMMAND")
+ need(argv[:5]==("git","--no-optional-locks","-c","protocol.allow=never","-C") and not argv[5].startswith("-"),"NATIVE_WORKER_COMMAND")
+ # Only the existing GitSnapshot read-only command shapes are permitted.
+ # Keep executable/options literal for the privileged static closure.
+ cmd=argv[6:];op=cmd[0]
+ def sha(x):return HEX.fullmatch(x) is not None
+ def path(x):return bool(re.fullmatch(r"[A-Za-z0-9_./-]+",x)) and not x.startswith(("-","/")) and ".." not in x.split("/")
+ def object_path(x):
+  ref,sep,p=x.partition(":");return bool(sep and sha(ref) and path(p))
+ ok=(
+  (op=="rev-parse" and (cmd==("rev-parse","--is-shallow-repository") or cmd in (("rev-parse","--verify","HEAD^{commit}"),("rev-parse","--verify","refs/remotes/origin/main^{commit}")) or (len(cmd)==2 and cmd[1].endswith("^{tree}") and sha(cmd[1][:-7]))))
+  or cmd==("remote","get-url","origin")
+  or (op=="ls-tree" and len(cmd)==4 and sha(cmd[1]) and cmd[2]=="--" and path(cmd[3]))
+  or (op=="cat-file" and len(cmd)==3 and cmd[1] in ("-s","blob") and sha(cmd[2]))
+  or (op=="log" and ((len(cmd)==8 and cmd[1:5]==("--first-parent","--full-history","-1","--format=%H") and sha(cmd[5]) and cmd[6]=="--" and path(cmd[7])) or (len(cmd)==5 and cmd[1:3]==("--first-parent","--format=%H%x09%s") and re.fullmatch(r"--grep=\^learning: intraday execution [1-9]\d*\$",cmd[3]) is not None and sha(cmd[4]))))
+  or (op=="show" and ((len(cmd)==4 and cmd[1:3]==("-s","--format=%s") and sha(cmd[3])) or (len(cmd)==2 and object_path(cmd[1]))))
+  or (op=="rev-list" and len(cmd)==5 and cmd[1:4]==("--parents","-n","1") and sha(cmd[4]))
+  or (op=="merge-base" and len(cmd)==4 and cmd[1]=="--is-ancestor" and sha(cmd[2]) and sha(cmd[3]))
+  or (op=="diff-tree" and len(cmd)==6 and cmd[1]=="--no-commit-id" and cmd[2] in ("--name-status","--name-only") and cmd[3:5]==("--no-renames","-r") and sha(cmd[5]))
+ )
+ need(ok,"NATIVE_WORKER_COMMAND")
  need(type(max_output_bytes) is int and 0<max_output_bytes<=64_000_000 and type(max_stderr_bytes) is int and 0<max_stderr_bytes<=65536,"NATIVE_WORKER_OUTPUT_LIMIT")
- child=subprocess.Popen(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
+ child=subprocess.Popen(("git","--no-optional-locks","-c","protocol.allow=never","-C",argv[5],*cmd),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True,env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),"GIT_NO_LAZY_FETCH":"1","GIT_TERMINAL_PROMPT":"0"})
  output=bytearray();stderr_count=0;ok=False
  try:
   with selectors.DefaultSelector() as sel:
