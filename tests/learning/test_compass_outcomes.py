@@ -428,13 +428,21 @@ class CompassOutcomeTest(unittest.TestCase):
         self.assertEqual(shallow.returncode, 0, shallow.stderr)
         fetch_main = ["git", "fetch", "--quiet", "--no-tags"]
         if shallow.stdout.strip() == "true":
-            fetch_main.append("--unshallow")
+            fetch_main.extend(["--unshallow", "--filter=blob:none"])
         fetch_main.extend(["origin", "refs/heads/main"])
         main_history = subprocess.run(
             fetch_main, cwd=root, capture_output=True, text=True,
             timeout=120, check=False,
         )
         self.assertEqual(main_history.returncode, 0, main_history.stderr)
+        self.assertNotIn("filtering not recognized", main_history.stderr.lower())
+        self.assertNotIn("filtering not supported", main_history.stderr.lower())
+        complete_history = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(complete_history.returncode, 0, complete_history.stderr)
+        self.assertEqual(complete_history.stdout.strip(), "false")
         belongs_to_main = subprocess.run(
             ["git", "merge-base", "--is-ancestor", pinned_commit, "FETCH_HEAD"],
             cwd=root,
