@@ -135,6 +135,63 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
    with patch.dict(os.environ,{"CN_NEUTRAL14_OWNER_ENABLED":"1","GITHUB_TOKEN":"DUMMY_OFFLINE_ONLY","GITHUB_ACTIONS":"true","RUNNER_TEMP":str(runner)},clear=True),patch.object(transport,"NativeGET",return_value=object()),patch.object(lineage,"capture_enabled_owner_guard",return_value=fixture),patch.object(lineage,"prepare_weekly_owner_extension",return_value={"status":"UNAVAILABLE_14D_ONLY","reason":"NATIVE_DEADLINE"}):
     self.assertIsNone(builder.prepare_optional_neutral14_owner(root,40,39,2026,52))
    path=runner/"cn-neutral14-owner-guard.json";self.assertEqual(json.loads(path.read_bytes()),fixture);self.assertEqual(path.stat().st_mode&0o777,0o600)
+ def test_final_publication_clock_never_backdates_optional_candidate(self):
+  # Execute the actual consecutive production statements, not a second clock implementation.
+  import ast,inspect
+  tree=ast.parse(inspect.getsource(builder.main));main=tree.body[0]
+  def assigns(node,name):
+   return isinstance(node,ast.Assign) and any(isinstance(x,ast.Name) and x.id==name for x in node.targets)
+  start=next(i for i,node in enumerate(main.body) if assigns(node,"neutral14_extension"))
+  stop=next(i for i,node in enumerate(main.body[start+1:],start+1) if assigns(node,"value") and isinstance(node.value,ast.Call) and getattr(node.value.func,"id",None)=="quarantine_late_daily_issuance")
+  code=compile(ast.Module(body=main.body[start:stop+1],type_ignores=[]),"<native weekly publication clock>", "exec")
+  monday=int(datetime(2026,12,21,0,0,tzinfo=timezone.utc).timestamp());late=monday+86400
+  cases=((None,monday+10,False,False),(None,late,False,True),({"generated_unix":monday+10},monday+10,True,False),({"generated_unix":monday+10},monday+11,False,False),({"generated_unix":late-1},late,False,True))
+  for ext,actual,retained,quarantined in cases:
+   with self.subTest(ext=ext,actual=actual):
+    path={a:{"status":"PUBLISHED","points":[{"day":1}]} for a in ("BTC","ETH")}
+    value={"forecast_freeze":{"btc_range_low":90,"eth_range_low":90,"daily_price_path":path}}
+    calls=[]
+    def prep(*args):calls.append("prepare");return ext
+    def now():calls.append("clock");return actual+0.5
+    ns={"prepare_optional_neutral14_owner":prep,"repo":None,"issue":40,"public_issue":39,"target_year":2026,"target_week":52,"time":types.SimpleNamespace(time=now),"datetime":datetime,"timezone":timezone,"value":copy.deepcopy(value),"quarantine_late_daily_issuance":builder.quarantine_late_daily_issuance}
+    exec(code,ns)
+    self.assertEqual(calls,["prepare","clock"]);self.assertEqual(ns["generated_unix"],actual)
+    self.assertIs(ns["neutral14_extension"],ext if retained else None)
+    self.assertEqual(ns["value"]["forecast_freeze"]["btc_range_low"],90)
+    self.assertEqual(ns["value"]["forecast_freeze"]["eth_range_low"],90)
+    for a in ("BTC","ETH"):
+     self.assertEqual(ns["value"]["forecast_freeze"]["daily_price_path"][a]["status"],"UNAVAILABLE" if quarantined else "PUBLISHED")
+ def test_preseal_pins_before_actual_issue_and_final_evidence_identity(self):
+  import ast,inspect
+  tree=ast.parse(inspect.getsource(lineage.prepare_weekly_owner_extension));body=tree.body[0].body
+  block=next(n for n in body if isinstance(n,ast.Try)).body
+  def assigns(n,name):return isinstance(n,ast.Assign) and any(isinstance(x,ast.Name) and x.id==name for x in n.targets)
+  start=next(i for i,n in enumerate(block) if assigns(n,"owner_again"))
+  stop=next(i for i,n in enumerate(block) if assigns(n,"binding"))
+  code=compile(ast.Module(body=block[start:stop+1],type_ignores=[]),"<native preseal sequence>","exec")
+  stamp=int(datetime(2026,12,21,12,0,tzinfo=timezone.utc).timestamp())
+  snap="a"*40;owner={"run":1,"attempt":1,"job":2,"checkout_sha":snap,"event_head":snap}
+  preview={"status":"PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE","day_evidence":[{"id":i,"snapshot_sha":snap} for i in range(29)],"provenance":{"tape_sha256":"b"*64,"source_receipt_sha256":"c"*64,"snapshot_sha":snap,"snapshot_known_ms":stamp*1000-1,"actual_cut_unix_ms":stamp*1000-1000}}
+  for defect in ("none","day","tape","receipt","owner","deadline","final"):
+   with self.subTest(defect=defect):
+    order=[];final=copy.deepcopy(preview);final["provenance"]["actual_cut_unix_ms"]=stamp*1000
+    if defect=="day":final["day_evidence"][0]["id"]=99
+    if defect=="tape":final["provenance"]["tape_sha256"]="d"*64
+    if defect=="receipt":final["provenance"]["source_receipt_sha256"]="e"*64
+    if defect=="final":final={"status":"UNAVAILABLE_14D_ONLY"}
+    def recheck(get):order.append("owner");return dict(owner,job=3) if defect=="owner" else owner
+    def allocate():order.append("allocate")
+    def pins(git,evidence,**kwargs):order.append("pins");self.assertEqual(evidence,preview["day_evidence"]);return ("source",),("owner",)
+    def clock():order.append("clock");return stamp+0.5
+    def finalize(*args,**kwargs):order.append("final");self.assertEqual(kwargs["issued_at"].timestamp(),stamp);return final
+    def bind(*args):order.append("binding");return {"snapshot_sha":snap}
+    ns={"transport":types.SimpleNamespace(verify_live_owner=recheck),"get":types.SimpleNamespace(_deadline=0 if defect=="deadline" else 10),"owner":owner,"allocation":allocate,"capture_preseal_pins":pins,"git":None,"preview":preview,"target_year":2026,"target_week":52,"time":types.SimpleNamespace(time=clock,monotonic_ns=lambda:1),"datetime":datetime,"timezone":timezone,"window":types.SimpleNamespace(completed_utc=datetime.fromtimestamp(stamp-1,timezone.utc)),"attestation":types.SimpleNamespace(prepare_neutral14_prospective_candidate=finalize,_canonical=issuer._canonical),"day_inputs":None,"snapshot":snap,"independent_source_binding":bind,"need":lineage.need}
+    if defect=="none":
+     exec(code,ns);self.assertEqual(order,["owner","allocate","pins","clock","final","binding"]);self.assertEqual(ns["source_pins"],("source",));self.assertEqual(ns["owner_pins"],("owner",))
+    else:
+     expected={"owner":"OWNER_NATIVE_CONTEXT_MOVED","deadline":"SOURCE_PROSPECTIVE_TOTAL_DEADLINE","final":"SOURCE_FINAL_NOT_QUALIFIED"}.get(defect,"SOURCE_FINAL_PRESEAL_EVIDENCE_MOVED")
+     with self.assertRaisesRegex(lineage.LineageError,expected):exec(code,ns)
+     self.assertNotIn("binding",order)
  def test_combined_workflow_late_path_does_not_issue(self):
   import yaml
   root=Path(__file__).resolve().parents[2]

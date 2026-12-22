@@ -1258,8 +1258,12 @@ def main() -> None:
     # A request that starts before day-one close but finishes after it
     # cannot be frozen as a prospective seven-day forecast.
     neutral14_extension = prepare_optional_neutral14_owner(repo,issue,public_issue,target_year,target_week)
-    generated_unix = (neutral14_extension["generated_unix"] if neutral14_extension is not None
-                      else int(time.time()))
+    generated_unix = int(time.time())
+    # The source-qualified candidate cannot be backdated if final preparation
+    # crossed the actual publication second. Keep the original 7D clock and
+    # its late-issuance quarantine; retain the enabled owner guard unchanged.
+    if neutral14_extension is not None and neutral14_extension["generated_unix"] != generated_unix:
+        neutral14_extension = None
     value = quarantine_late_daily_issuance(
         value, year=target_year, week=target_week,
         publication_clock=datetime.fromtimestamp(generated_unix, tz=timezone.utc))

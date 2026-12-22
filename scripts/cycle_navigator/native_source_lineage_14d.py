@@ -243,6 +243,9 @@ def prepare_weekly_owner_extension(repo,get,*,expected_issue,expected_public_iss
   owner_again=transport.verify_live_owner(get)
   need(all(owner_again[k]==owner[k] for k in ("run","attempt","job","checkout_sha","event_head")),"OWNER_NATIVE_CONTEXT_MOVED")
   allocation()
+  # Bind all exact source and owner pins before sampling the issue clock.
+  # The final revalidation below must reproduce the preseal evidence.
+  source_pins,owner_pins=capture_preseal_pins(git,preview["day_evidence"],target_year=target_year,target_week=target_week)
   now=int(time.time())
   if datetime.fromtimestamp(now,timezone.utc)<window.completed_utc:
    wait=max(0.0,math_ceil_timestamp(window.completed_utc)-time.time())
@@ -251,8 +254,9 @@ def prepare_weekly_owner_extension(repo,get,*,expected_issue,expected_public_iss
   need(time.monotonic_ns()<get._deadline,"SOURCE_PROSPECTIVE_TOTAL_DEADLINE")
   final=attestation.prepare_neutral14_prospective_candidate(day_inputs,window=window,issued_at=datetime.fromtimestamp(now,timezone.utc),snapshot_sha=snapshot)
   need(final.get("status")=="PROSPECTIVE_INPUT_CANDIDATE_NO_ISSUE","SOURCE_FINAL_NOT_QUALIFIED")
+  need(attestation._canonical(final["day_evidence"])==attestation._canonical(preview["day_evidence"])
+       and all(final["provenance"][k]==preview["provenance"][k] for k in ("tape_sha256","source_receipt_sha256","snapshot_sha","snapshot_known_ms")),"SOURCE_FINAL_PRESEAL_EVIDENCE_MOVED")
   binding=independent_source_binding(final,snapshot,now)
-  source_pins,owner_pins=capture_preseal_pins(git,final["day_evidence"],target_year=target_year,target_week=target_week)
   # This is derived from actual original native owner/read evidence, not a relabelled replay receipt.
   proof={"contract":"CN_NC_VOL50_PIT_INPUT_RECEIPT_v1","cut_unix_ms":now*1000,**binding}
   candidate=propose_neutral_14d(final["rows"],proof,expected_binding=binding,generated_unix=now,machine_issue_number=expected_issue)
