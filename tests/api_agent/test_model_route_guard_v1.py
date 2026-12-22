@@ -88,7 +88,7 @@ def synthetic_tree(tmp: Path, *, pins_extra=None, price_source=None, registry_da
     files = {
         "research/api_agent/API_TASK_REGISTRY_v1.json": {
             "status": "ACTIVE_SHADOW_ONLY",
-            "tasks": {"TASK_CUR": {"model": "m-cur"}, "TASK_SOL": {"model": "m-sol"}, "TASK_LEGACY": {"model": "m-legacy"}},
+            "tasks": {"TASK_CUR": {"model": "m-cur"}, "RESEARCH_LAB_SOL_ANALYSIS": {"model": "m-sol"}, "TASK_LEGACY": {"model": "m-legacy"}},
             "model_refresh": {"verified_at_utc_date": registry_date,
                               "latest_verified_ids": {"luna": "m-cur", "sol": "m-sol", "astra": "m-astra", "x": "m-unpriced"}},
         },
@@ -104,6 +104,9 @@ def synthetic_tree(tmp: Path, *, pins_extra=None, price_source=None, registry_da
         },
         "research/api_agent/coordination/SOL_MAX_SHARED_MODEL_POLICY_V1.json": {
             "forbidden_auto_models": ["m-astra"],
+            "required_new_max_model": "m-max",
+            "required_new_research_effort": "max",
+            "allow_model_fallback_for_new_max": False,
             "available_verified_sol_models": [
                 {"id": "m-max", "verified_available": True, "verified_utc_date": sol_date},
                 {"id": "m-astra", "verified_available": True, "verified_utc_date": sol_date},
@@ -263,10 +266,11 @@ class ReasonCodeTest(SyntheticBase):
         self.assertEqual((d["verdict"], d["reasons"]), ("BLOCK", [guard.HIDDEN_FALLBACK]))
 
     def test_sol_max_override_requires_policy_site_and_model(self):
-        d = self.ev(SITE_GW, "m-max", task="TASK_SOL", override=guard.SOL_MAX_SELECTION)
+        d = self.ev(SITE_GW, "m-max", task=guard.SOL_MAX_RESEARCH_TASK, override=guard.SOL_MAX_SELECTION,
+                    reasoning_effort="max")
         self.assertEqual((d["verdict"], d["reasons"]), ("ALLOW", []))
         # The Sol MAX declaration does not cover a non-Sol-MAX model or an unlisted site.
-        self.assertIn(guard.HIDDEN_FALLBACK, self.ev(SITE_GW, "m-cur", task="TASK_SOL", override=guard.SOL_MAX_SELECTION)["reasons"])
+        self.assertIn(guard.HIDDEN_FALLBACK, self.ev(SITE_GW, "m-cur", task=guard.SOL_MAX_RESEARCH_TASK, override=guard.SOL_MAX_SELECTION)["reasons"])
         d = self.ev(SITE_DIRECT, "m-max", declared_model="m-sol", override=guard.SOL_MAX_SELECTION)
         self.assertIn(guard.HIDDEN_FALLBACK, d["reasons"])
         self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"])
@@ -567,12 +571,28 @@ class RealPolicyTest(unittest.TestCase):
             self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"], model)
 
     def test_sol_max_selection_at_gateway_is_declared_not_hidden(self):
-        sol_ids = [r["id"] for r in self.sources["sol_max"]["available_verified_sol_models"] if r.get("verified_available")]
-        task = next(t for t, c in self.registry["tasks"].items() if c.get("reasoning_effort") == "max")
+        task = guard.SOL_MAX_RESEARCH_TASK
+        selected = self.sources["sol_max"]["required_new_max_model"]
+        historical = self.registry["tasks"][task]["model"]
         today = date(2026, 12, 8)
-        for model in sol_ids:
-            d = guard.evaluate(SITE_GW, model, task=task, override=guard.SOL_MAX_SELECTION, today=today, sources=self.sources)
-            self.assertEqual(d["verdict"], "ALLOW", model)
+        cases = [
+            (selected, task, "max", True, "ALLOW"),
+            (historical, task, "max", True, "BLOCK"),
+            (selected, "SENIOR_REPAIR_AUDIT", "max", True, "BLOCK"),
+            (selected, None, "max", True, "BLOCK"),
+            (selected, task, None, True, "BLOCK"),
+            (historical, task, "high", False, "ALLOW"),
+        ]
+        for model, case_task, effort, override, verdict in cases:
+            with self.subTest(model=model, task=case_task, effort=effort):
+                d = guard.evaluate(
+                    SITE_GW, model, task=case_task, declared_model=historical,
+                    override=guard.SOL_MAX_SELECTION if override else None,
+                    reasoning_effort=effort, today=today, sources=self.sources,
+                )
+                self.assertEqual(d["verdict"], verdict)
+                if verdict == "BLOCK":
+                    self.assertIn(guard.UNQUALIFIED_ROUTE, d["reasons"])
 
     def test_nexus_review_controls_on_real_policy_files(self):
         # The two offline controls from NEXUS review 6248703270, on a copy of the real sources: each was ALLOW.

@@ -89,6 +89,7 @@ ALL_REASONS = BLOCKING_REASONS | INFO_REASONS
 # evidence. The Sol MAX override uses this guard's native policy check.
 CAPABILITY_OVERRIDE = "CAPABILITY_ROUTED_QUALIFIED_OVERRIDE"
 SOL_MAX_SELECTION = "SOL_MAX_POLICY_SELECTION"
+SOL_MAX_RESEARCH_TASK = "RESEARCH_LAB_SOL_ANALYSIS"
 DECLARED_OVERRIDES = frozenset({SOL_MAX_SELECTION})
 PIN_REASONS = frozenset({"FROZEN_EXPERIMENT", "SCIENTIFIC_SERIES", "OWNER_MANUAL", "HISTORICAL_READBACK"})
 PIN_REASONS_WITHOUT_REVIEW = frozenset({"FROZEN_EXPERIMENT", "HISTORICAL_READBACK"})
@@ -187,7 +188,8 @@ def _price_problem(price: Any) -> str | None:
 
 
 def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: str | None = None,
-             override: str | None = None, today: date | None = None, sources: dict[str, Any] | None = None) -> dict[str, Any]:
+             override: str | None = None, reasoning_effort: str | None = None,
+             today: date | None = None, sources: dict[str, Any] | None = None) -> dict[str, Any]:
     """Pure policy verdict for one outgoing (site, model). No I/O when ``sources`` is given."""
     if sources is None:
         sources = load_sources()
@@ -213,6 +215,7 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
             details.append("%s:%s=%r today=%s" % (problem, label, value, today.isoformat()))
 
     canonical = None
+    cfg = None
     if task is not None:
         cfg = tasks.get(task)
         canonical = cfg.get("model") if isinstance(cfg, dict) else None
@@ -239,6 +242,16 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
         sol_row = sol_rows.get(model) or {}
         via_sol_max = (site in set(pins.get("sol_max_policy_sites") or []) and sol_row.get("verified_available") is True
                        and model not in forbidden_auto)
+        declares_sol_max = override == SOL_MAX_SELECTION
+        declared = (declares_sol_max and via_sol_max and cfg is not None
+                    and task == SOL_MAX_RESEARCH_TASK
+                    and model == sol_max.get("required_new_max_model")
+                    and reasoning_effort == sol_max.get("required_new_research_effort") == "max"
+                    and sol_max.get("allow_model_fallback_for_new_max") is False)
+        if declares_sol_max and not declared:
+            add(UNQUALIFIED_ROUTE)
+        if declared:
+            check_verified("sol_max %s verified_utc_date" % model, sol_row.get("verified_utc_date"))
         pin = next((p for p in pins.get("pins") or [] if isinstance(p, dict) and p.get("site") == site and p.get("model") == model), None)
         if pin is not None:
             add(PINNED_LEGACY)
@@ -262,7 +275,6 @@ def evaluate(site: str, model: Any, *, task: str | None = None, declared_model: 
                 check_verified("sol_max %s verified_utc_date" % model, sol_row.get("verified_utc_date"))
             else:
                 add(UNQUALIFIED_ROUTE)
-        declared = override == SOL_MAX_SELECTION and via_sol_max
         if expected is not None and model != expected and not declared:
             add(HIDDEN_FALLBACK)
 
@@ -292,7 +304,8 @@ def resolve_mode(environ: Any = None) -> tuple[str, bool]:
 
 
 def guard_post(site: str, payload: Any, *, task: str | None = None, declared_model: str | None = None,
-               override: str | None = None, mode: str | None = None, today: date | None = None,
+               override: str | None = None, reasoning_effort: str | None = None,
+               mode: str | None = None, today: date | None = None,
                root: Path | None = None, pins_path: Path | None = None, stream: Any = None) -> dict[str, Any]:
     """Call immediately before a model POST. Never mutates ``payload``."""
     valid = True
@@ -305,7 +318,7 @@ def guard_post(site: str, payload: Any, *, task: str | None = None, declared_mod
     model = payload.get("model") if isinstance(payload, dict) else None
     try:
         decision = evaluate(site, model, task=task, declared_model=declared_model, override=override,
-                            today=today, sources=load_sources(root, pins_path))
+                            reasoning_effort=reasoning_effort, today=today, sources=load_sources(root, pins_path))
     except Exception as exc:  # noqa: BLE001  (WARN logs it; ENFORCE fails closed)
         decision = {"contract": CONTRACT, "site": site, "task": task, "model": model, "verdict": "BLOCK",
                     "reasons": [GUARD_ERROR], "details": [], "error": "%s:%s" % (type(exc).__name__, str(exc)[:200])}
