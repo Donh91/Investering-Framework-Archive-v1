@@ -81,23 +81,27 @@ Two controls show the harness sees the switches: `CN_EXPERIMENTAL_STRATEGIC_V2='
 ## Proposed wiring: owner-gated patches, not applied
 
 - **`compass-outcomes.custody-wiring.patch.txt`**: workflow only.
-  - Base: main blob `f386df4f052e` (#2472 merged; main `44401bed`), giving `64748d732326`. Additions only.
-  - (A) A new step, `Produce ORACLE settlement evidence` (`id: oracle_producer`), after `Verify forecasts were not rewritten`. It is the only soft step (`continue-on-error: true`), like the existing optional research steps, so an ORACLE error never blocks original outcome maturation. It first clears the run-local produced list `$RUNNER_TEMP/oracle-settlement-produced-<run_id>-<run_attempt>.json`, then the producer writes it, bound to that run id and attempt.
+  - Base: main blob `f386df4f052e` (#2472 merged; main `44401bed`), giving `071a111642da`. Additions only.
+  - (0) A new first step, `Record monotonic budget origin for optional Oracle work` (soft). It writes the whole seconds of `/proc/uptime` to `ORACLE_JOB_STARTED_UPTIME`. It runs with the switch off too, and nothing outside the ORACLE producer step reads the value.
+  - (A) A new step, `Produce ORACLE settlement evidence` (`id: oracle_producer`), after `Verify forecasts were not rewritten`. It is soft (`continue-on-error: true`), like the existing optional research steps, so an ORACLE error never blocks original outcome maturation. It first clears the run-local produced list `$RUNNER_TEMP/oracle-settlement-produced-<run_id>-<run_attempt>.json`, then the producer writes it, bound to that run id and attempt.
+    - **Deadline (Codex P2 4991922651, NEXUS #2479/7921485138).** Self-tests and producer share one process deadline: `min(90, 720 - elapsed - 210)` seconds, where 720 s is the job timeout and 210 s is reserved for the legacy commit, push and readback (180 s) plus runner margin (30 s). A missing, malformed or reversed clock, or no time left, starts no process. A timeout or any failure removes the produced list, so staging adds nothing and the legacy commit still runs. The 90 s cap is a proposal: recent native runs of the whole job took about 2 to 4 minutes, but the enabled producer has no native latency yet. Files a killed producer already wrote stay untracked in that runner and are never staged.
+    - **Self-test isolation (Codex P2 4991922649).** The self-test command alone runs with the switch at `0`; the producer keeps the step's literal. The default-off CLI test also no longer reads the caller's environment.
   - (B) The existing commit step gains its own literal `'0'` and one ORACLE sub-block (see "Staging" below). The outcome staging, commit, push and readback lines are unchanged and never read the switch.
   - (C) A new step, `Post ORACLE settlement custody receipts`, after the remote readback. It first fails the job if any ORACLE path was left out of that push (a refused staging), then posts receipts only for targets the run-bound list names, and fails the job (so the existing incident opens) if the producer step failed.
   - Each ORACLE site reads its own step's literal `'0'` and runs no command unless it is exactly `1`.
   - It uses the workflow's existing `contents: write` and `issues: write`. No trigger, permission, action, secret or job changes.
-- **`switch-pins-test.patch.txt`**: against main blob `846fdea161ea`, giving `bc7ebd38cbbd`.
-  - It turns #2472's pin test into exact `(file, step, line)` sites: one for the V2 switch, seven for the followup switch (four env literals and three guards).
+- **`switch-pins-test.patch.txt`**: against main blob `846fdea161ea`, giving `7c8b959e6c45`.
+  - It turns #2472's pin test into exact `(file, step, line)` sites: one for the V2 switch, eight for the followup switch (four env literals, three guards and the self-test command's own `0`).
 - **`test_custody_wiring_patch_v1.py`** checks the following on a temporary copy:
   - `git apply --check` succeeds (or the patch is already applied), and the test fails as stale otherwise;
   - YAML structure: nothing else changes;
   - step order;
-  - every switch site is `'0'` or its guard, never a comment;
-  - only the producer is soft, and with `'1'` a failed producer still fails the job;
-  - with `'0'`, the two new steps and the staging sub-block run no command under bash (fake binaries) and write nothing;
+  - every switch site is `'0'`, its guard or the self-test's own `0`, never a comment;
+  - with `'1'` and a fixture clock: bounded success, the exact deadline at its edges, a refused clock, an exhausted budget, a real timeout and a failed self-test;
+  - only the producer and its clock are soft, and with `'1'` a failed producer still fails the job;
+  - with `'0'`, the producer step, the receipt step and the staging sub-block run no command under bash (fake binaries) and write nothing;
   - one run-local produced list, never a fixed `/tmp` path;
-  - the pin patch names exactly the wired sites.
+  - with both patches applied, the real pin test passes on the patched workflow.
 
 ### Staging (CP035, #2479/7539150426)
 
@@ -157,11 +161,7 @@ Exactly as #2472 did:
 - `00_FMOS/S1/REVIEWED_MERGE_LANE.json`, `pins[".github"]`: the new `.github` tree.
 - `00_FMOS/S1/RUNTIME_CONTRACT.json`, `lane_switch_blob`: the new blob of `REVIEWED_MERGE_LANE.json`.
 
-Precomputed values hold only if nothing else in `.github` or those two files changes first:
-
-| Base | `.github` after | lane blob after |
-|---|---|---|
-| main `44401bed` (after #2472) | `70cb114b4879bf61490732b04abe9b528a029e7f` | `c86d573439ecefdf4bdb6f0314ea0d2224fa30cf` |
+Compute both on the tree they are released on. Earlier precomputed values (base main `44401bed`) are removed: `.github` and the wiring patch have both changed since.
 
 Unchanged:
 

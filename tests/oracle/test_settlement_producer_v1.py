@@ -470,7 +470,9 @@ class ManifestAndCliTests(ProducerCase):
         for now, code in (("2026-12-28T12:00:00Z", "ORACLE_PRODUCER_PRODUCTION_SOURCE_NOT_WIRED"),
                           ("not-a-time", "ORACLE_PRODUCER_ARGUMENT_INVALID")):
             out, err = io.StringIO(), io.StringIO()
-            with redirect_stdout(out), redirect_stderr(err):
+            # The default-off case: independent of a switch the calling process may have on.
+            with mock.patch.dict(os.environ), redirect_stdout(out), redirect_stderr(err):
+                os.environ.pop("CN_ORACLE_RECEIPT_FOLLOWUP", None)
                 status = sp.main(["produce", "--repo-root", str(self.repo), "--now-utc", now,
                                   "--run-id", "48500000101", "--run-attempt", "1", "--produced", str(produced)])
             self.assertEqual((status, out.getvalue(), err.getvalue()), (2, "", code + "\n"))

@@ -1,8 +1,8 @@
 diff --git a/tests/cycle_navigator/test_weekly_publication_resilience.py b/tests/cycle_navigator/test_weekly_publication_resilience.py
-index 846fdea161e..bc7ebd38cbb 100644
+index 846fdea161e..7c8b959e6c4 100644
 --- a/tests/cycle_navigator/test_weekly_publication_resilience.py
 +++ b/tests/cycle_navigator/test_weekly_publication_resilience.py
-@@ -478,12 +478,26 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
+@@ -478,12 +478,30 @@ def test_oracle_disabled_publisher_preserves_original_package_bytes_and_prose():
  def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
      # A variable, secret, duplicate, or any other workflow occurrence is not admission.
      workflows = ROOT / ".github" / "workflows"
@@ -22,6 +22,10 @@ index 846fdea161e..bc7ebd38cbb 100644
 +            ("compass-outcomes.yml", "Mature eligible outcomes only", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
 +            ("compass-outcomes.yml", "Produce ORACLE settlement evidence", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
 +            ("compass-outcomes.yml", "Produce ORACLE settlement evidence", guard("CN_ORACLE_RECEIPT_FOLLOWUP")),
++            # The producer's self-test command runs with its own '0', whatever the step's literal is.
++            ("compass-outcomes.yml", "Produce ORACLE settlement evidence",
++             "            CN_ORACLE_RECEIPT_FOLLOWUP=0 python -m unittest tests.oracle.test_settlement_producer_v1 "
++             "tests.oracle.test_settlement_chain_v1 -v"),
 +            ("compass-outcomes.yml", "Commit mature outcomes with remote readback", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
 +            ("compass-outcomes.yml", "Commit mature outcomes with remote readback", guard("CN_ORACLE_RECEIPT_FOLLOWUP")),
 +            ("compass-outcomes.yml", "Post ORACLE settlement custody receipts", off("CN_ORACLE_RECEIPT_FOLLOWUP")),
@@ -33,7 +37,7 @@ index 846fdea161e..bc7ebd38cbb 100644
          seen = []
          for path in sorted(workflows.iterdir()):
              if path.suffix not in (".yml", ".yaml"):
-@@ -494,7 +508,7 @@ def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
+@@ -494,7 +512,7 @@ def test_oracle_native_workflows_pin_both_switches_off_in_their_own_steps():
                      current = line[len("      - name: "):]
                  if flag in line:
                      seen.append((path.name, current, line))

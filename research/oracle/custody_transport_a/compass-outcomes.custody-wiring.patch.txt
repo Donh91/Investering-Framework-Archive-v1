@@ -1,8 +1,24 @@
 diff --git a/.github/workflows/compass-outcomes.yml b/.github/workflows/compass-outcomes.yml
-index f386df4f052..cb2b0314c49 100644
+index f386df4..071a111 100644
 --- a/.github/workflows/compass-outcomes.yml
 +++ b/.github/workflows/compass-outcomes.yml
-@@ -230,7 +230,37 @@ jobs:
+@@ -147,6 +147,15 @@ jobs:
+     runs-on: ubuntu-latest
+     timeout-minutes: 12
+     steps:
++      - name: Record monotonic budget origin for optional Oracle work
++        continue-on-error: true
++        shell: bash
++        run: |
++          set -euo pipefail
++          read -r up _ < /proc/uptime
++          started=${up%%.*}
++          [[ "$started" =~ ^[0-9]{1,9}$ ]]
++          echo "ORACLE_JOB_STARTED_UPTIME=$started" >> "$GITHUB_ENV"
+       - uses: actions/checkout@v4
+         with:
+           ref: main
+@@ -230,7 +239,58 @@ jobs:
                assert pair['integrity']['selection_used_realized_return'] is False
                assert pair['cautions']['aggregate_winner_authorized'] is False
            PY
@@ -27,10 +43,31 @@ index f386df4f052..cb2b0314c49 100644
 +          fi
 +          produced="$RUNNER_TEMP/oracle-settlement-produced-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
 +          rm -f -- "$produced"
-+          python -m unittest tests.oracle.test_settlement_producer_v1 tests.oracle.test_settlement_chain_v1 -v
-+          python scripts/oracle/settlement_producer_v1.py produce --repo-root . \
-+            --now-utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --produced "$produced"
++          read -r up _ < /proc/uptime
++          now=${up%%.*}
++          started=${ORACLE_JOB_STARTED_UPTIME:-}
++          if ! [[ "$now" =~ ^[0-9]{1,9}$ && "$started" =~ ^[0-9]{1,9}$ ]]; then
++            echo "ORACLE_SETTLEMENT_CLOCK_UNAVAILABLE"; exit 1
++          fi
++          elapsed=$((10#$now - 10#$started))
++          # Preserve 180s for legacy commit/readback and 30s of runner margin.
++          # The deadline, including self-tests, is also capped at 90s.
++          budget=$((720 - elapsed - 210))
++          if (( elapsed < 0 || budget <= 0 )); then
++            echo "ORACLE_SETTLEMENT_LEGACY_RESERVE"; exit 1
++          fi
++          if (( budget > 90 )); then budget=90; fi
++          if ! timeout --kill-after=5s "${budget}s" bash -c '
++            set -euo pipefail
++            CN_ORACLE_RECEIPT_FOLLOWUP=0 python -m unittest tests.oracle.test_settlement_producer_v1 tests.oracle.test_settlement_chain_v1 -v
++            python scripts/oracle/settlement_producer_v1.py produce --repo-root . \
++              --now-utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
++              --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --produced "$1"
++          ' _ "$produced"; then
++            rm -f -- "$produced"
++            echo "ORACLE_SETTLEMENT_PROCESS_REFUSED"; exit 1
++          fi
++          [[ -s "$produced" ]]
        - name: Commit mature outcomes with remote readback
 +        # PROJECT ORACLE #722 (owner-gated draft): the literal below gates ONLY the ORACLE
 +        # staging sub-block of this step; the outcome staging, commit and push never read it.
@@ -40,7 +77,7 @@ index f386df4f052..cb2b0314c49 100644
          shell: bash
          run: |
            git config user.name framework-learning-bot
-@@ -255,6 +285,21 @@ jobs:
+@@ -255,6 +315,21 @@ jobs:
            if [ -d 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 ]; then
              find 04_MARKET_LEARNING/handlekompas/research/interpretation_learning_v1 -type f -name '*.json' -print0 | xargs -0 -r git add --
            fi
@@ -62,7 +99,7 @@ index f386df4f052..cb2b0314c49 100644
            if git diff --cached --quiet; then exit 0; fi
            git commit -m "learning: mature Compass outcomes ${GITHUB_RUN_ID}"
            pushed=false
-@@ -266,6 +311,55 @@ jobs:
+@@ -266,6 +341,55 @@ jobs:
            [ "$pushed" = true ]
            git fetch origin main
            git merge-base --is-ancestor HEAD origin/main
