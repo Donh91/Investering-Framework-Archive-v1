@@ -357,6 +357,11 @@ def _validate_neutral14_durable_day(csv_bytes, manifest_bytes, expected, run, jo
     if source_policy=="WHOLE_RUN_TERMINAL":
         need(run.get("status")=="completed" and run.get("conclusion")=="success" and _clock(run["updated"])+timedelta(seconds=1)<=cut,"WHOLE_RUN_NOT_SUCCESS_BY_CUT")
     manifest=json.loads(manifest_bytes)
+    retrieved=_clock(manifest["retrieved_at_utc"])
+    run_token=manifest.get("run_id")
+    prefix=retrieved.strftime("HOURLY_SEQUENCE_%Y%m%dT%H%M%SZ_")
+    need(isinstance(run_token,str) and re.fullmatch(re.escape(prefix)+r"[a-f0-9]{12}",run_token) is not None
+         and expected["manifest_path"]==retrieved.strftime("03_DAILY_CAPTURE_LOGS/hourly/runs/%Y/%m/%d/%H%M%S_")+run_token+".json","SOURCE_MANIFEST_PATH_IDENTITY")
     need(manifest.get("contract")=="HOURLY_SEQUENCE_CAPTURE_v2_2" and manifest.get("status")=="COMPLETE" and manifest.get("spot_status")=="PASS" and manifest.get("spot_venue")=="BINANCE" and manifest.get("forward_fill") is False and manifest.get("interpolation") is False,"SOURCE_MANIFEST_CONTRACT")
     window_start,window_end,received=(_clock(manifest[k]) for k in ("window_start_utc","window_end_utc","retrieved_at_utc"))
     need(window_start<window_end<=received<=pushed,"SOURCE_MANIFEST_CLOCK")
@@ -393,7 +398,7 @@ def _validate_neutral14_durable_day(csv_bytes, manifest_bytes, expected, run, jo
 
 
 def bind_neutral14_durable_snapshot(day_results, *, issued_at, snapshot_sha):
-    """Assemble exact last 673 paired hours; neutral native class is replay-only.
+    """Assemble exact last 673 paired hours; every aggregate is replay-only.
     No prospective issue identity/clock provenance exists in this function.
     A separate authenticated original producer receipt is required before any
     neutral source proof may enter the original issuance path.
@@ -408,14 +413,18 @@ def bind_neutral14_durable_snapshot(day_results, *, issued_at, snapshot_sha):
         if e["snapshot_sha"]!=snapshot_sha or e["known_ms"]>cut: raise need("SOURCE_SNAPSHOT_BINDING")
         records.append(e);rows.extend(r)
     if len({e["csv_path"] for e in records})!=29: raise need("SOURCE_DAY_DUPLICATE")
-    if len({e["source_policy"] for e in records})!=1: raise need("SOURCE_POLICY_MIXED")
+    if len({e.get("source_policy") for e in records})!=1: raise need("SOURCE_POLICY_MIXED")
+    policy=records[0].get("source_policy")
+    if policy not in ("WHOLE_RUN_TERMINAL",NEUTRAL14_DURABLE_SOURCE_CLASS): raise need("SOURCE_POLICY_UNKNOWN")
+    expected_class=NEUTRAL14_DURABLE_SOURCE_CLASS if policy==NEUTRAL14_DURABLE_SOURCE_CLASS else None
+    if any(e.get("source_class")!=expected_class for e in records): raise need("SOURCE_POLICY_CLASS_CONFLICT")
     selected=[r for r in rows if end-673*hour<=r["open_ms"]<end]
     selected.sort(key=lambda r:(r["open_ms"],r["symbol"]))
     expected=[(t,symbol) for t in range(end-673*hour,end,hour) for symbol in ("BTCUSDT","ETHUSDT")]
     if [(r["open_ms"],r["symbol"]) for r in selected]!=expected: raise need("SOURCE_PAIRED_GRID")
     latest=max(records,key=lambda e:e["known_ms"])
     aggregate=sorted(records,key=lambda e:e["csv_path"])
-    proof={"contract":"CN_NC_VOL50_PIT_INPUT_RECEIPT_v1" if records[0]["source_policy"]=="WHOLE_RUN_TERMINAL" else "CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1","tape_sha256":_sha(_canonical(selected)),"original_receipt_sha256":_sha(_canonical(aggregate)),"cut_unix_ms":cut,"snapshot_sha":snapshot_sha,"run_id":latest["run_id"],"run_attempt":latest["run_attempt"],"snapshot_known_ms":latest["known_ms"]}
+    proof={"contract":"CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1","tape_sha256":_sha(_canonical(selected)),"original_receipt_sha256":_sha(_canonical(aggregate)),"cut_unix_ms":cut,"snapshot_sha":snapshot_sha,"run_id":latest["run_id"],"run_attempt":latest["run_attempt"],"snapshot_known_ms":latest["known_ms"]}
     return selected,proof,aggregate
 
 
@@ -451,6 +460,11 @@ class Neutral14NativeRead:
     collector_sha: str
     intraday_action_sha: str
     native_jobs: tuple
+    # Exact authenticated commit and immutable snapshot file-list reads.
+    source_commit_sha: str
+    source_commit_files: tuple
+    source_snapshot_sha: str
+    source_snapshot_files: tuple
     # Native creation log fields: exact name, ID, bytes, digest, completion clock.
     artifact_creation: dict
     artifact_metadata: tuple
@@ -477,11 +491,16 @@ def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readbac
     checkout=[i for i,line in enumerate(log) if "[command]/usr/bin/git log -1 --format=%H" in line]
     need(len(checkout)==1 and checkout[0]+1<len(log) and log[checkout[0]+1].split()[-1]==native.checkout_sha,"SOURCE_NATIVE_CHECKOUT_LOG_MISMATCH")
     need(git_blob(native.event_workflow_bytes)==native.event_workflow_sha and git_blob(native.checkout_workflow_bytes)==native.checkout_workflow_sha and git_blob(native.collector_bytes)==native.collector_sha and git_blob(native.intraday_action_bytes)==native.intraday_action_sha,"SOURCE_NATIVE_CODE_BLOB_MISMATCH")
+    need(native.source_commit_sha==expected["commit_sha"] and native.source_snapshot_sha==expected["snapshot_sha"],"SOURCE_NATIVE_LINEAGE_IDENTITY")
+    expected_paths=((expected["csv_path"],expected["csv_blob_sha"]),(expected["manifest_path"],expected["manifest_blob_sha"]))
+    for observed in (native.source_commit_files,native.source_snapshot_files):
+        need(len({p for p,_ in observed})==len(observed) and all(observed.count(pair)==1 for pair in expected_paths),"SOURCE_NATIVE_LINEAGE_PATH_CONFLICT")
     jobs=native.native_jobs
     need(len(jobs)==3 and sorted(j.get("name") for j in jobs)==["intraday","notify","sequence"],"SOURCE_NATIVE_JOB_CENSUS")
     seq=next(j for j in jobs if j["name"]=="sequence")
     sibling=next(j for j in jobs if j["name"]=="intraday")
     notify=next(j for j in jobs if j["name"]=="notify")
+    need(len({j["id"] for j in jobs})==3 and all(j["run_id"]==run["id"] and j.get("run_attempt",run["attempt"])==run["attempt"] and j.get("head_sha",run["head"])==run["head"] and j["status"]=="completed" for j in jobs),"SOURCE_NATIVE_JOB_METADATA_CONFLICT")
     need(seq["id"]==job["id"] and seq["run_id"]==run["id"] and run["attempt"]==1
          and seq["conclusion"]=="success" and job["run_attempt"]==1,
          "SOURCE_NATIVE_SEQUENCE_IDENTITY")
@@ -549,7 +568,9 @@ def _neutral14_native_day(csv_bytes, manifest_bytes, expected, run, job, readbac
         "same_window_raw_pairs":exact,"earlier_window_corroborated_pairs":earlier,
         "raw_provider_bytes_reverified":bool(raw_pairs), "native_receipt_sha256":_sha(_canonical({
             "jobs":jobs,"artifact_creation":created,"artifact_metadata":native.artifact_metadata,
-            "sibling_changed_paths":native.sibling_changed_paths}))})
+            "sibling_changed_paths":native.sibling_changed_paths,"source_commit_sha":native.source_commit_sha,
+            "source_commit_files":native.source_commit_files,"source_snapshot_sha":native.source_snapshot_sha,
+            "source_snapshot_files":native.source_snapshot_files}))})
     return rows,evidence
 
 def replay_neutral14_native_day(*args, **kwargs):
