@@ -96,3 +96,87 @@ test('v2.5.1 quote unit comes only from the source label, never assumed',()=>{
  a.public_live_precision.price_quote_labels.forecast_model_declared.ETH='usd<script>';
  assert.equal(sourceOnlyPriceRangeProof(a,{now_utc:'2026-10-23T17:30:00Z'}).window_items[0].original_ranges[1].quote,null);
 });
+
+// Synthetic boundary only. It is not a forecast or a receipt of publication.
+function firstHour(){
+ const s=make(),m=s.public_live_precision;
+ const identity={public_issue_number:39,forecast_week:'2026-W52'};
+ const iso=h=>new Date(Date.UTC(2026,11,21,h)).toISOString().replace('.000Z','Z');
+ s.generated_at=iso(14);
+ s.pointer={issue_number:40,public_issue_number:39,iso_year:2026,iso_week:52,status:'OK'};
+ s.public_series={contract:'CN_PUBLIC_SERIES_INDEX_v1',current_public_projection:identity,
+  latest_site_freeze:{...identity,semantics:'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'}};
+ s.package={issue_number:40};
+ Object.assign(m,identity,{frozen_at_utc:'2026-12-21T11:29:04Z',scoring_valid_from_utc:iso(12),
+  live_as_of_utc:iso(13),score_window_policy:'FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1',
+  freeze_receipt_public_path:'data/public-freezes/2026/W52/CN39_PUBLIC_FREEZE.json',
+  status:'PROVISIONAL_LIVE',freeze_sha256:'e'.repeat(64),scored_rows:2,final_row_count:6});
+ m.hourly_price_path={...identity,contract:'CN_PUBLIC_HOURLY_PRICE_PATH_v1',source:'HOURLY_SPOT_PASS_ONLY',
+  semantics:'OBSERVED_HOURLY_CLOSE_NOT_A_PROSPECTIVE_FORECAST',observed_through_utc:iso(13)};
+ for(const [i,w] of Object.values(m.window_scores).entries()){
+  const phase=i?'NOT_STARTED':'LIVE',count=i?0:1,score=i?null:0;
+  Object.assign(w,{phase,window_start_utc:iso(i*48),scoring_start_utc:iso(i*48||12),window_end_utc:iso([48,96,168][i]),
+   expected_hours_final:[36,48,72][i],observed_hours:count,expected_hours_so_far:count,
+   coverage_complete_to_date:i===0,rows_scored:i?0:2,score_to_date:score});
+  for(const row of m.rows.slice(2*i,2*i+2)){
+   Object.assign(row,{window_phase:phase,hourly_rows_observed:count,hourly_rows_expected_so_far:count,
+    coverage_complete_to_date:i===0,actual_low_to_date:i?null:row.forecast_low,actual_high_to_date:i?null:row.forecast_high,score_to_date:score});
+   if(!i)m.hourly_price_path[row.asset]=[12,13].map(h=>({observed_at_utc:iso(h),close:row.forecast_low}));
+  }
+ }
+ return s;
+}
+test('an original public #39 is distinct from machine #39. A verified zero is still a number',()=>{
+ const s=firstHour(),m=s.public_live_precision;
+ const read=()=>sourceOnlyPriceRangeProof(s,{now_utc:s.generated_at});
+ assert.equal(read().score_hold,null);
+ assert.deepEqual(read().window_items.map(w=>w.source_reported_score_to_date),[0,null,null]);
+ // A legitimate freeze exactly on the hour may use that same boundary.
+ m.frozen_at_utc=m.scoring_valid_from_utc;
+ assert.equal(read().window_items[0].source_reported_score_to_date,0);
+ m.frozen_at_utc='2026-12-21T12:00:00.000123Z';
+ assert.equal(read().score_hold,'NOT_YET_SCORED');
+ m.frozen_at_utc='2026-12-21T12:00:00.000000Z';
+ assert.equal(read().window_items[0].source_reported_score_to_date,0);
+ assert.equal(sourceOnlyPriceRangeProof(s,{now_utc:m.live_as_of_utc}).score_hold,'NOT_YET_SCORED');
+});
+test('future interim figures need both hourly series, an eligible close and agreeing rows',()=>{
+ for(const change of [
+  m=>{m.window_scores.day_1_2.observed_hours=0},
+  m=>{m.window_scores.day_1_2.coverage_complete_to_date=false},
+  m=>{m.window_scores.day_1_2.expected_hours_so_far=0},
+  m=>{m.hourly_price_path.BTC.pop()},m=>{m.hourly_price_path.ETH.pop()},
+  m=>{m.hourly_price_path.BTC.push(m.hourly_price_path.BTC[1])},
+  m=>{m.hourly_price_path.ETH[1].close=1},
+  m=>{m.hourly_price_path.ETH[1].observed_at_utc='2026-12-21T12:59:59Z'},
+  m=>{m.hourly_price_path.BTC[1].observed_at_utc='2026-12-21T13:00:00.000003Z'},
+  m=>{m.window_scores.day_1_2.window_start_utc='2026-12-21'},
+  m=>{m.frozen_at_utc='2026-12-21T11:29:04'},
+  m=>{m.hourly_price_path.forecast_week='2026-W51'},
+  m=>{m.rows[0].hourly_rows_observed=0},m=>{m.rows[1].coverage_complete_to_date=false},
+  m=>{m.rows[0].score_to_date=null},m=>{m.scored_rows=0},
+  m=>{m.freeze_receipt_public_path='data/public-freezes/2026/W51/CN38_PUBLIC_FREEZE.json'},
+  m=>{m.live_as_of_utc=m.scoring_valid_from_utc},
+  m=>{delete m.hourly_price_path}
+ ]){
+  const s=firstHour();change(s.public_live_precision);
+  const x=sourceOnlyPriceRangeProof(s,{now_utc:s.generated_at});
+  assert.equal(x.score_hold,'NOT_YET_SCORED',String(change));
+  assert.ok(x.window_items.every(w=>w.source_reported_score_to_date===null));
+  assert.equal(x.window_items[0].original_ranges.length,2);
+ }
+});
+test('a borrowed W51 identity cannot admit a W52 score or diagnose W52 as a system fault',()=>{
+ for(const change of [
+  s=>{s.pointer.issue_number=39},
+  s=>{delete s.pointer.issue_number},s=>{delete s.public_series.latest_site_freeze},
+  s=>{s.package.issue_number=39},s=>{s.pointer.issue_number=41},
+  s=>{s.public_live_precision.freeze_sha256='4da02ac161c1bbb966ef66c7f77a489c3e851d562a2961a511001db7acd72f1e'},
+  s=>{s.public_series.latest_site_freeze={public_issue_number:38,forecast_week:'2026-W51'}},
+  s=>{s.pointer.iso_week=51}
+ ]){
+  const s=firstHour();change(s);
+  const x=sourceOnlyPriceRangeProof(s,{now_utc:s.generated_at});
+  assert.equal(x.score_hold,'IDENTITY_CONFLICT');assert.ok(x.window_items.every(w=>w.source_reported_score_to_date===null));
+ }
+});

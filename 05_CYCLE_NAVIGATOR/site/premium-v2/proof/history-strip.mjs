@@ -7,7 +7,7 @@
  * the file in the Pages job (see ../../SCOREBOARD_PROVENANCE.md).
  *
  * Rules kept from the provenance policy:
- *  - published scores are shown exactly as published; nothing is recomputed;
+ *  - eligible scores are shown exactly as published. Held weeks keep their place.
  *  - one scoring era only (Price Range precision); eras are never mixed;
  *  - no average, hit rate or other aggregate is derived across weeks;
  *  - completed weeks only: the current, unscored week can never appear;
@@ -16,6 +16,7 @@
  * Fail closed: any missing, malformed or disagreeing input returns UNAVAILABLE and the
  * strip is hidden. A row that fails validation ends the run; weeks are never skipped.
  */
+import {settledHold,unscoredLabel} from './score-disposition.mjs';
 export const HISTORY_STRIP_MAX=8;
 export const HISTORY_STRIP_MIN=2;
 const ERA='PRICE_PRECISION_PLUS_STRUCTURE_ANALYSIS';
@@ -39,7 +40,7 @@ function readRow(row){
  return {public_issue_number:row.cn,forecast_week:source[2],price_range_score:score,btc_score:btc,eth_score:eth};
 }
 
-export function completedWeeksStrip(scoreboard,snapshot,{max=HISTORY_STRIP_MAX}={}){
+export function completedWeeksStrip(scoreboard,snapshot,{max=HISTORY_STRIP_MAX,now=Date.now()}={}){
  if(scoreboard?.contract!=='CN_PUBLIC_HISTORY_SCOREBOARD_V2'||scoreboard.authority!==false||
     scoreboard.policy?.open_issue_excluded!==true||scoreboard.policy?.cross_era_aggregate!==false||
     scoreboard.policy?.retroactive_rescoring!==false||!Array.isArray(scoreboard.records))return off('SCOREBOARD_INVALID');
@@ -72,13 +73,18 @@ export function completedWeeksStrip(scoreboard,snapshot,{max=HISTORY_STRIP_MAX}=
   weeks.unshift(row);
  }
  if(weeks.length<HISTORY_STRIP_MIN)return off('HISTORY_TOO_SHORT');
- return {contract:'CN_PREMIUM_V2_COMPLETED_WEEKS_STRIP_v1',state:'OK',reason:null,weeks,
+ // Check the raw latest and all contiguous slots before removing any figures.
+ const slots=weeks.map(row=>{
+  const hold=settledHold(row,snapshot,now);
+  return hold?{public_issue_number:row.public_issue_number,forecast_week:row.forecast_week,score_hold:hold}:row;
+ });
+ return {contract:'CN_PREMIUM_V2_COMPLETED_WEEKS_STRIP_v1',state:'OK',reason:null,weeks:slots,
   score_family:'PRICE_RANGE_PRECISION',aggregate:null,
   current_week_excluded:{public_issue_number:current.public_issue_number,forecast_week:current.forecast_week}};
 }
 
 /** Renders after #proof-completed. Hidden, empty and silent whenever the model is not OK. */
-export function renderHistoryStrip(doc,scoreboard,snapshot,lang='da'){
+export function renderHistoryStrip(doc,scoreboard,snapshot,lang='da',now=Date.now()){
  const en=lang==='en',t=(da,e)=>en?e:da;
  let host=doc.getElementById('proof-history');
  if(!host){
@@ -88,26 +94,34 @@ export function renderHistoryStrip(doc,scoreboard,snapshot,lang='da'){
   anchor.after(host);
  }
  let model;
- try{model=completedWeeksStrip(scoreboard,snapshot)}catch{model=off('READ_FAILED')}
+ try{model=completedWeeksStrip(scoreboard,snapshot,{now})}catch{model=off('READ_FAILED')}
  host.replaceChildren();host.dataset.state=model.state;host.hidden=model.state!=='OK';
  if(model.state!=='OK')return model;
  const node=(tag,cls,text)=>{const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n};
  const num=v=>v.toLocaleString(en?'en-GB':'da-DK',{maximumFractionDigits:2})+' %';
  const first=model.weeks[0],last=model.weeks[model.weeks.length-1];
  host.setAttribute('aria-labelledby','proof-history-title');
- const title=node('h3','proof-kicker',t('SENESTE '+model.weeks.length+' AFSLUTTEDE UGER · PRICE RANGE-PRÆCISION',
-  'LAST '+model.weeks.length+' COMPLETED WEEKS · PRICE RANGE PRECISION'));
+ const title=node('h3','proof-kicker',model.weeks.some(w=>w.score_hold)?
+  t('UGEHISTORIK · PRICE RANGE-PRÆCISION','WEEKLY HISTORY · PRICE RANGE PRECISION'):
+  t('SENESTE '+model.weeks.length+' AFSLUTTEDE UGER · PRICE RANGE-PRÆCISION',
+   'LAST '+model.weeks.length+' COMPLETED WEEKS · PRICE RANGE PRECISION'));
  title.id='proof-history-title';
  const list=node('ol','proof-history-weeks');
  list.setAttribute('aria-label',t('Afsluttede uger fra '+first.forecast_week+' til '+last.forecast_week+', ældste først',
   'Completed weeks from '+first.forecast_week+' to '+last.forecast_week+', oldest first'));
  for(const week of model.weeks){
   const item=node('li','proof-history-week');
-  if(week===last)item.dataset.latest='true';
+  if(week===last&&!week.score_hold)item.dataset.latest='true';
   const label=node('span','proof-history-label');
   // The year is in the abbreviation title and the list label; the cell stays short for 390 px.
   const short=node('abbr','',week.forecast_week.slice(5));short.setAttribute('title',week.forecast_week);
   label.append(short,node('span','proof-history-issue','CN #'+week.public_issue_number));
+  if(week.score_hold){
+   item.dataset.state='unscored';
+   const note=node('span','proof-history-label',unscoredLabel(week.score_hold,lang));
+   note.style.overflowWrap='anywhere';
+   item.append(label,note);list.append(item);continue;
+  }
   const score=node('strong','proof-history-score',num(week.price_range_score));
   // Decorative magnitude of the same published score on its own 0–100 scale.
   const track=node('span','proof-history-track'),fill=node('i','');

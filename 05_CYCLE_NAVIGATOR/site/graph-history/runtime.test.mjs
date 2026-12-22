@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -13,6 +14,22 @@ const page=readFileSync(resolve(root,'05_CYCLE_NAVIGATOR/site/graph-history/inde
 const match=page.match(/<script type="module">([\s\S]*?)<\/script>/);
 assert.ok(match,'GRAPH_HISTORY_MODULE_MISSING');
 const javascript=match[1];
+
+// The existing mirror admits these two inline scripts by exact SHA-256.
+test('the preview keeps both approved inline scripts byte-identical',()=>{
+ const scripts=[...page.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)];
+ assert.deepEqual(scripts.map(m=>createHash('sha256').update(m[1]).digest('base64')),[
+  '0ItOicy49Ev1kHm0mCSMeKdgNiLRFgKfjnuUf8nVaQ8=',
+  'NPy8JanCpl5e5wiRs2Dw0p0husG9N75VRB3gei0bC4U=',
+ ]);
+});
+
+test('the mobile scroll extent follows the scaled SVG instead of the full 440-unit drawing width',()=>{
+ const style=page.match(/#plot\{([^}]+)\}/)?.[1];
+ assert.match(style,/(?:^|;)width:auto;/);
+ assert.match(style,/(?:^|;)min-width:100%;/);
+ assert.match(javascript,/scroll\.scrollLeft=scroll\.scrollWidth-scroll\.clientWidth/);
+});
 
 function week45(){
  return {week:'2026-W45',forecast_status:'UNAVAILABLE',forecast:[],
