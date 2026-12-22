@@ -153,6 +153,39 @@ class CleanWorld(unittest.TestCase):
         with patch.object(B, "MAX_BODY", len(plain)):
             self.assertEqual(B.render(wrapped), plain)
 
+    def test_live_root_shadow_uses_published_decision_not_proposal(self):
+        def live(w):
+            w["switch"].update(executor="LIVE", live_scope="MERGE_LOW_NORMAL_REVIEWED")
+
+        # A ranked proposal with an unknown push filter is NOT an eligible native decision.
+        blocked = brief_of(live)
+        self.assertEqual(len(blocked["ranked"]), 1)
+        self.assertEqual(blocked["next"], [])
+        blocked_body, blocked_decision = B.render_issue(B.with_root_verdict_shadow(blocked))
+        self.assertEqual(blocked_decision["action"], "NOOP")
+        self.assertEqual(B.parse_body(blocked_body)["root_verdict"]["candidate"]["kind"], "NONE")
+
+        def live_with_known_filters(w):
+            live(w)
+            w["push_filters"] = []
+
+        clear = brief_of(live_with_known_filters)
+        self.assertEqual(clear["next"], [])
+        expected = B.render_issue(clear)[1]
+        self.assertEqual(expected["action"], "MERGE")
+        wrapped = B.with_root_verdict_shadow(clear)
+        body, actual = B.render_issue(wrapped)
+        self.assertTrue(B.decision_v1.same_decision(expected, actual))
+        self.assertTrue(B.decision_v1.same_decision(actual, B.decision_of(body)))
+        shadow = B.parse_body(body)["root_verdict"]
+        self.assertEqual(shadow["candidate"], {"kind": "MERGE", "pr": 7, "head": HEAD})
+        self.assertEqual(shadow["next_action"], "NONE")
+        self.assertEqual(shadow["preconditions"]["execution_authority"]["state"], "FAIL")
+
+        # Removing the optional field must make the authoritative issue byte-identical.
+        with patch.object(B, "MAX_BODY", len(B.render(clear))):
+            self.assertEqual(B.render_issue(wrapped), B.render_issue(clear))
+
     def test_root_verdict_shadow_failure_preserves_brief(self):
         brief = brief_of()
         with patch("s1_root_verdict_v1.build_root_verdict", side_effect=ValueError("test")), patch("builtins.print") as log:
@@ -571,6 +604,19 @@ class LanePaths(unittest.TestCase):
     def test_a_replaced_binary_record_is_a_truncation(self):
         self.assertIn("x7:04_X/episodes/e.jsonl.gz", self.lane(filename="04_X/episodes/e.jsonl.gz", patch=None, additions=0, deletions=0, changes=0)[0]["x"])   # R3-2
         self.assertEqual(self.lane(filename="docs/img/chart.png", patch=None, additions=0, deletions=0, changes=0)[0]["x"], [])
+
+    def test_a_hidden_line_break_does_not_hide_the_rest_of_an_added_line(self):
+        # str.splitlines() also breaks on form feed, CR and others; the text after one carries no "+" and was never read
+        for c in "\x0c\r\x0b\x1c\x1d\x1e\x85\u2028\u2029":
+            for rule, token in (("x10", "/git/" + "refs"), ("x11", "GITHUB" + "_STEP_SUMMARY")):
+                with self.subTest(c=repr(c), rule=rule):
+                    self.assertIn(f"{rule}:docs/notes/a.md", self.lane(patch=f"@@\n+x = 1;{c}print('{token}')")[0]["x"])
+        self.assertTrue(self.lane(patch="@@\n+plain text\r\n+more\r\n")[0]["eligible"])                # CRLF alone is no finding
+
+    def test_an_added_line_that_starts_with_plus_plus_is_read(self):
+        # GitHub's per-file patch has no "+++ b/file" header: "+++x" is the added line "++x", which is valid Python
+        for rule, token in (("x10", "/git/" + "refs"), ("x11", "GITHUB" + "_STEP_SUMMARY")):
+            self.assertIn(f"{rule}:docs/notes/a.md", self.lane(patch=f"@@\n+++x; print('{token}')")[0]["x"], rule)
 
     def test_repository_writer_and_gate_forgery_tokens_on_added_lines(self):
         writers = ["subprocess.run(['git', 'push'])", "git -C x commit -m y", "os.system('gh pr merge')", "url = 'https://api.github.com/x'",

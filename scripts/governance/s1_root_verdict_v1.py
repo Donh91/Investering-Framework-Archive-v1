@@ -50,7 +50,22 @@ def native_review_readiness(proof, repo_id, pr, head):
             and "app_id" in r and (app is None or (positive(app) and app not in apps)))
 
 
-def build_root_verdict(brief, *, native_review_proof=None):
+def live_candidate(b, pins, decision):
+    """Observe only a same-build native merge decision, not a proposal in ranked."""
+    d = obj(decision)
+    if (d.get("schema") == "S1_DECISION_V1" and d.get("executor") == "LIVE"
+            and d.get("action") == "MERGE" and sha(d.get("main")) and d["main"] == b.get("main")
+            and sha(d.get("contract_blob")) and d["contract_blob"] == pins.get("contract_blob")
+            and all(positive(d.get(k)) and d[k] == b.get(k) for k in ("run_id", "run_attempt"))
+            and positive(d.get("pr")) and sha(d.get("head"))
+            and isinstance(b.get("prs"), list)
+            and sum(isinstance(e, dict) and e.get("n") == d["pr"] and e.get("head") == d["head"]
+                    for e in b["prs"]) == 1):
+        return d
+    return {}
+
+
+def build_root_verdict(brief, *, native_review_proof=None, native_decision=None, observer_mode=False):
     """Derive bounded, public-only evidence. Never accept a rank as authorization.
 
     No free text, private receipt data or PR content is serialized. Unknown is FAIL.
@@ -60,8 +75,12 @@ def build_root_verdict(brief, *, native_review_proof=None):
     b = obj(brief)
     pins, p, lane, rules = (obj(b.get(k)) for k in ("pins", "verdict", "lane", "rulesets"))
     repo = obj(b.get("repo"))
-    candidates = b.get("next")
-    c = obj(candidates[0]) if isinstance(candidates, list) and candidates else {}
+    live = obj(b.get("thin")).get("executor") == "LIVE"
+    if live:
+        c = live_candidate(b, pins, native_decision)
+    else:
+        candidates = b.get("next")
+        c = obj(candidates[0]) if isinstance(candidates, list) and candidates else {}
     kind = c.get("action")
     kind = kind if isinstance(kind, str) and kind in ACTIONS else "NONE"
     n = c.get("pr")
@@ -76,7 +95,13 @@ def build_root_verdict(brief, *, native_review_proof=None):
         gates[name] = {"state": "PASS" if ok is True else "FAIL", "reason": "OK" if ok is True else reason}
     check("binding", bool(sha(b.get("main")) and positive(b.get("run_id")) and positive(b.get("run_attempt")) and repo.get("identity") is True), "BINDING_UNPROVEN")
     check("complete", b.get("complete") is True, "BRIEF_INCOMPLETE")
-    check("pins", bool(pins.get("ok") is True and p.get("source") == "OK" and p.get("t2") == "OK" and p.get("main") == b.get("main") and sha(pins.get("contract_blob")) and pins.get("contract_blob") == p.get("contract_blob") == p.get("bootstrap_3b")), "PINS_UNPROVEN")
+    # OBSERVER has no legacy 3b paste. The producer's source verdict checks the
+    # actual observer chain, while both modes still require the same exact contract.
+    pin_tail = ("bootstrap_3b" in p and p["bootstrap_3b"] is None if observer_mode is True
+                else observer_mode is False and p.get("bootstrap_3b") == pins.get("contract_blob"))
+    check("pins", bool(pins.get("ok") is True and p.get("source") == "OK" and p.get("t2") == "OK"
+                      and p.get("main") == b.get("main") and sha(pins.get("contract_blob"))
+                      and pins["contract_blob"] == p.get("contract_blob") and pin_tail), "PINS_UNPROVEN")
     check("drift", b.get("main_moved_during_build") is False, "MAIN_MOVED_OR_UNKNOWN")
     check("candidate", bool(kind != "NONE" and len(matches) == 1 and not e.get("skip") and e.get("unreadable") is not True and e.get("open") == []), "NO_UNAMBIGUOUS_CLEAR_CANDIDATE")
     check("lane", bool(lane.get("state") == "ON" and "halt" in lane and lane["halt"] is None and elane.get("eligible") is True and e.get("writer", "UNKNOWN") is None and not e.get("shrinks") and isinstance(e.get("paths"), list) and bool(e["paths"]) and elane.get("risk_floor") == "LOW" and obj(e.get("item")).get("risk", "LOW") == "LOW"), "LANE_OR_OWNER_GATE")
