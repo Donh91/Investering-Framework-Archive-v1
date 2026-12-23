@@ -511163,7 +511163,134 @@
           "target_at_utc": "2026-12-19T08:56:56Z"
         },
         "7d": {
-          "maturity_state": "PENDING",
+          "BTC": {
+            "adverse_barriers": {
+              "-10.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              },
+              "-15.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              },
+              "-20.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              }
+            },
+            "excluded_straddling_bar_extrema": 1,
+            "extrema_basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_HIGH_LOW",
+            "post_knowledge_close_anchor": {
+              "mae_pct": -3.933447012200697,
+              "mfe_pct": 12.069735092078758,
+              "price": 44247.45,
+              "semantics": "FIRST_HOURLY_CLOSE_AFTER_WARNING_KNOWLEDGE_NOT_EXECUTION_PRICE",
+              "terminal_return_pct": 7.210472015901481,
+              "timestamp": "2026-12-16T09:00:00Z"
+            },
+            "recovery_after_mae": {
+              "durable_recovery_proven": false,
+              "economic_action_authority": false,
+              "first_close_reclaim_at_utc": "2026-12-17T02:00:00Z",
+              "observation_end_at_utc": "2026-12-23T08:00:00Z",
+              "observed_trough_at_utc": "2026-12-16T19:00:00Z",
+              "reclaim_clock_semantics": "FIRST_STRICTLY_LATER_COMPLETED_HOURLY_CLOSE_AFTER_OBSERVED_MINIMUM",
+              "reference_price_semantics": "FREEZE_REFERENCE_CONTEXT_NOT_EXECUTION_PRICE",
+              "right_censored": false,
+              "status": "OBSERVED_FIRST_LATER_CLOSE_RECLAIM",
+              "time_from_mae_to_reclaim_hours": 7.0,
+              "time_to_first_close_reclaim_hours": 17.051111
+            },
+            "reference_anchor": {
+              "extremum_timestamp_semantics": "HOURLY_CLOSE_OR_BAR_END_NOT_EXACT_TRADE_TIME",
+              "mae_pct": -4.638815616198766,
+              "mfe_pct": 11.246863133694118,
+              "price": 44574.74,
+              "semantics": "FREEZE_REFERENCE_CONTEXT_NOT_EXECUTION_PRICE",
+              "terminal_return_pct": 6.423279193552234,
+              "time_to_mae_hours": 10.051111111111112,
+              "time_to_mfe_hours": 158.0511111111111
+            },
+            "state": "MATURED",
+            "terminal": {
+              "close": 47437.9,
+              "timestamp": "2026-12-23T08:00:00Z"
+            }
+          },
+          "ETH": {
+            "adverse_barriers": {
+              "-15.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              },
+              "-20.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              },
+              "-30.0": {
+                "basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_LOWS",
+                "first_touch_timestamp": null,
+                "touch_time_semantics": "HOURLY_BAR_END_NOT_EXACT_LOW_TIME",
+                "touched": false
+              }
+            },
+            "excluded_straddling_bar_extrema": 1,
+            "extrema_basis": "FIRST_POST_WARNING_CLOSE_PLUS_FULL_POST_KNOWLEDGE_BAR_HIGH_LOW",
+            "post_knowledge_close_anchor": {
+              "mae_pct": -5.401583710407243,
+              "mfe_pct": 15.295422902888966,
+              "price": 1379.04,
+              "semantics": "FIRST_HOURLY_CLOSE_AFTER_WARNING_KNOWLEDGE_NOT_EXECUTION_PRICE",
+              "terminal_return_pct": 10.81041884209304,
+              "timestamp": "2026-12-16T09:00:00Z"
+            },
+            "recovery_after_mae": {
+              "durable_recovery_proven": false,
+              "economic_action_authority": false,
+              "first_close_reclaim_at_utc": "2026-12-17T04:00:00Z",
+              "observation_end_at_utc": "2026-12-23T08:00:00Z",
+              "observed_trough_at_utc": "2026-12-16T17:00:00Z",
+              "reclaim_clock_semantics": "FIRST_STRICTLY_LATER_COMPLETED_HOURLY_CLOSE_AFTER_OBSERVED_MINIMUM",
+              "reference_price_semantics": "FREEZE_REFERENCE_CONTEXT_NOT_EXECUTION_PRICE",
+              "right_censored": false,
+              "status": "OBSERVED_FIRST_LATER_CLOSE_RECLAIM",
+              "time_from_mae_to_reclaim_hours": 11.0,
+              "time_to_first_close_reclaim_hours": 19.051111
+            },
+            "reference_anchor": {
+              "extremum_timestamp_semantics": "HOURLY_CLOSE_OR_BAR_END_NOT_EXACT_TRADE_TIME",
+              "mae_pct": -6.514027732989369,
+              "mfe_pct": 13.939589379769956,
+              "price": 1395.45,
+              "semantics": "FREEZE_REFERENCE_CONTEXT_NOT_EXECUTION_PRICE",
+              "terminal_return_pct": 9.507327385431207,
+              "time_to_mae_hours": 8.051111111111112,
+              "time_to_mfe_hours": 72.05111111111111
+            },
+            "state": "MATURED",
+            "terminal": {
+              "close": 1528.12,
+              "timestamp": "2026-12-23T08:00:00Z"
+            }
+          },
+          "coverage": {
+            "first_close": "2026-12-16T09:00:00Z",
+            "last_close": "2026-12-23T08:00:00Z",
+            "max_gap_hours": 1.0,
+            "reason": "COMPLETE_HOURLY_CLOSE_GRID",
+            "row_count": 168
+          },
+          "maturity_state": "MATURED",
           "target_at_utc": "2026-12-23T08:56:56Z"
         }
       },
@@ -532259,7 +532386,7 @@
       "within_family_warning_index": 770
     }
   ],
-  "generated_at_utc": "2026-12-23T08:44:12Z",
+  "generated_at_utc": "2026-12-23T08:59:39Z",
   "integrity_revision": "v1.3_SOURCE_DATA_STATUS_OK_ONLY",
   "live_exit_rule": "NONE",
   "primary_warning_states": [
