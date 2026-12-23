@@ -360,5 +360,78 @@ class CfgiSourceMetadataTests(unittest.TestCase):
         self.assertTrue(caught.exception.__suppress_context__)
 
 
+    def assert_timeout_event(self, side_effect, expected_stage, expected_attempt, expected_sleeps):
+        with TemporaryDirectory() as td:
+            out = Path(td) / "cfgi-owner-output"
+            args = ["cfgi", "--output-dir", str(out)]
+            stdout = io.StringIO()
+            with mock.patch.object(sys, "argv", args), mock.patch.dict(
+                    os.environ, {"CFGI_API_KEY": "SECRET_TIMEOUT_FIXTURE"}, clear=True):
+                with mock.patch.object(collector.urllib.request, "urlopen", side_effect=side_effect) as opened:
+                    with mock.patch.object(collector.time, "sleep") as sleep, contextlib.redirect_stdout(stdout):
+                        with self.assertRaises(SystemExit) as caught:
+                            collector.main()
+                    self.assertEqual(opened.call_count, expected_attempt)
+                    self.assertEqual(sleep.call_count, expected_sleeps)
+                    for call in sleep.call_args_list:
+                        self.assertEqual(call.args, (30,))
+            self.assertTrue(caught.exception.__suppress_context__)
+            self.assertIsInstance(caught.exception.code, str)  # subprocess exit status 1
+            event = json.loads(caught.exception.code)
+            self.assertEqual(event, {
+                "contract": "CFGI_OWNER_TIMEOUT_DIAGNOSTIC_v1",
+                "authority": "DIAGNOSTIC_ONLY",
+                "status": "FAIL",
+                "reason": "READ_TIMEOUT" if expected_stage == "RESPONSE_READ" else "TIMEOUT",
+                "failure_stage": expected_stage,
+                "attempt_count": expected_attempt,
+                "attempt_count_scope": "LOCAL_URLOPEN_INVOCATIONS",
+                "billing": {"status": "UNKNOWN", "credits_used": None, "credits_remaining": None},
+                "scientific_admission": False,
+            })
+            self.assertNotIn("SECRET_TIMEOUT_FIXTURE", caught.exception.code)
+            self.assertNotIn("https://", caught.exception.code)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertFalse(out.exists())
+
+    @staticmethod
+    def timeout_response():
+        response = mock.MagicMock()
+        response.__enter__.return_value = response
+        response.read.side_effect = TimeoutError("raw provider body https://cfgi.io/?api_key=SECRET_TIMEOUT_FIXTURE")
+        response.headers = {"X-Credits-Used": "42", "X-Credits-Remaining": "1"}
+        return response
+
+    def test_timeout_body_known_stage_local_attempt_unknown_billing(self):
+        self.assert_timeout_event([self.timeout_response()], "RESPONSE_READ", 1, 0)
+
+    def test_timeout_open_stage_not_mislabeled_as_read(self):
+        error = TimeoutError("https://cfgi.io/?api_key=SECRET_TIMEOUT_FIXTURE")
+        self.assert_timeout_event([error], "OPEN_OR_REDIRECT", 1, 0)
+
+    def test_wrapped_open_timeout_is_sanitized_without_retry(self):
+        error = urllib.error.URLError(TimeoutError("SECRET_TIMEOUT_FIXTURE"))
+        self.assert_timeout_event([error], "OPEN_OR_REDIRECT", 1, 0)
+
+    def test_empty_success_then_timeout_counts_local_attempts_only(self):
+        empty = mock.MagicMock()
+        empty.__enter__.return_value = empty
+        empty.read.return_value = b""
+        empty.headers = {"X-Credits-Used": "1", "X-Credits-Remaining": "99"}
+        self.assert_timeout_event([empty, self.timeout_response()], "RESPONSE_READ", 2, 1)
+
+    def test_non_timeout_url_error_unchanged(self):
+        err = urllib.error.URLError("non-timeout network failure")
+        req = collector.urllib.request.Request("https://example.invalid/")
+        with mock.patch.object(collector.urllib.request, "urlopen", side_effect=err) as opened:
+            with mock.patch.object(collector.time, "sleep") as sleep:
+                with self.assertRaises(urllib.error.URLError) as caught:
+                    collector.read_with_empty_retries(req)
+                self.assertIs(caught.exception, err)
+                sleep.assert_not_called()
+            opened.assert_called_once()
+
+
+
 if __name__ == '__main__':
     unittest.main()

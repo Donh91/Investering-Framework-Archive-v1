@@ -53,6 +53,21 @@ def strict_response_shape(raw: bytes) -> bool:
         return False
 
 
+def timeout_failure(stage: str, attempt: int) -> str:
+    """Sanitized failure event, not an owner snapshot or a billing receipt."""
+    return json.dumps({
+        "contract": "CFGI_OWNER_TIMEOUT_DIAGNOSTIC_v1",
+        "authority": "DIAGNOSTIC_ONLY",
+        "status": "FAIL",
+        "reason": "READ_TIMEOUT" if stage == "RESPONSE_READ" else "TIMEOUT",
+        "failure_stage": stage,
+        "attempt_count": attempt,
+        "attempt_count_scope": "LOCAL_URLOPEN_INVOCATIONS",
+        "billing": {"status": "UNKNOWN", "credits_used": None, "credits_remaining": None},
+        "scientific_admission": False,
+    }, sort_keys=True, separators=(",", ":"))
+
+
 def read_with_empty_retries(req: urllib.request.Request, *, response_receipt: dict | None = None) -> tuple[dict, int | None, int | None, int, list[dict]]:
     """Up to two 30s retries only for truly empty successful responses.
 
@@ -62,11 +77,23 @@ def read_with_empty_retries(req: urllib.request.Request, *, response_receipt: di
     observed_headers: list[dict] = []
     for attempt in range(1, 4):
         requested_at_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        with urllib.request.urlopen(req, timeout=60) as response:
-            raw = response.read()
-            received_at_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-            used = parse_int_header(response.headers, "X-Credits-Used")
-            remaining = parse_int_header(response.headers, "X-Credits-Remaining")
+        failure_stage = "OPEN_OR_REDIRECT"
+        try:
+            with urllib.request.urlopen(req, timeout=60) as response:
+                failure_stage = "RESPONSE_READ"
+                raw = response.read()
+                failure_stage = "RESPONSE_METADATA_OR_CLOSE"
+                received_at_utc = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                used = parse_int_header(response.headers, "X-Credits-Used")
+                remaining = parse_int_header(response.headers, "X-Credits-Remaining")
+        except TimeoutError:
+            raise SystemExit(timeout_failure(failure_stage, attempt)) from None
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise SystemExit(timeout_failure(failure_stage, attempt)) from None
+            raise
         observed_headers.append({"attempt": attempt, "credits_used_header": used, "credits_remaining_header": remaining})
         if raw:
             payload = json.loads(raw)  # malformed payload is schema failure, never retry
