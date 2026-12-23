@@ -4,7 +4,7 @@
   "integrity_revision": "v1.1_PIT_STRICT",
   "live_exit_rule": "NONE",
   "outcome_joined": false,
-  "row_count": 792,
+  "row_count": 809,
   "rows": [
     {
       "breadth_context": {
@@ -73178,7 +73178,7 @@
         "spot_status": "PASS",
         "state": "OBSERVED"
       },
-      "hourly_source_hash": "7b671fcdbf2f4a55ffc861d3fc958bc7006d00f769918b76a05fdd10628619d1",
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
       "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
       "knowledge_timestamp": "2026-12-22T01:38:11Z",
       "labels": {
@@ -73195,6 +73195,285 @@
       "source_freeze_hash": "f7b6e2fd6b4a4c2ae2b954994fbee763181e046e2ff97ed4c4c548771dd25ea4",
       "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-04cf9b073d52.json",
       "warning_issued_at_utc": "2026-12-22T01:38:11Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.2,
+          "advancer_pct": 20,
+          "advancers": 20,
+          "btc_return_24h_pct": -0.00697,
+          "constituent_count": 100,
+          "decliners": 78,
+          "equal_weight_mean_return_24h_pct": -1.401292,
+          "eth_return_24h_pct": -1.34878,
+          "flat": 2,
+          "median_return_24h_pct": -1.059845,
+          "membership_hash": "e220c505a312ac249f5302466d201d21ca9cd263262022523badec8239e16580",
+          "outperforming_btc_count": 23,
+          "outperforming_eth_count": 55
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "6f761954ea7ffc27b55dc6fb75322bbbbf00b294",
+          "commit_time_utc": "2026-12-22T14:04:30Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T14:04:27.918703Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-22/owner_snapshot.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "dcb03ff28c2a0ee3afc37d0a7f4253bd6df47998a0f2ac9df1c8a2e4caffb0db",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-12d1341a05a9",
+      "feature_row_id": "TSUF-92df27cd59f234aa",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_DOWN",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.49,
+          "btc_oi_change_1h_pct": -0.862489024947,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.76,
+          "eth_oi_change_1h_pct": -0.93476817382
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-22T18:28:16Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.4711111111111111,
+          "candle_close_utc": "2026-12-22T18:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "3e0dba7a9c0786672d94a2a63ced6432be396829",
+            "commit_time_utc": "2026-12-22T18:10:06Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T18:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T17:00:00Z",
+          "source_window_end_utc": "2026-12-22T18:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45065.7,
+          "btc_return_1h_pct": -0.672086766263,
+          "btc_taker_buy_quote_share": 0.347191880913,
+          "eth_close": 1462.35,
+          "eth_return_1h_pct": -0.523791707765,
+          "eth_taker_buy_quote_share": 0.485046814217,
+          "ethbtc_close": 0.03244,
+          "ethbtc_return_1h_pct": 0.0925640234495
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T18:28:16Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "e997428be05c01f225c68a8d8a5818bd19bc7465ee1a3e11d9fdcd0af5c68f4b",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-12d1341a05a9.json",
+      "warning_issued_at_utc": "2026-12-22T18:28:16Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.46,
+          "advancer_pct": 46,
+          "advancers": 46,
+          "btc_return_24h_pct": 1.25423,
+          "constituent_count": 100,
+          "decliners": 53,
+          "equal_weight_mean_return_24h_pct": -0.8437,
+          "eth_return_24h_pct": 0.23184,
+          "flat": 1,
+          "median_return_24h_pct": -0.027645,
+          "membership_hash": "02593447d112c9926a083ddc64a8b65bbb09fb2d6445262f8df281b27bd2c20b",
+          "outperforming_btc_count": 15,
+          "outperforming_eth_count": 33
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "d2abb4e242ff778912be36cd1feedf2f6b77a5ca",
+          "commit_time_utc": "2026-12-22T19:59:21Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T19:59:19Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/195919.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "f7839abbe9b48be2f16b8d7bab30818762a8233dcbea1a042d894d40a2a327c9",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-1be35879eafa",
+      "feature_row_id": "TSUF-880cfed09bbe8d42",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_DOWN",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.54,
+          "btc_oi_change_1h_pct": -0.261332898233,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.88,
+          "eth_oi_change_1h_pct": -0.988475157636
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-22T20:27:40Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.46111111111111114,
+          "candle_close_utc": "2026-12-22T20:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "fd5c40419f8ec98f39787b272095d913c6f62972",
+            "commit_time_utc": "2026-12-22T20:09:12Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T20:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T19:00:00Z",
+          "source_window_end_utc": "2026-12-22T20:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45443.09,
+          "btc_return_1h_pct": 0.286051807553,
+          "btc_taker_buy_quote_share": 0.515546032955,
+          "eth_close": 1482.52,
+          "eth_return_1h_pct": 0.439012492886,
+          "eth_taker_buy_quote_share": 0.50593142481,
+          "ethbtc_close": 0.03263,
+          "ethbtc_return_1h_pct": 0.184218606079
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T20:27:40Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "ce42baccc6d3944335ba61a7f5905106e5cc79106090fb5049e99f716ceb9d86",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-1be35879eafa.json",
+      "warning_issued_at_utc": "2026-12-22T20:27:40Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.19,
+          "advancer_pct": 19,
+          "advancers": 19,
+          "btc_return_24h_pct": -2.27617,
+          "constituent_count": 100,
+          "decliners": 80,
+          "equal_weight_mean_return_24h_pct": -3.075692,
+          "eth_return_24h_pct": -4.60232,
+          "flat": 1,
+          "median_return_24h_pct": -3.040065,
+          "membership_hash": "6cd5aa41e0abc7d5f68e365cab41b7fb424b1904d1c7a2d157f18c4ebb124a1a",
+          "outperforming_btc_count": 37,
+          "outperforming_eth_count": 68
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "5418264b20a87539623152ea43c8c9f4e712e85a",
+          "commit_time_utc": "2026-12-22T08:11:05Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T08:11:00Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/081100.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "a169676fd94e0368187c282e5761cf2df8856997de0e94cb1b315126de091929",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-2180504d92b2",
+      "feature_row_id": "TSUF-0510a999f7f43fcf",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.45,
+          "btc_oi_change_1h_pct": 0.74350878307,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.87,
+          "eth_oi_change_1h_pct": 0.468837504708
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T10:25:26Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.42388888888888887,
+          "candle_close_utc": "2026-12-22T10:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "96597aeaf08047ada614c46aa58dd4381a91872e",
+            "commit_time_utc": "2026-12-22T10:08:00Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T10:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T09:00:00Z",
+          "source_window_end_utc": "2026-12-22T10:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45377.22,
+          "btc_return_1h_pct": -0.344073392368,
+          "btc_taker_buy_quote_share": 0.412100182539,
+          "eth_close": 1466.95,
+          "eth_return_1h_pct": -0.572726040396,
+          "eth_taker_buy_quote_share": 0.481959376705,
+          "ethbtc_close": 0.03232,
+          "ethbtc_return_1h_pct": -0.246913580247
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T10:25:26Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "b93884075924c1eb8f43079d911519bf4473536a4996472e3e9af4d9262d7d5e",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-2180504d92b2.json",
+      "warning_issued_at_utc": "2026-12-22T10:25:26Z",
       "warning_state": "ELEVATED"
     },
     {
@@ -73271,7 +73550,7 @@
         "spot_status": "PASS",
         "state": "OBSERVED"
       },
-      "hourly_source_hash": "7b671fcdbf2f4a55ffc861d3fc958bc7006d00f769918b76a05fdd10628619d1",
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
       "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
       "knowledge_timestamp": "2026-12-22T01:43:53Z",
       "labels": {
@@ -73364,7 +73643,7 @@
         "spot_status": "PASS",
         "state": "OBSERVED"
       },
-      "hourly_source_hash": "7b671fcdbf2f4a55ffc861d3fc958bc7006d00f769918b76a05fdd10628619d1",
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
       "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
       "knowledge_timestamp": "2026-12-22T05:26:45Z",
       "labels": {
@@ -73381,6 +73660,471 @@
       "source_freeze_hash": "14c78689b0c2281e1d9f5a6da54e24aee4260d9fae2ecc45b0ff6124cbdb7a51",
       "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-3481d897518d.json",
       "warning_issued_at_utc": "2026-12-22T05:26:45Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.77,
+          "advancer_pct": 77,
+          "advancers": 77,
+          "btc_return_24h_pct": 4.96599,
+          "constituent_count": 100,
+          "decliners": 22,
+          "equal_weight_mean_return_24h_pct": 1.61941,
+          "eth_return_24h_pct": 3.50004,
+          "flat": 1,
+          "median_return_24h_pct": 1.510165,
+          "membership_hash": "7aa9113cf990c019ac95fda4a952ec4bae4ad70304b9d5e6368c609af61fa6f5",
+          "outperforming_btc_count": 9,
+          "outperforming_eth_count": 27
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "1121b1beca51608a8a32ea46c1f525110d8cf0d7",
+          "commit_time_utc": "2026-12-22T20:52:57Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T20:52:56Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/205256.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "f5357c4f659607b3dc0b87fc7fb080a874cb85de931320e071d016d15870774b",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-3e66563968e6",
+      "feature_row_id": "TSUF-292207b20804b374",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.33,
+          "btc_oi_change_1h_pct": 0.966611326493,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.6,
+          "eth_oi_change_1h_pct": -0.52894145905
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-22T23:29:30Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.49166666666666664,
+          "candle_close_utc": "2026-12-22T23:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "6866ec932515e4350aff33a222e9dae0e62f7893",
+            "commit_time_utc": "2026-12-22T23:09:55Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T23:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T22:00:00Z",
+          "source_window_end_utc": "2026-12-22T23:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 48754.86,
+          "btc_return_1h_pct": 1.4825169818,
+          "btc_taker_buy_quote_share": 0.571665164661,
+          "eth_close": 1566.3,
+          "eth_return_1h_pct": 1.03075494092,
+          "eth_taker_buy_quote_share": 0.518919597339,
+          "ethbtc_close": 0.03212,
+          "ethbtc_return_1h_pct": -0.495662949195
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T23:29:30Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "580631e73aad4c9230a4c742474fa2a52267fcac1861a813769569e6472a15d0",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-3e66563968e6.json",
+      "warning_issued_at_utc": "2026-12-22T23:29:30Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.2,
+          "advancer_pct": 20,
+          "advancers": 20,
+          "btc_return_24h_pct": -0.00697,
+          "constituent_count": 100,
+          "decliners": 78,
+          "equal_weight_mean_return_24h_pct": -1.401292,
+          "eth_return_24h_pct": -1.34878,
+          "flat": 2,
+          "median_return_24h_pct": -1.059845,
+          "membership_hash": "e220c505a312ac249f5302466d201d21ca9cd263262022523badec8239e16580",
+          "outperforming_btc_count": 23,
+          "outperforming_eth_count": 55
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "6f761954ea7ffc27b55dc6fb75322bbbbf00b294",
+          "commit_time_utc": "2026-12-22T14:04:30Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T14:04:27.918703Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-22/owner_snapshot.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "dcb03ff28c2a0ee3afc37d0a7f4253bd6df47998a0f2ac9df1c8a2e4caffb0db",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-3f9b696722e4",
+      "feature_row_id": "TSUF-198d9a7aabe36569",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.4,
+          "btc_oi_change_1h_pct": 0.00408721701937,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.72,
+          "eth_oi_change_1h_pct": 0.239464945552
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T16:32:12Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5366666666666666,
+          "candle_close_utc": "2026-12-22T16:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "447ae1873bf251b4a201f6442caf339bc8921b94",
+            "commit_time_utc": "2026-12-22T16:12:10Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T16:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T15:00:00Z",
+          "source_window_end_utc": "2026-12-22T16:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45562.22,
+          "btc_return_1h_pct": 0.167149633768,
+          "btc_taker_buy_quote_share": 0.444148270459,
+          "eth_close": 1476.02,
+          "eth_return_1h_pct": 0.119381927204,
+          "eth_taker_buy_quote_share": 0.500750158116,
+          "ethbtc_close": 0.03239,
+          "ethbtc_return_1h_pct": -0.0617093489664
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T16:32:12Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "fbcf36f919f0ab437e0d04a384918e57cc57b48e977386c2cfea77e9a4823e57",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-3f9b696722e4.json",
+      "warning_issued_at_utc": "2026-12-22T16:32:12Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.2,
+          "advancer_pct": 20,
+          "advancers": 20,
+          "btc_return_24h_pct": -0.00697,
+          "constituent_count": 100,
+          "decliners": 78,
+          "equal_weight_mean_return_24h_pct": -1.401292,
+          "eth_return_24h_pct": -1.34878,
+          "flat": 2,
+          "median_return_24h_pct": -1.059845,
+          "membership_hash": "e220c505a312ac249f5302466d201d21ca9cd263262022523badec8239e16580",
+          "outperforming_btc_count": 23,
+          "outperforming_eth_count": 55
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "6f761954ea7ffc27b55dc6fb75322bbbbf00b294",
+          "commit_time_utc": "2026-12-22T14:04:30Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T14:04:27.918703Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-22/owner_snapshot.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "dcb03ff28c2a0ee3afc37d0a7f4253bd6df47998a0f2ac9df1c8a2e4caffb0db",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-4f8e93c0558b",
+      "feature_row_id": "TSUF-a6eca3833622b619",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.41,
+          "btc_oi_change_1h_pct": 0.174558270158,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.78,
+          "eth_oi_change_1h_pct": 0.77247199583
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T14:58:50Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.9805555555555555,
+          "candle_close_utc": "2026-12-22T14:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "9c5128152b7167122cdcb50770353ba6a5ed85f9",
+            "commit_time_utc": "2026-12-22T14:14:14Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T14:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T13:00:00Z",
+          "source_window_end_utc": "2026-12-22T14:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45156.0,
+          "btc_return_1h_pct": -0.152526325053,
+          "btc_taker_buy_quote_share": 0.342677396332,
+          "eth_close": 1467.34,
+          "eth_return_1h_pct": 0.128970623358,
+          "eth_taker_buy_quote_share": 0.477155752586,
+          "ethbtc_close": 0.03249,
+          "ethbtc_return_1h_pct": 0.246837395865
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T14:58:50Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "d13fadf63572ed112093a9a1d97b32d018a1173d62958ab9373d7846c032602d",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-4f8e93c0558b.json",
+      "warning_issued_at_utc": "2026-12-22T14:58:50Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.77,
+          "advancer_pct": 77,
+          "advancers": 77,
+          "btc_return_24h_pct": 4.96599,
+          "constituent_count": 100,
+          "decliners": 22,
+          "equal_weight_mean_return_24h_pct": 1.61941,
+          "eth_return_24h_pct": 3.50004,
+          "flat": 1,
+          "median_return_24h_pct": 1.510165,
+          "membership_hash": "7aa9113cf990c019ac95fda4a952ec4bae4ad70304b9d5e6368c609af61fa6f5",
+          "outperforming_btc_count": 9,
+          "outperforming_eth_count": 27
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "1121b1beca51608a8a32ea46c1f525110d8cf0d7",
+          "commit_time_utc": "2026-12-22T20:52:57Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T20:52:56Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/205256.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "f5357c4f659607b3dc0b87fc7fb080a874cb85de931320e071d016d15870774b",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-62b06dbde177",
+      "feature_row_id": "TSUF-5e6b563daa5da846",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_DOWN",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.57,
+          "btc_oi_change_1h_pct": -1.70393539994,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.97,
+          "eth_oi_change_1h_pct": -4.47686720916
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-22T21:49:41Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.8280555555555555,
+          "candle_close_utc": "2026-12-22T21:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "e877e4fa8ab60e0e6dfa8b337ce4cea300928ddc",
+            "commit_time_utc": "2026-12-22T21:12:25Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T21:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T20:00:00Z",
+          "source_window_end_utc": "2026-12-22T21:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47054.6,
+          "btc_return_1h_pct": 3.54621571729,
+          "btc_taker_buy_quote_share": 0.688036739074,
+          "eth_close": 1525.49,
+          "eth_return_1h_pct": 2.89844319132,
+          "eth_taker_buy_quote_share": 0.566782404157,
+          "ethbtc_close": 0.03242,
+          "ethbtc_return_1h_pct": -0.643579528042
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T21:49:41Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "f39747f7b7be1e740f9715e9eafc4a62a24842953f92d96a28fe28f2d8858deb",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-62b06dbde177.json",
+      "warning_issued_at_utc": "2026-12-22T21:49:41Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.19,
+          "advancer_pct": 19,
+          "advancers": 19,
+          "btc_return_24h_pct": -2.27617,
+          "constituent_count": 100,
+          "decliners": 80,
+          "equal_weight_mean_return_24h_pct": -3.075692,
+          "eth_return_24h_pct": -4.60232,
+          "flat": 1,
+          "median_return_24h_pct": -3.040065,
+          "membership_hash": "6cd5aa41e0abc7d5f68e365cab41b7fb424b1904d1c7a2d157f18c4ebb124a1a",
+          "outperforming_btc_count": 37,
+          "outperforming_eth_count": 68
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "5418264b20a87539623152ea43c8c9f4e712e85a",
+          "commit_time_utc": "2026-12-22T08:11:05Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T08:11:00Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/081100.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "a169676fd94e0368187c282e5761cf2df8856997de0e94cb1b315126de091929",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-63764a6f419c",
+      "feature_row_id": "TSUF-26f8bf440e85b5d8",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.37,
+          "btc_oi_change_1h_pct": 0.107371174744,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.79,
+          "eth_oi_change_1h_pct": 0.384613521897
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T12:35:07Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5852777777777778,
+          "candle_close_utc": "2026-12-22T12:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "a9ffc26169f02fca4761ea358e957bce0da77393",
+            "commit_time_utc": "2026-12-22T12:17:13Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T12:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T11:00:00Z",
+          "source_window_end_utc": "2026-12-22T12:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45277.53,
+          "btc_return_1h_pct": -0.733315633317,
+          "btc_taker_buy_quote_share": 0.508330517134,
+          "eth_close": 1467.65,
+          "eth_return_1h_pct": -0.762042571606,
+          "eth_taker_buy_quote_share": 0.460595403246,
+          "ethbtc_close": 0.03241,
+          "ethbtc_return_1h_pct": -0.0308451573103
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T12:35:07Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "1f8fc29df8ec961d8fcd3fed9cfc65007bbd4ebcbafa3ef7d43be139f26e574d",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-63764a6f419c.json",
+      "warning_issued_at_utc": "2026-12-22T12:35:07Z",
       "warning_state": "ELEVATED"
     },
     {
@@ -73457,7 +74201,7 @@
         "spot_status": "PASS",
         "state": "OBSERVED"
       },
-      "hourly_source_hash": "7b671fcdbf2f4a55ffc861d3fc958bc7006d00f769918b76a05fdd10628619d1",
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
       "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
       "knowledge_timestamp": "2026-12-22T03:31:09Z",
       "labels": {
@@ -73643,7 +74387,7 @@
         "spot_status": "PASS",
         "state": "OBSERVED"
       },
-      "hourly_source_hash": "7b671fcdbf2f4a55ffc861d3fc958bc7006d00f769918b76a05fdd10628619d1",
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
       "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
       "knowledge_timestamp": "2026-12-22T07:25:19Z",
       "labels": {
@@ -73660,6 +74404,843 @@
       "source_freeze_hash": "fceb129d4ff06e2f853296154a889a248c46ab92b8b3431dc939ef89139ef2bd",
       "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-c88979a9849d.json",
       "warning_issued_at_utc": "2026-12-22T07:25:19Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.19,
+          "advancer_pct": 19,
+          "advancers": 19,
+          "btc_return_24h_pct": -2.27617,
+          "constituent_count": 100,
+          "decliners": 80,
+          "equal_weight_mean_return_24h_pct": -3.075692,
+          "eth_return_24h_pct": -4.60232,
+          "flat": 1,
+          "median_return_24h_pct": -3.040065,
+          "membership_hash": "6cd5aa41e0abc7d5f68e365cab41b7fb424b1904d1c7a2d157f18c4ebb124a1a",
+          "outperforming_btc_count": 37,
+          "outperforming_eth_count": 68
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "5418264b20a87539623152ea43c8c9f4e712e85a",
+          "commit_time_utc": "2026-12-22T08:11:05Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T08:11:00Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/081100.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "a169676fd94e0368187c282e5761cf2df8856997de0e94cb1b315126de091929",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-c9b0fb1d8be3",
+      "feature_row_id": "TSUF-b39ada684b802006",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_DOWN",
+        "derivatives": {
+          "btc_funding_event_rate": 1.12667922372e-05,
+          "btc_long_short_ratio": 2.69,
+          "btc_oi_change_1h_pct": -0.310869033286,
+          "eth_funding_event_rate": 2.93673618982e-05,
+          "eth_long_short_ratio": 3.21,
+          "eth_oi_change_1h_pct": 0.379374585838
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T09:31:33Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5258333333333334,
+          "candle_close_utc": "2026-12-22T09:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "71f33b8f0619e6ea426b10fa40862f13821954bb",
+            "commit_time_utc": "2026-12-22T09:11:22Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T09:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T08:00:00Z",
+          "source_window_end_utc": "2026-12-22T09:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45533.89,
+          "btc_return_1h_pct": 1.28448811438,
+          "btc_taker_buy_quote_share": 0.587699513476,
+          "eth_close": 1475.4,
+          "eth_return_1h_pct": 1.54862688416,
+          "eth_taker_buy_quote_share": 0.602624700991,
+          "ethbtc_close": 0.0324,
+          "ethbtc_return_1h_pct": 0.278551532033
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T09:31:33Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "b917f2bbf24237b70f3099f9935b6d13f7ed3ae0937ed2b83e477b9c475fecbc",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-c9b0fb1d8be3.json",
+      "warning_issued_at_utc": "2026-12-22T09:31:33Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.2,
+          "advancer_pct": 20,
+          "advancers": 20,
+          "btc_return_24h_pct": -0.00697,
+          "constituent_count": 100,
+          "decliners": 78,
+          "equal_weight_mean_return_24h_pct": -1.401292,
+          "eth_return_24h_pct": -1.34878,
+          "flat": 2,
+          "median_return_24h_pct": -1.059845,
+          "membership_hash": "e220c505a312ac249f5302466d201d21ca9cd263262022523badec8239e16580",
+          "outperforming_btc_count": 23,
+          "outperforming_eth_count": 55
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "6f761954ea7ffc27b55dc6fb75322bbbbf00b294",
+          "commit_time_utc": "2026-12-22T14:04:30Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T14:04:27.918703Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-22/owner_snapshot.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "dcb03ff28c2a0ee3afc37d0a7f4253bd6df47998a0f2ac9df1c8a2e4caffb0db",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261222-cdb85e2bcffa",
+      "feature_row_id": "TSUF-41908ee0a2a12595",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.41,
+          "btc_oi_change_1h_pct": 0.174558270158,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.78,
+          "eth_oi_change_1h_pct": 0.77247199583
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-22T14:32:38Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5438888888888889,
+          "candle_close_utc": "2026-12-22T14:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "9c5128152b7167122cdcb50770353ba6a5ed85f9",
+            "commit_time_utc": "2026-12-22T14:14:14Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-22T14:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T13:00:00Z",
+          "source_window_end_utc": "2026-12-22T14:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 45156.0,
+          "btc_return_1h_pct": -0.152526325053,
+          "btc_taker_buy_quote_share": 0.342677396332,
+          "eth_close": 1467.34,
+          "eth_return_1h_pct": 0.128970623358,
+          "eth_taker_buy_quote_share": 0.477155752586,
+          "ethbtc_close": 0.03249,
+          "ethbtc_return_1h_pct": 0.246837395865
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-22T14:32:38Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "a24bf4a9536ae832ddeb943c6318b18585602606945e6a54fe0bba396fa981ab",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/22/CMP-20261222-cdb85e2bcffa.json",
+      "warning_issued_at_utc": "2026-12-22T14:32:38Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.5,
+          "advancer_pct": 50,
+          "advancers": 50,
+          "btc_return_24h_pct": 3.46324,
+          "constituent_count": 100,
+          "decliners": 49,
+          "equal_weight_mean_return_24h_pct": -0.027851,
+          "eth_return_24h_pct": 0.90158,
+          "flat": 1,
+          "median_return_24h_pct": 0.00391,
+          "membership_hash": "f93b99d46997ef48abb8b5beeb50f8278a0b36d5d8cb2fda9fad9a2cb3df7bf6",
+          "outperforming_btc_count": 8,
+          "outperforming_eth_count": 39
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "40d9089d201152fe7d804890e8b0f99da998abf4",
+          "commit_time_utc": "2026-12-23T03:21:21Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-23T03:21:19Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/23/032119.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "af3baf7d3a16a963169b37b5211813acb0c4668b5620edd9f02405cef791e602",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-035c720f0323",
+      "feature_row_id": "TSUF-401d70bcb04965f3",
+      "features": {
+        "btc_price_oi_state": "PRICE_UP_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.3,
+          "btc_oi_change_1h_pct": 0.940913143001,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.67,
+          "eth_oi_change_1h_pct": -0.297279499356
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_UP_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-23T07:52:35Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.8763888888888889,
+          "candle_close_utc": "2026-12-23T07:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "1dcd2053225fd8f2a3a5b83a0b9cfa5b769803dd",
+            "commit_time_utc": "2026-12-23T07:08:54Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T07:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-23T06:00:00Z",
+          "source_window_end_utc": "2026-12-23T07:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47277.22,
+          "btc_return_1h_pct": 0.353081920779,
+          "btc_taker_buy_quote_share": 0.554123993147,
+          "eth_close": 1523.12,
+          "eth_return_1h_pct": 0.0795053583983,
+          "eth_taker_buy_quote_share": 0.390281787762,
+          "ethbtc_close": 0.03222,
+          "ethbtc_return_1h_pct": -0.278551532033
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "b9b1461b1e0499bc7c171cbbdc27f7da71a28421efae25ef29a34f2cc4503972",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-23.csv",
+      "knowledge_timestamp": "2026-12-23T07:52:35Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "f0f0ce5c17ea8e16df6198d852490e455c65c782a59b0affd24942b570b455b9",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-035c720f0323.json",
+      "warning_issued_at_utc": "2026-12-23T07:52:35Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.5,
+          "advancer_pct": 50,
+          "advancers": 50,
+          "btc_return_24h_pct": 3.46324,
+          "constituent_count": 100,
+          "decliners": 49,
+          "equal_weight_mean_return_24h_pct": -0.027851,
+          "eth_return_24h_pct": 0.90158,
+          "flat": 1,
+          "median_return_24h_pct": 0.00391,
+          "membership_hash": "f93b99d46997ef48abb8b5beeb50f8278a0b36d5d8cb2fda9fad9a2cb3df7bf6",
+          "outperforming_btc_count": 8,
+          "outperforming_eth_count": 39
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "40d9089d201152fe7d804890e8b0f99da998abf4",
+          "commit_time_utc": "2026-12-23T03:21:21Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-23T03:21:19Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/23/032119.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "af3baf7d3a16a963169b37b5211813acb0c4668b5620edd9f02405cef791e602",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-10f94b238ee5",
+      "feature_row_id": "TSUF-1a8d1898b18b4a89",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.3,
+          "btc_oi_change_1h_pct": 0.175474384177,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.65,
+          "eth_oi_change_1h_pct": 0.330347957851
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-23T06:35:18Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5883333333333334,
+          "candle_close_utc": "2026-12-23T06:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "3b26ab40f4d9439cafc427d9faa943e99763b1d0",
+            "commit_time_utc": "2026-12-23T06:16:37Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T06:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-23T05:00:00Z",
+          "source_window_end_utc": "2026-12-23T06:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47110.88,
+          "btc_return_1h_pct": -0.270203215511,
+          "btc_taker_buy_quote_share": 0.448079489743,
+          "eth_close": 1521.91,
+          "eth_return_1h_pct": -0.110921501706,
+          "eth_taker_buy_quote_share": 0.441141651503,
+          "ethbtc_close": 0.03231,
+          "ethbtc_return_1h_pct": 0.154990700558
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "b9b1461b1e0499bc7c171cbbdc27f7da71a28421efae25ef29a34f2cc4503972",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-23.csv",
+      "knowledge_timestamp": "2026-12-23T06:35:18Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "de0b8c8b32de9ff015eb577017fdc254ba6a8394e815bd18586d12a7de477bdc",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-10f94b238ee5.json",
+      "warning_issued_at_utc": "2026-12-23T06:35:18Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.5,
+          "advancer_pct": 50,
+          "advancers": 50,
+          "btc_return_24h_pct": 3.46324,
+          "constituent_count": 100,
+          "decliners": 49,
+          "equal_weight_mean_return_24h_pct": -0.027851,
+          "eth_return_24h_pct": 0.90158,
+          "flat": 1,
+          "median_return_24h_pct": 0.00391,
+          "membership_hash": "f93b99d46997ef48abb8b5beeb50f8278a0b36d5d8cb2fda9fad9a2cb3df7bf6",
+          "outperforming_btc_count": 8,
+          "outperforming_eth_count": 39
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "40d9089d201152fe7d804890e8b0f99da998abf4",
+          "commit_time_utc": "2026-12-23T03:21:21Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-23T03:21:19Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/23/032119.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "af3baf7d3a16a963169b37b5211813acb0c4668b5620edd9f02405cef791e602",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-3bc52fe27e2a",
+      "feature_row_id": "TSUF-24ca119eb8ce213a",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.25,
+          "btc_oi_change_1h_pct": 1.38975186119,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.62,
+          "eth_oi_change_1h_pct": -0.470520545291
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_DOWN",
+        "knowledge_cutoff_utc": "2026-12-23T04:25:04Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.4177777777777778,
+          "candle_close_utc": "2026-12-23T04:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "3b14df2995768210a11ead4f4314b8460e2d629a",
+            "commit_time_utc": "2026-12-23T04:08:49Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T04:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-23T03:00:00Z",
+          "source_window_end_utc": "2026-12-23T04:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47043.86,
+          "btc_return_1h_pct": -0.893737057097,
+          "btc_taker_buy_quote_share": 0.529549782605,
+          "eth_close": 1517.92,
+          "eth_return_1h_pct": -0.696729623112,
+          "eth_taker_buy_quote_share": 0.451286934317,
+          "ethbtc_close": 0.03226,
+          "ethbtc_return_1h_pct": 0.155231294629
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "b9b1461b1e0499bc7c171cbbdc27f7da71a28421efae25ef29a34f2cc4503972",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-23.csv",
+      "knowledge_timestamp": "2026-12-23T04:25:04Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "5164ae85955c3b224d7022d8211ec15fb7e8d7cd0bbf16d1dc59213e7a162b12",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-3bc52fe27e2a.json",
+      "warning_issued_at_utc": "2026-12-23T04:25:04Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.68,
+          "advancer_pct": 68,
+          "advancers": 68,
+          "btc_return_24h_pct": 5.54102,
+          "constituent_count": 100,
+          "decliners": 31,
+          "equal_weight_mean_return_24h_pct": 1.575613,
+          "eth_return_24h_pct": 3.03004,
+          "flat": 1,
+          "median_return_24h_pct": 1.297755,
+          "membership_hash": "65789de7cebc7292e0b7b9af7cfa66e3df781571a593497a7628b65b357c0392",
+          "outperforming_btc_count": 8,
+          "outperforming_eth_count": 28
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "34d22cbeb236615b2dba83765422ef78ef001139",
+          "commit_time_utc": "2026-12-23T01:30:23Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-23T01:30:17Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/23/013017.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "70399dc89abdb6f42d09a27747917d3f7c58718fd0ca59ee08a5d739c7e6ba3a",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-78c2fa2bf160",
+      "feature_row_id": "TSUF-0a781a557db33e2a",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": 0.0001,
+          "btc_long_short_ratio": 2.06,
+          "btc_oi_change_1h_pct": 0.411881875751,
+          "eth_funding_event_rate": 8.90982177677e-05,
+          "eth_long_short_ratio": 2.32,
+          "eth_oi_change_1h_pct": 0.876906454215
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-23T01:56:06Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.935,
+          "candle_close_utc": "2026-12-23T01:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "7709154903c9d7f493c4a4c5b90617a29ad4c0a0",
+            "commit_time_utc": "2026-12-23T01:07:05Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T01:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-23T00:00:00Z",
+          "source_window_end_utc": "2026-12-23T01:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47496.78,
+          "btc_return_1h_pct": -1.11794264743,
+          "btc_taker_buy_quote_share": 0.525969580715,
+          "eth_close": 1528.71,
+          "eth_return_1h_pct": -1.16887230975,
+          "eth_taker_buy_quote_share": 0.424580386078,
+          "ethbtc_close": 0.03219,
+          "ethbtc_return_1h_pct": -0.0310559006211
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "b9b1461b1e0499bc7c171cbbdc27f7da71a28421efae25ef29a34f2cc4503972",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-23.csv",
+      "knowledge_timestamp": "2026-12-23T01:56:06Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "9db81af804c75835a9dc942b488651b0d287d5df232bedd1bb7b17475224fb1d",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-78c2fa2bf160.json",
+      "warning_issued_at_utc": "2026-12-23T01:56:06Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.77,
+          "advancer_pct": 77,
+          "advancers": 77,
+          "btc_return_24h_pct": 4.96599,
+          "constituent_count": 100,
+          "decliners": 22,
+          "equal_weight_mean_return_24h_pct": 1.61941,
+          "eth_return_24h_pct": 3.50004,
+          "flat": 1,
+          "median_return_24h_pct": 1.510165,
+          "membership_hash": "7aa9113cf990c019ac95fda4a952ec4bae4ad70304b9d5e6368c609af61fa6f5",
+          "outperforming_btc_count": 9,
+          "outperforming_eth_count": 27
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "1121b1beca51608a8a32ea46c1f525110d8cf0d7",
+          "commit_time_utc": "2026-12-22T20:52:57Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T20:52:56Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/205256.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "f5357c4f659607b3dc0b87fc7fb080a874cb85de931320e071d016d15870774b",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-b6b9b982a24b",
+      "feature_row_id": "TSUF-cb92f7a26335e7e2",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.08,
+          "btc_oi_change_1h_pct": 1.09924999152,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.33,
+          "eth_oi_change_1h_pct": 0.286733865786
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-23T00:31:07Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.5186111111111111,
+          "candle_close_utc": "2026-12-23T00:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "243f1705e57db6298db1514788059e7ba5917d56",
+            "commit_time_utc": "2026-12-23T00:13:45Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T00:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-22T23:00:00Z",
+          "source_window_end_utc": "2026-12-23T00:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 48033.77,
+          "btc_return_1h_pct": -1.47901152829,
+          "btc_taker_buy_quote_share": 0.506484857348,
+          "eth_close": 1546.79,
+          "eth_return_1h_pct": -1.24561067484,
+          "eth_taker_buy_quote_share": 0.452755968054,
+          "ethbtc_close": 0.0322,
+          "ethbtc_return_1h_pct": 0.249066002491
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-23T00:31:07Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "0b6c9359aa1238eef538850ffb60f1881d2d55cd2241beb41a1439a30524290b",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-b6b9b982a24b.json",
+      "warning_issued_at_utc": "2026-12-23T00:31:07Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.68,
+          "advancer_pct": 68,
+          "advancers": 68,
+          "btc_return_24h_pct": 5.54102,
+          "constituent_count": 100,
+          "decliners": 31,
+          "equal_weight_mean_return_24h_pct": 1.575613,
+          "eth_return_24h_pct": 3.03004,
+          "flat": 1,
+          "median_return_24h_pct": 1.297755,
+          "membership_hash": "65789de7cebc7292e0b7b9af7cfa66e3df781571a593497a7628b65b357c0392",
+          "outperforming_btc_count": 8,
+          "outperforming_eth_count": 28
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "34d22cbeb236615b2dba83765422ef78ef001139",
+          "commit_time_utc": "2026-12-23T01:30:23Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-23T01:30:17Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/23/013017.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "70399dc89abdb6f42d09a27747917d3f7c58718fd0ca59ee08a5d739c7e6ba3a",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-edb3277dfe49",
+      "feature_row_id": "TSUF-43e4b49013a61009",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_DOWN",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.08,
+          "btc_oi_change_1h_pct": -0.205870974511,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.39,
+          "eth_oi_change_1h_pct": 0.11410249501
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-23T02:49:09Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.8191666666666667,
+          "candle_close_utc": "2026-12-23T02:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "05839562f28de93847fc6d0a0ad38dcb536c1cf2",
+            "commit_time_utc": "2026-12-23T02:12:15Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T02:00:00Z",
+          "pit_status": "VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE",
+          "point_in_time_feature_capture_eligible": true,
+          "row_timestamp_utc": "2026-12-23T01:00:00Z",
+          "source_window_end_utc": "2026-12-23T02:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 47237.17,
+          "btc_return_1h_pct": -0.546584421091,
+          "btc_taker_buy_quote_share": 0.417379734834,
+          "eth_close": 1524.72,
+          "eth_return_1h_pct": -0.261004376239,
+          "eth_taker_buy_quote_share": 0.579465521247,
+          "ethbtc_close": 0.03229,
+          "ethbtc_return_1h_pct": 0.310655483069
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "b9b1461b1e0499bc7c171cbbdc27f7da71a28421efae25ef29a34f2cc4503972",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-23.csv",
+      "knowledge_timestamp": "2026-12-23T02:49:09Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "c2e3d9cf8708ded8aafcea896ed62dc937cdf2ad4d988f9e9f0b6ffccb0821ed",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-edb3277dfe49.json",
+      "warning_issued_at_utc": "2026-12-23T02:49:09Z",
+      "warning_state": "ELEVATED"
+    },
+    {
+      "breadth_context": {
+        "aggregate": {
+          "advance_ratio": 0.77,
+          "advancer_pct": 77,
+          "advancers": 77,
+          "btc_return_24h_pct": 4.96599,
+          "constituent_count": 100,
+          "decliners": 22,
+          "equal_weight_mean_return_24h_pct": 1.61941,
+          "eth_return_24h_pct": 3.50004,
+          "flat": 1,
+          "median_return_24h_pct": 1.510165,
+          "membership_hash": "7aa9113cf990c019ac95fda4a952ec4bae4ad70304b9d5e6368c609af61fa6f5",
+          "outperforming_btc_count": 9,
+          "outperforming_eth_count": 27
+        },
+        "canonical_compatible": false,
+        "evidence_role": "PROXY_ONLY",
+        "first_exact_main_commit": {
+          "commit": "1121b1beca51608a8a32ea46c1f525110d8cf0d7",
+          "commit_time_utc": "2026-12-22T20:52:57Z",
+          "status": "FOUND"
+        },
+        "legal_availability_utc": "2026-12-22T20:52:56Z",
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/22/205256.json",
+        "registered_threshold_compatibility": "UNCONFIRMED",
+        "scoring_eligible": false,
+        "source_hash": "f5357c4f659607b3dc0b87fc7fb080a874cb85de931320e071d016d15870774b",
+        "status": "CONTEXT_ONLY_PIT_VERIFIED"
+      },
+      "compass_id": "CMP-20261223-f78894ee69a5",
+      "feature_row_id": "TSUF-32599f84a1498e7f",
+      "features": {
+        "btc_price_oi_state": "PRICE_DOWN_OI_UP",
+        "derivatives": {
+          "btc_funding_event_rate": null,
+          "btc_long_short_ratio": 2.08,
+          "btc_oi_change_1h_pct": 1.09924999152,
+          "eth_funding_event_rate": null,
+          "eth_long_short_ratio": 2.33,
+          "eth_oi_change_1h_pct": 0.286733865786
+        },
+        "derivatives_status": "PASS",
+        "eth_price_oi_state": "PRICE_DOWN_OI_UP",
+        "knowledge_cutoff_utc": "2026-12-23T00:03:42Z",
+        "source_row_integrity": {
+          "age_hours_at_warning": 0.06166666666666667,
+          "candle_close_utc": "2026-12-23T00:00:00Z",
+          "first_exact_main_commit": {
+            "commit": "243f1705e57db6298db1514788059e7ba5917d56",
+            "commit_time_utc": "2026-12-23T00:13:45Z",
+            "status": "FOUND"
+          },
+          "legal_availability_utc": "2026-12-23T00:00:00Z",
+          "pit_status": "PIT_UNVERIFIED",
+          "point_in_time_feature_capture_eligible": false,
+          "row_timestamp_utc": "2026-12-22T23:00:00Z",
+          "source_window_end_utc": "2026-12-23T00:00:00Z",
+          "status": "OBSERVED"
+        },
+        "spot": {
+          "btc_close": 48033.77,
+          "btc_return_1h_pct": -1.47901152829,
+          "btc_taker_buy_quote_share": 0.506484857348,
+          "eth_close": 1546.79,
+          "eth_return_1h_pct": -1.24561067484,
+          "eth_taker_buy_quote_share": 0.452755968054,
+          "ethbtc_close": 0.0322,
+          "ethbtc_return_1h_pct": 0.249066002491
+        },
+        "spot_status": "PASS",
+        "state": "OBSERVED"
+      },
+      "hourly_source_hash": "cdeebcdeaad1773acacaf2773aa0ba5c8a4bc669e0f3e5eee6ccabaf86e67ffc",
+      "hourly_source_path": "03_DAILY_CAPTURE_LOGS/hourly/2026/12/2026-12-22.csv",
+      "knowledge_timestamp": "2026-12-23T00:03:42Z",
+      "labels": {
+        "A0": "BLOCKED_BINARY",
+        "A1": "BLOCKED_BINARY",
+        "A2": "UNKNOWN_CANONICAL",
+        "A3": "CONTINUOUS_ONLY",
+        "M1": "CONTINUOUS_PARTIAL",
+        "M2": "CONTINUOUS",
+        "M3": "ACTIVE_FAIL_CLOSED"
+      },
+      "outcome_joined": false,
+      "scoring_eligible": false,
+      "source_freeze_hash": "2774c23a7fb1775ec41797cb4a3eb964496c65d3be76c3b8a744b8a49963fca1",
+      "source_freeze_path": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/23/CMP-20261223-f78894ee69a5.json",
+      "warning_issued_at_utc": "2026-12-23T00:03:42Z",
       "warning_state": "ELEVATED"
     }
   ],
