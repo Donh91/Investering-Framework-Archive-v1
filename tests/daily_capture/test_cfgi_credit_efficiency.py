@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import urllib.error
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -128,7 +129,8 @@ class CfgiSourceMetadataTests(unittest.TestCase):
 
     @staticmethod
     def record(root):
-        return owner_record(root, "cfgi_sentiment", "cfgi-owner-output", {"cfgi_sentiment": 0})
+        return owner_record(root, "cfgi_sentiment", "cfgi-owner-output", {"cfgi_sentiment": 0},
+                            capture_cutoff=datetime.now(timezone.utc))
 
     @staticmethod
     def metadata_count(record):
@@ -207,20 +209,20 @@ class CfgiSourceMetadataTests(unittest.TestCase):
                     bad["source_metadata"].update(change)
                     path = output / "probe.json"
                     path.write_bytes(collector.canonical(bad))
-                    self.assertNotIn("source_metadata", compact_json_summary(path))
+                    self.assertNotIn("source_metadata", compact_json_summary(path, allow_cfgi_metadata=True))
             bad = copy.deepcopy(snapshot)
             bad["rows"] = []
             path.write_bytes(collector.canonical(bad))
-            self.assertNotIn("source_metadata", compact_json_summary(path))
+            self.assertNotIn("source_metadata", compact_json_summary(path, allow_cfgi_metadata=True))
             bad = copy.deepcopy(snapshot)
             bad["retrieved_at_utc"] = "2026-12-23T12:00:00Z"
             bad["source_metadata"]["request_started_at_utc"] = "2026-12-23T12:00:00Z"
             bad["source_metadata"]["response_received_at_utc"] = "2026-12-23T12:00:01Z"
             path.write_bytes(collector.canonical(bad))
-            self.assertIn("source_metadata", compact_json_summary(path))
+            self.assertIn("source_metadata", compact_json_summary(path, allow_cfgi_metadata=True))
             bad["source_metadata"]["response_received_at_utc"] = "2026-12-23T12:00:01.000001Z"
             path.write_bytes(collector.canonical(bad))
-            self.assertNotIn("source_metadata", compact_json_summary(path))
+            self.assertNotIn("source_metadata", compact_json_summary(path, allow_cfgi_metadata=True))
 
     def test_pair_conflicts_strip_only_new_metadata(self):
         with TemporaryDirectory() as td:
@@ -277,6 +279,72 @@ class CfgiSourceMetadataTests(unittest.TestCase):
             rows, billing = cfgi_from_capture({"owners": [rec]})
             self.assertEqual(rows, snapshot["rows"])
             self.assertEqual(billing["credits_used"], 1)
+
+    def test_wrong_owner_and_directory_do_not_export_source_metadata(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            output, snapshot, _, _ = self.collect(root, self.fixture())
+            cutoff = datetime.now(timezone.utc)
+            fred = root / "fred-owner-output"
+            fred.mkdir()
+            path = fred / "owner_snapshot.json"
+            path.write_bytes(collector.canonical(snapshot))
+            self.assertNotIn("source_metadata", compact_json_summary(path))
+            rec = owner_record(root, "fred_macro", "fred-owner-output", {"fred_macro": 0},
+                               capture_cutoff=cutoff)
+            self.assertEqual(self.metadata_count(rec), 0)
+            self.assertEqual(rec["files"][0]["summary"]["rows"], snapshot["rows"])
+            rec = owner_record(root, "cfgi_sentiment", "fred-owner-output", {"cfgi_sentiment": 0},
+                               capture_cutoff=cutoff)
+            self.assertEqual(self.metadata_count(rec), 0)
+            rec = owner_record(root, "fred_macro", "cfgi-owner-output", {"fred_macro": 0},
+                               capture_cutoff=cutoff)
+            self.assertEqual(self.metadata_count(rec), 0)
+            self.assertEqual(self.metadata_count(self.record(root)), 2)
+
+    def test_pair_requires_native_source_identity(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            output, snapshot, receipt, _ = self.collect(root, self.fixture())
+            snapshot["source"] = "OTHER_PROVIDER"
+            body = collector.canonical(snapshot)
+            receipt["sha256"] = hashlib.sha256(body).hexdigest()
+            (output / "owner_snapshot.json").write_bytes(body)
+            (output / "receipt.json").write_bytes(collector.canonical(receipt))
+            record = self.record(root)
+            self.assertEqual(self.metadata_count(record), 0)
+            self.assertEqual(record["status"], "PASS")
+            self.assertEqual(next(i["summary"]["rows"] for i in record["files"]
+                                  if i["path"].endswith("owner_snapshot.json")), snapshot["rows"])
+
+    def test_pair_requires_independent_capture_cutoff(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            output, snapshot, receipt, _ = self.collect(root, self.fixture())
+            for value in (snapshot, receipt):
+                value["retrieved_at_utc"] = "2099-01-01T00:00:00Z"
+                value["source_metadata"].update(
+                    request_started_at_utc="2099-01-01T00:00:00Z",
+                    response_received_at_utc="2099-01-01T00:00:00.500000Z")
+            body = collector.canonical(snapshot)
+            receipt["sha256"] = hashlib.sha256(body).hexdigest()
+            (output / "owner_snapshot.json").write_bytes(body)
+            (output / "receipt.json").write_bytes(collector.canonical(receipt))
+            for cutoff in (None, datetime(2026, 12, 23, tzinfo=timezone.utc),
+                           datetime(2099, 1, 1, microsecond=499999, tzinfo=timezone.utc),
+                           datetime(2099, 1, 1)):
+                with self.subTest(cutoff=cutoff):
+                    rec = owner_record(root, "cfgi_sentiment", "cfgi-owner-output", {"cfgi_sentiment": 0},
+                                       capture_cutoff=cutoff)
+                    self.assertEqual(self.metadata_count(rec), 0)
+                    self.assertEqual(rec["status"], "PASS")
+            cutoff = datetime(2099, 1, 1, microsecond=500000, tzinfo=timezone.utc)
+            rec = owner_record(root, "cfgi_sentiment", "cfgi-owner-output", {"cfgi_sentiment": 0},
+                               capture_cutoff=cutoff)
+            self.assertEqual(self.metadata_count(rec), 2)
+            # Omitted replay clock must not fall back to wall time.
+            rec = owner_record(root, "cfgi_sentiment", "cfgi-owner-output", {"cfgi_sentiment": 0})
+            self.assertEqual(self.metadata_count(rec), 0)
 
     def test_http_error_keeps_code_without_provider_body_or_url(self):
         args = ["cfgi", "--output-dir", "/unused"]
