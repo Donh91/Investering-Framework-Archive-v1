@@ -133,13 +133,13 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
   def step(name,start,end,conclusion="success"):
    return {"name":name,"started_at":start,"completed_at":end,"status":"completed","conclusion":conclusion}
   job={"id":7,"conclusion":"success","steps":[step("Run actions/checkout@v4","2026-12-22T00:00:00Z","2026-12-22T00:00:10Z"),step("Commit prospective observations","2026-12-22T00:01:00Z","2026-12-22T00:01:10Z")]}
-  base={"sha":post,"title":title,"parent_count":1,"paths":[path],"ancestor":True}
+  base={"sha":post,"title":title,"parent":"e"*40,"parent_count":1,"paths":[path],"ancestor":True}
   lines=[
    "2026-12-22T00:00:01Z [command]/usr/bin/git log -1 --format=%H",
    "2026-12-22T00:00:02Z "+source,
    "2026-12-22T00:01:01Z [detached HEAD "+pre[:12]+"] "+title,
    "2026-12-22T00:01:02Z Successfully rebased and updated detached HEAD.",
-   "2026-12-22T00:01:03Z    "+source[:12]+".."+post[:12]+"  HEAD -> main",
+   "2026-12-22T00:01:03Z    "+base["parent"][:12]+".."+post[:12]+"  HEAD -> main",
    "2026-12-22T00:01:04Z  * branch                    main       -> FETCH_HEAD",
   ]
   class Git(lineage.GitSnapshot):
@@ -148,7 +148,7 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
    def git(self,*args,**kwargs):
     m=self.metadata
     if args[0]=="log":return m["sha"]+"\t"+m["title"] if m else ""
-    if args[0]=="rev-list":return " ".join([m["sha"]]+["e"*40]*m["parent_count"])
+    if args[0]=="rev-list":return " ".join([m["sha"]]+[m["parent"]]*m["parent_count"])
     if args[0]=="diff-tree":return "\n".join("M\t"+p for p in m["paths"])
     raise AssertionError(args)
    def raw(self,*args,**kwargs):
@@ -161,6 +161,8 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
   self.assertEqual(verify(),(path,))
   same=lines[:];same[2]=same[2].replace(pre[:12],post[:12]);same.pop(3)
   self.assertEqual(verify(same),(path,))
+  direct=[s.replace(base["parent"][:12],source[:12]) for s in same]
+  self.assertEqual(verify(direct,dict(base,parent=source)),(path,))
   cancelled=copy.deepcopy(job);cancelled["conclusion"]="cancelled";cancelled["steps"][1]["conclusion"]="skipped"
   self.assertEqual(verify([],None,cancelled),())
   for label,bad in (
@@ -170,12 +172,14 @@ class Neutral14ProducerIntegrationTests(unittest.TestCase):
    ("duplicate",lines+[lines[2]]),("missing rebase",lines[:3]+lines[4:]),
    ("wrong rebase branch",[s.replace("updated detached HEAD.","updated refs/heads/main.") for s in lines]),
    ("duplicate rebase",lines+[lines[3]]),("missing push",lines[:4]+lines[5:]),
+   ("wrong lower push",[s.replace(base["parent"][:12],"f"*12) if "HEAD -> main" in s else s for s in lines]),
    ("missing readback",lines[:-1]),("wrong checkout",[s.replace(source,"f"*40) for s in lines]),
    ("wrong unchanged SHA",[s.replace(post[:12],pre[:12]) if "[detached HEAD " in s else s for s in same]),
   ):
    with self.subTest(label=label),self.assertRaises(lineage.LineageError):verify(bad)
   for label,bad in (
    ("wrong title",dict(base,title="learning: intraday execution 43")),("wrong post SHA",dict(base,sha="f"*40)),
+   ("wrong parent",dict(base,parent="f"*40)),("malformed parent",dict(base,parent="e"*12)),("missing parent",dict(base,parent_count=0)),
    ("wrong parent count",dict(base,parent_count=2)),("wrong scope",dict(base,paths=["03_DAILY_CAPTURE_LOGS/hourly/illicit.csv"])),
    ("wrong ancestry",dict(base,ancestor=False)),
   ):
