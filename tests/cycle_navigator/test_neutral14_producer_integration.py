@@ -124,6 +124,65 @@ def _enabled_git_controls():
    except lineage.__dict__["LineageError"] as e:assert str(e)=="ENABLED_OWNER_GUARD_REQUIRED";print("REJECT_ENABLED_MISSING_OWNER_GUARD")
  
 class Neutral14ProducerIntegrationTests(unittest.TestCase):
+ def test_native_sibling_detached_commit_and_rebase(self):
+  # Native checkout by SHA emits "detached HEAD"; a rebase may change that SHA.
+  # The pre-push marker is log evidence, not an independently retained object.
+  source="a"*40;post="b"*40;pre="c"*40;run_id=42
+  path="04_MARKET_LEARNING/intraday_execution/receipt.json"
+  title="learning: intraday execution 42"
+  def step(name,start,end,conclusion="success"):
+   return {"name":name,"started_at":start,"completed_at":end,"status":"completed","conclusion":conclusion}
+  job={"id":7,"conclusion":"success","steps":[step("Run actions/checkout@v4","2026-12-22T00:00:00Z","2026-12-22T00:00:10Z"),step("Commit prospective observations","2026-12-22T00:01:00Z","2026-12-22T00:01:10Z")]}
+  base={"sha":post,"title":title,"parent_count":1,"paths":[path],"ancestor":True}
+  lines=[
+   "2026-12-22T00:00:01Z [command]/usr/bin/git log -1 --format=%H",
+   "2026-12-22T00:00:02Z "+source,
+   "2026-12-22T00:01:01Z [detached HEAD "+pre[:12]+"] "+title,
+   "2026-12-22T00:01:02Z Successfully rebased and updated detached HEAD.",
+   "2026-12-22T00:01:03Z    "+source[:12]+".."+post[:12]+"  HEAD -> main",
+   "2026-12-22T00:01:04Z  * branch                    main       -> FETCH_HEAD",
+  ]
+  class Git(lineage.GitSnapshot):
+   def __init__(self,metadata):
+    self.metadata=metadata;self.snapshot="d"*40
+   def git(self,*args,**kwargs):
+    m=self.metadata
+    if args[0]=="log":return m["sha"]+"\t"+m["title"] if m else ""
+    if args[0]=="rev-list":return " ".join([m["sha"]]+["e"*40]*m["parent_count"])
+    if args[0]=="diff-tree":return "\n".join("M\t"+p for p in m["paths"])
+    raise AssertionError(args)
+   def raw(self,*args,**kwargs):
+    if args[:2]!=("merge-base","--is-ancestor"):raise AssertionError(args)
+    lineage.need(self.metadata["ancestor"],"SOURCE_ANCESTRY_FAIL")
+    return b""
+  def verify(raw=lines,meta=base,native=job):
+   get=types.SimpleNamespace(logs=lambda job_id:types.SimpleNamespace(value="\n".join(raw).encode()))
+   return lineage.sibling_evidence(Git(meta),native,source,run_id,get)
+  self.assertEqual(verify(),(path,))
+  same=lines[:];same[2]=same[2].replace(pre[:12],post[:12]);same.pop(3)
+  self.assertEqual(verify(same),(path,))
+  cancelled=copy.deepcopy(job);cancelled["conclusion"]="cancelled";cancelled["steps"][1]["conclusion"]="skipped"
+  self.assertEqual(verify([],None,cancelled),())
+  for label,bad in (
+   ("injected marker",[s.replace("[detached HEAD","[fake HEAD") for s in lines]),
+   ("wrong title",[s.replace(title,"learning: wrong execution 42") for s in lines]),
+   ("wrong run",[s.replace(title,"learning: intraday execution 43") for s in lines]),
+   ("duplicate",lines+[lines[2]]),("missing rebase",lines[:3]+lines[4:]),
+   ("wrong rebase branch",[s.replace("updated detached HEAD.","updated refs/heads/main.") for s in lines]),
+   ("duplicate rebase",lines+[lines[3]]),("missing push",lines[:4]+lines[5:]),
+   ("missing readback",lines[:-1]),("wrong checkout",[s.replace(source,"f"*40) for s in lines]),
+   ("wrong unchanged SHA",[s.replace(post[:12],pre[:12]) if "[detached HEAD " in s else s for s in same]),
+  ):
+   with self.subTest(label=label),self.assertRaises(lineage.LineageError):verify(bad)
+  for label,bad in (
+   ("wrong title",dict(base,title="learning: intraday execution 43")),("wrong post SHA",dict(base,sha="f"*40)),
+   ("wrong parent count",dict(base,parent_count=2)),("wrong scope",dict(base,paths=["03_DAILY_CAPTURE_LOGS/hourly/illicit.csv"])),
+   ("wrong ancestry",dict(base,ancestor=False)),
+  ):
+   with self.subTest(label=label),self.assertRaises(lineage.LineageError):verify(meta=bad)
+  cancelled_bad=copy.deepcopy(cancelled);cancelled_bad["steps"][1]["conclusion"]="success"
+  with self.assertRaises(lineage.LineageError):verify([],None,cancelled_bad)
+  with self.assertRaises(lineage.LineageError):verify([],base,cancelled)
  def test_complete_preconsumption_overlay_and_7d_retention(self):
   _overlay_controls()
  def test_enabled_missing_candidate_owner_guard_and_rebase_path_census(self):

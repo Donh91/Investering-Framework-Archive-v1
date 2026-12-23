@@ -134,13 +134,20 @@ def sibling_evidence(git,intr,source_commit,run_id,get):
  need(len(ix)==1 and ix[0]+1<len(co) and co[ix[0]+1][1]==source_commit,"SOURCE_SIBLING_CHECKOUT")
  scoped=_scope_log(raw,intr,"Commit prospective observations")
  pushes=[(t,m[1]) for t,s in scoped if (m:=re.fullmatch(r"\s+[a-f0-9]{7,40}\.\.([a-f0-9]{7,40})\s+HEAD -> main",s))]
- commits=[s for _,s in scoped if re.fullmatch(r"\[main [a-f0-9]{7,40}\] learning: intraday execution "+str(run_id),s)]
+ commits=[(t,m[1],m[2],m[3]) for t,s in scoped if (m:=re.fullmatch(r"\[(main|detached HEAD) ([a-f0-9]{7,40})\] (.+)",s))]
  if sibling_commit is None:
   # The admitted workflow has no authenticated no-op marker. Absence of log
   # output is not proof of no staged change or complete native log custody.
   raise LineageError("SOURCE_SIBLING_NOOP_UNPROVED")
  else:
-  need(len(pushes)==1 and sibling_commit.startswith(pushes[0][1]) and len(commits)==1 and len([t for t,s in scoped if t>pushes[0][0] and re.fullmatch(r" \* branch\s+main\s+-> FETCH_HEAD",s)])==1,"SOURCE_SIBLING_PUSH_READBACK")
+  need(len(pushes)==1 and sibling_commit.startswith(pushes[0][1]) and len(commits)==1 and commits[0][3]=="learning: intraday execution "+str(run_id) and commits[0][0]<pushes[0][0] and len([t for t,s in scoped if t>pushes[0][0] and re.fullmatch(r" \* branch\s+main\s+-> FETCH_HEAD",s)])==1,"SOURCE_SIBLING_PUSH_READBACK")
+  # Checkout is a detached native SHA. A successful rebase can change the
+  # printed pre-push commit SHA; bind that transition to exact step evidence.
+  # GitSnapshot.sibling independently binds the final pushed title, ancestry
+  # and path scope. Do not treat the pre-rebase marker as a final Git object.
+  if not sibling_commit.startswith(commits[0][2]):
+   label="detached HEAD" if commits[0][1]=="detached HEAD" else "refs/heads/main"
+   need(len([t for t,s in scoped if commits[0][0]<t<pushes[0][0] and s=="Successfully rebased and updated "+label+"."])==1,"SOURCE_SIBLING_REBASE_UNPROVED")
  return paths
 def artifact_evidence(get,run,creation):
  rows=get.artifacts(run["id"]).value
