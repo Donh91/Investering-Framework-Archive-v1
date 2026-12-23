@@ -6,8 +6,11 @@
     "purpose": "EVENT_DRIVEN_REASSESSMENT_ADMISSION_ONLY"
   },
   "cause_codes": [
+    "PRIOR_REQUEST_NOT_BOUND_RETRY",
     "OFFICIAL_SOURCE_REFRESH_DUE",
-    "MARKET_STATE_CHANGED"
+    "MARKET_STATE_CHANGED",
+    "CAPITALIZATION_LADDER_CHANGED",
+    "SCHEDULED_FREEZE_MISSING"
   ],
   "contract": "COMPASS_EVENT_REFRESH_DECISION_v1",
   "cooldown_seconds": 10800,
@@ -71,7 +74,7 @@
     "distribution_risk": "UNKNOWN",
     "eta_window": "UNAVAILABLE",
     "invalidation": "Source-bound recovery and durable improved breadth weaken downside concern.",
-    "last_material_change_at": "2026-12-22T18:28:16Z",
+    "last_material_change_at": "2026-12-21T22:34:00Z",
     "public_explanation": {
       "action_authority": false,
       "contract": "CN_PUBLIC_PROTECTION_COPY_v1",
@@ -91,7 +94,7 @@
     "reentry_state": "INACTIVE"
   },
   "dispatch": true,
-  "evaluated_at_utc": "2026-12-22T23:27:36Z",
+  "evaluated_at_utc": "2026-12-23T00:00:04Z",
   "heat_detail": {
     "btc_return_24h_pct": 4.96599,
     "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
@@ -100,22 +103,22 @@
     "median_return_24h_pct": 1.510165
   },
   "heat_state": "NORMAL",
-  "last_request_age_seconds": 5989.0,
-  "last_requested_source_sha": "49cfccb0a992e3d04ae5640c0dcaeaa69e7c0988ce1264c753c2483121b816c0",
-  "latest_compass_source_packet_sha256": "49cfccb0a992e3d04ae5640c0dcaeaa69e7c0988ce1264c753c2483121b816c0",
+  "last_request_age_seconds": 1948.0,
+  "last_requested_source_sha": "0be791f3c8f2fa92ecf3fa4a4dc3439d58253ad3aeb10d0df01433649bf191b0",
+  "latest_compass_source_packet_sha256": "74d8973fb5b8ec3c872ae20c77912b7deb4029babd17aff15bb0e066f7db2051",
   "missing_freeze_observation_only": true,
-  "missing_scheduled_freeze": null,
+  "missing_scheduled_freeze": "PREVIOUS_EVENING",
   "protective_bypass": false,
   "reason": "MATERIAL_REASSESSMENT_REQUIRED",
   "request_retry_seconds": 1200,
   "scheduled_slot_proximity_seconds": 1800,
-  "seconds_to_next_scheduled_compass": 28164.0,
+  "seconds_to_next_scheduled_compass": 26216.0,
   "source_packet_sha256": "0be791f3c8f2fa92ecf3fa4a4dc3439d58253ad3aeb10d0df01433649bf191b0",
   "suppressed_cause_codes": [],
   "temporary_source_continuity": {
     "active": true,
     "expires_local_date": null,
-    "expiry_at_utc": "2026-12-23T00:00:00Z",
+    "expiry_at_utc": "2026-12-22T04:00:00Z",
     "policy": "STANDING_UNTIL_REBOUNDED",
     "refresh_admitted": true,
     "semantics": "SOURCE_FRESHNESS_MAINTENANCE_ONLY_NO_MARKET_OR_PORTFOLIO_ACTION"
