@@ -36,7 +36,7 @@ const builtOfficial=rootMode?JSON.parse(readFileSync(resolve(dist,'data/compass.
 const builtLatest=rootMode?JSON.parse(readFileSync(resolve(dist,'data/latest.json'),'utf8')):null;
 // Isolated browser-only fixtures. These override HTTP responses in this local
 // test server, never staged dist files, immutable Official or Pages assets.
-let browserFixture=null,fixtureRequests={};
+let browserFixture=null,fixtureRequests={},heldAnswers=null;
 function makeRootFixture(kind){
  const latest=structuredClone(builtLatest),compass=structuredClone(builtOfficial);
  assert.equal(latest?.schema,'CN_PUBLIC_SNAPSHOT_V2','ROOT_FIXTURE_LATEST_CONTRACT');
@@ -118,8 +118,9 @@ const server=createServer((req,res)=>{
  if(!rel||rel.endsWith('/'))rel+='index.html';
  if(browserFixture&&(rel==='data/latest.json'||rel==='data/compass.json')){
   fixtureRequests[rel]=(fixtureRequests[rel]||0)+1;
-  res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'})
-   .end(JSON.stringify(rel==='data/latest.json'?browserFixture.latest:browserFixture.compass));
+  const body=JSON.stringify(rel==='data/latest.json'?browserFixture.latest:browserFixture.compass);
+  const answer=()=>{if(!res.destroyed)res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(body)};
+  heldAnswers?heldAnswers.push(answer):answer();
   return;
  }
  const file=resolve(dist,rel);
@@ -602,15 +603,20 @@ try{
     deviceScaleFactor:1,mobile:true});
    await send('Page.navigate',{url:origin});
    let ready=false;
-   for(let attempt=0;attempt<100;attempt++){
+   for(let attempt=0;attempt<120;attempt++){
     await delay(100);
     ready=await evaluate(()=>document.readyState==='complete'&&
-     document.getElementById('compass-pro')?.dataset.publicFeedHydrated==='true'&&
+     document.getElementById('compass-pro')?.dataset.publicFeedHydrated!==undefined&&
+     !!document.getElementById('pro-source-status')?.textContent&&
      (document.getElementById('pro-source-status')?.textContent||'')!==
       'Kontrollerer officiel kilde og gyldighed…');
     if(ready)break;
    }
-   assert.ok(ready,'ROOT_UNIFIED_NOT_BOOTED:'+width);
+   const terminalSource=await evaluate(()=>document.getElementById('pro-source-status')?.textContent||'');
+   const requiredFailures=responses.filter(x=>/\/data\/(?:latest|compass)\.json(?:$|\?)/.test(x.url));
+   assert.ok(ready,'ROOT_UNIFIED_NOT_BOOTED:'+JSON.stringify({width,source:terminalSource,requiredFailures}));
+   assert.ok(!/Indlæsning mislykkedes|Source fetch failed/.test(terminalSource)&&requiredFailures.length===0,
+    'ROOT_UNIFIED_REQUIRED_SOURCE_FAILED:'+JSON.stringify({width,source:terminalSource,requiredFailures}));
    const report=await evaluate(()=>{
     const id=x=>document.querySelectorAll('[id="'+x+'"]').length;
     const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);
@@ -1047,6 +1053,28 @@ try{
   assert.throws(()=>requireEligible({current:'false',cards:[],rotation:0}),
     /ROOT_FIXTURE_ALWAYS_UNAVAILABLE_CURRENT/,
     'ROOT_FIXTURE_ALWAYS_UNAVAILABLE_MUTANT_ESCAPED');
+  // First paint: the source is valid, but its two answers are held. The page may only say that it is
+  // checking the source; a verdict here is what a visitor on a slow network reads, and what the three
+  // waits above took for the answer (native run 51256296691).
+  browserFixture=makeRootFixture('eligible');fixtureRequests={};heldAnswers=[];
+  try{
+   await send('Emulation.setDeviceMetricsOverride',{
+    width:390,height:844,deviceScaleFactor:1,mobile:true});
+   await send('Page.navigate',{url:origin+'?source_fixture=held'});
+   let first=null;
+   for(let attempt=0;attempt<80;attempt++){
+    await delay(100);
+    first=await evaluate(()=>({
+     source:document.getElementById('pro-source-status')?.textContent.trim()??null,
+     hydrated:document.getElementById('compass-pro')?.dataset.publicFeedHydrated??null,
+     current:document.getElementById('compass-pro')?.dataset.sourceCurrent??null,
+     rotation:document.querySelectorAll('#cn-rotation-classes [role="listitem"]').length}));
+    if(heldAnswers.length>=2&&first.hydrated!==null)break;
+   }
+   assert.ok(heldAnswers.length>=2,'ROOT_HELD_REQUIRED_REQUESTS_NOT_OBSERVED:'+heldAnswers.length);
+   assert.deepEqual(first,{source:'Kontrollerer officiel kilde og gyldighed…',hydrated:'false',current:'false',rotation:0},
+    'ROOT_VERDICT_BEFORE_THE_SOURCE_WAS_READ:'+JSON.stringify({first,held:heldAnswers.length}));
+  }finally{const answers=heldAnswers;heldAnswers=null;for(const answer of answers)answer()}
   for(const kind of ['eligible','degraded','expired']){
    browserFixture=makeRootFixture(kind);
    fixtureRequests={};
