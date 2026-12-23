@@ -1,34 +1,34 @@
 # Daily Machine Throughput
 
-Date: **2026-12-17** (Europe/Copenhagen)
+Date: **2026-12-22** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **1000** (63 scheduled)
-- Scheduled workflow failures: **1**
-- Live-anchor captures: **13**
+- Workflow runs started: **1000** (60 scheduled)
+- Scheduled workflow failures: **0**
+- Live-anchor captures: **12**
 - Unique hourly observation rows: **23**
-- Core observation units: **36**
-- Owner collection attempts: **78**
-- Instrumented physical source calls: **261**
-- Instrumented source response bytes: **1702830**
-- Durable evidence bytes at window close: **10743751**
-- Structural normalized values: **184841**
+- Core observation units: **35**
+- Owner collection attempts: **72**
+- Instrumented physical source calls: **252**
+- Instrumented source response bytes: **1640854**
+- Durable evidence bytes at window close: **9948355**
+- Structural normalized values: **172983**
 
 ## AI and learning
 
-- API-agent receipts: **8**
-- Actual model calls: **8**
+- API-agent receipts: **6**
+- Actual model calls: **6**
 - Daily Director model calls: **4**
-- Input/output tokens: **237057 / 20736**
-- Recorded API cost: **$0.205733**
-- New experiment candidates: **6**
-- New experiment observations: **3724**
+- Input/output tokens: **221192 / 16099**
+- Recorded API cost: **$0.139229**
+- New experiment candidates: **8**
+- New experiment observations: **3872**
 - New forecast-memory artifacts: **20**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 261 exact recorded calls; 78 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 252 exact recorded calls; 72 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `138a2fb0ad78b5bcb55dd83104f447ea9d19f67d5ed7b0dea1ceecc7d4894dcf`
+Receipt SHA-256: `e7bba7f27d68f6d15169e675fb193e4fe76676ad38f17608f02517388e6d4fe2`

@@ -50,6 +50,8 @@ def news_intelligence(pointer_path=DEFAULT_OWNER_POINTER, *, now=None):
         return _blocked("NEWS_OWNER_POINTER_MISSING"), []
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
+        if not isinstance(pointer, dict):
+            return _blocked("NEWS_OWNER_POINTER_SHAPE_INVALID", status="BLOCKED_INVALID_POINTER"), [pointer_path]
         key = pointer.get("path")
         if not isinstance(key, str) or not key:
             return _blocked("NEWS_OWNER_ROW_PATH_MISSING", status="BLOCKED_INVALID_POINTER"), [pointer_path]
@@ -65,6 +67,14 @@ def news_intelligence(pointer_path=DEFAULT_OWNER_POINTER, *, now=None):
         return _blocked("NEWS_OWNER_READ_FAILED", status="BLOCKED_INVALID_POINTER"), [pointer_path]
 
     paths = [pointer_path, row_path]
+    if not isinstance(row, dict):
+        return _blocked("NEWS_OWNER_ROW_SHAPE_INVALID", status="BLOCKED_INVALID_OWNER"), paths
+    events = row.get("events", [])
+    discoveries = row.get("current_unverified_discoveries", [])
+    owner_result = row.get("daily_result")
+    if (not isinstance(events, list) or not isinstance(discoveries, list)
+        or not isinstance(owner_result, str)):
+        return _blocked("NEWS_OWNER_FIELDS_SHAPE_INVALID", status="BLOCKED_INVALID_OWNER"), paths
     if (pointer.get("contract") != "SITUATION_ROOM_DAILY_OWNER_LATEST_POINTER_v1"
         or row.get("contract") != "SITUATION_ROOM_DAILY_OWNER_v1"
         or row.get("authority") != AUTHORITY
@@ -93,7 +103,6 @@ def news_intelligence(pointer_path=DEFAULT_OWNER_POINTER, *, now=None):
         and isinstance(primary_total, int) and primary_pass == primary_total
     )
     coverage_status = "PASS" if source_healthy else "DEGRADED"
-    owner_result = row.get("daily_result")
     if age_hours > 36:
         status = "STALE"
     elif not source_healthy:
@@ -107,7 +116,7 @@ def news_intelligence(pointer_path=DEFAULT_OWNER_POINTER, *, now=None):
 
     verified = []
     seen = set()
-    for event in row.get("events", []):
+    for event in events:
         if not isinstance(event, dict) or event.get("verification_status") != "PRIMARY_SOURCE_VERIFIED":
             continue
         evidences = event.get("source_receipts")
@@ -151,7 +160,7 @@ def news_intelligence(pointer_path=DEFAULT_OWNER_POINTER, *, now=None):
         "source_age_hours": round(age_hours, 3),
         "source_coverage_status": coverage_status,
         "failed_sources": failed, "primary_pass": primary_pass, "primary_total": primary_total,
-        "unverified_count": len(row.get("current_unverified_discoveries") or []),
+        "unverified_count": len(discoveries),
         "verified_count": len(verified), "verified_context": verified[:12],
         "event_fingerprint": fingerprint,
         "news_only_review_eligible": eligible,

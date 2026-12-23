@@ -214,6 +214,26 @@ class NewsDirectorIntegrationTests(unittest.TestCase):
             )
             self.assertIn("delta_ready=false", blocked.stdout)
 
+    def test_owner_root_and_nested_shapes_fail_closed(self):
+        for name, target, mutate, reason in (
+            ("pointer array", "pointer", lambda _: [], "NEWS_OWNER_POINTER_SHAPE_INVALID"),
+            ("row array", "row", lambda _: [], "NEWS_OWNER_ROW_SHAPE_INVALID"),
+            ("null events", "row", lambda row: {**row, "events": None}, "NEWS_OWNER_FIELDS_SHAPE_INVALID"),
+            ("list verdict", "row", lambda row: {**row, "daily_result": []}, "NEWS_OWNER_FIELDS_SHAPE_INVALID"),
+            ("scalar discoveries", "row", lambda row: {**row, "current_unverified_discoveries": 42}, "NEWS_OWNER_FIELDS_SHAPE_INVALID"),
+        ):
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                pointer = fixture(root)
+                path = pointer if target == "pointer" else root / "2026-10-22.json"
+                path.write_text(json.dumps(mutate(json.loads(path.read_text()))))
+                out, _ = news_intelligence(pointer, now=NOW)
+                self.assertEqual(out["reason"], reason)
+                self.assertEqual(out["verified_count"], 0)
+                self.assertEqual(out["verified_context"], [])
+                self.assertFalse(out["news_only_review_eligible"])
+                self.assertFalse(out["execution_authority"])
+
     def test_workflow_uses_existing_context_augmentation_and_existing_budget(self):
         repo = Path(__file__).resolve().parents[2]
         workflow = (repo / ".github/workflows/daily-director-shadow.yml").read_text()
