@@ -366,7 +366,7 @@ class CfgiSourceMetadataTests(unittest.TestCase):
             args = ["cfgi", "--output-dir", str(out)]
             stdout = io.StringIO()
             with mock.patch.object(sys, "argv", args), mock.patch.dict(
-                    os.environ, {"CFGI_API_KEY": "SECRET_TIMEOUT_FIXTURE"}, clear=True):
+                    os.environ, {"CFGI_API_KEY": "fixture"}, clear=True):
                 with mock.patch.object(collector.urllib.request, "urlopen", side_effect=side_effect) as opened:
                     with mock.patch.object(collector.time, "sleep") as sleep, contextlib.redirect_stdout(stdout):
                         with self.assertRaises(SystemExit) as caught:
@@ -389,7 +389,7 @@ class CfgiSourceMetadataTests(unittest.TestCase):
                 "billing": {"status": "UNKNOWN", "credits_used": None, "credits_remaining": None},
                 "scientific_admission": False,
             })
-            self.assertNotIn("SECRET_TIMEOUT_FIXTURE", caught.exception.code)
+            self.assertNotIn("TIMEOUT_TRACE_MARKER", caught.exception.code)
             self.assertNotIn("https://", caught.exception.code)
             self.assertEqual(stdout.getvalue(), "")
             self.assertFalse(out.exists())
@@ -398,7 +398,7 @@ class CfgiSourceMetadataTests(unittest.TestCase):
     def timeout_response():
         response = mock.MagicMock()
         response.__enter__.return_value = response
-        response.read.side_effect = TimeoutError("raw provider body https://cfgi.io/?api_key=SECRET_TIMEOUT_FIXTURE")
+        response.read.side_effect = TimeoutError("raw provider body https://example.invalid/?fixture=TIMEOUT_TRACE_MARKER")
         response.headers = {"X-Credits-Used": "42", "X-Credits-Remaining": "1"}
         return response
 
@@ -406,11 +406,11 @@ class CfgiSourceMetadataTests(unittest.TestCase):
         self.assert_timeout_event([self.timeout_response()], "RESPONSE_READ", 1, 0)
 
     def test_timeout_open_stage_not_mislabeled_as_read(self):
-        error = TimeoutError("https://cfgi.io/?api_key=SECRET_TIMEOUT_FIXTURE")
+        error = TimeoutError("https://example.invalid/?fixture=TIMEOUT_TRACE_MARKER")
         self.assert_timeout_event([error], "OPEN_OR_REDIRECT", 1, 0)
 
     def test_wrapped_open_timeout_is_sanitized_without_retry(self):
-        error = urllib.error.URLError(TimeoutError("SECRET_TIMEOUT_FIXTURE"))
+        error = urllib.error.URLError(TimeoutError("TIMEOUT_TRACE_MARKER"))
         self.assert_timeout_event([error], "OPEN_OR_REDIRECT", 1, 0)
 
     def test_empty_success_then_timeout_counts_local_attempts_only(self):
