@@ -1,6 +1,6 @@
 from __future__ import annotations
-import argparse, csv, hashlib, json, sys
-from datetime import datetime, timezone
+import argparse, csv, hashlib, json, re, sys
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +24,7 @@ def latest(root, name='*.json', accept=None):
         for p in root.rglob(name):
             v = load(p)
             if not v: continue
-            if accept is not None and not accept(v): continue
+            if accept is not None and not accept(p, v): continue
             raw = next((v.get(k) for k in ('captured_at_utc', 'completed_at_utc', 'created_at_utc', 'generated_at_utc', 'freeze_utc', 'retrieved_at_utc', 'timestamp_utc') if v.get(k)), None)
             # Repository output paths are timestamp-ordered (YYYY/MM/DD/HHMMSS). Use the
             # path as a deterministic fallback/tiebreaker so documents without a supported
@@ -62,28 +62,56 @@ def trusted_daily_director(path: Path, value: dict | None) -> bool:
     return False
 
 
-def trusted_weekly_pointer(repo_root: Path, value) -> bool:
+WEEKLY_POINTER_PLACE = re.compile(r'research/api_agent/outputs/weekly/([0-9]{4})/W([0-9]{2})/MASTER_MONDAY_DELIVERY_POINTER\.json')
+
+
+def in_place(repo_root: Path, path: Path) -> str | None:
+    """The path below the repository, or None when a link, an alias or '..' leads somewhere else."""
+    try:
+        rel = path.relative_to(repo_root).as_posix()
+        return rel if path.resolve() == repo_root.resolve() / rel else None
+    except (OSError, ValueError, RuntimeError):   # RuntimeError: a link to itself, before Python 3.13
+        return None
+
+
+def weekly_folder(repo_root: Path, path: Path):
+    """(year, week) of the folder the producer writes this pointer in, when the calendar has that ISO week. The range
+    of years is the producer's own. latest() orders by path, so the folder is what makes a delivery the newest."""
+    place = WEEKLY_POINTER_PLACE.fullmatch(in_place(repo_root, path) or '')
+    if place is None:
+        return None
+    year, week = int(place[1]), int(place[2])
+    try:
+        date.fromisocalendar(year, week, 1)
+    except ValueError:
+        return None
+    return (year, week) if year >= 2000 else None
+
+
+def trusted_weekly_pointer(repo_root: Path, path: Path, value) -> bool:
     """A Master Monday delivery pointer may become latest_weekly_output only if its
     package verifies the way the Operations Dashboard verifies it
     (verified_weekly_target): a MASTER_MONDAY_MACHINE_PACKAGE_v1 bound by byte sha256,
-    or by its semantic package_sha256 when that seal recomputes. The package must
-    also lie inside the repository, and the pointer must name the package's own
-    iso_year, iso_week and freeze_sha256 (weekly_identity_binds) before either binding counts."""
+    or by its semantic package_sha256 when that seal recomputes. Before either binding
+    counts, the pointer must lie in the folder of a week that exists (weekly_folder), its
+    package must be the file beside it, and both must name that week and the same freeze
+    (weekly_identity_binds)."""
     if not isinstance(value, dict) or value.get('contract') != 'MASTER_MONDAY_DELIVERY_POINTER_v1':
         return False
     rel = value.get('machine_package_path'); declared = value.get('machine_package_sha256')
     if not isinstance(rel, str) or not rel or not isinstance(declared, str) or not declared:
         return False
-    target = repo_root / rel
+    folder = weekly_folder(repo_root, path); target = path.with_name('MASTER_MONDAY_MACHINE_PACKAGE.json')
+    if folder is None or rel != in_place(repo_root, target):
+        return False
     try:
-        target.resolve().relative_to(repo_root.resolve())
         raw = target.read_bytes()
-    except (OSError, ValueError):
+    except OSError:
         return False
     package = load(target)
     if not isinstance(package, dict) or package.get('contract') != 'MASTER_MONDAY_MACHINE_PACKAGE_v1':
         return False
-    if not weekly_identity_binds(value, package):
+    if not weekly_identity_binds(value, package, folder):
         return False
     if hashlib.sha256(raw).hexdigest() == declared:
         return True
@@ -104,15 +132,15 @@ def weekly_identity(doc: dict):
     return (year, week, freeze)
 
 
-def weekly_identity_binds(pointer: dict, package: dict) -> bool:
+def weekly_identity_binds(pointer: dict, package: dict, folder) -> bool:
     """The pointer names the selected package's own week, year and freeze (#2500, NEXUS #212/7647019727): sealed bytes
     of one week cannot be admitted under a pointer for another. An older delivery whose pointer and package both carry
     none of the three fields stays trusted, as before. Any identity field on either side requires all three, typed and
-    equal, on both."""
+    equal, on both, and the week must be the folder's."""
     if not any(k in pointer for k in WEEKLY_IDENTITY) and not any(k in package for k in WEEKLY_IDENTITY):
         return True
     named = weekly_identity(pointer)
-    return named is not None and named == weekly_identity(package)
+    return named is not None and named == weekly_identity(package) and named[:2] == folder
 
 
 def master_monday_seal_recomputes(package) -> bool:
@@ -247,7 +275,7 @@ def incident_resolution_state(root: Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--repo-root', type=Path, default=Path('.')); a = ap.parse_args(); r = a.repo_root; now = datetime.now(timezone.utc)
-    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda v: trusted_weekly_pointer(r, v));health = latest(r/'research/architecture_health')
+    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda p, v: trusted_weekly_pointer(r, p, v));health = latest(r/'research/architecture_health')
     accepted = latest(r/'research/data_ping_bridge/accepted'); experiment = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json'); dispatch = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_DISPATCH_MANIFEST.json'); receipt_sync = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_RECEIPT_SYNC.json'); remediation = direct(r/'research/remediation/LATEST_REMEDIATION_QUEUE.json'); codex = direct(r/'research/remediation/LATEST_CODEX_READY_TASKS.json')
     incident_state = incident_resolution_state(r)
     incidents = incident_state['open_incidents']

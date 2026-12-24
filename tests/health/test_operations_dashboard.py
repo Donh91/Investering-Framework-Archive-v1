@@ -330,7 +330,7 @@ class OperationsDashboardTests(unittest.TestCase):
             tampered={**self.sealed_package('W49'),'status':'TAMPERED_AFTER_SEAL'}
             newer=self.semantic_week(root,'W49',tampered)
             self.assertEqual(self.refreshed_weekly_path(root),str(trusted.relative_to(root)))
-            self.assertFalse(handoff_module.trusted_weekly_pointer(root,json.loads(newer.read_text())))
+            self.assertFalse(handoff_module.trusted_weekly_pointer(root,newer,json.loads(newer.read_text())))
 
     def test_refresh_handoff_promotes_newest_intact_sealed_package(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -344,8 +344,8 @@ class OperationsDashboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);self.base_repo(root)
             package=self.sealed_package('W49');package['consumer_receipt']={**package['consumer_receipt'],'status':'FAIL'}
-            pointer=json.loads(self.semantic_week(root,'W49',package).read_text())
-            self.assertFalse(handoff_module.trusted_weekly_pointer(root,pointer))
+            path=self.semantic_week(root,'W49',package)
+            self.assertFalse(handoff_module.trusted_weekly_pointer(root,path,json.loads(path.read_text())))
 
     def test_selector_weekly_acceptance_table(self):
         # The Dashboard (scripts/health, S1-pinned) gets the same seal rule through the S1 owner route;
@@ -366,7 +366,7 @@ class OperationsDashboardTests(unittest.TestCase):
                 else:
                     path=self.write_week(root,'W50',pointer=binding,package=package)
                 pointer=json.loads(path.read_text())
-                self.assertEqual(handoff_module.trusted_weekly_pointer(root,pointer),expected)
+                self.assertEqual(handoff_module.trusted_weekly_pointer(root,path,pointer),expected)
                 if expected:
                     self.assertEqual(module.verified_weekly_target(root,pointer)[2],'MATCH')
     def identified_package(self, week, year=2026, freeze='f'*64, sealed=True):
@@ -400,7 +400,7 @@ class OperationsDashboardTests(unittest.TestCase):
                             out['machine_package_sha256']=package['package_sha256']
                         return out
                     path=self.write_week(root,'W49',pointer=pointer,package=package)
-                    self.assertEqual(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())),name=='exact')
+                    self.assertEqual(handoff_module.trusted_weekly_pointer(root,path,json.loads(path.read_text())),name=='exact')
 
     def test_weekly_package_identity_must_be_typed(self):
         # The package side is held to the same types: equal but untyped identities on both sides never match.
@@ -414,7 +414,7 @@ class OperationsDashboardTests(unittest.TestCase):
                 root=Path(tmp);self.base_repo(root)
                 package={**self.identified_package(1,sealed=False),**fields}
                 path=self.write_week(root,'W01',pointer=lambda v,named=named:{**v,**named},package=package)
-                self.assertFalse(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
+                self.assertFalse(handoff_module.trusted_weekly_pointer(root,path,json.loads(path.read_text())))
 
     def test_refresh_handoff_keeps_w49_when_a_w50_pointer_names_w49_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,7 +434,85 @@ class OperationsDashboardTests(unittest.TestCase):
             with self.subTest(binding=binding), tempfile.TemporaryDirectory() as tmp:
                 root=Path(tmp);self.base_repo(root)
                 path=self.write_week(root,'W40') if binding=='byte' else self.semantic_week(root,'W40',self.sealed_package('W40'))
-                self.assertTrue(handoff_module.trusted_weekly_pointer(root,json.loads(path.read_text())))
+                self.assertTrue(handoff_module.trusted_weekly_pointer(root,path,json.loads(path.read_text())))
+
+    WEEKLY='research/api_agent/outputs/weekly'
+
+    def delivery(self, root, folder, year=2026, week=49, package_path=None, **pointer):
+        """One delivery in the producer's own shape: sealed package, pointer beside it, both naming the same week."""
+        package=self.identified_package(week,year=year)
+        where=self.write_json(root,f'{self.WEEKLY}/{folder}/MASTER_MONDAY_MACHINE_PACKAGE.json',package)
+        return self.write_json(root,f'{self.WEEKLY}/{folder}/MASTER_MONDAY_DELIVERY_POINTER.json',{
+            'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','status':'READY','iso_year':year,'iso_week':week,'freeze_sha256':'f'*64,
+            'machine_package_path':package_path or str(where.relative_to(root)),'machine_package_sha256':package['package_sha256'],**pointer})
+
+    # Each case below stands alone in the repository: a neighbour that sorts later would hide a delivery that was let in.
+    def test_the_producers_own_shape_is_latest(self):
+        for folder,year,week in (('2026/W49',2026,49),('2026/W53',2026,53),('2027/W01',2027,1),('2000/W01',2000,1)):
+            with self.subTest(folder), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);only=self.delivery(root,folder,year,week)
+                self.assertEqual(self.refreshed_weekly_path(root),str(only.relative_to(root)))
+
+    def test_a_week_that_does_not_exist_is_never_latest(self):
+        # #2500/8007877705: pointer, package and folder agree with each other, but the calendar has no such week.
+        for folder,year,week in (('2026/W00',2026,0),('2026/W54',2026,54),('2027/W53',2027,53),('2026/W-1',2026,-1),('0/W01',0,1),('0000/W01',0,1),
+                                 ('1999/W01',1999,1),('10000/W01',10000,1),('2026/W01',10**400,1)):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);self.delivery(root,folder,year,week)
+                self.assertIsNone(self.refreshed_weekly_path(root))
+
+    def test_a_delivery_in_another_weeks_folder_is_never_latest(self):
+        # The folder decides which week is newest, so it has to be the week the delivery names.
+        for folder in ('2026/W50','2027/W49','2026/W049','2026/w49','2026/W49/copy','W49','copy/2026/W49','02026/W49','\u0662\u0660\u0662\u0666/W\u0664\u0669',
+                       '2026/W49/MASTER_MONDAY_DELIVERY_POINTER.json',f'2026/W48/{self.WEEKLY}/2026/W49'):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);self.delivery(root,folder)
+                self.assertIsNone(self.refreshed_weekly_path(root))
+        for folder in ('2026/W7','2026/W 7'):
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);self.delivery(root,folder,week=7)
+                self.assertIsNone(self.refreshed_weekly_path(root))
+
+    def test_the_package_is_the_one_beside_the_pointer(self):
+        beside=f'{self.WEEKLY}/2026/W49/MASTER_MONDAY_MACHINE_PACKAGE.json'
+        for name,path in (('other_file',f'{self.WEEKLY}/2026/W49/COPY.json'),('other_folder','research/COPY.json'),('dots',beside.replace('W49/','W49/../W49/')),
+                          ('dot_start','./'+beside),('double_slash',beside.replace('/W49','//W49')),('absolute',None)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                for copy in (f'{self.WEEKLY}/2026/W49/COPY.json','research/COPY.json'):
+                    self.write_json(root,copy,self.identified_package(49))
+                self.delivery(root,'2026/W49',package_path=path or str(root/beside))
+                self.assertIsNone(self.refreshed_weekly_path(root))
+
+    def test_a_link_is_not_a_delivery(self):
+        for linked in ('MASTER_MONDAY_DELIVERY_POINTER.json','MASTER_MONDAY_MACHINE_PACKAGE.json',''):
+            with self.subTest(linked or 'folder'), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);self.delivery(root,'2026/W49')
+                thing=root/self.WEEKLY/'2026/W49'/linked;away=root/'research/elsewhere'     # inside the repository, so only the link is wrong
+                thing.rename(away);thing.symlink_to(away)
+                self.assertIsNone(self.refreshed_weekly_path(root))
+
+    def test_a_package_that_links_to_itself_or_a_pointer_from_elsewhere_is_refused_without_stopping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'repo';self.base_repo(root)
+            trusted=self.delivery(root,'2026/W48',week=48);pointer=self.delivery(root,'2026/W49');value=json.loads(pointer.read_text())
+            package=pointer.with_name('MASTER_MONDAY_MACHINE_PACKAGE.json');package.unlink();package.symlink_to(package)
+            self.assertEqual(self.refreshed_weekly_path(root),str(trusted.relative_to(root)))
+            self.assertFalse(handoff_module.trusted_weekly_pointer(root,Path(tmp)/'elsewhere'/pointer.name,value))
+
+    def test_a_delivery_without_a_week_is_held_to_the_same_places(self):
+        # Older shape, no identity on either side: still trusted, but only as the package beside a pointer in a real week's folder.
+        for folder,path,trusted in (('2026/W33',None,True),('2026/W54',None,False),('2026/W33','research/COPY.json',False)):
+            with self.subTest(folder=folder,path=path), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root);package=self.sealed_package('W33');self.write_json(root,'research/COPY.json',package)
+                pointer=self.write_week(root,folder[5:],package=package,pointer=lambda v:{**v,'machine_package_sha256':package['package_sha256'],**({'machine_package_path':path} if path else {})})
+                self.assertEqual(self.refreshed_weekly_path(root),str(pointer.relative_to(root)) if trusted else None)
+
+    def test_a_repository_reached_through_a_link_still_works(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real=Path(tmp)/'real';self.base_repo(real);newest=self.delivery(real,'2026/W49')
+            link=Path(tmp)/'link';link.symlink_to(real)
+            self.assertEqual(self.refreshed_weekly_path(link),str(newest.relative_to(real)))
 
     def test_incident_resolution_is_append_only_uncapped_and_dashboard_matches(self):
         with tempfile.TemporaryDirectory() as tmp:
