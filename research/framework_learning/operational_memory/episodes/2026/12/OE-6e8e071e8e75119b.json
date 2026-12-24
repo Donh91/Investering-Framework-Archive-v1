@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/learning/compass_outcomes.py",
+    "scripts/learning/shadow_compass_v2_outcomes.py",
+    "tests/learning/test_compass_hourly_admission.py",
+    "tests/learning/test_compass_outcome_end_to_end.py",
+    "tests/learning/test_compass_outcomes.py",
+    "tests/learning/test_shadow_compass_v2_outcomes.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-6e8e071e8e75119b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(kompas): enforce verified hourly input and prospective outcome integrity * test(compass): retain full ancestry with blob-filtered history fetch",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/learning/compass_outcomes.py": "33f85f173761d60c49cf04f6c313576bc01c8e06",
+    "scripts/learning/shadow_compass_v2_outcomes.py": "403fd86da085a3f3b91a8b3096832dd8c38fe4ad",
+    "tests/learning/test_compass_hourly_admission.py": "afb1eb8fa199a2619615ee96ef56c8a04b24d0ab",
+    "tests/learning/test_compass_outcome_end_to_end.py": "32a279d4903eb7621e91eaa31b94585781de4307",
+    "tests/learning/test_compass_outcomes.py": "9afce37e742b6d36ed30a11b53151dc0eb57ec00",
+    "tests/learning/test_shadow_compass_v2_outcomes.py": "f21fd1152c1b536eb40f44992f1bbea9fa3ce041"
+  },
+  "source_commit_sha": "6e8e071e8e75119bc5ee6f7a892714ff94bfce95",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-23T08:50:41+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "Kompas: make Official and Shadow outcomes reject invalid or pre-issuance evidence (#2537)"
+}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import urllib.request
 from datetime import date, datetime, timezone
@@ -26,6 +27,12 @@ CANONICAL_FUND_HEADERS = {
 FUND_SCHEMA_REGISTRY = {
     "BTC": [
         {"schema_id": "FARSIDE_BTC_v1_12F", "tickers": CANONICAL_FUND_HEADERS["BTC"]},
+        {
+            # Source table now labels the same fund TBIT (formerly ARKB).
+            # Preserve the previous registered source schema for old receipts.
+            "schema_id": "FARSIDE_BTC_v2_12F_TBIT",
+            "tickers": CANONICAL_FUND_HEADERS["BTC"][:3] + ["TBIT"] + CANONICAL_FUND_HEADERS["BTC"][4:],
+        },
     ],
     "ETH": [
         {"schema_id": "FARSIDE_ETH_v1_10F", "tickers": CANONICAL_FUND_HEADERS["ETH"]},
@@ -50,7 +57,8 @@ def parse_number(value: str) -> float | None:
     if not match:
         return None
     scale = {"": 1, "K": 1e3, "M": 1e6, "B": 1e9}[match.group(2).upper()]
-    return float(match.group(1)) * scale
+    number = float(match.group(1)) * scale
+    return number if math.isfinite(number) else None
 
 
 def parse_date_label(value: str) -> date | None:
@@ -168,8 +176,6 @@ def parse_table(html: str, asset: str, today_utc: date) -> tuple[list[dict[str, 
             non_date_rows.append(cells)
             continue
         values = [parse_number(cell) for cell in cells[1:]]
-        if not any(value is not None for value in values):
-            continue
         parsed.append({
             "asset": asset,
             "date": parsed_date.isoformat(),
@@ -202,17 +208,20 @@ def decorate(row: dict[str, Any], headers: list[str], header_mode: str) -> dict[
     item = dict(row)
     values = item.pop("values")
     expected_columns = len(headers) - 1
-    if len(values) != expected_columns:
+    if len(values) != expected_columns or len(item["raw_cells"]) != len(headers):
         raise ValueError("COLUMN_COUNT_DRIFT")
     item["headers"] = headers
     item["header_mode"] = header_mode
     item["fund_headers"] = headers[1:-1]
     item["fund_values"] = values[:-1]
     item["reported_total"] = values[-1]
-    item["session_final"] = True
     calculated = sum(value for value in item["fund_values"] if value is not None)
+    if not math.isfinite(calculated):
+        calculated = None
     tolerance = None if item["reported_total"] is None else max(0.2, abs(item["reported_total"]) * 0.01)
-    parity = None if item["reported_total"] is None else abs(calculated - item["reported_total"]) <= tolerance
+    parity = None if tolerance is None else (
+        calculated is not None and abs(calculated - item["reported_total"]) <= tolerance
+    )
     raw_fund_cells = item["raw_cells"][1:-1]
     unknown_cells = [
         {"fund": item["fund_headers"][index], "raw": raw_fund_cells[index]}
@@ -223,7 +232,20 @@ def decorate(row: dict[str, Any], headers: list[str], header_mode: str) -> dict[
     item["total_parity"] = parity
     item["unknown_fund_cells"] = unknown_cells
     item["unknown_fund_cell_count"] = len(unknown_cells)
-    item["unknown_cells_fully_accounted_by_reported_total"] = bool(parity is True)
+    # #1211 D1/D2: parity of the reported subset is not completeness.
+    # No fund-inception metadata is bound to this source schema; absence of
+    # earlier observations cannot establish that a missing value is structural.
+    item["session_final"] = parity is True and not unknown_cells
+    item["unknown_cells_fully_accounted_by_reported_total"] = item["session_final"]
+    if not item["session_final"]:
+        if len(unknown_cells) == len(item["fund_headers"]):
+            item["incomplete_reason"] = "PENDING_ALL_DASH"
+        elif item["reported_total"] is None:
+            item["incomplete_reason"] = "PROVISIONAL_REPORTED_TOTAL_MISSING"
+        elif parity is not True:
+            item["incomplete_reason"] = "PROVISIONAL_TOTAL_PARITY"
+        else:
+            item["incomplete_reason"] = "PROVISIONAL_UNKNOWN_FUND_CELLS"
     return item
 
 
@@ -242,6 +264,7 @@ def main() -> None:
 
     output_rows: list[dict[str, Any]] = []
     history_rows: dict[str, list[dict[str, Any]]] = {}
+    provisional_rows: dict[str, list[dict[str, Any]]] = {}
     source_hashes: dict[str, str] = {}
     errors: list[dict[str, str]] = []
     parity_failed = False
@@ -260,12 +283,17 @@ def main() -> None:
                 raise ValueError("NO_FINALIZED_ROWS")
             decorated = [decorate(row, headers, header_mode) for row in rows]
             decorated.sort(key=lambda row: row["date"])
-            recent = decorated[-max(1, args.history_limit):]
+            # Keep the existing observation window; filtering must not silently
+            # reach back further and materialize older sessions.
+            window = decorated[-max(1, args.history_limit):]
+            provisional_rows[asset] = [row for row in window if not row["session_final"]]
+            recent = [row for row in window if row["session_final"]]
             history_rows[asset] = recent
-            latest = recent[-1]
-            if latest["total_parity"] is False:
+            if any(row["total_parity"] is False for row in window):
                 parity_failed = True
-            output_rows.append(latest)
+            if not recent:
+                raise ValueError("NO_FINALIZED_ROWS")
+            output_rows.append(recent[-1])
         except Exception as exc:
             errors.append({"asset": asset, "error": str(exc)})
 
@@ -282,13 +310,14 @@ def main() -> None:
         "status": status,
         "rows": output_rows,
         "history_rows": history_rows,
+        "provisional_rows": provisional_rows,
         "history_limit": args.history_limit,
         "errors": errors,
         "source_hashes": source_hashes,
         "authority": "SHADOW_ONLY",
         "unknown_cells_are_not_imputed": True,
     }
-    raw_snapshot = (json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    raw_snapshot = (json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
     snapshot_sha = hashlib.sha256(raw_snapshot).hexdigest()
     (args.output_dir / "owner_snapshot.json").write_bytes(raw_snapshot)
     receipt = {

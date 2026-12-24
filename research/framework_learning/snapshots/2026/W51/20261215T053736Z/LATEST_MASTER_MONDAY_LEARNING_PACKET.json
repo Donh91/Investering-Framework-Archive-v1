@@ -1,0 +1,192 @@
+{
+  "authority": "ADVISORY_ONLY",
+  "c5_context": {
+    "as_of_utc": "2026-12-15T05:37:36.929777Z",
+    "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+    "context_sha256": "c77398d81d9a73ac2d4a56ff3a78224a6e453f46886c5b5241917d8ee5aa5e33",
+    "contract": "C5_MM_CONTEXT_v1",
+    "macro": {
+      "as_of_utc": "2026-12-15T03:38:27Z",
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "capture_run_id": "gh-49456258476-1",
+      "context_sha256": "6476dc4a234429712d3d964180c35328c50f773e6c6bf5a50b17e3994c90f6de",
+      "pit_method": "NATIVE_CAPTURE",
+      "ratio_change_3_sessions": 0.003,
+      "scoring_allowed": false,
+      "session_date": "2026-12-11",
+      "source_class": "FRED_CBOE_TERM_STRUCTURE",
+      "source_sha256": "d36c57f09ce4b42890e66c762ff8218af058e08f2e915ee6e7e43be2928fbe33",
+      "status": "AVAILABLE",
+      "term_structure_class": "CONTANGO",
+      "vix_3m_ratio": 0.96
+    },
+    "realized_liquidations": {
+      "as_of_utc": "2026-12-15T03:38:32.727819Z",
+      "assets": {
+        "BTC": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 8023000,
+            "pressure_class": "HIGH",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 1977000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 22038000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 21739000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        },
+        "ETH": {
+          "24h": {
+            "baseline_windows_available": 28,
+            "baseline_windows_required": 28,
+            "long_notional_usd": 7597000,
+            "pressure_class": "HIGH",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 1864000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          },
+          "7d": {
+            "baseline_windows_available": 4,
+            "baseline_windows_required": 4,
+            "long_notional_usd": 20061000,
+            "pressure_class": "NORMAL",
+            "pressure_reason": "OBSERVED_NOTIONAL_VS_TRAILING_MEDIAN",
+            "short_notional_usd": 17072000,
+            "status": "AVAILABLE_LOWER_BOUND"
+          }
+        }
+      },
+      "authority": "CONTEXT_ONLY_NOT_DECISION_OR_SCORING",
+      "capture_run_id": "pfr-49456258476-1",
+      "context_sha256": "f623f5829e07360a915ac97a8192f4c095adbae4d90231248c03ef7ba89b75ce",
+      "pit_method": "NATIVE_CAPTURE",
+      "reason": "OKX_OBSERVED_LOWER_BOUND_NOT_TOTAL_MARKET",
+      "scoring_allowed": false,
+      "source_class": "OKX_REALIZED_CAPTURED_LIQUIDATIONS",
+      "source_sha256": "d20cbb90ecfcc91af8be9f7a172680902c484eda867541851cefab02bf16692e",
+      "status": "AVAILABLE_LOWER_BOUND"
+    },
+    "scoring_allowed": false,
+    "status": "AVAILABLE"
+  },
+  "contract": "MASTER_MONDAY_LEARNING_PACKET_v1",
+  "contradictions": [],
+  "cross_domain_shadow_weekly": {
+    "authority": "ADVISORY_ONLY",
+    "automatic_model_calls": false,
+    "freshness_state": "STALE_MULTI_CYCLE",
+    "hold_reason": null,
+    "lanes": [],
+    "pointer_generated_at_utc": "2026-11-23T18:43:42.637499+00:00",
+    "pointer_week": "2026-W48",
+    "portfolio_execution": false,
+    "reason": "WEEKLY_REVIEW_NOT_MERGED_OR_STALE",
+    "status": "PENDING_REVIEWED_WEEKLY_SNAPSHOT",
+    "week": "2026-W51",
+    "weeks_behind": 3
+  },
+  "current_phase_gate": "PHASE1_SHADOW_UNLESS_SEPARATELY_PROMOTED",
+  "generated_at_utc": "2026-12-15T05:37:36.929777Z",
+  "iso_week": 51,
+  "iso_year": 2026,
+  "live_consumption_allowed": false,
+  "method_improvement_candidates": [],
+  "negative_findings": [],
+  "new_learning": [
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 0,
+      "semantic_identity": "0cb9e5719123b37133743fea99e26574b1c1491cd57f775cfc4f04a01beddb6b",
+      "titles": [
+        "Prospective derivatives.ETH-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 0,
+      "semantic_identity": "117d6037220f5f95fbdb30d0efbc36c61ec01637a79f377a2b81d1b75ca3d544",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 0,
+      "semantic_identity": "14456d13b6b9017fb06824e0c4b36dd59b0a028a35d23fb38e01dc566df53af9",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 0,
+      "semantic_identity": "18f3e8bc86b12082f1b3253f1c9a6c58357ce9552b7b4eaf187cd2c86089f117",
+      "titles": [
+        "Prospective api_intelligence_v2.ethbtc_direct_hourly_close DOWN"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    },
+    {
+      "change": "NEW",
+      "from": null,
+      "matured_outcome_count": 1,
+      "semantic_identity": "201af45ab6c41e9a3d3806609dff50b2e4e9d9e6e2b42d13869c555bc0cfe4af",
+      "titles": [
+        "Prospective derivatives.BTC-USDT-SWAP.mark_price.mark_price RANGE"
+      ],
+      "to": "WAIT_FOR_MORE_PROSPECTIVE_EVIDENCE"
+    }
+  ],
+  "range_context": [],
+  "scientific_status": "FORECAST_SKILL_UNPROVEN",
+  "skill_calibration_advisory": {
+    "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
+    "contract": "WEEKLY_SKILL_CALIBRATION_v1",
+    "evaluated_week": "2026-W50",
+    "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
+    "independent_value_proven": false,
+    "live_execution_allowed": false,
+    "original_owner": "Framework Learning Supervisor / #1157",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W50.json",
+    "source_scorecard_sha256": "b64797b54d6f429944aa026dcd026daf1a0acad65245dd02d23e81e2c5b353e4",
+    "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
+  },
+  "strengthened": [],
+  "weakened": [],
+  "weekly_forensics_authority": "ADVISORY_ONLY",
+  "weekly_forensics_delta": {
+    "authority": "ADVISORY_ONLY",
+    "items": [
+      {
+        "module": "PULLBACK_REENTRY",
+        "reason": "pullback episode eligibility is suspended; descriptive learning may continue but episode creation/maturation must remain blocked",
+        "route": "GOVERNANCE_REVIEW",
+        "severity": "HIGH"
+      },
+      {
+        "module": "CONSUMPTION_HEALTH",
+        "reason": "high-value advisory evidence exists but is intentionally/not yet consumed by Master Monday",
+        "route": "SOURCE_OWNER",
+        "severity": "MEDIUM"
+      }
+    ],
+    "source_iso_week": 50,
+    "source_iso_year": 2026,
+    "source_mode": "FINAL"
+  }
+}

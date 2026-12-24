@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/intraday_execution/shadow_direction_confidence.py",
+    "tests/learning/test_direction_confidence_validator.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-5400f2d38085acba",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "intraday-bound-one-time-main-history-fetch-240",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* diag(intraday): name the git phase that makes canonical main unavailable The Intraday Execution Gate fails on #2486 with PR_LEDGER_BOUNDARY_UNVERIFIED:CANONICAL_MAIN_AUTHORITY_UNAVAILABLE after 60 s in step 7. Any of five git calls could cause it, and the log does not say which. On OSError or TimeoutExpired, the nested git helper of require_canonical_main_commit now prints one stderr line and re-raises: CANONICAL_MAIN_GIT_FAILURE phase=<ls-remote|rev-parse|cat-file|fetch|rev-list|other> kind=<class> It prints no stderr, URLs or paths. The outcome is unchanged: the caller still raises CANONIC",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/intraday_execution/shadow_direction_confidence.py": "69d79a042ba44e049a8177f24cb2ebde854f07f3",
+    "tests/learning/test_direction_confidence_validator.py": "73a91224d6a7605b8c92fcacef8253ada9e04b53"
+  },
+  "source_commit_sha": "5400f2d38085acba02f3c61c49b3db4708b13f06",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-10T09:16:28Z",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "fix(intraday): bound the one-time main history fetch at 240 s (native gate) (#2487)"
+}

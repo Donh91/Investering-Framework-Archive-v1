@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/governance/s1_root_verdict_v1.py",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "tests/governance/test_s1_root_verdict_v1.py",
+    "tests/governance/test_s1_tick_brief_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-03d23d3c57933711",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "BUILD",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Refs #2320 and #1156. Shadow only; next_action stays NONE. Recompute the dependent integrity pins without changing release authority.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "be901d73a76b613703e174a933db1528482d9a81",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "572f947c3588e7b17934793c1d83cb9996acc130",
+    "scripts/governance/s1_root_verdict_v1.py": "7b730692f2dfb8b58cf8c79d525e18e93b67e665",
+    "scripts/governance/s1_tick_brief_v1.py": "5b439b5045cd824b4f6b4f087842b49513298253",
+    "tests/governance/test_s1_root_verdict_v1.py": "c8499a9775fc9ed263ddb9edee6343dc7ab9ac0b",
+    "tests/governance/test_s1_tick_brief_v1.py": "575c53b92863e2dff2477d978ccab11cecaaa026"
+  },
+  "source_commit_sha": "03d23d3c579337114bf5a0b0882e500f5b92c64d",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-22T14:42:00+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1: bind shadow readback to published decisions (#2536)"
+}
