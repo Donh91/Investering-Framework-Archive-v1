@@ -654,6 +654,37 @@ def _can_cache_immutable_git_object(args: tuple[str, ...]) -> bool:
     return False
 
 
+def _publication_by_deadline(git, commit: str, available_by: datetime) -> str | None:
+    """First qualifying first parent in Git order, including an exact deadline."""
+    deadline = available_by.timestamp()
+    # Caller has already verified the full canonical main chain. Try a short
+    # walk for a recent publication. A miss always requires the complete walk
+    # at this depth, before considering a shallow fetch. Never cache either.
+    prefix_max = 128
+    for limit in ((f"--max-count={prefix_max}",), ()):
+        history = git("rev-list", "--first-parent", "--timestamp", *limit, commit)
+        if history.returncode:
+            raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
+        selected = None
+        for line in history.stdout.splitlines():
+            match = re.fullmatch(r"([0-9]{1,20}) ([0-9a-f]{40})", line)
+            if not match:
+                raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
+            if selected is None and int(match[1]) <= deadline:
+                selected = match[2]
+        if selected is not None:
+            if limit:
+                # The earlier main-admission check may have preceded an object loss.
+                # Walk the full first-parent chain without transferring its timestamps.
+                count = git("rev-list", "--first-parent", "--count", commit)
+                if (count.returncode
+                        or not re.fullmatch(r"[1-9][0-9]{0,19}\n?", count.stdout)
+                        or len(history.stdout.splitlines()) != min(prefix_max, int(count.stdout))):
+                    raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
+            return selected
+    return None
+
+
 def exact_hourly_close_at_commit(
     root: Path, commit: str, due: datetime, target: str,
     *, available_by: datetime | None = None, observed_at: datetime | None = None,
@@ -694,11 +725,7 @@ def exact_hourly_close_at_commit(
             for deepen in (0, 128, 512, 2048, 8192):
                 if deepen and git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", f"--deepen={deepen}", "origin", commit).returncode:
                     raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNAVAILABLE")
-                history = git("rev-list", "--first-parent", "--timestamp", commit)
-                if history.returncode:
-                    raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
-                candidates = [line.split() for line in history.stdout.splitlines()]
-                selected = next((sha for stamp, sha in candidates if int(stamp) <= available_by.timestamp()), None)
+                selected = _publication_by_deadline(git, commit, available_by)
                 if selected:
                     break
                 shallow = git("rev-parse", "--is-shallow-repository")
