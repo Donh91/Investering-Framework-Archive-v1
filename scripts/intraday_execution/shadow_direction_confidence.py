@@ -672,6 +672,14 @@ def _publication_by_deadline(git, commit: str, available_by: datetime) -> str | 
             if selected is None and int(match[1]) <= deadline:
                 selected = match[2]
         if selected is not None:
+            if limit:
+                # The earlier main-admission check may have preceded an object loss.
+                # Walk the full first-parent chain without transferring its timestamps.
+                count = git("rev-list", "--first-parent", "--count", commit)
+                if (count.returncode
+                        or not re.fullmatch(r"[1-9][0-9]{0,19}\n?", count.stdout)
+                        or int(count.stdout) < len(history.stdout.splitlines())):
+                    raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
             return selected
     return None
 
