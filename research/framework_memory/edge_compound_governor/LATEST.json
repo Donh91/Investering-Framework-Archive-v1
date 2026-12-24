@@ -17,23 +17,14 @@
   "decision": "FALSIFY",
   "decision_reason": "Resolve deterministic integrity/cohort blockers before scoring or external interpretation.",
   "deltas": [
-    "m6_event_count:783->798",
-    "feature_row_count:809->824",
-    "pit_verified_feature_rows:766->780",
-    "pit_unverified_feature_rows:43->44",
-    "matured_event_counts.14d:613->615",
-    "matured_event_counts.24h:766->783",
-    "matured_event_counts.30d:393->410",
-    "matured_event_counts.7d:704->718",
-    "M6_FAMILY_OR_COHORT_LINEAGE_CHANGED",
-    "M6_MATURED_PAYLOAD_INTEGRITY_CHANGED"
+    "unknown_horizon_counts.7d:0->1"
   ],
   "external_routing": {
     "automatic_dispatch": false,
     "claude_recommended": false,
     "sol_recommended": false
   },
-  "generated_at_utc": "2026-12-24T09:00:43.870898Z",
+  "generated_at_utc": "2026-12-24T09:18:38.379814Z",
   "material_delta": true,
   "prior_false_bootstrap_supersession": null,
   "rules": {
@@ -42,7 +33,7 @@
     "raw_external_output_canonical": false,
     "warning_is_sell": false
   },
-  "semantic_fingerprint": "c16ab684ceb6bc9cdf4501bde5c74d615c38ad9d9599b1ddbc3aad1f04646332",
+  "semantic_fingerprint": "f3b4f8d30de8b5eef55082f450c48f1f8f524d5ee2570d4d16cc7a758917ffac",
   "semantic_state": {
     "blockers": [
       "M6_EVENT_CHRONOLOGY_FAMILY_OR_COHORT_INVALID",
@@ -106,14 +97,14 @@
       "24h": 0,
       "30d": 0,
       "72h": 0,
-      "7d": 0
+      "7d": 1
     },
     "verified_independent_adverse_family_count": null
   },
   "source_bindings": {
     "calibration": {
       "path": "research/framework_memory/action_compass_calibration/LATEST_EXIT_WARNING_CALIBRATION.json",
-      "sha256": "33b29c25d93608c4ba9af59fb7088ef12cc01522cd917ba0d8be78c8d33f6c93",
+      "sha256": "b69c001ae7b7c689d1dbbd0ee83e5cd783793134aa1d046832378dbb0c971362",
       "status": "PASS"
     },
     "compass_freeze": {
@@ -140,7 +131,7 @@
     },
     "m6_events": {
       "path": "research/framework_memory/m6_warning_events/LATEST.json",
-      "sha256": "3093e1ddda7f3627fe2f5d25f36bab029b2833092a91b2369ec919e535bcc40b",
+      "sha256": "9229538d4a08185f318186cb86a9950fb2bf48bbe4eda3f98d8ffd5d73f140d0",
       "status": "PASS"
     },
     "task15_gate": {
