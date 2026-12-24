@@ -1,0 +1,198 @@
+{
+  "authority": "RESEARCH_ONLY_NON_CANONICAL",
+  "canonical_effect": false,
+  "collection_route": "SITUATION_ROOM_STATIC_DATED_OWNER_v1",
+  "contract": "SITUATION_ROOM_DAILY_OWNER_v1",
+  "current_unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-24T14:52:46Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-24T06:00:18.064000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 142122,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:46Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:47Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "dc7da3cb376667b70905ec511b0a864d0a30d34a0146d606232e1fd981e64559",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-24"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "US and China extend trade truce six months as chip curbs persist \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-24",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ],
+  "daily_result": "MATERIAL_CATALYSTS_FOUND",
+  "detection_time_utc": "2026-12-24T14:52:46Z",
+  "events": [
+    {
+      "affected_framework_lanes": [
+        "CATALYST_NEWS",
+        "MACRO_RISK",
+        "CRYPTO_POLICY"
+      ],
+      "catalyst_subtype": "REGULATORY_CATALYST",
+      "causal_authority": "NONE",
+      "classification": "STRUCTURAL",
+      "confidence": "HIGH_PRIMARY_SOURCE",
+      "detection_time_utc": "2026-12-24T14:52:46Z",
+      "event_family_id": "EVF_16e37cb0619d8a2a",
+      "event_id": "EVT_acae0fd4e2625f3f99c2",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-23T18:30:00Z",
+      "expected_duration": "WEEKS_TO_MONTHS",
+      "source_receipts": [
+        {
+          "bytes": 64982,
+          "error_class": null,
+          "fetched_at_utc": "2026-12-24T14:52:47Z",
+          "http_status": 200,
+          "retrieval_end_utc": "2026-12-24T14:52:48Z",
+          "role": "PRIMARY",
+          "sha256": "4ed25266acb9b472349feb2f7998be771d3734bdf7cdcd2af20a721368272ada",
+          "source_id": "TREASURY",
+          "status": "PASS",
+          "url": "https://home.treasury.gov/news/press-releases/sb0721/"
+        }
+      ],
+      "title": "Treasury Issues GENIUS Act Final Rule Providing Clarity for State-level Regulatory Regimes and Establishing a Transitional Safe Harbor",
+      "verification_status": "PRIMARY_SOURCE_VERIFIED"
+    }
+  ],
+  "market_reaction_observations": [],
+  "market_reaction_separate_from_event": true,
+  "market_state_effect": false,
+  "observation_date_utc": "2026-12-24",
+  "portfolio_effect": false,
+  "retrieval": {
+    "dynamic_archive_shell_not_required": true,
+    "situation_room_archive_url": "https://situationroom.space/briefings",
+    "situation_room_daily_url": "https://situationroom.space/briefing/2026-12-24",
+    "strategy": "DETERMINISTIC_STATIC_DAILY_BRIEFING"
+  },
+  "retroactive_candidate_eligibility": false,
+  "run_id": "SRDO_9de84a602c4e4923",
+  "run_status": "PASS",
+  "shared_row_tournament_eligible": false,
+  "situation_room_role": "DISCOVERY_ONLY",
+  "source_coverage": {
+    "primary_pass": 6,
+    "primary_total": 6,
+    "receipts": [
+      {
+        "bytes": 142122,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:46Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:46Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "dc7da3cb376667b70905ec511b0a864d0a30d34a0146d606232e1fd981e64559",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-24"
+      },
+      {
+        "bytes": 96181,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:47Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:47Z",
+        "role": "PRIMARY",
+        "sha256": "49be73af1da774fb78ae959e331e54082ba5fef2522331405ad01c04fd5a263d",
+        "source_id": "SEC",
+        "status": "PASS",
+        "url": "https://www.sec.gov/newsroom/press-releases"
+      },
+      {
+        "bytes": 67131,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:47Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:47Z",
+        "role": "PRIMARY",
+        "sha256": "03a4ae1a732150321d78835a807602ba7ff3f269bef06f77ed2092fe5b8788d3",
+        "source_id": "TREASURY",
+        "status": "PASS",
+        "url": "https://home.treasury.gov/news/press-releases"
+      },
+      {
+        "bytes": 60916,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:48Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:48Z",
+        "role": "PRIMARY",
+        "sha256": "be59cf429fc42e35952796dc92ec6041acf856d95bc55ebd1b6b582ae30a2437",
+        "source_id": "OCC",
+        "status": "PASS",
+        "url": "https://www.occ.gov/news-events/index-news-events.html"
+      },
+      {
+        "bytes": 264604,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:48Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:48Z",
+        "role": "PRIMARY",
+        "sha256": "1f2657c28f778f28377977b6b423883170b6caff5fd201b2ddfa420e4f1de879",
+        "source_id": "WHITE_HOUSE",
+        "status": "PASS",
+        "url": "https://www.whitehouse.gov/news/"
+      },
+      {
+        "bytes": 64747,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:48Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:48Z",
+        "role": "PRIMARY",
+        "sha256": "5cb4006e0ba7f16127a61ee5e422620d498ca9b9210c6a6068bec9eb81eb97ad",
+        "source_id": "CFTC",
+        "status": "PASS",
+        "url": "https://www.cftc.gov/PressRoom/PressReleases"
+      },
+      {
+        "bytes": 87548,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:48Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:48Z",
+        "role": "PRIMARY",
+        "sha256": "c8b522d14ae132559a2d7c1d357516305b75ce45a6e163d9b3c2fa15e2536d2b",
+        "source_id": "FEDERAL_RESERVE",
+        "status": "PASS",
+        "url": "https://www.federalreserve.gov/newsevents/pressreleases.htm"
+      }
+    ]
+  },
+  "unresolved_candidates": [],
+  "unverified_discoveries": [
+    {
+      "detection_time_utc": "2026-12-24T14:52:46Z",
+      "event_time_precision": "TIMESTAMP",
+      "event_time_utc": "2026-12-24T06:00:18.064000Z",
+      "source_id": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 142122,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-24T14:52:46Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-24T14:52:47Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "dc7da3cb376667b70905ec511b0a864d0a30d34a0146d606232e1fd981e64559",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-24"
+      },
+      "source_role": "DISCOVERY_ONLY",
+      "title": "US and China extend trade truce six months as chip curbs persist \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-24",
+      "verification_status": "DISCOVERY_UNVERIFIED"
+    }
+  ]
+}
