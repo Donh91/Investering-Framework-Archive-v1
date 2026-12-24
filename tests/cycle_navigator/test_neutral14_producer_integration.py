@@ -1,5 +1,5 @@
 """Native offline regressions for original weekly neutral14 producer integration.
-Synthetic fixtures only. No native credentials, remote writes or live issuance."""
+Synthetic fixtures and original timestamped log excerpts. No native credentials, remote writes or live issuance."""
 from __future__ import annotations
 import copy,hashlib,json,sys,types,os,tempfile,subprocess,time,re,unittest
 from datetime import datetime,timezone
@@ -124,6 +124,79 @@ def _enabled_git_controls():
    except lineage.__dict__["LineageError"] as e:assert str(e)=="ENABLED_OWNER_GUARD_REQUIRED";print("REJECT_ENABLED_MISSING_OWNER_GUARD")
  
 class Neutral14ProducerIntegrationTests(unittest.TestCase):
+ def test_native_source_readback_excludes_adjacent_step_fetch(self):
+  # Original timestamped GitHub log excerpt, run46327664875/job141550091694.
+  # Native attempt-1 step clocks are exact API values (second resolution);
+  # no market payload, source reconstruction or issuance authority.
+  step=lambda name,start,end:{"name":name,"status":"completed","conclusion":"success","started_at":"2026-11-30T"+start+"Z","completed_at":"2026-11-30T"+end+"Z"}
+  job={"steps":[step("Run actions/checkout@v4","00:14:14","00:14:59"),step("Run actions/upload-artifact@v4","00:15:06","00:15:07"),step("Commit compact hourly sequence with verified readback","00:15:07","00:15:13"),step("Catch up immutable Challenger A SHADOW after hourly main readback","00:15:13","00:15:14")]}
+  lines=["2026-11-30T00:14:59.9218410Z [command]/usr/bin/git log -1 --format=%H",
+   "2026-11-30T00:14:59.9241844Z 27db14a24712066312d9826998ef247187d301b5",
+   "2026-11-30T00:15:06.7369468Z SHA256 digest of uploaded artifact zip is d7ee4c675c250990df6b2bc259d9d8217c638b17af20314f3ff47e6f8aabaaf3",
+   "2026-11-30T00:15:07.0937478Z Artifact hourly-sequence-source-evidence-46327664875-1.zip successfully finalized. Artifact ID 15336711469",
+   "2026-11-30T00:15:07.0938682Z Artifact hourly-sequence-source-evidence-46327664875-1 has been successfully uploaded! Final size is 10513 bytes. Artifact ID is 15336711469",
+   "2026-11-30T00:15:07.1070275Z ##[group]Run git config user.name 'framework-data-bot'",
+   "2026-11-30T00:15:07.1122217Z ##[endgroup]",
+   "2026-11-30T00:15:09.8015610Z  * branch                  main       -> FETCH_HEAD",
+   "2026-11-30T00:15:13.1006086Z    27db14a247..084b7e3c14  HEAD -> main",
+   "2026-11-30T00:15:13.4600955Z  * branch                  main       -> FETCH_HEAD",
+   "2026-11-30T00:15:13.4803992Z ##[group]Run set -euo pipefail",
+   "2026-11-30T00:15:13.4804324Z \x1b[36;1mset -euo pipefail\x1b[0m",
+   "2026-11-30T00:15:13.4862109Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}",
+   "2026-11-30T00:15:13.4864744Z ##[endgroup]",
+   "2026-11-30T00:15:13.8616921Z  * branch                  main       -> FETCH_HEAD",
+   "2026-11-30T00:15:14.2731446Z  * branch                  main       -> FETCH_HEAD"]
+  def check(raw=lines,meta=job,commit="084b7e3c14dfe18a70640cd082bfc63485bb1665"):
+   return transport.parse_native_source_log(("\n".join(raw)+"\n").encode(),job=meta,run_id=46327664875,commit_sha=commit)
+  self.assertEqual(check()["readback"]["fetch_observed"],"2026-11-30T00:15:13.460095Z")
+  # Missing exact boundaries, missing source readback with later fetch still
+  # present, duplicate real readback, mismatched push and wrong clock all fail.
+  for i in (5,6,9,10,11,12,13):
+   with self.subTest(missing=i),self.assertRaises(transport.NativeEvidenceError):check(lines[:i]+lines[i+1:])
+  duplicate=lines[:10]+[lines[9].replace("13.4600955","13.4700955")]+lines[10:]
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_READBACK"):check(duplicate)
+  duplicate_push=lines[:9]+[lines[8].replace("13.1006086","13.1106086")]+lines[9:]
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_PUSH"):check(duplicate_push)
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_PUSH_COMMIT"):check(commit="f"*40)
+  fake=lines[:10]+[lines[10].replace("13.4803992","13.4703992")]+lines[10:]
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_READBACK"):check(fake)
+  complete_fake=lines[:10]+[x.replace("13.48","13.47") for x in lines[10:14]]+[lines[9].replace("13.4600955","13.4790955")]+lines[10:]
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_READBACK"):check(complete_fake)
+  wrong=copy.deepcopy(job);wrong["steps"][3]["started_at"]="2026-11-30T00:15:14Z"
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_READBACK"):check(meta=wrong)
+  failed=copy.deepcopy(job);failed["steps"][2]["conclusion"]="failure"
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_STEP_ID"):check(meta=failed)
+ def test_native_source_readback_allows_three_real_steps_same_second(self):
+  # Original authenticated run45914921260/job140231743639, exact step clocks
+  # and source/successor group excerpts. Three actual groups share 00:09:03Z.
+  step=lambda name,start,end:{"name":name,"status":"completed","conclusion":"success","started_at":"2026-11-27T"+start+"Z","completed_at":"2026-11-27T"+end+"Z"}
+  job={"steps":[step("Run actions/checkout@v4","00:08:01","00:08:54"),step("Run actions/upload-artifact@v4","00:08:57","00:08:58"),step("Commit compact hourly sequence with verified readback","00:08:58","00:09:03"),step("Catch up immutable Challenger A SHADOW after hourly main readback","00:09:03","00:09:03"),step("Preflight actual newly completed owner hour","00:09:03","00:09:03"),step("Publish updated hourly observations to Cycle Navigator Pages","00:09:03","00:09:05")]}
+  lines=["2026-11-27T00:08:54.0522431Z [command]/usr/bin/git log -1 --format=%H",
+   "2026-11-27T00:08:54.0559822Z c78036920e9d70291289971fbabe8eee275eadee",
+   "2026-11-27T00:08:58.0799472Z SHA256 digest of uploaded artifact zip is fdd1ba11f68660aed1b2fbdd387e538fc098d9b3a7dcd9fef96df892bf8fa792",
+   "2026-11-27T00:08:58.4595624Z Artifact hourly-sequence-source-evidence-45914921260-1.zip successfully finalized. Artifact ID 15162285192",
+   "2026-11-27T00:08:58.4597014Z Artifact hourly-sequence-source-evidence-45914921260-1 has been successfully uploaded! Final size is 10470 bytes. Artifact ID is 15162285192",
+   "2026-11-27T00:08:58.4748008Z ##[group]Run git config user.name 'framework-data-bot'",
+   "2026-11-27T00:08:58.4794517Z ##[endgroup]",
+   "2026-11-27T00:09:03.1216887Z    c78036920e..2df0174f80  HEAD -> main",
+   "2026-11-27T00:09:03.4093029Z  * branch                  main       -> FETCH_HEAD",
+   "2026-11-27T00:09:03.4338268Z ##[group]Run set -euo pipefail",
+   "2026-11-27T00:09:03.4338676Z \u001b[36;1mset -euo pipefail\u001b[0m",
+   "2026-11-27T00:09:03.4407630Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}",
+   "2026-11-27T00:09:03.4410833Z ##[endgroup]",
+   "2026-11-27T00:09:03.4532837Z ##[group]Run set -euo pipefail",
+   "2026-11-27T00:09:03.4533189Z \u001b[36;1mset -euo pipefail\u001b[0m",
+   "2026-11-27T00:09:03.4569272Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}",
+   "2026-11-27T00:09:03.4572284Z ##[endgroup]",
+   "2026-11-27T00:09:03.5978789Z ##[group]Run set -euo pipefail",
+   "2026-11-27T00:09:03.5979122Z \u001b[36;1mset -euo pipefail\u001b[0m",
+   "2026-11-27T00:09:03.6017399Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}",
+   "2026-11-27T00:09:03.6023265Z ##[endgroup]"]
+  receipt=transport.parse_native_source_log(("\n".join(lines)+"\n").encode(),job=job,run_id=45914921260,commit_sha="2df0174f80b8809968619ea3024a1f9e3e4c56f5")
+  self.assertEqual(receipt["readback"]["fetch_observed"],"2026-11-27T00:09:03.409302Z")
+  # Losing an entire authentic next group is also an ambiguity, not a PASS.
+  with self.assertRaisesRegex(transport.NativeEvidenceError,"SOURCE_GIT_READBACK"):
+   transport.parse_native_source_log(("\n".join(lines[:13]+lines[17:])+"\n").encode(),job=job,run_id=45914921260,commit_sha="2df0174f80b8809968619ea3024a1f9e3e4c56f5")
  def test_native_sibling_detached_commit_and_rebase(self):
   # Native checkout by SHA emits "detached HEAD"; a rebase may change that SHA.
   # The pre-push marker is log evidence, not an independently retained object.

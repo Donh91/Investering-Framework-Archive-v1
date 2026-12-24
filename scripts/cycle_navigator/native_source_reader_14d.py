@@ -234,7 +234,38 @@ def parse_native_source_log(raw,*,job,run_id,commit_sha):
  t1,m1=one(u,re.escape("Artifact "+name)+r" has been successfully uploaded! Final size is ([1-9]\d*) bytes\. Artifact ID is ([1-9]\d*)","SOURCE_ARTIFACT_UPLOAD")
  t2,m2=one(u,re.escape("Artifact "+name)+r"\.zip successfully finalized\. Artifact ID ([1-9]\d*)","SOURCE_ARTIFACT_FINALIZED")
  need(t0<=t2<=t1 and m1[2]==m2[1],"SOURCE_ARTIFACT_UPLOAD_CONFLICT")
- p=within("Commit compact hourly sequence with verified readback")
+ # Actions job metadata clocks are second-resolution; adjacent steps can share
+ # that second. Bind actual runtime output to this step's authenticated log group,
+ # not the overlap from the conservative _step clock tolerance.
+ source_step="Commit compact hourly sequence with verified readback"
+ a,b=_step(job,source_step)
+ starts=[i for i,(t,line) in enumerate(parsed) if a<=t<min(b,a+timedelta(seconds=1)) and line=="##[group]Run git config user.name 'framework-data-bot'"]
+ need(len(starts)==1,"SOURCE_GIT_READBACK")
+ start=starts[0]
+ next_groups=[i for i in range(start+1,len(parsed)) if parsed[i][1].startswith("##[group]Run ")]
+ need(bool(next_groups),"SOURCE_GIT_READBACK")
+ stop=next_groups[0]
+ steps=job.get("steps",[])
+ step_index=next(i for i,x in enumerate(steps) if x.get("name")==source_step)
+ following=[x for x in steps[step_index+1:] if x.get("conclusion")!="skipped"]
+ need(bool(following),"SOURCE_GIT_READBACK")
+ next_start=utc(following[0].get("started_at"))
+ need(a<=next_start and next_start<=parsed[stop][0]<next_start+timedelta(seconds=1),"SOURCE_GIT_READBACK")
+ # A bare inserted group header cannot truncate a real readback. The
+ # successor must be a complete Actions script-echo group. Multiple genuine
+ # steps may share the same coarse second, so preserve raw line order.
+ # Match every ordinary subsequent step that starts in this second, rather
+ # than require one group. An extra complete counterfeit group is ambiguous.
+ simultaneous=[x for x in following if utc(x.get("started_at"))==next_start]
+ simultaneous_groups=[i for i in next_groups if next_start<=parsed[i][0]<next_start+timedelta(seconds=1)]
+ need(len(simultaneous_groups)==len(simultaneous),"SOURCE_GIT_READBACK")
+ successor_end=next_groups[1] if len(next_groups)>1 else len(parsed)
+ successor=parsed[stop+1:successor_end]
+ successor_ends=[i for i,(_,line) in enumerate(successor) if line=="##[endgroup]"]
+ need(len(successor_ends)==1 and successor_ends[0]>0 and successor[0][1]==parsed[stop][1][len("##[group]Run "):] and any(line.startswith("shell: ") for _,line in successor[:successor_ends[0]]),"SOURCE_GIT_READBACK")
+ ends=[i for i in range(start+1,stop) if parsed[i][1]=="##[endgroup]"]
+ need(len(ends)==1 and parsed[start][0]<parsed[ends[0]][0],"SOURCE_GIT_READBACK")
+ p=[(t,line) for t,line in parsed[ends[0]+1:stop] if a<=t<=b]
  # Actual git output (not echoed shell script).
  push_at,push=one(p,r"\s+[a-f0-9]{7,40}\.\.([a-f0-9]{7,40})\s+HEAD -> main","SOURCE_GIT_PUSH")
  need(commit_sha.startswith(push[1]),"SOURCE_GIT_PUSH_COMMIT")
