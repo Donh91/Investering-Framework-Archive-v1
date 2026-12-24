@@ -452,6 +452,129 @@ class WindowContractTest(unittest.TestCase):
                     self.assertLess(reasons.index(a), reasons.index(b), (a, b, window))
                     self.assertNotEqual(rows[window]["reason"], b, (a, b, window))
 
+    def test_owner_freshness_large_json_integer_fails_closed(self):
+        value = synthetic_healthy_input()
+        source = value["data_health"]["source_health"]["hourly_market"]["freshness"]
+        source["pointer_freshness"]["max_age_seconds"] = 10 ** 400
+        result = wc.window_status(json.loads(json.dumps(seal(value))))
+        self.assertIn("POINTER_FRESHNESS_MAX_AGE_UNAVAILABLE",
+                      result["diagnostics"]["owner_freshness_reasons"])
+        for row in result["rows"].values():
+            self.assertIn("SOURCE_STALE_OR_UNAVAILABLE", row["reasons"])
+            self.assertIsNone(row["bull"])
+            self.assertIsNone(row["bear"])
+        self.assertFalse(result["publication_allowed"])
+
+    def test_rotation_large_json_integer_is_unavailable_without_error(self):
+        value = synthetic_healthy_input()
+        rotation = value["market"]["altseason"]["blockchaincenter"]["90d"]
+        rotation["published_score"] = 10 ** 400
+        result = wc.window_status(json.loads(json.dumps(seal(value))))
+        self.assertIn("ROTATION_90D_NOT_CURRENT", result["rows"]["14_20d"]["reasons"])
+        self.assertIsNone(result["probability"])
+        self.assertFalse(result["publication_allowed"])
+
+    # Where a number is read, and what must follow when it is not a usable one.
+    NUMBERS = (
+        *((("data_health", "source_health", "hourly_market", "freshness", lane, "max_age_seconds"), lane)
+          for lane in ("pointer_freshness", "retrieval_freshness", "session_coverage_freshness",
+                       "source_observation_freshness")),
+        (("market", "altseason", "blockchaincenter", "90d", "published_score"), "ROTATION"),
+        *((("market", "spot_hourly", *at), "PRICE")
+          for at in (("BTCUSDT", "close"), ("ETHUSDT", "close"), ("ETHBTC", "close"),
+                     ("BTCUSDT", "return_1h_pct"), ("ETHUSDT", "return_1h_pct"))),
+        *((("market", "derivatives_hourly", key), "POSITIONING")
+          for key in ("btc_open_interest", "eth_open_interest", "btc_oi_change_1h_pct", "eth_oi_change_1h_pct")),
+        *((("market", "current_breadth", key), "PARTICIPATION") for key in ("advance_ratio", "constituent_count")),
+        (("market", "macro", "SYNTHETIC_SERIES", "value"), "REGIME"),
+    )
+
+    def with_value(self, at, bad, reseal=True):
+        d = synthetic_healthy_input()
+        place = d
+        for key in at[:-1]:
+            place = place[key]
+        self.assertIn(at[-1], place)
+        place[at[-1]] = bad
+        if reseal:
+            seal(d)
+        return d
+
+    def assert_no_number_anywhere(self, out):
+        self.assertEqual(("UNAVAILABLE", None, False, False, False),
+                         (out["status"], out["probability"], out["scientific_admission"],
+                          out["production_authority"], out["publication_allowed"]))
+        self.assertEqual(set(WINDOWS), set(out["rows"]))
+        for row in out["rows"].values():
+            self.assertEqual(("UNAVAILABLE", None, None), (row["status"], row["bull"], row["bear"]))
+
+    def assert_only_this_one_is_refused(self, out, owner):
+        lanes = [f"{owner.upper()}_MAX_AGE_UNAVAILABLE"] if owner.endswith("freshness") else []
+        self.assertEqual(lanes, out["diagnostics"]["owner_freshness_reasons"])
+        self.assertEqual(owner == "ROTATION", "ROTATION_90D_NOT_CURRENT" in out["rows"]["14_20d"]["reasons"])
+        self.assertEqual({owner} & set(wc.FAMILY_NAMES),
+                         {f for f, state in out["family_states"].items() if state == INVALID})
+
+    def test_a_number_too_large_for_a_float_is_no_number(self):
+        with self.assertRaises(OverflowError):
+            float(10 ** 400)
+        for at, owner in self.NUMBERS:
+            for bad in (10 ** 400, -10 ** 400, True, "7", None, [7]):
+                with self.subTest(at=at[-2:], bad=str(bad)[:6]):
+                    d = self.with_value(at, bad)
+                    before = copy.deepcopy(d)
+                    out = wc.window_status(d)
+                    self.assertEqual(before, d)
+                    self.assert_no_number_anywhere(out)
+                    self.assertNotIn("INPUT_BINDING_INVALID", out["rows"]["1_3d"]["reasons"])
+                    self.assert_only_this_one_is_refused(out, owner)
+
+    def test_nan_and_infinity_cannot_be_sealed_and_stay_unavailable(self):
+        for at, owner in self.NUMBERS:
+            for bad in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(at=at[-2:], bad=bad):
+                    out = wc.window_status(self.with_value(at, bad, reseal=False))
+                    self.assert_no_number_anywhere(out)
+                    self.assertEqual("INPUT_BINDING_INVALID", out["rows"]["1_3d"]["reason"])
+                    self.assert_only_this_one_is_refused(out, owner)
+
+    def test_a_number_just_outside_its_bound_is_refused_and_on_it_is_not(self):
+        lane = ("data_health", "source_health", "hourly_market", "freshness", "pointer_freshness", "max_age_seconds")
+        age = 78 * 60                                       # pointer 09:12:00Z, issue clock 10:30:00Z
+        for maximum, reasons in ((age, []), (age - 1, ["POINTER_FRESHNESS_STALE"]),
+                                 (0, ["POINTER_FRESHNESS_STALE", "PACKET_TIMESTAMP_STALE"]),
+                                 (-1, ["POINTER_FRESHNESS_MAX_AGE_UNAVAILABLE"])):
+            out = wc.window_status(self.with_value(lane, maximum))
+            self.assertEqual(reasons, out["diagnostics"]["owner_freshness_reasons"], maximum)
+        ahead = self.with_value(lane[:-1] + ("timestamp",), "2026-12-08T10:30:01Z")
+        self.assertEqual(["POINTER_FRESHNESS_STALE"], wc.window_status(ahead)["diagnostics"]["owner_freshness_reasons"])
+        for at, family, good, bad in (
+                (("market", "spot_hourly", "BTCUSDT", "close"), "PRICE", 1e-9, 0),
+                (("market", "derivatives_hourly", "btc_open_interest"), "POSITIONING", 1, 0.0),
+                (("market", "current_breadth", "advance_ratio"), "PARTICIPATION", 1, 1.0000001),
+                (("market", "current_breadth", "advance_ratio"), "PARTICIPATION", 0, -0.0000001),
+                (("market", "current_breadth", "constituent_count"), "PARTICIPATION", 1, 100.0)):
+            self.assertEqual(READY, wc.window_status(self.with_value(at, good))["family_states"][family], (at, good))
+            self.assertEqual(INVALID, wc.window_status(self.with_value(at, bad))["family_states"][family], (at, bad))
+
+    def test_the_largest_ordinary_number_still_counts(self):
+        for bad in (10 ** 308, 1e308, 10800, 10800.0):
+            out = wc.window_status(self.with_value(self.NUMBERS[0][0], bad))
+            self.assertEqual([], out["diagnostics"]["owner_freshness_reasons"])
+
+    def test_a_status_that_is_not_text_is_not_pass(self):
+        deep = []
+        for _ in range(50000):
+            deep = [deep]
+        freshness = ("data_health", "source_health", "hourly_market", "freshness")
+        for bad in (10 ** 5000, deep, ["PASS"], True):
+            for at, reason in ((freshness + ("status",), "OWNER_FRESHNESS_STATUS_NOT_PASS"),
+                               (freshness + ("pointer_freshness", "status"), "POINTER_FRESHNESS_STALE")):
+                with self.subTest(at=at[-2:], kind=type(bad).__name__):
+                    out = wc.window_status(self.with_value(at, bad, reseal=False))
+                    self.assert_no_number_anywhere(out)
+                    self.assertEqual([reason], out["diagnostics"]["owner_freshness_reasons"])
+
     def test_pure_function_no_io_no_model(self):
         stdlib_ok = {"copy", "datetime", "hashlib", "json", "math", "re"}
         siblings = {"forward_conviction_preflight", "forward_conviction_shadow_contract"}

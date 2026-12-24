@@ -84,7 +84,11 @@ def _nested(value, *keys):
 def _finite(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        # Valid JSON integers can exceed the finite float range.
+        return None
     return out if math.isfinite(out) else None
 
 
@@ -170,7 +174,7 @@ def _owner_freshness_reasons(value, issued):
     if not isinstance(freshness, dict):
         reasons.append("OWNER_FRESHNESS_POLICY_MISSING")
     else:
-        if str(freshness.get("status") or "UNKNOWN") != "PASS":
+        if freshness.get("status") != "PASS":
             reasons.append("OWNER_FRESHNESS_STATUS_NOT_PASS")
         for lane in _FRESHNESS_LANES:
             row = freshness.get(lane)
@@ -188,7 +192,7 @@ def _owner_freshness_reasons(value, issued):
                 reasons.append(f"{lane.upper()}_TIMESTAMP_MISSING")
                 continue
             age = (issued - stamp).total_seconds()
-            if not (0 <= age <= maximum and str(row.get("status") or "UNKNOWN") == "PASS"):
+            if not (0 <= age <= maximum and row.get("status") == "PASS"):
                 reasons.append(f"{lane.upper()}_STALE")
     if not max_ages:
         reasons.append("OWNER_FRESHNESS_MAX_AGE_UNAVAILABLE")
