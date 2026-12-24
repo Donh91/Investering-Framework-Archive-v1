@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/architecture/build_latest_handoff.py",
+    "tests/health/test_operations_dashboard.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-1afc17601c1a809b",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* test: weekly delivery pointer must be trusted before it supersedes (red) Five negative cases fail on main: a newer MASTER_MONDAY_DELIVERY_POINTER.json with the wrong contract, an unverified or missing package, or a package outside the repository still displaces the valid older pointer in LATEST_HANDOFF, and with no trusted pointer at all the untrusted one is published. Two positive controls (newer valid W34, production-shape semantic package_sha256 binding) pass and must stay green. #562 negative acceptance test 1 (codex-operational-observability-pointer-truth-v1). Co-Authored-By: Claude Opu",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/architecture/build_latest_handoff.py": "9f33313b2580f6ef4ba83ac796f68e5bcbc96842",
+    "tests/health/test_operations_dashboard.py": "510053b32e2d1441df35849ca42d333429b84893"
+  },
+  "source_commit_sha": "1afc17601c1a809bae13907caa8e9ef78ad7ab2a",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-24T10:58:00+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "ops: trust-check the weekly delivery pointer before it supersedes (#562) (#2500)"
+}

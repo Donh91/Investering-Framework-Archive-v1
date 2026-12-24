@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "06_RESEARCH_LAB/compass_research_engine_v1/forward_conviction_window_contract.py",
+    "06_RESEARCH_LAB/compass_research_engine_v1/test_forward_conviction_window_contract.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "06_RESEARCH_LAB",
+  "episode_id": "OE-6d2bd216a8d01b80",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* CRE: forward-conviction window status contract (1_3d, 5_7d, 14_20d) Adds KOMPAS_FORWARD_CONVICTION_WINDOW_STATUS_v1: a pure, deterministic window_status(input_value) over the existing SHADOW_COMPASS_V2_INPUT_v1. No I/O, no clock read, no network, no model call, no score. Every row is UNAVAILABLE with eight ordered reason codes. 14_20d always carries NO_EXACT_HORIZON_14_20D. Both readings of the windows are named, with target_definition UNRATIFIED. POSITIONING also requires the hourly_market lane (finding F-B). Not wired into any producer. Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.co",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "06_RESEARCH_LAB/compass_research_engine_v1/forward_conviction_window_contract.py": "4f694925566f3347facb5be5d868d8cf595ee27e",
+    "06_RESEARCH_LAB/compass_research_engine_v1/test_forward_conviction_window_contract.py": "8f88f81580e6b689e1d07b8f3bb5773190e50af3"
+  },
+  "source_commit_sha": "6d2bd216a8d01b80da37d1bcbc75b183f905de6c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-24T10:59:22+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "CRE: forward-conviction window status contract (1_3d, 5_7d, 14_20d), status only (#2485)"
+}
