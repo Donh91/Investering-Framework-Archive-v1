@@ -137,11 +137,9 @@ def weekly_identity(doc: dict):
 
 def weekly_identity_binds(pointer: dict, package: dict, folder) -> bool:
     """The pointer names the selected package's own week, year and freeze (#2500, NEXUS #212/7647019727): sealed bytes
-    of one week cannot be admitted under a pointer for another. An older delivery whose pointer and package both carry
-    none of the three fields stays trusted, as before. Any identity field on either side requires all three, typed and
-    equal, on both, and the week must be the folder's."""
-    if not any(k in pointer for k in WEEKLY_IDENTITY) and not any(k in package for k in WEEKLY_IDENTITY):
-        return True
+    of one week cannot be admitted under a pointer for another. All three fields are required, typed and equal, on both
+    sides, and the week must be the folder's. A delivery that names no week is refused: every one the producer has
+    written (from 2026-W32) names all three."""
     named = weekly_identity(pointer)
     return named is not None and named == weekly_identity(package) and named[:2] == folder
 
