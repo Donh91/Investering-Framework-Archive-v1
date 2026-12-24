@@ -2,26 +2,26 @@
 Status: **GREEN**
 Status scope: **ARCHITECTURE_EVIDENCE_ONLY_NOT_AGGREGATE_SYSTEM_HEALTH**
 Aggregate system health claim: **NOT ASSERTED**
-Generated: 2026-12-11T21:12:25.184093Z
+Generated: 2026-12-23T21:29:46.018169Z
 
-Owners: 5/6 PASS
+Owners: 4/6 PASS
 Accepted DATA PINGs: 0
 CFGI credits remaining: UNKNOWN
-Experiment candidates: 909
-Codex-ready remediation tasks: 10
+Experiment candidates: 995
+Codex-ready remediation tasks: 7
 
 ## Freshness hours
-- capture: 2.5794955813888887
-- daily_director: 9.471440025833335
-- weekly_calibration: 115.43218093638889
-- etf_owner: 2.832505553888889
-- experiment_registry: 2.6325511369444445
-- experiment_receipt_sync: 2.8669955813888888
-- remediation_queue: 12.968662248055557
+- capture: 1.8925050469444444
+- daily_director: 1.2761161580555556
+- weekly_calibration: 67.42480146472222
+- etf_owner: 12.506566815555555
+- experiment_registry: 1.2755606025
+- experiment_receipt_sync: 12.548060602500001
+- remediation_queue: 9.490282824722224
 
 ## Evidence health (last 14d)
-- Forecasts due in window: 171
-- Matured outcomes: 181
+- Forecasts due in window: 280
+- Matured outcomes: 277
 - Censored outcomes: 0
 - Censor rate: 0.0
 
