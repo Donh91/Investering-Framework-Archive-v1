@@ -660,7 +660,8 @@ def _publication_by_deadline(git, commit: str, available_by: datetime) -> str | 
     # Caller has already verified the full canonical main chain. Try a short
     # walk for a recent publication. A miss always requires the complete walk
     # at this depth, before considering a shallow fetch. Never cache either.
-    for limit in (("--max-count=128",), ()):
+    prefix_max = 128
+    for limit in ((f"--max-count={prefix_max}",), ()):
         history = git("rev-list", "--first-parent", "--timestamp", *limit, commit)
         if history.returncode:
             raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
@@ -678,7 +679,7 @@ def _publication_by_deadline(git, commit: str, available_by: datetime) -> str | 
                 count = git("rev-list", "--first-parent", "--count", commit)
                 if (count.returncode
                         or not re.fullmatch(r"[1-9][0-9]{0,19}\n?", count.stdout)
-                        or int(count.stdout) < len(history.stdout.splitlines())):
+                        or len(history.stdout.splitlines()) != min(prefix_max, int(count.stdout))):
                     raise RuntimeError("OUTCOME_SOURCE_HISTORY_UNREADABLE")
             return selected
     return None

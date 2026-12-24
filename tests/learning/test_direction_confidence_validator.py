@@ -892,7 +892,7 @@ def test_deadline_history_rejects_malformed_tail_even_after_a_match():
         owner._publication_by_deadline(git, head, deadline)
 
 
-@pytest.mark.parametrize("returncode,stdout", [(128, ""), (0, "malformed\n"), (0, "0\n"), (0, "1\n")])
+@pytest.mark.parametrize("returncode,stdout", [(128, ""), (0, "malformed\n"), (0, "0\n"), (0, "1\n"), (0, "132\n")])
 def test_deadline_prefix_refuses_unreadable_or_inconsistent_full_count(returncode, stdout):
     from subprocess import CompletedProcess
 
@@ -936,3 +936,18 @@ def test_deadline_prefix_checks_old_missing_commit_object_in_real_git(tmp_path):
     assert git("rev-list", "--first-parent", "--count", head).returncode != 0
     with pytest.raises(RuntimeError, match="OUTCOME_SOURCE_HISTORY_UNREADABLE"):
         owner._publication_by_deadline(git, head, deadline)
+
+
+def test_deadline_prefix_accepts_only_complete_short_success():
+    from subprocess import CompletedProcess
+
+    head, parent = "a" * 40, "b" * 40
+    deadline = datetime(2099, 1, 1, tzinfo=timezone.utc)
+
+    def git(*args):
+        if args[:3] == ("rev-list", "--first-parent", "--count"):
+            return CompletedProcess(args, 0, "2\n")
+        assert args == ("rev-list", "--first-parent", "--timestamp", "--max-count=128", head)
+        return CompletedProcess(args, 0, f"2 {head}\n1 {parent}\n")
+
+    assert owner._publication_by_deadline(git, head, deadline) == head
