@@ -11,26 +11,12 @@ on:
       - '.github/workflows/continuity-learning-maintenance.yml'
       - '.github/workflows/forecast-source-temporal-provenance-gate.yml'
   workflow_dispatch:
-    inputs:
-      neutral14_source_witness:
-        type: boolean
-        default: false
-      reviewed_head_sha:
-        type: string
-        required: false
-      source_main_sha:
-        type: string
-        required: false
-      source_cut_utc:
-        type: string
-        required: false
 
 permissions:
   contents: read
 
 jobs:
   source-temporal-provenance:
-    if: github.event_name != 'workflow_dispatch' || !inputs.neutral14_source_witness
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -104,48 +90,3 @@ jobs:
           assert SOURCE_OUTPUT_MAX_AGE_MINUTES <= 60
           print({'scheduled_gap_minutes':scheduled_gap_minutes,'source_output_max_age_minutes':SOURCE_OUTPUT_MAX_AGE_MINUTES})
           PY
-
-  neutral14-source-witness:
-    if: github.repository == 'Donh91/Investering-Framework-Archive-v1' && github.event_name == 'workflow_dispatch' && inputs.neutral14_source_witness && github.ref == 'refs/heads/chief/forward14-neutral-source-20261222' && github.sha == inputs.reviewed_head_sha && github.run_attempt == '1'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Validate source pin shape before checkout
-        env:
-          SOURCE_SHA: ${{ inputs.source_main_sha }}
-          SOURCE_CUT: ${{ inputs.source_cut_utc }}
-        run: python -c 'import os,re,sys;sys.exit(0 if re.fullmatch("[a-f0-9]{40}",os.environ.get("SOURCE_SHA","")) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:00:00Z",os.environ.get("SOURCE_CUT","")) else 1)'
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: review
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 4600e2e0bfbc6e047c7fefdd8d13e46846a5ebaa
-          path: code
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source_main_sha }}
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Measure 29-day native source-only witness
-        working-directory: review
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          WITNESS_FLAG: ${{ inputs.neutral14_source_witness }}
-          WITNESS_HEAD: ${{ inputs.reviewed_head_sha }}
-          SOURCE_SHA: ${{ inputs.source_main_sha }}
-          SOURCE_CUT: ${{ inputs.source_cut_utc }}
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python -B scripts/cycle_navigator/neutral14_source_witness.py
