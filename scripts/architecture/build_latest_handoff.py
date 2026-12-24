@@ -18,7 +18,9 @@ def load(p):
 
 def canon(v): return (json.dumps(v, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
-def latest(root, name='*.json', accept=None):
+def latest(root, name='*.json', accept=None, order=None):
+    """The newest document below root: by its own top-level clock, or by order(path) for a caller whose documents have a
+    checked place in time that is not that clock."""
     rows = []
     if root.exists():
         for p in root.rglob(name):
@@ -29,7 +31,7 @@ def latest(root, name='*.json', accept=None):
             # Repository output paths are timestamp-ordered (YYYY/MM/DD/HHMMSS). Use the
             # path as a deterministic fallback/tiebreaker so documents without a supported
             # top-level timestamp can never make an older pointer win by rglob traversal order.
-            rows.append((str(raw or ''), p.as_posix(), p, v))
+            rows.append((order(p) if order else str(raw or ''), p.as_posix(), p, v))
     if not rows:
         return (None, None, None)
     _, _, path, value = sorted(rows, key=lambda x: (x[0], x[1]))[-1]
@@ -76,7 +78,8 @@ def in_place(repo_root: Path, path: Path) -> str | None:
 
 def weekly_folder(repo_root: Path, path: Path):
     """(year, week) of the folder the producer writes this pointer in, when the calendar has that ISO week. The range
-    of years is the producer's own. latest() orders by path, so the folder is what makes a delivery the newest."""
+    of years is the producer's own. This is what makes a delivery the newest: the producer writes no clock in the pointer,
+    and one added later is covered by no seal, so it must not decide."""
     place = WEEKLY_POINTER_PLACE.fullmatch(in_place(repo_root, path) or '')
     if place is None:
         return None
@@ -275,7 +278,7 @@ def incident_resolution_state(root: Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--repo-root', type=Path, default=Path('.')); a = ap.parse_args(); r = a.repo_root; now = datetime.now(timezone.utc)
-    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda p, v: trusted_weekly_pointer(r, p, v));health = latest(r/'research/architecture_health')
+    cap = latest(r/'03_DAILY_CAPTURE_LOGS/captures'); director = latest_trusted_daily_director(r/'research/api_agent/outputs/daily'); weekly = latest(r/'research/api_agent/outputs/weekly', 'MASTER_MONDAY_DELIVERY_POINTER.json', accept=lambda p, v: trusted_weekly_pointer(r, p, v), order=lambda p: weekly_folder(r, p));health = latest(r/'research/architecture_health')
     accepted = latest(r/'research/data_ping_bridge/accepted'); experiment = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json'); dispatch = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_DISPATCH_MANIFEST.json'); receipt_sync = direct(r/'research/experiment_lifecycle/LATEST_EXPERIMENT_RECEIPT_SYNC.json'); remediation = direct(r/'research/remediation/LATEST_REMEDIATION_QUEUE.json'); codex = direct(r/'research/remediation/LATEST_CODEX_READY_TASKS.json')
     incident_state = incident_resolution_state(r)
     incidents = incident_state['open_incidents']

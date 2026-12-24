@@ -508,6 +508,42 @@ class OperationsDashboardTests(unittest.TestCase):
                 pointer=self.write_week(root,folder[5:],package=package,pointer=lambda v:{**v,'machine_package_sha256':package['package_sha256'],**({'machine_package_path':path} if path else {})})
                 self.assertEqual(self.refreshed_weekly_path(root),str(pointer.relative_to(root)) if trusted else None)
 
+    CLOCKS=('captured_at_utc','completed_at_utc','created_at_utc','generated_at_utc','freeze_utc','retrieved_at_utc','timestamp_utc')
+
+    def test_a_clock_on_an_older_week_does_not_make_it_latest(self):
+        # #2500/8007877705: the producer writes no clock in the pointer and the package seal does not cover one.
+        for clock in self.CLOCKS:
+            with self.subTest(clock), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                self.delivery(root,'2026/W50',week=50,**{clock:'2026-12-24T04:00:00Z'});newest=self.delivery(root,'2026/W51',week=51)
+                self.assertEqual(self.refreshed_weekly_path(root),str(newest.relative_to(root)))
+
+    def test_the_newest_week_wins_whatever_the_clocks_say(self):
+        early,late='2020-01-01T00:00:00Z','2099-01-01T00:00:00Z'
+        for name,old,new in (('both have one',late,early),('only the newest has one',None,early),('not a time','zzzz',''),('not text',{'at':late},7)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                self.delivery(root,'2026/W50',week=50,generated_at_utc=old);newest=self.delivery(root,'2026/W51',week=51,generated_at_utc=new)
+                self.assertEqual(self.refreshed_weekly_path(root),str(newest.relative_to(root)))
+
+    def test_the_first_week_of_a_new_year_follows_the_last_of_the_old(self):
+        for (y0,w0),(y1,w1) in (((2026,53),(2027,1)),((2027,52),(2028,1))):
+            with self.subTest(year=y1), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);self.base_repo(root)
+                self.delivery(root,f'{y0}/W{w0:02}',y0,w0,created_at_utc='2099-01-01T00:00:00Z');newest=self.delivery(root,f'{y1}/W{w1:02}',y1,w1)
+                self.assertEqual(self.refreshed_weekly_path(root),str(newest.relative_to(root)))
+
+    def test_an_older_delivery_without_a_week_is_ordered_by_its_folder_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.base_repo(root)
+            self.write_week(root,'W33',pointer=lambda v:{**v,'created_at_utc':'2099-01-01T00:00:00Z'});newest=self.write_week(root,'W34')
+            self.assertEqual(self.refreshed_weekly_path(root),str(newest.relative_to(root)))
+
+    def test_every_other_output_is_still_ordered_by_its_clock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.write_json(root,'b.json',{'captured_at_utc':'2026-08-01T00:00:00Z'});newest=self.write_json(root,'a.json',{'captured_at_utc':'2026-08-02T00:00:00Z'})
+            self.assertEqual(handoff_module.latest(root)[1],newest)
+
     def test_a_repository_reached_through_a_link_still_works(self):
         with tempfile.TemporaryDirectory() as tmp:
             real=Path(tmp)/'real';self.base_repo(real);newest=self.delivery(real,'2026/W49')
