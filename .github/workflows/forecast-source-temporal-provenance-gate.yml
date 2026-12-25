@@ -90,39 +90,3 @@ jobs:
           assert SOURCE_OUTPUT_MAX_AGE_MINUTES <= 60
           print({'scheduled_gap_minutes':scheduled_gap_minutes,'source_output_max_age_minutes':SOURCE_OUTPUT_MAX_AGE_MINUTES})
           PY
-
-  current-source-model-readonly-witness:
-    if: github.repository == 'Donh91/Investering-Framework-Archive-v1' && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '95d470c5f05624d91aaaafda3887ed11719fa6ce' && github.event.pull_request.number == 2567 && github.event.pull_request.draft && github.event.pull_request.head.ref == 'chief/forward14-neutral-source-20261222' && github.event.pull_request.head.repo.full_name == 'Donh91/Investering-Framework-Archive-v1' && github.run_attempt == '1'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: review
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 95d470c5f05624d91aaaafda3887ed11719fa6ce
-          path: code
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          path: source
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Current source and model dry witness (no issuance)
-        working-directory: review
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: timeout --signal=TERM --kill-after=1s 118s python -B scripts/cycle_navigator/current_native_source_model_witness.py
