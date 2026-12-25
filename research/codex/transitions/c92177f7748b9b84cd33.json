@@ -1,0 +1,32 @@
+{
+  "allowed_change_scope": [
+    "scripts/data_terminal/situation_room_static_daily_adapter.py",
+    "tests/data_terminal/test_situation_room_static_daily_adapter.py"
+  ],
+  "branch": "claude/news1888-detail-fetch-fail-closed-20261209",
+  "candidate_id": "codex-research-news1888-static-detail-failure-v1",
+  "candidate_path": "research/codex/intake/2026/11/codex-research-news1888-static-detail-failure-v1.json",
+  "candidate_sha256": "21a72cd03401d29331a69395b8a01660926675fc0816ae547331ee5f015baf52",
+  "contract": "CODEX_RESEARCH_TRANSITION_RECEIPT_v1",
+  "forbidden_changes": [
+    "API budget",
+    "canonical authority",
+    "generic owner semantics",
+    "historical artifact rewrite",
+    "market gates",
+    "model weights",
+    "new policy semantics",
+    "new source or provider",
+    "portfolio logic",
+    "self-merge",
+    "workflow schedule or trigger changes"
+  ],
+  "objective": "In the existing dated static Situation Room adapter only, prevent NO_NEW_MATERIAL_CATALYST/PASS when a relevant same-day deterministic briefing was identified but its second (detail) retrieval failed, despite a PASS landing receipt. Preserve real primary events and their original authority and generic owner's intentional independent primary-only semantics. Do not change source membership, workflow cadence or global coverage policy. Scope is original #1888/#1563; distinct from prior cancelled-run repair and schedule-stale signature.",
+  "post_fix_gate": "Exact-head native static/owner regression checks plus next natural dated owner readback; do not claim organic failure occurrence or improved event recall from synthetic tests alone.",
+  "pr_number": null,
+  "receipt_sha256": "57cb9ae5e52ac54d82c0ea0fea09a87f0568da7ee94206761b6852844d01f780",
+  "recorded_at_utc": "2026-12-09T04:22:12Z",
+  "signature": "c92177f7748b9b84cd33",
+  "state": "IN_REMEDIATION",
+  "task_contract_sha256": "38611eb23b24a7fcd5424907f827fc58ccfc7d6b9c419b99e9af0771386830b8"
+}
