@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import json, math, statistics, sys
+import hashlib, json, math, statistics, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -36,6 +36,14 @@ HISTORICAL_VALIDITY_POLICY = (
 ROLLING_WINDOW_POLICY = (
     "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by "
     "themselves, independent confirmation."
+)
+EVIDENCE_IDENTITY_CONTRACT = "ENTRY_SIGNAL_EVIDENCE_IDENTITY_v1"
+SAME_EVIDENCE_NOOP = "SAME_EVIDENCE_NOOP"
+# A pure replay changes only these: the wall-clock capture time and the hourly run's
+# publication ids (its content, rows and directional summary, stays in the identity).
+EVIDENCE_IDENTITY_EXCLUDED = (
+    "captured_at_utc", "hourly_sequence_run_id",
+    "ethbtc_evidence_semantics.source_run_id", "ethbtc_evidence_semantics.source_run_path",
 )
 
 
@@ -211,6 +219,45 @@ def latest_market():
             if x.get("asset_id") and x.get("price_usd") not in (None, 0)
         },
     }
+
+
+def evidence_identity(current):
+    """Consumer-side effective evidence identity: the hourly observation and breadth content
+    this ledger consumes plus its definition/policy, never the wall clock or repo HEAD."""
+    material = {k: v for k, v in current.items() if k not in EVIDENCE_IDENTITY_EXCLUDED}
+    directional = material.get("ethbtc_evidence_semantics")
+    if isinstance(directional, dict):
+        material["ethbtc_evidence_semantics"] = {
+            k: v for k, v in directional.items() if f"ethbtc_evidence_semantics.{k}" not in EVIDENCE_IDENTITY_EXCLUDED
+        }
+    basis = {
+        "contract": EVIDENCE_IDENTITY_CONTRACT,
+        "definition_version": DEFINITION_VERSION,
+        "promotion_authority": GRADUATED_DEPLOYMENT_PROMOTION,
+        "market_evidence": material,
+    }
+    raw = json.dumps(basis, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return {
+        "contract": EVIDENCE_IDENTITY_CONTRACT,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "hourly_row_open_utc": current.get("hourly_row_open_utc"),
+        "price_observation_utc": current.get("price_observation_utc"),
+        "breadth_membership_hash": current.get("breadth_membership_hash"),
+        "excluded_fields": list(EVIDENCE_IDENTITY_EXCLUDED),
+        "semantics": "SOURCE_CONTENT_IDENTITY_NOT_WALL_CLOCK_OR_REPO_HEAD",
+    }
+
+
+def published_evidence_identity():
+    """Identity of the last COMPLETED publication; LATEST is written last, so a failed or
+    partial earlier attempt (or an unreadable LATEST) never turns a retry into a no-op."""
+    try:
+        latest = read_json(LATEST)
+    except Exception:
+        return None
+    if not isinstance(latest, dict) or latest.get("contract") != "ENTRY_SIGNAL_LATEST_v1":
+        return None
+    return (latest.get("evidence_identity") or {}).get("sha256")
 
 
 def classify(m):
@@ -390,8 +437,12 @@ def update_outcomes(current, now):
         ps["latest_returns"] = rb
         ps["latest_top100_advance_ratio"] = current.get("top100_advance_ratio")
         ps["price_observation_utc"] = current.get("price_observation_utc")
+        start, end = source_price_time(base), source_price_time(current)
         for label, h in HORIZONS_H.items():
-            if age < h or label in out["horizons"]:
+            # A source endpoint that reached the horizon matures on the run that first sees
+            # it; a later same-evidence replay is a no-op and must not be needed for that.
+            source_due = start is not None and end is not None and end >= start + timedelta(hours=h)
+            if label in out["horizons"] or (age < h and not source_due):
                 continue
             measurement = horizon_measurement(base, current, t, now, h)
             if measurement["status"] == "WAITING_FOR_SOURCE_ENDPOINT":
@@ -496,12 +547,20 @@ def main():
     source_time = source_price_time(current)
     if not valid_prices(current) or source_time is None or source_time > now:
         raise RuntimeError("entry current price evidence invalid")
+    identity = evidence_identity(current)
+    if published_evidence_identity() == identity["sha256"] == prev.get("evidence_identity_sha256"):
+        # Same effective evidence already fully published: no new observation, LATEST stays.
+        result = {"status": SAME_EVIDENCE_NOOP, "evidence_identity_sha256": identity["sha256"],
+                  "state": prev.get("state"), "hourly_row_open_utc": identity["hourly_row_open_utc"]}
+        print(json.dumps({"entry_signal_ledger": result}, sort_keys=True))
+        return result
     state, checks, heat, observer_state = classify(current)
     previous = prev.get("state")
     latest = {
         "contract": "ENTRY_SIGNAL_LATEST_v1",
         "definition_version": DEFINITION_VERSION,
         "generated_at_utc": now.isoformat(),
+        "evidence_identity": identity,
         "state": state,
         "observer_state": observer_state,
         "previous_state": previous,
@@ -523,7 +582,6 @@ def main():
             "display_line": bridge_display_line(state, observer_state, heat, current),
         },
     }
-    write_json(LATEST, latest)
     if previous is None or previous != state:
         etype = "ACTIVATION" if state == "GRADUATED_ALTCOIN_TOPUP_ACTIVE" else ("DEACTIVATION" if previous == "GRADUATED_ALTCOIN_TOPUP_ACTIVE" else "INITIAL_STATE")
         eid = event_id(now, state)
@@ -533,6 +591,7 @@ def main():
             "event_id": eid,
             "event_type": etype,
             "event_time_utc": now.isoformat(),
+            "evidence_identity_sha256": identity["sha256"],
             "state": state,
             "observer_state": observer_state,
             "previous_state": previous,
@@ -548,6 +607,7 @@ def main():
         "contract": "ENTRY_SIGNAL_STATE_v1",
         "definition_version": DEFINITION_VERSION,
         "updated_at_utc": now.isoformat(),
+        "evidence_identity_sha256": identity["sha256"],
         "state": state,
         "observer_state": observer_state,
         "execution_temperature": heat,
@@ -558,7 +618,10 @@ def main():
     })
     update_outcomes(current, now)
     build_summary(now)
+    write_json(LATEST, latest)  # last: completion marker for the same-evidence fence
     print(json.dumps(latest, sort_keys=True))
+    return {"status": "PUBLISHED", "evidence_identity_sha256": identity["sha256"], "state": state,
+            "hourly_row_open_utc": identity["hourly_row_open_utc"]}
 
 
 if __name__ == "__main__":
