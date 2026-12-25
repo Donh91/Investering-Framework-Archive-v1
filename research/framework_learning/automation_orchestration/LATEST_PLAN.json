@@ -4,21 +4,21 @@
     "luna_required": false,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": false
+    "sol_6_1_required": true
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
+  "fingerprint": "c7c2da64828c7374edaac50f300c085599db3174938d0e2f60d648ccf339e0b9",
   "fleet": {
-    "amber_count": 10,
+    "amber_count": 9,
     "green_count": 198,
-    "red_count": 0,
+    "red_count": 1,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-22T21:48:05Z",
+  "generated_at_utc": "2026-12-24T21:29:47Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -30,20 +30,40 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "items": [],
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": null,
+      "failure_streak": 2,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "latest_head_sha": "2529e93cfcd516abcd457a5dbf95177d113f3572",
+      "latest_run_id": 51653608114,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/51653608114",
+      "model_lane": "GPT_6_1_SOL",
+      "openai_enabled": false,
+      "recent_failure_count": 3,
+      "route": "SOL_DIAGNOSIS",
+      "scheduled": false,
+      "workflow": "provider-budget-readback.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}"
+    }
+  ],
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
     "luna_triage_count": 0,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 0
+    "sol_6_1_diagnosis_count": 1
   },
   "source_authority": {
     "codex_ready": "VALID",
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-22T21:37:49.749500Z",
-  "source_health_status": "AMBER"
+  "source_health_generated_at_utc": "2026-12-24T21:23:40.495068Z",
+  "source_health_status": "RED"
 }

@@ -1,0 +1,76 @@
+{
+  "blocker_recovery_evidence": {
+    "adaptive-evidence-gap.yml": {
+      "expected_success_streak": 10,
+      "latest_run_created_at": "2026-12-23T02:57:46Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 51233030091,
+      "latest_scheduled_run_created_at": "2026-12-23T02:57:46Z",
+      "latest_scheduled_run_id": 51233030091,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    },
+    "research-execution-coordinator.yml": {
+      "expected_success_streak": 10,
+      "latest_run_created_at": "2026-12-23T00:23:43Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 51207643680,
+      "latest_scheduled_run_created_at": "2026-12-23T00:23:43Z",
+      "latest_scheduled_run_id": 51207643680,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    },
+    "shadow-compass-v2.yml": {
+      "expected_success_streak": 10,
+      "latest_run_created_at": "2026-12-22T23:53:44Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 51202332005,
+      "latest_scheduled_run_created_at": "2026-12-22T23:53:44Z",
+      "latest_scheduled_run_id": 51202332005,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    },
+    "weekly-sol-adversarial-review.yml": {
+      "expected_success_streak": 3,
+      "latest_run_created_at": "2026-12-21T11:44:24Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 50793261866,
+      "latest_scheduled_run_created_at": "2026-12-21T11:44:24Z",
+      "latest_scheduled_run_id": 50793261866,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    }
+  },
+  "bound_report_sha256": "2e251e7bef5937966e9842d7e22d9f64639f280f6f5a2819d61b0a052bd9aaa4",
+  "contract": "SOURCE_QA_INCIDENT_RESOLUTION_v1",
+  "data_source_first_known_verified": false,
+  "evidence_scope": "ORIGIN_BLOCKERS_RECOVERED_FLEET_NOT_RED",
+  "fleet_amber_counts": [
+    10,
+    15
+  ],
+  "fleet_not_red_run_ids": [
+    51176103316,
+    51323363371
+  ],
+  "incident_origin_run_id": 46595892933,
+  "incident_path": "09_SOURCE_QA/incidents/INCIDENT_automation-production-health-46595892933-attempt-1.md",
+  "incident_repaired_or_merged_by_this_receipt": false,
+  "origin_blocker_workflows": [
+    "adaptive-evidence-gap.yml",
+    "research-execution-coordinator.yml",
+    "shadow-compass-v2.yml",
+    "weekly-sol-adversarial-review.yml"
+  ],
+  "origin_blockers": [
+    "adaptive-evidence-gap.yml:LATEST_RUN_FAILED",
+    "adaptive-evidence-gap.yml:REPEATED_CONSECUTIVE_FAILURES",
+    "research-execution-coordinator.yml:LATEST_RUN_FAILED",
+    "research-execution-coordinator.yml:REPEATED_CONSECUTIVE_FAILURES",
+    "shadow-compass-v2.yml:LATEST_RUN_FAILED",
+    "weekly-sol-adversarial-review.yml:LATEST_RUN_FAILED"
+  ],
+  "original_consumer_verified": false,
+  "owner": "automation-production-health",
+  "residual_cadence_findings": [],
+  "resolved_at_utc": "2026-12-23T11:42:39.182176Z",
+  "run_event": "schedule",
+  "successful_run_conclusion": "success",
+  "successful_run_id": 51323363371
+}
