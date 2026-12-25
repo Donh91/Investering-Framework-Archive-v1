@@ -219,6 +219,22 @@ try{
  let holdProof=false,activeProofLoader=null,activeProofFrame=null;
  const optionalOutcomes=[];
  let fixtureError=null;
+ const proofDiagnosticEvents=[];
+ let proofDiagnosticSequence=0,proofDiagnosticDropped=0;
+ // Diagnostic-only: fixed whitelist, bounded event count/string length; never
+ // include response bodies, headers, source payloads, or cross-source data.
+ function proofTrace(event,{url,networkId,requestId,loaderId,frameId,status,matchedInjected,
+  errorText,canceled,blockedReason,corsErrorStatus}={}){
+  const safe=v=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,128):null;
+  const entry={order:++proofDiagnosticSequence,event,generation:proofFixtureGeneration,
+   url:optionalProofUrls.has(url)?url:null,networkId:safe(networkId),requestId:safe(requestId),
+   loaderId:safe(loaderId),frameId:safe(frameId),status:Number.isInteger(status)?status:null,
+   matchedInjected:typeof matchedInjected==='boolean'?matchedInjected:null,errorText:safe(errorText),
+   canceled:typeof canceled==='boolean'?canceled:null,blockedReason:safe(blockedReason),
+   corsError:safe(corsErrorStatus?.corsError),corsFailedParameterPresent:typeof corsErrorStatus?.failedParameter==='string'};
+  if(proofDiagnosticEvents.length<64)proofDiagnosticEvents.push(entry);
+  else proofDiagnosticDropped++;
+ }
  socket.onmessage=e=>{
   const msg=JSON.parse(e.data);
   if(msg.method==='Runtime.exceptionThrown'){
@@ -226,6 +242,8 @@ try{
   }
   if(holdProof&&msg.method==='Network.requestWillBeSent'&&msg.params?.request?.method==='GET'&&optionalProofUrls.has(msg.params?.request?.url)){
    proofLoaders.set(msg.params.requestId,{loaderId:msg.params.loaderId,frameId:msg.params.frameId});
+   proofTrace('Network.requestWillBeSent',{url:msg.params.request.url,networkId:msg.params.requestId,
+    loaderId:msg.params.loaderId,frameId:msg.params.frameId});
   }
   if(msg.method==='Fetch.requestPaused'){
    const {request,requestId,networkId}=msg.params;
@@ -241,12 +259,18 @@ try{
    }
    const record={url:request.url,status:reply.status,generation:proofFixtureGeneration,
     networkId,requestId,reply};
+   proofTrace('Fetch.requestPaused',{url:request.url,networkId,requestId,status:reply.status,
+    loaderId:proofLoaders.get(networkId)?.loaderId,frameId:msg.params.frameId});
    proofRequests.set(networkId,record);
    heldProof.set(networkId,record);
    return;
   }
   if(msg.method==='Network.loadingFinished'||msg.method==='Network.loadingFailed'){
    const networkId=msg.params.requestId,record=proofRequests.get(networkId),binding=proofLoaders.get(networkId);
+   if(record||binding)proofTrace(msg.method,{url:record?.url??proofDiagnosticEvents.find(x=>x.networkId===networkId)?.url,
+    networkId,requestId:record?.requestId,loaderId:record?.loaderId??binding?.loaderId,frameId:record?.frameId??binding?.frameId,
+    status:record?.status,errorText:msg.params.errorText,canceled:msg.params.canceled,
+    blockedReason:msg.params.blockedReason,corsErrorStatus:msg.params.corsErrorStatus});
    if(record){optionalOutcomes.push({...record,event:msg.method});proofRequests.delete(networkId);heldProof.delete(networkId);}
    else if(binding)proofUnpairedTerminals.set(networkId,{...binding,event:msg.method,generation:proofFixtureGeneration});
    // Network may terminate before Fetch has paused. Reconcile the loader,
@@ -255,6 +279,10 @@ try{
   }
   if(msg.method==='Network.responseReceived'){
    const response=msg.params?.response||{};
+   if(holdProof&&optionalProofUrls.has(response.url))proofTrace('Network.responseReceived',{
+    url:response.url,networkId:msg.params.requestId,loaderId:msg.params.loaderId,frameId:msg.params.frameId,
+    status:response.status,matchedInjected:isInjectedProofFailure(response,msg.params.requestId,proofInjectedFailures,
+     proofFixtureGeneration,msg.params.loaderId,msg.params.frameId)});
    if(response.status>=400&&/\.(?:html|js|css|json|svg)(?:$|\?)/.test(response.url||'')){
     if(isInjectedProofFailure(response,msg.params.requestId,proofInjectedFailures,proofFixtureGeneration,
       msg.params.loaderId,msg.params.frameId))
@@ -285,7 +313,11 @@ try{
   if(binding)Object.assign(record,binding);
   if(record.status===503)proofInjectedFailures.set(record.networkId,record);
   heldProof.delete(record.networkId);
-  await fulfillProofReply(record.requestId,record.reply);
+  proofTrace('Fetch.fulfillRequest.call',record);
+  try{
+   await fulfillProofReply(record.requestId,record.reply);
+   proofTrace('Fetch.fulfillRequest.ack',record);
+  }catch(error){proofTrace('Fetch.fulfillRequest.rejected',record);throw error;}
  }
  async function fulfillProofReply(requestId,reply){
   await send('Fetch.fulfillRequest',{requestId,responseCode:reply.status,
@@ -1408,30 +1440,37 @@ try{
   assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_EXPECTED_ERRORS');
   const observerScript=await send('Page.addScriptToEvaluateOnNewDocument',{source:(()=>{
    if(location.href==='about:blank')return;
-   const state={terminals:[],renders:[],epoch:0,sourceRequests:0,sourcePending:0,pageShown:false,visibilityChanges:0};
+   const state={terminals:[],renders:[],epoch:0,sourceRequests:0,sourcePending:0,pageShown:false,visibilityChanges:0,optionalTerminals:[],optionalTerminalDropped:0};
    window.addEventListener('pageshow',()=>{state.pageShown=true});
    document.addEventListener('visibilitychange',()=>{state.visibilityChanges++});
    const latestUrl=new URL('/Investering-Framework-Archive-v1/data/latest.json',location.origin).href;
    Object.defineProperty(globalThis,'__proofFixtureObserver',{value:state});
-   const isObserved=url=>{
-    return url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/scorebook-index.json'||
-     url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json'||
-     url===new URL('/Investering-Framework-Archive-v1/history-scoreboard.json',location.origin).href||url===latestUrl;
-   };
+   const isOptional=url=>url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/scorebook-index.json'||
+    url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json';
+   const isObserved=url=>isOptional(url)||
+    url===new URL('/Investering-Framework-Archive-v1/history-scoreboard.json',location.origin).href||url===latestUrl;
    const originalFetch=globalThis.fetch;
    globalThis.fetch=async function(input,...args){
     const url=new URL(typeof input==='object'&&input.url?input.url:String(input),location.href).href;
     if(!isObserved(url))return originalFetch.call(this,input,...args);
     if(url===latestUrl){state.sourceRequests++;state.sourcePending++}
     let completed=false;
-    const settled=()=>{if(completed)return;completed=true;state.terminals.push(url);if(url===latestUrl)state.sourcePending--};
+    const settled=(phase,status)=>{if(completed)return;completed=true;state.terminals.push(url);if(url===latestUrl)state.sourcePending--;
+     if(isOptional(url)){
+      if(state.optionalTerminals.length<16)state.optionalTerminals.push({url,phase,status:Number.isInteger(status)?status:null});
+      else state.optionalTerminalDropped++;
+     }
+    };
     try{
      const response=await originalFetch.call(this,input,...args);
-     if(!response.ok){settled();return response;}
+     if(!response.ok){settled('HTTP_ERROR',response.status);return response;}
      const originalJson=response.json.bind(response);
-     Object.defineProperty(response,'json',{value:async()=>{try{return await originalJson()}finally{settled()}}});
+     Object.defineProperty(response,'json',{value:async()=>{
+      let phase='JSON_ERROR';try{const value=await originalJson();phase='JSON_VALUE';return value}
+      finally{settled(phase,response.status)}
+     }});
      return response;
-    }catch(error){settled();throw error;}
+    }catch(error){settled('FETCH_REJECT',null);throw error;}
    };
    const originalReplace=Element.prototype.replaceChildren;
    Element.prototype.replaceChildren=function(...args){
@@ -1459,7 +1498,7 @@ try{
       marker:!!host?.querySelector('[data-proof-fixture-marker]'),epoch:state?.epoch||0,
       lastTerminal:state?.terminals||[],lastRender:state?.renders.at(-1)||null,renders:state?.renders||[],
       pageShown:state?.pageShown||false,sourceRequests:state?.sourceRequests||0,sourcePending:state?.sourcePending||0,
-      visibilityChanges:state?.visibilityChanges||0};
+      visibilityChanges:state?.visibilityChanges||0,optionalTerminals:state?.optionalTerminals||[],optionalTerminalDropped:state?.optionalTerminalDropped||0};
    });
    for(const kind of ['positive','503-index','503-receipt','malformed','wrong-week']){
     await waitProof('drain prior generation',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
@@ -1476,6 +1515,7 @@ try{
     });
     assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size+proofInjectedFailures.size,0,'PROOF_FIXTURE_INERT_LEDGER_NOT_EMPTY');
     optionalOutcomes.length=0;
+    proofDiagnosticEvents.length=0;proofDiagnosticSequence=0;proofDiagnosticDropped=0;
     proofFixtureKind=kind;holdProof=true;
     const generation=++proofFixtureGeneration;
     const navigation=await send('Page.navigate',{url:origin});
@@ -1517,8 +1557,17 @@ try{
     });
     await waitProof('both native transport completions',()=>optionalOutcomes.filter(x=>x.generation===generation).length===2);
     const settled=optionalOutcomes.filter(x=>x.generation===generation);
-    assert.ok(settled.every(x=>x.event==='Network.loadingFinished'&&x.loaderId===activeProofLoader&&
-     x.frameId===activeProofFrame),'PROOF_FIXTURE_NETWORK_OR_LOADER_FAILED:'+kind);
+    const transportOkay=settled.every(x=>x.event==='Network.loadingFinished'&&x.loaderId===activeProofLoader&&
+     x.frameId===activeProofFrame);
+    if(!transportOkay)console.log('ROOT_OPTIONAL_PROOF_TRANSPORT_DIAGNOSTIC_v1 '+JSON.stringify({
+     kind,generation,activeLoader:activeProofLoader,activeFrame:activeProofFrame,
+     events:proofDiagnosticEvents,dropped:proofDiagnosticDropped,
+     js:{optionalTerminals:report.optionalTerminals,optionalTerminalDropped:report.optionalTerminalDropped,
+      epoch:report.epoch,marker:report.marker,ready:report.ready,lastRenderEpoch:report.lastRender?.epoch??null,
+      lastRenderMarker:report.lastRender?.hasMarker??null,sourceRequests:report.sourceRequests,
+      sourcePending:report.sourcePending,visibilityChanges:report.visibilityChanges}
+    }));
+    assert.ok(transportOkay,'PROOF_FIXTURE_NETWORK_OR_LOADER_FAILED:'+kind);
     const render=report.renders.find(x=>x.epoch>markerEpoch&&x.hasMarker===false&&x.terminals.includes(lastUrl));
     assert.ok(render&&render.stack.length===3&&render.stack.every(frame=>frame.includes('/next/assets/')),
      'PROOF_FIXTURE_RENDER_CALL_SITE_UNPROVEN:'+kind);
