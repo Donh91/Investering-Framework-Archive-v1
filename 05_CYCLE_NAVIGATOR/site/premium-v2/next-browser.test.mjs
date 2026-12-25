@@ -208,6 +208,30 @@ function proofTransportPairOkay(records,evidence){
   new Set(records.map(x=>x.url)).size===2&&records.every(x=>x.networkId&&x.requestId&&optionalProofUrls.has(x.url)&&
    proofTransportTerminalOkay(x,evidence));
 }
+// Ordinary core tests already used synthetic positive source links. Supply
+// only those two optional GETs at the page's test fetch boundary; all
+// mandatory sources, other methods and URLs use the unchanged native fetch.
+// The separately measured root cases below still use actual CDP HTTP events.
+function installOrdinaryOptionalProofFixture(testOrigin,fixtures){
+ if(location.origin!==testOrigin)return;
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=function(input,init){
+  let url,method;
+  try{
+   url=new URL(typeof input==='object'&&input?.url?input.url:String(input),location.href).href;
+   method=String(init?.method??input?.method??'GET').toUpperCase();
+  }catch{return originalFetch.call(this,input,init)}
+  const allowed=url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/scorebook-index.json'||
+   url==='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json';
+  const fixture=method==='GET'&&allowed&&Object.prototype.hasOwnProperty.call(fixtures,url)?fixtures[url]:null;
+  if(!fixture)return originalFetch.call(this,input,init);
+  if(fixture.status!==200||typeof fixture.body!=='string')return Promise.reject(Error('ORDINARY_OPTIONAL_FIXTURE_NOT_POSITIVE'));
+  const signal=init?.signal??input?.signal;
+  if(signal?.aborted)return Promise.reject(signal.reason);
+  return Promise.resolve(new Response(fixture.body,{status:fixture.status,headers:{
+   'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}}));
+ };
+}
 const errors=[],responses=[];
 let profile=null,browser=null,socket=null;
 try{
@@ -257,6 +281,7 @@ try{
  const proofInjectedFailures=new Map(),proofRequests=new Map(),proofLoaders=new Map(),heldProof=new Map();
  const proofUnpairedTerminals=new Map();
  let holdProof=false,activeProofLoader=null,activeProofFrame=null;
+ const closedProofNavigations=new Set(),closedProofNetworkIds=new Set();
  const optionalOutcomes=[];
  let fixtureError=null;
  const proofCommandErrors=[],proofCommandNetwork=new Map();
@@ -316,6 +341,10 @@ try{
     method:commandSafe(msg.params.request.method),loaderId:commandSafe(msg.params.loaderId),frameId:commandSafe(msg.params.frameId),
     observedGeneration:proofFixtureGeneration,observedMeasured:holdProof}});
   }
+  if(msg.method==='Network.requestWillBeSent'&&msg.params?.request?.method==='GET'&&optionalProofUrls.has(msg.params?.request?.url)&&
+   closedProofNavigations.has(JSON.stringify([msg.params.loaderId,msg.params.frameId]))){
+   fixtureError='PROOF_FIXTURE_LATE_CLOSED_NAVIGATION_GET:'+msg.params.requestId;
+  }
   if(holdProof&&msg.method==='Network.requestWillBeSent'&&msg.params?.request?.method==='GET'&&optionalProofUrls.has(msg.params?.request?.url)){
    proofLoaders.set(msg.params.requestId,{loaderId:msg.params.loaderId,frameId:msg.params.frameId});
    proofTrace('Network.requestWillBeSent',{url:msg.params.request.url,networkId:msg.params.requestId,
@@ -323,20 +352,24 @@ try{
   }
   if(msg.method==='Fetch.requestPaused'){
    const {request,requestId,networkId}=msg.params;
-   const reply=optionalProofFixture(request.url,request.method,holdProof?proofFixtureKind:'positive');
+   if(closedProofNetworkIds.has(networkId)){
+    fixtureError='PROOF_FIXTURE_LATE_CLOSED_NETWORK_PAUSE:'+networkId;
+    send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;
+   }
+   if(!holdProof){
+    // No CDP interception is allowed in the ordinary/inert phase. A delayed
+    // unexpected pause is an infrastructure fault, never silently ignored.
+    fixtureError='PROOF_FIXTURE_UNARMED_INTERCEPTION:'+requestId;
+    const launch=commandLaunch('Fetch.failRequest',msg.params);
+    send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(e=>commandFailed(e,launch));return;
+   }
+   const reply=optionalProofFixture(request.url,request.method,proofFixtureKind);
    if(!reply){
     const launch=commandLaunch('Fetch.continueRequest',msg.params);
     if(launch.url)commandNetworkRecord(launch.networkId,{pause:launch});
     send('Fetch.continueRequest',{requestId}).catch(e=>commandFailed(e,launch));return;
    }
    if(!networkId){fixtureError='PROOF_FIXTURE_NETWORK_ID_MISSING';send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;}
-   // Ordinary core/redirect navigations receive deterministic positive replies,
-   // without entering the measured generation's receipt ledger.
-   if(!holdProof){
-    const launch=commandLaunch('Fetch.fulfillRequest',msg.params);
-    commandNetworkRecord(launch.networkId,{pause:launch});
-    fulfillProofReply(requestId,reply).catch(e=>commandFailed(e,launch));return;
-   }
    if(proofUnpairedTerminals.has(networkId)||optionalOutcomes.some(x=>x.networkId===networkId)||proofRequests.has(networkId)){
     fixtureError='PROOF_FIXTURE_STALE_OR_DUPLICATE_PAUSE:'+networkId;
     send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;
@@ -351,6 +384,7 @@ try{
   }
   if(msg.method==='Network.loadingFinished'||msg.method==='Network.loadingFailed'){
    const networkId=msg.params.requestId,record=proofRequests.get(networkId),binding=proofLoaders.get(networkId);
+   if(closedProofNetworkIds.has(networkId))fixtureError='PROOF_FIXTURE_LATE_CLOSED_NETWORK_TERMINAL:'+networkId;
    const diagnosticId=commandSafe(networkId);
    if(proofCommandNetwork.has(diagnosticId))commandNetworkRecord(diagnosticId,{terminal:{
     event:msg.method,observedGeneration:proofFixtureGeneration,observedMeasured:holdProof,
@@ -430,7 +464,11 @@ try{
  await send('Page.enable');
  await send('Runtime.enable');
  await send('Network.enable');
- await send('Fetch.enable',{patterns:[...optionalProofUrls].map(urlPattern=>({urlPattern,requestStage:'Request'}))});
+ const ordinaryFixtures=Object.fromEntries([...optionalProofUrls].map(url=>[url,optionalProofFixture(url,'GET','positive')]));
+ const ordinaryScript=await send('Page.addScriptToEvaluateOnNewDocument',{source:'('+installOrdinaryOptionalProofFixture.toString()+')('+
+  JSON.stringify(new URL(origin).origin)+','+JSON.stringify(ordinaryFixtures)+')'});
+ assert.ok(ordinaryScript.identifier,'ORDINARY_OPTIONAL_FIXTURE_NOT_INSTALLED');
+ console.log('ORDINARY_OPTIONAL_PROOF_FIXTURE_MODE: JS_RESPONSE_ONLY_NOT_NATIVE_TRANSPORT');
  const results=[];
  function rootHydrationReady(){
   const source=document.getElementById('pro-source-status')?.textContent?.trim();
@@ -1528,6 +1566,9 @@ try{
  if(rootMode){
   await waitProof('drain preceding requests',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
   assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_EXPECTED_ERRORS');
+  printCommandDiagnostic();
+  assert.equal(fixtureError,null,'PROOF_FIXTURE_PRECEDING_COMMAND_ERROR');
+  await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:ordinaryScript.identifier});
   const observerScript=await send('Page.addScriptToEvaluateOnNewDocument',{source:(()=>{
    if(location.href==='about:blank')return;
    const state={terminals:[],renders:[],epoch:0,sourceRequests:0,sourcePending:0,pageShown:false,visibilityChanges:0,optionalTerminals:[],optionalTerminalDropped:0};
@@ -1590,12 +1631,10 @@ try{
       pageShown:state?.pageShown||false,sourceRequests:state?.sourceRequests||0,sourcePending:state?.sourcePending||0,
       visibilityChanges:state?.visibilityChanges||0,optionalTerminals:state?.optionalTerminals||[],optionalTerminalDropped:state?.optionalTerminalDropped||0};
    });
-   for(const kind of ['positive','503-index','503-receipt','malformed','wrong-week']){
-    await waitProof('drain prior generation',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
-    assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_ERROR_UNDRAINED');
-    // Commit a separate inert navigation before arming the measured ledger.
-    // Never discard an unresolved measured request: the drain above remains
-    // mandatory. Verify the actual frame loader, not merely navigate's ACK.
+   // Each measured page must actually be replaced by an inert document while
+   // the old generation remains armed. The next case reuses that verified
+   // inert frame instead of navigating blank-to-blank without a new loader.
+   async function commitInertProofFrame(){
     const inert=await send('Page.navigate',{url:'about:blank'});
     assert.ok(inert.loaderId&&inert.frameId&&!inert.errorText,'PROOF_FIXTURE_INERT_NAVIGATION_FAILED');
     await waitProof('inert navigation committed',async()=>{
@@ -1603,9 +1642,19 @@ try{
      return tree.frameTree?.frame?.id===inert.frameId&&tree.frameTree?.frame?.loaderId===inert.loaderId&&
       await evaluate(()=>location.href==='about:blank'&&document.readyState==='complete');
     });
+    return inert;
+   }
+   let inert=await commitInertProofFrame();
+   for(const kind of ['positive','503-index','503-receipt','malformed','wrong-week']){
+    await waitProof('drain prior generation',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
+    assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_ERROR_UNDRAINED');
+    const tree=await send('Page.getFrameTree');
+    assert.ok(tree.frameTree?.frame?.id===inert.frameId&&tree.frameTree?.frame?.loaderId===inert.loaderId&&
+     await evaluate(()=>location.href==='about:blank'&&document.readyState==='complete'),'PROOF_FIXTURE_INERT_FRAME_CHANGED');
     assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size+proofInjectedFailures.size,0,'PROOF_FIXTURE_INERT_LEDGER_NOT_EMPTY');
     optionalOutcomes.length=0;
     proofDiagnosticEvents.length=0;proofDiagnosticSequence=0;proofDiagnosticDropped=0;
+    await send('Fetch.enable',{patterns:[...optionalProofUrls].map(urlPattern=>({urlPattern,requestStage:'Request'}))});
     proofFixtureKind=kind;holdProof=true;
     const generation=++proofFixtureGeneration;
     const navigation=await send('Page.navigate',{url:origin});
@@ -1714,6 +1763,22 @@ try{
     assert.equal(optionalOutcomes.length,2,'PROOF_FIXTURE_FINAL_TERMINAL_COUNT:'+kind);
     assert.ok(proofTransportPairOkay(optionalOutcomes,transportEvidence()),
      'PROOF_FIXTURE_FINAL_TERMINAL_BINDING:'+kind);
+    // Disable native interception only after this measured generation has
+    // closed. Then recheck, because the awaited CDP ACK could deliver a
+    // late request/terminal before disarming the ledger.
+    await send('Fetch.disable');
+    // Keep holdProof true across the actual old-document replacement. Even
+    // with Fetch disabled, any late optional GET is recorded by Network.
+    inert=await commitInertProofFrame();
+    assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size+proofInjectedFailures.size,0,
+     'PROOF_FIXTURE_DISABLE_PENDING:'+kind);
+    assert.ok(proofTransportPairOkay(optionalOutcomes,transportEvidence()),'PROOF_FIXTURE_DISABLE_TERMINAL_BINDING:'+kind);
+    assert.deepEqual(errors,[],'PROOF_FIXTURE_DISABLE_JS_EXCEPTIONS:'+kind);
+    assert.deepEqual(responses,[],'PROOF_FIXTURE_DISABLE_HTTP_FAILURES:'+kind);
+    printCommandDiagnostic();
+    assert.equal(fixtureError,null,'PROOF_FIXTURE_DISABLE_COMMAND_ERROR:'+kind);
+    closedProofNavigations.add(JSON.stringify([activeProofLoader,activeProofFrame]));
+    for(const outcome of optionalOutcomes)closedProofNetworkIds.add(outcome.networkId);
     holdProof=false;proofFixtureKind='positive';
    }
    console.log('ROOT_OPTIONAL_PROOF_FIXTURE_PASS: SYNTHETIC_5_CASES_POST_RENDER_NOT_LIVE_TRANSPORT');
@@ -1722,6 +1787,8 @@ try{
    await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:observerScript.identifier});
   }
  }
+ assert.deepEqual(errors,[],'PROOF_FIXTURE_FINAL_JS_EXCEPTIONS');
+ assert.deepEqual(responses,[],'PROOF_FIXTURE_FINAL_HTTP_FAILURES');
  printCommandDiagnostic();
  assert.equal(fixtureError,null,'PROOF_FIXTURE_COMMAND_ERROR');
  console.log((rootMode?'ROOT':'NEXT')+'_VITE_BROWSER_REAL_CDP_PASS '+JSON.stringify({
