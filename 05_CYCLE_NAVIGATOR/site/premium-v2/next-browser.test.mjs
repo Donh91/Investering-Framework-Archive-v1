@@ -215,6 +215,7 @@ try{
  let id=0;
  let proofFixtureKind='positive',proofFixtureGeneration=0;
  const proofInjectedFailures=new Map(),proofRequests=new Map(),proofLoaders=new Map(),heldProof=new Map();
+ const proofUnpairedTerminals=new Map();
  let holdProof=false,activeProofLoader=null,activeProofFrame=null;
  const optionalOutcomes=[];
  let fixtureError=null;
@@ -223,25 +224,34 @@ try{
   if(msg.method==='Runtime.exceptionThrown'){
    errors.push(String(msg.params?.exceptionDetails?.text||'RUNTIME_EXCEPTION'));
   }
-  if(msg.method==='Network.requestWillBeSent'&&optionalProofUrls.has(msg.params?.request?.url)){
+  if(holdProof&&msg.method==='Network.requestWillBeSent'&&msg.params?.request?.method==='GET'&&optionalProofUrls.has(msg.params?.request?.url)){
    proofLoaders.set(msg.params.requestId,{loaderId:msg.params.loaderId,frameId:msg.params.frameId});
   }
   if(msg.method==='Fetch.requestPaused'){
    const {request,requestId,networkId}=msg.params;
-   const reply=optionalProofFixture(request.url,request.method,proofFixtureKind);
+   const reply=optionalProofFixture(request.url,request.method,holdProof?proofFixtureKind:'positive');
    if(!reply){send('Fetch.continueRequest',{requestId}).catch(e=>{fixtureError=String(e)});return;}
    if(!networkId){fixtureError='PROOF_FIXTURE_NETWORK_ID_MISSING';send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;}
+   // Ordinary core/redirect navigations receive deterministic positive replies,
+   // without entering the measured generation's receipt ledger.
+   if(!holdProof){fulfillProofReply(requestId,reply).catch(e=>{fixtureError=String(e)});return;}
+   if(proofUnpairedTerminals.has(networkId)||optionalOutcomes.some(x=>x.networkId===networkId)||proofRequests.has(networkId)){
+    fixtureError='PROOF_FIXTURE_STALE_OR_DUPLICATE_PAUSE:'+networkId;
+    send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;
+   }
    const record={url:request.url,status:reply.status,generation:proofFixtureGeneration,
     networkId,requestId,reply};
    proofRequests.set(networkId,record);
-   if(holdProof)heldProof.set(networkId,record);
-   else fulfillOptionalProof(record).catch(e=>{fixtureError=String(e)});
+   heldProof.set(networkId,record);
    return;
   }
   if(msg.method==='Network.loadingFinished'||msg.method==='Network.loadingFailed'){
-   const record=proofRequests.get(msg.params.requestId);
-   if(record){optionalOutcomes.push({...record,event:msg.method});proofRequests.delete(msg.params.requestId);
-    proofLoaders.delete(msg.params.requestId);heldProof.delete(msg.params.requestId);}
+   const networkId=msg.params.requestId,record=proofRequests.get(networkId),binding=proofLoaders.get(networkId);
+   if(record){optionalOutcomes.push({...record,event:msg.method});proofRequests.delete(networkId);heldProof.delete(networkId);}
+   else if(binding)proofUnpairedTerminals.set(networkId,{...binding,event:msg.method,generation:proofFixtureGeneration});
+   // Network may terminate before Fetch has paused. Reconcile the loader,
+   // but retain separate unpaired evidence so it cannot become a valid pair.
+   proofLoaders.delete(networkId);
   }
   if(msg.method==='Network.responseReceived'){
    const response=msg.params?.response||{};
@@ -275,14 +285,19 @@ try{
   if(binding)Object.assign(record,binding);
   if(record.status===503)proofInjectedFailures.set(record.networkId,record);
   heldProof.delete(record.networkId);
-  await send('Fetch.fulfillRequest',{requestId:record.requestId,responseCode:record.status,
+  await fulfillProofReply(record.requestId,record.reply);
+ }
+ async function fulfillProofReply(requestId,reply){
+  await send('Fetch.fulfillRequest',{requestId,responseCode:reply.status,
    responseHeaders:[{name:'Content-Type',value:'application/json'},
     {name:'Cache-Control',value:'no-store'},{name:'Access-Control-Allow-Origin',value:'*'}],
-   body:Buffer.from(record.reply.body).toString('base64')});
+   body:Buffer.from(reply.body).toString('base64')});
  }
  async function waitProof(what,fn,attempts=150){
   for(let i=0;i<attempts;i++){const value=await fn();if(value)return value;await delay(100);}
-  throw Error('PROOF_FIXTURE_WAIT:'+what);
+  throw Error('PROOF_FIXTURE_WAIT:'+what+':'+JSON.stringify({generation:proofFixtureGeneration,holdProof,
+   loader:activeProofLoader,frame:activeProofFrame,pending:[...proofRequests.values()].map(({url,networkId,generation})=>({url,networkId,generation,binding:proofLoaders.get(networkId)})),
+   held:[...heldProof.keys()],networkPending:[...proofLoaders.entries()],unpairedTerminals:[...proofUnpairedTerminals.entries()],terminals:optionalOutcomes.map(({networkId,event,generation})=>({networkId,event,generation})),fixtureError}));
  }
  async function evaluate(fn){
   const result=await send('Runtime.evaluate',{expression:'('+fn.toString()+')()',
@@ -1389,9 +1404,10 @@ try{
  // records JS terminal paths, and an actual renderSources replacement, without
  // authorizing or changing any production source, gate, renderer or data.
  if(rootMode){
-  await waitProof('drain preceding requests',()=>proofRequests.size===0&&heldProof.size===0);
+  await waitProof('drain preceding requests',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
   assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_EXPECTED_ERRORS');
   const observerScript=await send('Page.addScriptToEvaluateOnNewDocument',{source:(()=>{
+   if(location.href==='about:blank')return;
    const state={terminals:[],renders:[],epoch:0,sourceRequests:0,sourcePending:0,pageShown:false,visibilityChanges:0};
    window.addEventListener('pageshow',()=>{state.pageShown=true});
    document.addEventListener('visibilitychange',()=>{state.visibilityChanges++});
@@ -1446,9 +1462,20 @@ try{
       visibilityChanges:state?.visibilityChanges||0};
    });
    for(const kind of ['positive','503-index','503-receipt','malformed','wrong-week']){
-    await waitProof('drain prior generation',()=>proofRequests.size===0&&heldProof.size===0);
+    await waitProof('drain prior generation',()=>proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size===0);
     assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_PREVIOUS_ERROR_UNDRAINED');
-    proofLoaders.clear();optionalOutcomes.length=0;
+    // Commit a separate inert navigation before arming the measured ledger.
+    // Never discard an unresolved measured request: the drain above remains
+    // mandatory. Verify the actual frame loader, not merely navigate's ACK.
+    const inert=await send('Page.navigate',{url:'about:blank'});
+    assert.ok(inert.loaderId&&inert.frameId&&!inert.errorText,'PROOF_FIXTURE_INERT_NAVIGATION_FAILED');
+    await waitProof('inert navigation committed',async()=>{
+     const tree=await send('Page.getFrameTree');
+     return tree.frameTree?.frame?.id===inert.frameId&&tree.frameTree?.frame?.loaderId===inert.loaderId&&
+      await evaluate(()=>location.href==='about:blank'&&document.readyState==='complete');
+    });
+    assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size+proofInjectedFailures.size,0,'PROOF_FIXTURE_INERT_LEDGER_NOT_EMPTY');
+    optionalOutcomes.length=0;
     proofFixtureKind=kind;holdProof=true;
     const generation=++proofFixtureGeneration;
     const navigation=await send('Page.navigate',{url:origin});
@@ -1539,7 +1566,13 @@ try{
     assert.deepEqual(responses,[],'PROOF_FIXTURE_UNEXPECTED_HTTP_FAILURES:'+kind);
     assert.equal(fixtureError,null,'PROOF_FIXTURE_COMMAND_ERROR:'+kind);
     assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_EXPECTED_HTTP_NOT_OBSERVED:'+kind);
-    holdProof=false;
+    // Recheck after the final awaited graph read: a third optional request
+    // must not escape the final generation just because the first pair settled.
+    assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size,0,'PROOF_FIXTURE_FINAL_PENDING:'+kind);
+    assert.equal(optionalOutcomes.length,2,'PROOF_FIXTURE_FINAL_TERMINAL_COUNT:'+kind);
+    assert.ok(optionalOutcomes.every(x=>x.generation===generation&&x.event==='Network.loadingFinished'&&
+     x.loaderId===activeProofLoader&&x.frameId===activeProofFrame),'PROOF_FIXTURE_FINAL_TERMINAL_BINDING:'+kind);
+    holdProof=false;proofFixtureKind='positive';
    }
    console.log('ROOT_OPTIONAL_PROOF_FIXTURE_PASS: SYNTHETIC_5_CASES_POST_RENDER_NOT_LIVE_TRANSPORT');
   }finally{
