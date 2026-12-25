@@ -168,6 +168,46 @@ function finalProofRenderReady(report,markerEpoch,lastUrl){
  return !!report&&report.lastTerminal?.includes(lastUrl)&&report.epoch>markerEpoch&&
   report.marker===false&&report.renders?.some(x=>x.epoch>markerEpoch&&x.hasMarker===false&&x.terminals.includes(lastUrl));
 }
+// Chrome can deliver an intentional HTTP 503 to JS, then cancel its unread
+// body (native receipt: exact fulfilled 503, HTTP_ERROR, ERR_ABORTED).
+// This is not a successful network load and never qualifies a real failed
+// request. Admit only the specifically injected failure with complete evidence.
+function proofTransportTerminalOkay(record,{kind,generation,loaderId,frameId,events,dropped,jsTerminals,jsDropped}){
+ if(record.generation!==generation||record.loaderId!==loaderId||record.frameId!==frameId)return false;
+ if(record.event==='Network.loadingFinished')return true;
+ const expectedUrl=kind==='503-index'?optionalProofIndex:kind==='503-receipt'?optionalProofReceipt:null;
+ if(record.event!=='Network.loadingFailed'||!expectedUrl||record.url!==expectedUrl||record.status!==503||
+  !record.networkId||!record.requestId||dropped!==0||jsDropped!==0)return false;
+ const sibling=expectedUrl===optionalProofIndex?optionalProofReceipt:optionalProofIndex;
+ if(!Array.isArray(jsTerminals)||jsTerminals.length!==2||
+  jsTerminals.filter(x=>x.url===expectedUrl&&x.phase==='HTTP_ERROR'&&x.status===503).length!==1||
+  jsTerminals.filter(x=>x.url===sibling&&x.phase==='JSON_VALUE'&&x.status===200).length!==1)return false;
+ const associated=events.filter(x=>x.networkId===record.networkId);
+ if(associated.some(x=>x.generation!==generation||x.url!==expectedUrl))return false;
+ const one=event=>{
+  const matches=associated.filter(x=>x.event===event);
+  return matches.length===1?matches[0]:null;
+ };
+ const pause=one('Fetch.requestPaused'),start=one('Network.requestWillBeSent'),
+  call=one('Fetch.fulfillRequest.call'),ack=one('Fetch.fulfillRequest.ack'),
+  response=one('Network.responseReceived'),terminal=one('Network.loadingFailed');
+ const bound=x=>x&&x.loaderId===loaderId&&x.frameId===frameId;
+ const fulfilled=x=>bound(x)&&x.requestId===record.requestId&&x.status===503;
+ if(!pause||pause.requestId!==record.requestId||pause.status!==503||pause.frameId!==frameId||
+  (pause.loaderId!==null&&pause.loaderId!==loaderId)||!bound(start)||!fulfilled(call)||!fulfilled(ack)||
+  !bound(response)||response.status!==503||response.matchedInjected!==true||!fulfilled(terminal)||
+  terminal.errorText!=='net::ERR_ABORTED'||terminal.canceled!==true||terminal.blockedReason!==null||
+  terminal.corsError!==null||terminal.corsFailedParameterPresent!==false||
+  associated.some(x=>x.event==='Fetch.fulfillRequest.rejected'||x.event==='Network.loadingFinished'))return false;
+ return pause.order<call.order&&start.order<call.order&&call.order<ack.order&&
+  ack.order<response.order&&response.order<terminal.order;
+}
+function proofTransportPairOkay(records,evidence){
+ return records.length===2&&new Set(records.map(x=>x.networkId)).size===2&&
+  new Set(records.map(x=>x.requestId)).size===2&&
+  new Set(records.map(x=>x.url)).size===2&&records.every(x=>x.networkId&&x.requestId&&optionalProofUrls.has(x.url)&&
+   proofTransportTerminalOkay(x,evidence));
+}
 const errors=[],responses=[];
 let profile=null,browser=null,socket=null;
 try{
@@ -219,6 +259,37 @@ try{
  let holdProof=false,activeProofLoader=null,activeProofFrame=null;
  const optionalOutcomes=[];
  let fixtureError=null;
+ const proofCommandErrors=[],proofCommandNetwork=new Map();
+ let proofCommandErrorsDropped=0,proofCommandNetworkDropped=0;
+ const commandSafe=v=>typeof v==='string'?v.replace(/[\x00-\x1f\x7f]/g,' ').slice(0,128):null;
+ // Diagnostic only, including ordinary requests abandoned by earlier navigation.
+ // This ledger is not used by the measured transport/closure assertions.
+ function commandNetworkRecord(networkId,fields){
+  if(!networkId)return;
+  if(!proofCommandNetwork.has(networkId)&&proofCommandNetwork.size>=128){
+   proofCommandNetwork.delete(proofCommandNetwork.keys().next().value);proofCommandNetworkDropped++;
+  }
+  proofCommandNetwork.set(networkId,{...proofCommandNetwork.get(networkId),...fields});
+ }
+ function commandLaunch(command,{request,requestId,networkId,frameId}){
+  return {command,method:commandSafe(request?.method),url:optionalProofUrls.has(request?.url)?request.url:null,
+   requestId:commandSafe(requestId),networkId:commandSafe(networkId),frameId:commandSafe(frameId),
+   launchGeneration:proofFixtureGeneration,launchMeasured:holdProof};
+ }
+ function commandFailed(error,launch){
+  fixtureError=String(error);
+  let parsed=null;try{parsed=JSON.parse(error?.message)}catch{}
+  const item={...launch,currentGeneration:proofFixtureGeneration,currentMeasured:holdProof,
+   errorCode:Number.isInteger(parsed?.code)?parsed.code:null,errorMessage:commandSafe(parsed?.message??error?.message)};
+  if(proofCommandErrors.length<16)proofCommandErrors.push(item);else proofCommandErrorsDropped++;
+ }
+ function printCommandDiagnostic(){
+  if(fixtureError===null)return;
+  console.log('ROOT_OPTIONAL_PROOF_COMMAND_DIAGNOSTIC_v1 '+JSON.stringify({
+   errors:proofCommandErrors.map(x=>({...x,networkEvidence:proofCommandNetwork.get(x.networkId)??null})),
+   errorsDropped:proofCommandErrorsDropped,networkDropped:proofCommandNetworkDropped
+  }));
+ }
  const proofDiagnosticEvents=[];
  let proofDiagnosticSequence=0,proofDiagnosticDropped=0;
  // Diagnostic-only: fixed whitelist, bounded event count/string length; never
@@ -240,6 +311,11 @@ try{
   if(msg.method==='Runtime.exceptionThrown'){
    errors.push(String(msg.params?.exceptionDetails?.text||'RUNTIME_EXCEPTION'));
   }
+  if(msg.method==='Network.requestWillBeSent'&&optionalProofUrls.has(msg.params?.request?.url)){
+   commandNetworkRecord(commandSafe(msg.params.requestId),{networkStarted:{url:msg.params.request.url,
+    method:commandSafe(msg.params.request.method),loaderId:commandSafe(msg.params.loaderId),frameId:commandSafe(msg.params.frameId),
+    observedGeneration:proofFixtureGeneration,observedMeasured:holdProof}});
+  }
   if(holdProof&&msg.method==='Network.requestWillBeSent'&&msg.params?.request?.method==='GET'&&optionalProofUrls.has(msg.params?.request?.url)){
    proofLoaders.set(msg.params.requestId,{loaderId:msg.params.loaderId,frameId:msg.params.frameId});
    proofTrace('Network.requestWillBeSent',{url:msg.params.request.url,networkId:msg.params.requestId,
@@ -248,11 +324,19 @@ try{
   if(msg.method==='Fetch.requestPaused'){
    const {request,requestId,networkId}=msg.params;
    const reply=optionalProofFixture(request.url,request.method,holdProof?proofFixtureKind:'positive');
-   if(!reply){send('Fetch.continueRequest',{requestId}).catch(e=>{fixtureError=String(e)});return;}
+   if(!reply){
+    const launch=commandLaunch('Fetch.continueRequest',msg.params);
+    if(launch.url)commandNetworkRecord(launch.networkId,{pause:launch});
+    send('Fetch.continueRequest',{requestId}).catch(e=>commandFailed(e,launch));return;
+   }
    if(!networkId){fixtureError='PROOF_FIXTURE_NETWORK_ID_MISSING';send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;}
    // Ordinary core/redirect navigations receive deterministic positive replies,
    // without entering the measured generation's receipt ledger.
-   if(!holdProof){fulfillProofReply(requestId,reply).catch(e=>{fixtureError=String(e)});return;}
+   if(!holdProof){
+    const launch=commandLaunch('Fetch.fulfillRequest',msg.params);
+    commandNetworkRecord(launch.networkId,{pause:launch});
+    fulfillProofReply(requestId,reply).catch(e=>commandFailed(e,launch));return;
+   }
    if(proofUnpairedTerminals.has(networkId)||optionalOutcomes.some(x=>x.networkId===networkId)||proofRequests.has(networkId)){
     fixtureError='PROOF_FIXTURE_STALE_OR_DUPLICATE_PAUSE:'+networkId;
     send('Fetch.failRequest',{requestId,errorReason:'Failed'}).catch(()=>{});return;
@@ -267,6 +351,12 @@ try{
   }
   if(msg.method==='Network.loadingFinished'||msg.method==='Network.loadingFailed'){
    const networkId=msg.params.requestId,record=proofRequests.get(networkId),binding=proofLoaders.get(networkId);
+   const diagnosticId=commandSafe(networkId);
+   if(proofCommandNetwork.has(diagnosticId))commandNetworkRecord(diagnosticId,{terminal:{
+    event:msg.method,observedGeneration:proofFixtureGeneration,observedMeasured:holdProof,
+    errorText:commandSafe(msg.params.errorText),canceled:typeof msg.params.canceled==='boolean'?msg.params.canceled:null,
+    blockedReason:commandSafe(msg.params.blockedReason),corsError:commandSafe(msg.params.corsErrorStatus?.corsError),
+    corsFailedParameterPresent:typeof msg.params.corsErrorStatus?.failedParameter==='string'}});
    if(record||binding)proofTrace(msg.method,{url:record?.url??proofDiagnosticEvents.find(x=>x.networkId===networkId)?.url,
     networkId,requestId:record?.requestId,loaderId:record?.loaderId??binding?.loaderId,frameId:record?.frameId??binding?.frameId,
     status:record?.status,errorText:msg.params.errorText,canceled:msg.params.canceled,
@@ -1557,8 +1647,10 @@ try{
     });
     await waitProof('both native transport completions',()=>optionalOutcomes.filter(x=>x.generation===generation).length===2);
     const settled=optionalOutcomes.filter(x=>x.generation===generation);
-    const transportOkay=settled.every(x=>x.event==='Network.loadingFinished'&&x.loaderId===activeProofLoader&&
-     x.frameId===activeProofFrame);
+    const transportEvidence=()=>({kind,generation,loaderId:activeProofLoader,frameId:activeProofFrame,
+     events:proofDiagnosticEvents,dropped:proofDiagnosticDropped,
+     jsTerminals:report.optionalTerminals,jsDropped:report.optionalTerminalDropped});
+    const transportOkay=proofTransportPairOkay(settled,transportEvidence());
     if(!transportOkay)console.log('ROOT_OPTIONAL_PROOF_TRANSPORT_DIAGNOSTIC_v1 '+JSON.stringify({
      kind,generation,activeLoader:activeProofLoader,activeFrame:activeProofFrame,
      events:proofDiagnosticEvents,dropped:proofDiagnosticDropped,
@@ -1613,14 +1705,15 @@ try{
     else assert.deepEqual(core,baseline,'PROOF_FIXTURE_CHANGED_CORE:'+kind);
     assert.deepEqual(errors,[],'PROOF_FIXTURE_JS_EXCEPTIONS:'+kind);
     assert.deepEqual(responses,[],'PROOF_FIXTURE_UNEXPECTED_HTTP_FAILURES:'+kind);
+    printCommandDiagnostic();
     assert.equal(fixtureError,null,'PROOF_FIXTURE_COMMAND_ERROR:'+kind);
     assert.equal(proofInjectedFailures.size,0,'PROOF_FIXTURE_EXPECTED_HTTP_NOT_OBSERVED:'+kind);
     // Recheck after the final awaited graph read: a third optional request
     // must not escape the final generation just because the first pair settled.
     assert.equal(proofRequests.size+heldProof.size+proofLoaders.size+proofUnpairedTerminals.size,0,'PROOF_FIXTURE_FINAL_PENDING:'+kind);
     assert.equal(optionalOutcomes.length,2,'PROOF_FIXTURE_FINAL_TERMINAL_COUNT:'+kind);
-    assert.ok(optionalOutcomes.every(x=>x.generation===generation&&x.event==='Network.loadingFinished'&&
-     x.loaderId===activeProofLoader&&x.frameId===activeProofFrame),'PROOF_FIXTURE_FINAL_TERMINAL_BINDING:'+kind);
+    assert.ok(proofTransportPairOkay(optionalOutcomes,transportEvidence()),
+     'PROOF_FIXTURE_FINAL_TERMINAL_BINDING:'+kind);
     holdProof=false;proofFixtureKind='positive';
    }
    console.log('ROOT_OPTIONAL_PROOF_FIXTURE_PASS: SYNTHETIC_5_CASES_POST_RENDER_NOT_LIVE_TRANSPORT');
@@ -1629,6 +1722,7 @@ try{
    await send('Page.removeScriptToEvaluateOnNewDocument',{identifier:observerScript.identifier});
   }
  }
+ printCommandDiagnostic();
  assert.equal(fixtureError,null,'PROOF_FIXTURE_COMMAND_ERROR');
  console.log((rootMode?'ROOT':'NEXT')+'_VITE_BROWSER_REAL_CDP_PASS '+JSON.stringify({
   base,engine:'CHROME_HEADLESS_CDP_NOT_SAFARI',results,nested_graph_b:!rootMode,unified,
