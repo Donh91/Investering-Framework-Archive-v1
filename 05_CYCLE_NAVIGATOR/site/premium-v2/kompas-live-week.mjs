@@ -42,7 +42,8 @@ export function readWeek(json,asset,{now,asOf}){
  if(!a||a.research_only!==true||a.compass_probability_claim!==false||a.official_forecast!==false||
     a.trading!==false||a.promotion!==false)return none('AUTHORITY');
  const ws=wire(json.week?.start_utc),we=wire(json.week?.end_utc);
- if(!Number.isFinite(ws)||we-ws!==7*DAY)return none('WEEK');
+ // Monday 00:00 UTC, anchored at 1970-01-05. A shifted seven-day span is not an ISO week.
+ if(!Number.isFinite(ws)||(ws-4*DAY)%(7*DAY)!==0||we-ws!==7*DAY)return none('WEEK');
  // the live observation must belong to this week [ws, we): at Monday 00:00 UTC the old week is over
  if(!(asOf>=ws&&asOf<we))return none('OTHER_WEEK');
  if(json.status==='UNAVAILABLE')return none('UNAVAILABLE');
@@ -106,6 +107,9 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
  // The registered "live formula" labels of the live card are kept word for word (AGENTS.md section 4,
  // Kompas live exception): the line and the swing carry the labels liveViewModel already issues.
  const registered=key=>live.legend?.find(item=>item.key===key)?.label;
+ // Inclusive UTC hour grid up to the live bar. readWeek validates unique issue hours.
+ // A lagging file, missing closes or a thinned trail must never shrink this denominator.
+ const hourSlots=Math.floor((c.asOf-ws)/HOUR)+1;
  const L={
   heading:tr(lang,'Live uge','Live week'),
   actual:registered('actual')||tr(lang,'Faktisk kurs','Actual price'),
@@ -117,19 +121,17 @@ export function liveWeekModel(live,weekJson,{maxTrail=24}={}){
   scrub:tr(lang,'Gennemse ugens live prognoser time for time','Step through this week’s live forecasts hour by hour'),
   frozenLink:tr(lang,'Se den frosne ugeprognose','See the frozen weekly forecast'),
   memory:week.ok&&week.total?
-   tr(lang,week.total===1?'1 live prognose husket i denne uge':week.total+' live prognoser husket i denne uge',
-      week.total===1?'1 live forecast remembered this week':week.total+' live forecasts remembered this week'):
+   tr(lang,'Gemt liveprognose for '+week.total+' af '+hourSlots+' timepunkter hidtil i ugen',
+      'Live forecasts recorded for '+week.total+' of '+hourSlots+' hourly timestamps so far this week'):
    week.ok?tr(lang,'Ingen live prognose er husket i denne uge.','No live forecast has been remembered this week.'):
    week.reason==='ACTUAL_SOURCE_CONFLICT'?
    tr(lang,'Ugens hukommelse er skjult på grund af uoverensstemmende timekurser. Kun den aktuelle live prognose og dens observationer vises.',
            'Week memory is hidden because of conflicting hourly closes. Only the current live forecast and its observations are shown.'):
    tr(lang,'Ugens hukommelse kan ikke vises lige nu. Grafen viser kun den aktuelle live prognose.',
            'The week memory cannot be shown right now. The chart shows only the current live forecast.'),
-  // "saved every hour" is said only on the evidence of remembered rows in the file; an empty or
-  // unreadable memory makes no claim about a writer (the hourly writer is a separate release)
   note:week.ok&&week.total?
-   tr(lang,'Hver time gemmes live prognosen uændret. Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
-      'Every hour the live forecast is saved unchanged. Faint lines are earlier forecasts, oldest faintest. Research display: remembered, and scored afterwards for calibration only.'):
+   tr(lang,'Svage linjer er tidligere prognoser, ældst svagest. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
+      'Faint lines are earlier forecasts, oldest faintest. Research display: remembered, and scored afterwards for calibration only.'):
    tr(lang,'Svage linjer vises, når en live prognose er husket. Forsøgsvisning: husket, og scoret bagefter kun til kalibrering.',
       'Faint lines appear once a live forecast is remembered. Research display: remembered, and scored afterwards for calibration only.'),
   hint:tr(lang,'Træk hen over grafen, eller brug piletasterne, for at se hvilken live prognose der gjaldt time for time.',

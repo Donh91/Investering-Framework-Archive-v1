@@ -67,12 +67,13 @@ test('zero, one and a full week of snapshots',()=>{
  assert.deepEqual(trailIssues(liveWeekChartSvg(empty)),[]);
  assert.ok(!empty.legend.some(x=>x.key==='trail'));
  const one=liveWeekModel(live(),weekDoc({issues:[AS_OF]}));
- assert.equal(one.labels.memory,'1 live prognose husket i denne uge');
+ assert.match(one.labels.memory,/1 af 87 timepunkter/);
  assert.deepEqual(trailIssues(liveWeekChartSvg(one)),[]);
  const sunday=WS+6*D+23*H;
  const full=liveWeekModel(live({asOf:sunday,now:sunday+20*6e4}),weekDoc({asOf:sunday}),{maxTrail:24});
  assert.equal(full.memory.reason,null);
  assert.equal(full.memory.total,168);
+ assert.match(full.labels.memory,/168 af 168 timepunkter/);
  const svg=liveWeekChartSvg(full,{width:320});
  assert.ok(trailIssues(svg).length<=24);
  assert.ok(!/NaN|Infinity|undefined/.test(svg));
@@ -255,8 +256,38 @@ test('an empty week memory makes no claim that forecasts are being saved',()=>{
  assert.ok(!/gemmes|saved|næste timekurs|next hourly/i.test(empty.labels.memory+' '+empty.labels.note));
  const en=liveWeekModel(live({lang:'en'}),weekDoc({issues:[]}));
  assert.ok(!/gemmes|saved|næste timekurs|next hourly/i.test(en.labels.memory+' '+en.labels.note));
- // with real remembered rows the sentence stands on the evidence in the file
- assert.match(liveWeekModel(live(),weekDoc()).labels.note,/gemmes live prognosen uændret/);
+});
+
+test('shifted seven-day spans cannot redefine the UTC Monday coverage grid',()=>{
+ for(const start of [WS+H,WS+2*D,AS_OF,WS+30*6e4]){
+  const doc=weekDoc({issues:[AS_OF]});
+  doc.week.start_utc=iso(start);
+  doc.week.end_utc=iso(start+7*D);
+  doc.assets.BTC.actual=[[iso(AS_OF),price(AS_OF)]];
+  const m=liveWeekModel(live(),doc);
+  assert.equal(m.memory.reason,'WEEK');
+  assert.equal(m.snapshots.length,0);
+  assert.doesNotMatch(m.labels.memory,/1 af 1/);
+ }
+});
+
+test('coverage counts issue hours through the current bar, never inferring hourly writes from price bars',()=>{
+ // Four absent issue hours in a 160-point UTC grid, modelling W51. Price and forecast gaps differ.
+ const asOf=WS+159*H,now=asOf+20*6e4;
+ const issues=Array.from({length:160},(_,i)=>i).filter(i=>![116,123,124,125].includes(i)).map(i=>WS+i*H);
+ for(const asset of ['BTC','ETH'])for(const lang of ['da','en'])for(const hz of [1,3,7]){
+  const current={...live({asOf,now,lang,hz}),asset};
+  const doc=weekDoc({issues,asset,asOf,skip:[WS+H]});
+  const m=liveWeekModel(current,doc,{maxTrail:1});
+  assert.equal(m.trail.length,1);
+  assert.match(m.labels.memory,lang==='da'?/156 af 160 timepunkter/:/156 of 160 hourly timestamps/);
+  assert.doesNotMatch(m.labels.memory+' '+m.labels.note,/hver time gemmes|every hour the live forecast is saved/i);
+  assert.equal(m.snapshots.some(s=>s.issue===WS+116*H),false);
+ }
+ const lag=liveWeekModel(live(),weekDoc({asOf:AS_OF-H}));
+ assert.match(lag.labels.memory,/86 af 87 timepunkter/);
+ const first=liveWeekModel(live({asOf:WS,now:WS+20*6e4}),weekDoc({asOf:WS}));
+ assert.match(first.labels.memory,/1 af 1 timepunkter/);
 });
 
 // Detached review of navigator-app eec18f44 (F1, F2): the same two defects existed here.
