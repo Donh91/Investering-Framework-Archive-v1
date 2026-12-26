@@ -156,6 +156,68 @@ class DependenciesTest(unittest.TestCase):
         return primary,fallback
     def fallback_run(self,p,f,rows):
         return assess_explicit_fallback(p,seal(p),f,seal(f),SOURCE,SENSOR,rows,cutoff_ms=CUT,horizon_h=336)
+    def unavailable(self):
+        row = observed(macro())
+        row.update(status="UNAVAILABLE", row_count=0, observed_oldest_ms=None,
+                   observed_latest_ms=None, raw_sha256=None, coverage_sha256=None,
+                   lineage_sha256=None, feature_sha256=None)
+        return row
+
+    def test_required_outage_cannot_reuse_stale_receipt(self):
+        p, f = self.fallback_pair()
+        for h in (336, 720):
+            def fallback(known, received):
+                row = {**self.unavailable(), "first_known_ms": known, "vintage_received_ms": received}
+                return assess_explicit_fallback(p, seal(p), f, seal(f), SOURCE, SENSOR,
+                                                [*self.rows, row], cutoff_ms=CUT, horizon_h=h)
+            for known, received in [(CUT-H-1, CUT-H-1), (CUT-H-1, CUT), (0, 0)]:
+                with self.subTest(h=h, known=known, received=received):
+                    with self.assertRaisesRegex(ValueError, "FALLBACK_TRIGGER_NOT_QUALIFIED"):
+                        fallback(known, received)
+            self.assertEqual(fallback(CUT-H, CUT)["disposition"], "DETACHED_STRUCTURAL_MATCH")
+
+    def test_explicit_unavailability_requires_empty_observation_as_of_cutoff(self):
+        p, f = self.fallback_pair()
+        for h in (336, 720):
+            with self.subTest(h=h):
+                rows = [*self.rows, self.unavailable()]
+                result = assess_explicit_fallback(p, seal(p), f, seal(f), SOURCE, SENSOR,
+                                                  rows, cutoff_ms=CUT, horizon_h=h)
+                self.assertEqual(result["disposition"], "DETACHED_STRUCTURAL_MATCH")
+                self.assertEqual(result["omitted_required_features"], ["macro"])
+                self.assertFalse(any(result[k] for k in ("source_authentication_verified",
+                                     "scientific_admission", "forecast_issued", "publication_authority")))
+
+    def test_unavailable_flag_cannot_mask_bad_observation(self):
+        p, f = self.fallback_pair()
+        cases = {
+            "stale": {"observed_latest_ms": CUT-2*H, "observed_oldest_ms": CUT-674*H},
+            "future": {"first_known_ms": CUT+1, "vintage_received_ms": CUT+1},
+            "gap": {"row_count": 672},
+            "lineage": {"lineage_sha256": None},
+        }
+        for h in (336, 720):
+            for name, changes in cases.items():
+                for state in ("PRESENT", "UNAVAILABLE"):
+                    with self.subTest(h=h, name=name, state=state):
+                        row = {**observed(macro()), **changes, "status": state}
+                        with self.assertRaisesRegex(ValueError, "FALLBACK_TRIGGER_NOT_QUALIFIED"):
+                            assess_explicit_fallback(p, seal(p), f, seal(f), SOURCE, SENSOR,
+                                                     [*self.rows, row], cutoff_ms=CUT, horizon_h=h)
+
+    def test_unavailable_tombstone_rejects_bad_clocks_and_residuals(self):
+        p, f = self.fallback_pair()
+        for key, value in [("first_known_ms", None), ("first_known_ms", -1),
+                           ("first_known_ms", False), ("vintage_received_ms", CUT+1),
+                           ("vintage_received_ms", CUT-1), ("row_count", False),
+                           ("row_count", 1), ("observed_oldest_ms", 0), ("observed_latest_ms", CUT),
+                           ("raw_sha256", D(4)), ("coverage_sha256", D(5)),
+                           ("lineage_sha256", D(6)), ("feature_sha256", D(7))]:
+            with self.subTest(key=key, value=value):
+                row = {**self.unavailable(), key: value}
+                with self.assertRaisesRegex(ValueError, "FALLBACK_TRIGGER_NOT_QUALIFIED"):
+                    self.fallback_run(p, f, [*self.rows, row])
+
     def test_exact_explicit_fallback(self):
         p,f=self.fallback_pair()
         r=self.fallback_run(p,f,self.rows)

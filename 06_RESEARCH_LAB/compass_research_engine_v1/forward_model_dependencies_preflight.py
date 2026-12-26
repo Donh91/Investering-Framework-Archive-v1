@@ -128,6 +128,22 @@ def assess_feature(feature, row, cutoff):
     if any(row[k] != feature[k] for k in BOUND_KEYS):
         return "FEATURE_SOURCE_VERSION_OR_RIGHTS"
     if row["status"] == "UNAVAILABLE":
+        # Only required dependencies can select an explicit alternative.
+        # An outage must be an empty observation, known and received by
+        # cutoff. An omitted row remains MISSING. Neither proves an outage
+        # without an independent source receipt and complete read closure.
+        if feature["mode"] == "REQUIRED":
+            known, received = row["first_known_ms"], row["vintage_received_ms"]
+            if not (integer(known) and integer(received) and known <= received <= cutoff):
+                return "UNAVAILABLE_CLOCK"
+            if cutoff - known > feature["max_age_ms"]:
+                return "UNAVAILABLE_STALE"
+            if not integer(row["row_count"]) or row["row_count"] != 0 or any(
+                row[k] is not None for k in ("observed_oldest_ms", "observed_latest_ms",
+                                             "raw_sha256", "coverage_sha256",
+                                             "lineage_sha256", "feature_sha256")
+            ):
+                return "UNAVAILABLE_PAYLOAD"
         return "UNAVAILABLE"
     if row["status"] != "PRESENT" or not all(is_sha(row[k]) for k in ("raw_sha256", "coverage_sha256", "lineage_sha256", "feature_sha256")):
         return "SOURCE_OR_LINEAGE"
