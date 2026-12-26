@@ -5,7 +5,9 @@ import {readOfficialGraphB,replayObservedUntil} from './official-source-adapter.
 const start='2026-10-19T00:00:00Z',end='2026-10-26T00:00:00Z';
 function fixture(){
  const hourly=['2026-10-19T01:00:00Z','2026-10-19T02:00:00Z','2026-10-19T04:00:00Z'];
- const score={day_1_2:{window_start_utc:start,scoring_start_utc:'2026-10-19T06:00:00Z'},day_3_4:{},day_5_7:{window_end_utc:end}};
+ const d3='2026-10-21T00:00:00Z',d5='2026-10-23T00:00:00Z';
+ const score={day_1_2:{window_start_utc:start,scoring_start_utc:'2026-10-19T06:00:00Z',window_end_utc:d3},
+  day_3_4:{window_start_utc:d3,window_end_utc:d5},day_5_7:{window_start_utc:d5,window_end_utc:end}};
  const rows=['day_1_2','day_3_4','day_5_7'].flatMap(w=>['BTC','ETH'].map(asset=>({
   asset,window:w,forecast_low:asset==='BTC'?78000:1900,forecast_high:asset==='BTC'?86000:2600
  })));
@@ -409,4 +411,31 @@ test('seven fictional but structurally eligible daily closes survive ORIGINAL ad
  const lateFreeze=structuredClone(v);
  lateFreeze.public_live_precision.frozen_at_utc='2026-10-19T08:00:00Z';
  assert.notEqual(readOfficialGraphB(lateFreeze,'BTC',{now_utc:'2026-10-19T09:00:00Z'}).forecast_status,'SOURCE_ISSUED');
+});
+
+test('all three original windows must exactly cover their named ISO days',()=>{
+ for(const [key,field,value] of [
+  ['day_1_2','window_end_utc','2026-10-22T00:00:00Z'],
+  ['day_3_4','window_start_utc','2026-10-20T00:00:00Z'],
+  ['day_3_4','window_end_utc','2026-10-22T00:00:00Z'],
+  ['day_5_7','window_start_utc','2026-10-24T00:00:00Z'],
+  ['day_3_4','window_start_utc',undefined]
+ ]){
+  const v=fixture();v.public_live_precision.window_scores[key][field]=value;
+  const r=readOfficialGraphB(v,'BTC',{now_utc:now});
+  assert.equal(r.source_reason,'FROZEN_WEEK_BOUNDS_INVALID',key+':'+field+':'+value);
+  assert.equal(r.source_status,'UNAVAILABLE');assert.deepEqual(r.bands,[]);
+ }
+});
+test('ambiguous, missing and malformed selected-asset window rows fail closed',()=>{
+ for(const mutate of [
+  m=>m.rows.push({...m.rows[0],forecast_low:79000}),
+  m=>m.rows=m.rows.filter(r=>!(r.asset==='BTC'&&r.window==='day_3_4')),
+  m=>m.rows={not:'an array'},m=>m.rows.unshift(null)
+ ]){
+  const v=fixture();mutate(v.public_live_precision);
+  const r=readOfficialGraphB(v,'BTC',{now_utc:now});
+  assert.equal(r.source_reason,'ORIGINAL_RANGE_EVIDENCE_INVALID');
+  assert.equal(r.source_status,'UNAVAILABLE');assert.deepEqual(r.bands,[]);
+ }
 });

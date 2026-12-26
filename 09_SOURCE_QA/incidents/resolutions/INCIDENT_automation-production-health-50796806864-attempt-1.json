@@ -1,0 +1,56 @@
+{
+  "blocker_recovery_evidence": {
+    "daily-settled-etf-calibration.yml": {
+      "expected_success_streak": 4,
+      "latest_run_created_at": "2026-12-25T14:40:48Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 51801260956,
+      "latest_scheduled_run_created_at": "2026-12-25T14:40:48Z",
+      "latest_scheduled_run_id": 51801260956,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    },
+    "daily-slow-cycle-shadow.yml": {
+      "expected_success_streak": 4,
+      "latest_run_created_at": "2026-12-25T12:33:49Z",
+      "latest_run_event": "schedule",
+      "latest_run_id": 51785765331,
+      "latest_scheduled_run_created_at": "2026-12-25T12:33:49Z",
+      "latest_scheduled_run_id": 51785765331,
+      "production_scope": "default_branch:main;events:schedule,workflow_dispatch,workflow_run"
+    }
+  },
+  "bound_report_sha256": "30897adb3300c4dd5f8246b28d0b44c71cbfd28fddf7c0794d72f02391950063",
+  "contract": "SOURCE_QA_INCIDENT_RESOLUTION_v1",
+  "data_source_first_known_verified": false,
+  "evidence_scope": "ORIGIN_BLOCKERS_RECOVERED_FLEET_NOT_RED",
+  "fleet_amber_counts": [
+    16,
+    9
+  ],
+  "fleet_not_red_run_ids": [
+    51779388386,
+    51850184694
+  ],
+  "incident_origin_run_id": 50796806864,
+  "incident_path": "09_SOURCE_QA/incidents/INCIDENT_automation-production-health-50796806864-attempt-1.md",
+  "incident_repaired_or_merged_by_this_receipt": false,
+  "origin_blocker_workflows": [
+    "daily-settled-etf-calibration.yml",
+    "daily-slow-cycle-shadow.yml"
+  ],
+  "origin_blockers": [
+    "daily-settled-etf-calibration.yml:LATEST_RUN_FAILED",
+    "daily-settled-etf-calibration.yml:REPEATED_CONSECUTIVE_FAILURES",
+    "daily-slow-cycle-shadow.yml:LATEST_RUN_FAILED",
+    "daily-slow-cycle-shadow.yml:REPEATED_CONSECUTIVE_FAILURES"
+  ],
+  "original_consumer_verified": false,
+  "owner": "automation-production-health",
+  "residual_cadence_findings": [
+    "daily-slow-cycle-shadow.yml:SCHEDULE_STALE"
+  ],
+  "resolved_at_utc": "2026-12-25T21:26:45.068430Z",
+  "run_event": "schedule",
+  "successful_run_conclusion": "success",
+  "successful_run_id": 51850184694
+}
