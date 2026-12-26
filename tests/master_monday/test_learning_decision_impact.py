@@ -115,7 +115,7 @@ def test_hold_keeps_distinct_eligibility_and_disables_paid_steps():
     for prefix in ('      - name: Run Terra calibration\n        id: api\n', '      - name: Enforce weekly calibration lane and global budgets\n'):
         block = weekly.split(prefix, 1)[1].split('      - name:', 1)[0]
         assert 'if: ${{ false }}' in block
-    assert "FORCE_REISSUE: 'false'" in weekly
+    assert "FORCE_REISSUE: ${{ false && (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.force_reissue) }}" in weekly
     skipped = weekly.split('      - name: Write zero-cost no-eligible-input receipt\n', 1)[1].split('      - name:', 1)[0]
     assert "if: steps.eligibility.outputs.eligible == 'false'" in skipped
     assert 'true) echo owner_model_budget_hold' in weekly

@@ -104,7 +104,7 @@ jobs:
         env:
           # force_reissue is honoured only on the repository owner's own manual dispatch.
           # Owner model/budget hold: do not replace an already issued week's evidence.
-          FORCE_REISSUE: 'false'
+          FORCE_REISSUE: ${{ false && (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.force_reissue) }}
         run: |
           set -euo pipefail
           python scripts/master_monday/weekly_publication_idempotency.py \
