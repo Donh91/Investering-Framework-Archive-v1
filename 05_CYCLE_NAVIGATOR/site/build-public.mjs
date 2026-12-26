@@ -1,3 +1,4 @@
+import { boundPublicRiskSource } from './vnext-live/official-pullback-eta.mjs';
 import { projectC5Context } from './vnext-live/monday-public-bridge.mjs';
 import {bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation} from './cycle-participation.mjs';
 import { mkdir, readFile, rm, writeFile, copyFile } from "node:fs/promises";
@@ -321,12 +322,14 @@ async function buildFullStackReadback(compass,weeklyPointer,weeklyPackage,series
     if(nativeValidated)nativeTarget=run;
     nativeAligned=Boolean(nativeValidated&&officialSource&&officialSource===autoSource);
   }catch{}
-  let weeklyAligned=false;
+  let weeklyAligned=false, riskPackage=null, riskPackageSha=null;
   try{
     const p=verifiedRelative(String(weeklyPointer?.week_dir||"")+"/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json","05_CYCLE_NAVIGATOR/weekly/");
     const bytes=p?await readFile(p):null;
-    weeklyAligned=Boolean(bytes&&createHash("sha256").update(bytes).digest("hex")===weeklyPointer?.machine_package_sha256&&
+    riskPackageSha=bytes?createHash("sha256").update(bytes).digest("hex"):null;
+    weeklyAligned=Boolean(bytes&&riskPackageSha===weeklyPointer?.machine_package_sha256&&
       Number(weeklyPointer?.issue_number)===Number(weeklyPackage?.issue_number));
+    if(weeklyAligned) riskPackage=JSON.parse(bytes.toString("utf8"));
   }catch{}
   const mp=master?.pointer;
   // A pointer digest proves only pointer bytes. Never call the weekly source
@@ -524,6 +527,8 @@ async function buildFullStackReadback(compass,weeklyPointer,weeklyPackage,series
       cycle_navigator:weeklyAligned?"WEEKLY_POINTER_ALIGNED":"UNVERIFIED"
     },
     truth_banner:truthBanner,
+    pullback_risk_source:weeklyAligned&&officialValid&&compass.weekly_context?.status==="ALIGNED"?
+      boundPublicRiskSource(officialTarget,weeklyPointer,riskPackage,riskPackageSha):null,
     hourly_floor_observation:hourlyFloor,
     official_freshness:officialValid?officialFreshness:{status:"UNAVAILABLE"},
     t6_research_observation:await readT6ResearchObservation(),

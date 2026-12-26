@@ -363,7 +363,7 @@ test('source-only Kompas interpretation: precise translations, stale abstention,
 test('Kompas WAIT is a contextual answer with horizon, distinct review window and no invented edge',()=>{
  const now=Date.parse('2026-10-30T09:00:00Z');
  const view={compass:{state:'FRESH',permit_path_live_gates:true,compass_id:'CMP-WAIT'},
-  weekly:{forecast_week:'2026-W44'}};
+  weekly:{forecast_week:'2026-W44',public_issue_number:30,machine_issue_number:31}};
  const latest={presentation_translations:[{
    en:'Watch whether ETH/BTC and breadth recover.',
    da:'Hold øje med, om ETH/BTC og markedsbredden forbedres.'
@@ -371,10 +371,19 @@ test('Kompas WAIT is a contextual answer with horizon, distinct review window an
  const compass={
   contract:'PUBLIC_COMPASS_PROJECTION_v1',data_status:'OK',compass_id:'CMP-WAIT',
   issued_at_utc:'2026-10-30T08:30:02Z',action_now:'HOLD_WAIT',
-  weekly_context:{status:'ALIGNED',forecast_week:'2026-W44'},
-  full_stack:{official_freshness:{valid_until_utc:'2026-10-30T11:00:00Z'}},
+  weekly_context:{status:'ALIGNED',forecast_week:'2026-W44',public_issue_number:30},
+  full_stack:{pullback_risk_source:{forecast_week:'2026-W44',public_issue_number:30,machine_issue_number:31,issued_at_utc:'2026-10-26T00:00:00Z',issuer_method:'CN_WEEKLY_MODEL_FIXTURE',machine_package_sha256:'a'.repeat(64),state_basis:'UNSTATED',risk_state:'ELEVATED'},
+   official_freshness:{valid_until_utc:'2026-10-30T11:00:00Z'}},
   horizons:{NEXT_1_3D:{expected_direction:'MIXED',action_posture:'WAIT',eta:'24-72h',
     expected_path:'The short-term evidence is mixed and weak.'}},
+  // Synthetic positive producer-contract fixture, not a live renewal.
+  risk_freshness:{contract:'COMPASS_RISK_FRESHNESS_v1',authority:'DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION',
+   status:'FRESH',source_freshness_status:'FRESH',displayed_pullback_risk_state:'ELEVATED',
+   basis:['EVALUATED_IN_BOUND_WEEKLY_ISSUE'],renewal:{status:'RENEWED',reason:null},
+   risk_last_evaluated_at_utc:'2026-10-26T00:00:00Z',
+   risk_age_days:4,since:{kind:'RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER',at_utc:'2026-10-26T00:00:00Z',forecast_week:'2026-W44',public_issue_number:30,issue_number:31},
+   inheritance:{state_basis:'UNSTATED',issuer_method:'CN_WEEKLY_MODEL_FIXTURE',
+    origin:{status:'RESOLVED',issues_carried:0,forecast_week:'2026-W44',public_issue_number:30,issue_number:31,evaluated_at_utc:'2026-10-26T00:00:00Z',issuer_method:'CN_WEEKLY_MODEL_FIXTURE',machine_package_sha256:'a'.repeat(64),chain_issue_numbers:[31]}}},
   protection_tracker:{
    pullback_risk_state:'ELEVATED',
    public_explanation:{

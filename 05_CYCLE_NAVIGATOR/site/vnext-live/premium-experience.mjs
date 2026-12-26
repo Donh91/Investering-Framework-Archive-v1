@@ -5,7 +5,7 @@
 import {officialBullBear} from './official-bullbear.mjs';
 import {officialPullbackStage} from './official-pullback-stage.mjs';
 import {officialPathView} from './official-path.mjs';
-import {compassProReadback,compassProLabels} from './compass-pro-readback.mjs';
+import {compassProReadback,compassProLabels,livePullbackStageMatches} from './compass-pro-readback.mjs';
 
 const RISK=['NORMAL','BUILDING','ELEVATED','HIGH','CONFIRMED'];
 const STAGE_LABELS={
@@ -231,7 +231,7 @@ export function decisionModel(view,official,lang='da'){
  const inherited=current?.full_stack?.truth_banner?.inherited===true;
  const bb=current?officialBullBear(current,'1_3d'):null;
  const risk=current?officialPullbackStage(current,{forecast_week:view.weekly?.forecast_week},lang):null;
- const riskIndex=risk?.status==='SOURCE_VALID'&&RISK.includes(risk.sourceRiskState)?
+ const riskIndex=livePullbackStageMatches(view,current,risk)&&RISK.includes(risk.sourceRiskState)?
    RISK.indexOf(risk.sourceRiskState):-1;
  return {
   eligible:!!current,action:safe(view?.compass?.action_now)&&current?view.compass.action_now:t.unavailable,

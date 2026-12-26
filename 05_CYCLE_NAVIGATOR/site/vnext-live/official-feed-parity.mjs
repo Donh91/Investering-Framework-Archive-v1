@@ -10,7 +10,7 @@
  * Keep it on the isolated design branch until source parity is accepted.
  */
 
-import { officialPullbackDisplay } from './official-pullback-eta.mjs';
+import { officialPullbackDisplay, currentOfficialPullbackRisk } from './official-pullback-eta.mjs';
 import { officialPullbackStage } from './official-pullback-stage.mjs';
 import { officialPullbackInvestorView } from './official-pullback-investor-view.mjs';
 import { officialBullBear } from './official-bullbear.mjs';
@@ -206,6 +206,7 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
   const forecastWeekLive = forecastWeekStart !== null &&
     nowEpochMs < forecastWeekStart + FORECAST_WEEK_LIVE_SPAN_MS;
   const actionable = cOK && cnJoined && ownerCurrent && forecastWeekLive;
+  const livePullback = actionable && currentOfficialPullbackRisk(compass, result.weekly);
   result.compass = {
     state: actionable ? 'FRESH' : compassAge === 'STALE' ? 'STALE' : 'UNAVAILABLE',
     compass_id: typeof compass.compass_id === 'string' ? compass.compass_id : null,
@@ -213,13 +214,13 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
     weekly_alignment: cnJoined ? 'ALIGNED' :
       alignedContext?.status === 'MISMATCH' ? 'MISMATCH' : 'UNVERIFIED',
     action_now: actionable && typeof compass.action_now === 'string' ? compass.action_now : 'UNAVAILABLE',
-    pullback_risk_state: actionable ? (compass.protection_tracker?.pullback_risk_state || 'UNAVAILABLE') : 'UNAVAILABLE',
+    pullback_risk_state: livePullback ? (compass.protection_tracker?.pullback_risk_state || 'UNAVAILABLE') : 'UNAVAILABLE',
     distribution_risk: actionable ? (compass.protection_tracker?.distribution_risk || 'UNKNOWN') : 'UNKNOWN',
     sell_assessment_state: actionable ? (compass.sell_assessment?.state || 'UNAVAILABLE') : 'UNAVAILABLE',
     reentry_state: actionable ? (compass.protection_tracker?.reentry_state || 'UNAVAILABLE') : 'UNAVAILABLE',
     // A source week is not by itself an event onset. Public ETA is permitted
     // ONLY if verified Compass and weekly public CN identities are aligned.
-    pullback_window: actionable ?
+    pullback_window: livePullback ?
       (() => {
         const p = officialPullbackDisplay(compass, { forecast_week: forecastWeek }, 'da');
         return p.state === 'VALID' ? {
@@ -232,7 +233,7 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
           caution: p.note
         } : null;
       })() : null,
-    pullback_stage: actionable ? (() => {
+    pullback_stage: livePullback ? (() => {
       const p=officialPullbackStage(compass, {forecast_week: forecastWeek}, 'da');
       return p.status==='SOURCE_VALID' ? {
         source_risk_state:p.sourceRiskState, stage_label:p.stageLabel,
@@ -242,7 +243,7 @@ export function inspectOfficialPublicFeeds(latest, compass, options = {}) {
         sell_permission:false, confirmed_market_decline:false
       } : null;
     })() : null,
-    pullback_investor_facts: actionable ? (() => {
+    pullback_investor_facts: livePullback ? (() => {
       const v=officialPullbackInvestorView(compass,{forecast_week:forecastWeek},'da');
       return v.status==='VALID' ? {
         authority:'SOURCE_ONLY_UI',risk_state:v.source_risk_state,
