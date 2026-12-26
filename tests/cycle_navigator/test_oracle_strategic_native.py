@@ -3,6 +3,7 @@ import copy
 import hashlib
 import unittest
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from dataclasses import replace
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 
 from scripts.cycle_navigator.price_input_attestation import OriginalSpotPriceProof, _canonical
 from scripts.cycle_navigator.weekly_offline_issuer import (
-    CLOCK, FIELD, METHOD, STRATEGIC_METHOD_V2, finalize_strategic,
+    CLOCK, FIELD, METHOD, STRATEGIC_METHOD_V2, finalize_strategic, propose_neutral_14d,
 )
 
 
@@ -213,6 +214,257 @@ class StrategicNativeIssuerTests(unittest.TestCase):
         with patch.object(issuer, "STRATEGIC_ADMISSION_WINDOW", timedelta(days=365)):
             with self.assertRaisesRegex(AssertionError, "EXPERIMENTAL.*UNAVAILABLE"):
                 self.test_late_week_admission_reason()
+
+
+class Neutral14CandidateTests(unittest.TestCase):
+    """Synthetic tape, no original forecasts, no live publication or outcomes."""
+    def setUp(self):
+        from math import exp
+        self.generated = int(datetime(2026, 12, 22, 2, 15, tzinfo=timezone.utc).timestamp())
+        self.cut = self.generated * 1000
+        self.hour = 3600000
+        self.end = self.cut // self.hour * self.hour
+        self.rows = []
+        for symbol, scale in (('BTCUSDT', 100.), ('ETHUSDT', 10.)):
+            for i, t in enumerate(range(self.end - 673 * self.hour, self.end, self.hour)):
+                self.rows.append({
+                    'symbol': symbol, 'venue': 'BINANCE_SPOT', 'quote': 'USDT',
+                    'open_ms': t, 'close_ms': t + self.hour - 1, 'known_ms': t + self.hour,
+                    'close': scale * exp((i % 5) * .01),
+                    'original_row_sha256': hashlib.sha256(f'{symbol}:{i}'.encode()).hexdigest(),
+                })
+
+    def proof(self, rows):
+        return {
+            'contract': 'CN_NC_VOL50_PIT_INPUT_RECEIPT_v1',
+            'tape_sha256': hashlib.sha256(_canonical(rows)).hexdigest(),
+            'original_receipt_sha256': 'b' * 64, 'cut_unix_ms': self.cut,
+            'snapshot_sha': 'c' * 40, 'run_id': 123, 'run_attempt': 1,
+            'snapshot_known_ms': self.end,
+        }
+
+    def binding(self, proof):
+        # Synthetic independent context injection. Native auth is not inferred.
+        return {k:v for k,v in proof.items() if k not in ('contract','cut_unix_ms')}
+
+    def run_candidate(self, rows, proof=None, binding=None, generated=None, issue=40):
+        p = self.proof(rows) if proof is None else proof
+        b = self.binding(p) if binding is None else binding
+        return propose_neutral_14d(rows, p, expected_binding=b,
+            generated_unix=self.generated if generated is None else generated,
+            machine_issue_number=issue)
+
+    def test_neutral_exact_grid_clock_no_authority(self):
+        from math import log, exp, sqrt
+        from statistics import stdev
+        before = copy.deepcopy(self.rows)
+        result = self.run_candidate(self.rows)
+        self.assertEqual(self.rows, before)
+        self.assertEqual(result['status'], 'SOURCE_BOUND_CANDIDATE')
+        self.assertEqual(result['authority'], 'CANDIDATE_ONLY_NO_RELEASE')
+        self.assertEqual(result['target_unix'] - result['origin_unix'], 336 * 3600)
+        self.assertEqual(set(result['assets']), {'BTC','ETH'})
+        self.assertNotIn('direction', json.dumps(result))
+        self.assertNotIn('probability', json.dumps(result))
+        for a, offset in (('BTC',0),('ETH',673)):
+            row = result['assets'][a]
+            leg = self.rows[offset:offset+673]
+            sigma = stdev([log(v['close']) - log(u['close']) for u,v in zip(leg,leg[1:])])
+            self.assertEqual(row['return_count'], 672)
+            self.assertEqual(row['reference_close_ms'], self.end - 1)
+            self.assertEqual(row['reference_known_ms'], self.end)
+            self.assertEqual(row['base'], leg[-1]['close'])
+            self.assertEqual(row['hourly_sample_sigma'], sigma)
+            self.assertEqual(row['upper_sensitivity'], row['base'] * exp(.674490 * sigma * sqrt(336)))
+            self.assertEqual(row['lower_sensitivity'], row['base'] * exp(-.674490 * sigma * sqrt(336)))
+            self.assertEqual(row['reference_to_target_ms'], result['target_unix']*1000 - row['reference_close_ms'])
+
+    def test_neutral_independent_binding_refuses_self_asserted_receipt(self):
+        proof = self.proof(self.rows)
+        expected = self.binding(proof)
+        for key, value in (('tape_sha256','d'*64),('original_receipt_sha256','d'*64),
+                           ('run_id',124),('run_attempt',True),('snapshot_sha','d'*40),
+                           ('snapshot_known_ms',self.end-1)):
+            changed = dict(expected, **{key:value})
+            r = self.run_candidate(self.rows, proof, changed)
+            self.assertEqual(r['reason'], 'SOURCE_BINDING_MISMATCH')
+            self.assertEqual(r['assets'], {})
+        forged = copy.deepcopy(self.rows)
+        forged[-1]['close'] *= 1.01
+        self.assertEqual(self.run_candidate(forged, self.proof(forged), expected)['reason'], 'SOURCE_BINDING_MISMATCH')
+        self.assertEqual(self.run_candidate(self.rows, proof, {})['reason'], 'SOURCE_BINDING_REQUIRED')
+        self.assertEqual(self.run_candidate(forged, proof, expected)['reason'], 'SOURCE_BYTES_UNBOUND')
+
+    def test_neutral_pair_and_clock_negatives(self):
+        mutations = [
+            lambda r:r.pop(), lambda r:r.__setitem__(1, copy.deepcopy(r[0])),
+            lambda r:r[672].__setitem__('known_ms', self.cut+1),
+            lambda r:r[672].__setitem__('known_ms', self.end+1),
+            lambda r:r[672].__setitem__('known_ms', r[672]['close_ms']),
+            lambda r:r[0].__setitem__('venue','BINANCE_FUTURES'),
+            lambda r:r[0].__setitem__('quote','USD'),
+            lambda r:r[0].__setitem__('symbol','BTCUSD'),
+            lambda r:r[0].__setitem__('close',True),
+            lambda r:r[0].__setitem__('close',0),
+            lambda r:r[0].__setitem__('open_ms',r[0]['open_ms']+1),
+            lambda r:r[0].__setitem__('close_ms',r[0]['close_ms']+1),
+            lambda r:r[0].__setitem__('close',10**400),
+            lambda r:r[672].__setitem__('open_ms',r[672]['open_ms']-self.hour),
+        ]
+        for n, change in enumerate(mutations):
+            with self.subTest(mutation=n):
+                rows = copy.deepcopy(self.rows)
+                change(rows)
+                result = self.run_candidate(rows)
+                self.assertEqual(result['status'], 'UNAVAILABLE')
+                self.assertEqual(result['assets'], {})
+        rows = copy.deepcopy(self.rows)
+        rows[0]['close'] = float('nan')
+        self.assertEqual(self.run_candidate(rows,self.proof(self.rows))['assets'], {})
+        for generated,issue in ((True,40),(0,40),(-1,40),(10**50,40),(253402300799,40),
+                                (self.generated,0),(self.generated,False)):
+            with self.subTest(generated=generated,issue=issue):
+                result = self.run_candidate(self.rows,generated=generated,issue=issue)
+                self.assertEqual(result['reason'], 'CLOCK_IDENTITY_INVALID')
+                self.assertNotIn('target_unix',result)
+                self.assertEqual(result['assets'], {})
+
+    def test_neutral_zero_sigma_is_valid(self):
+        rows = copy.deepcopy(self.rows)
+        for row in rows:
+            row['close'] = 100.
+        result = self.run_candidate(rows)
+        self.assertEqual(result['status'],'SOURCE_BOUND_CANDIDATE')
+        for asset in result['assets'].values():
+            self.assertEqual(asset['hourly_sample_sigma'], 0)
+            self.assertEqual(asset['lower_sensitivity'], 100.)
+            self.assertEqual(asset['upper_sensitivity'], 100.)
+
+
+    def _boundary_fixture(self):
+        from scripts.cycle_navigator.weekly_offline_issuer import _neutral14_original_binding_check
+        week_dir="05_CYCLE_NAVIGATOR/weekly/2026/W52"
+        issue,public=40,39
+        p=self.proof(self.rows); binding=self.binding(p); candidate=self.run_candidate(self.rows)
+        observation={"contract":"CN_NEUTRAL14_NATIVE_ORIGINAL_PREFLIGHT_v1",
+                     "source_class":"NEUTRAL14_DURABLE_NATIVE_SOURCE_v1",
+                     "machine_issue_number":issue,"generated_unix":self.generated,
+                     "source_proof":p,"expected_binding":binding,"rows":self.rows}
+        docs={
+            "package":{"contract":"CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1","issue_number":issue,
+                       "public_issue_number":public,"generated_unix":self.generated},
+            "freeze":{"forecast_horizon_days":7,"neutral_forward_path_14d":candidate},
+            "manifest":{"contract":"CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1","issue_number":issue,
+                        "public_issue_number":public,"target_iso_year":2026,"target_iso_week":52},
+            "pointer":{"contract":"CYCLE_NAVIGATOR_DELIVERY_POINTER_v1","issue_number":issue,
+                       "public_issue_number":public,"week_dir":week_dir,"iso_year":2026,"iso_week":52},
+            "series":{"contract":"CN_PUBLIC_SERIES_BINDING_v1","machine_issue_number":issue,
+                      "public_issue_number":public,"forecast_week":"2026-W52",
+                      "site_publication_status":"SITE_FROZEN_SOURCE_OF_RECORD",
+                      "site_publication_receipt":week_dir+"/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json"},
+            "site":{"contract":"CN_SITE_PUBLIC_FREEZE_RECEIPT_v1","machine_issue_number":issue,
+                    "public_issue_number":public,"forecast_week":"2026-W52","frozen_unix":self.generated,
+                    "source_forecast_freeze_path":week_dir+"/CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+                    "source_binding_path":week_dir+"/CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json",
+                    "status":"SITE_FROZEN_SOURCE_OF_RECORD","identity_basis":"SITE_FROZEN_PUBLIC_SERIES_BINDING"}}
+        return docs,observation,week_dir
+
+    def _boundary_seal(self,docs,observation):
+        h=lambda v:hashlib.sha256(_canonical(v)).hexdigest()
+        candidate=docs["freeze"].get("neutral_forward_path_14d")
+        if candidate is not None:
+            docs["manifest"]["neutral_forward_path_14d"]={"source_class":observation["source_class"],
+                    "payload_sha256":h(candidate),"source_preflight_sha256":h({k:v for k,v in observation.items() if k!="rows"})}
+        docs["package"]["forecast_freeze"]=copy.deepcopy(docs["freeze"])
+        docs["package"]["source_manifest_sha256"]=h(docs["manifest"])
+        docs["pointer"]["machine_package_sha256"]=h(docs["package"])
+        docs["pointer"]["forecast_freeze_sha256"]=h(docs["freeze"])
+        docs["site"]["source_forecast_freeze_sha256"]=h(docs["freeze"])
+        docs["site"]["source_manifest_sha256"]=h(docs["manifest"])
+        return {k:_canonical(v) for k,v in docs.items()}
+
+    def test_neutral14_original_boundary_recompute_and_clock(self):
+        from scripts.cycle_navigator.weekly_offline_issuer import _neutral14_original_binding_check
+        docs,observation,week=self._boundary_fixture()
+        original=self._boundary_seal(docs,observation)
+        result=_neutral14_original_binding_check(original,week,observation)
+        self.assertEqual(result["status"],"ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED")
+        self.assertEqual(result["target_unix"]-result["origin_unix"],336*3600)
+        self.assertEqual((result["machine_issue_number"],result["public_issue_number"]),(40,39))
+        for mutate,reason in (
+            (lambda d,o:d["freeze"].pop("neutral_forward_path_14d"),"NEUTRAL14_NOT_IN_ORIGINAL_FREEZE"),
+            (lambda d,o:d["site"].__setitem__("frozen_unix",self.generated+1),"NEUTRAL14_ORIGINAL_ISSUE_CLOCK"),
+            (lambda d,o:d["series"].__setitem__("machine_issue_number",39),"NEUTRAL14_ORIGINAL_ISSUE_CLOCK"),
+            (lambda d,o:d["freeze"]["neutral_forward_path_14d"].__setitem__("target_unix",result["target_unix"]-3600),"NEUTRAL14_CANDIDATE_IDENTITY"),
+            (lambda d,o:o.__setitem__("contract","CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1"),"NEUTRAL14_NATIVE_ORIGINAL_PREFLIGHT_MISSING"),
+            (lambda d,o:o["source_proof"].__setitem__("contract","CN_NEUTRAL14_NATIVE_REPLAY_ONLY_v1"),"NEUTRAL14_NATIVE_SOURCE_BINDING"),
+            (lambda d,o:d["freeze"]["neutral_forward_path_14d"]["assets"]["BTC"].__setitem__("base",1),"NEUTRAL14_ORIGINAL_CANDIDATE_RECOMPUTE"),
+            (lambda d,o:o["expected_binding"].__setitem__("run_id",999),"NEUTRAL14_ORIGINAL_CANDIDATE_RECOMPUTE"),
+        ):
+            d,o,w=self._boundary_fixture(); mutate(d,o)
+            with self.assertRaisesRegex(ValueError,reason):
+                _neutral14_original_binding_check(self._boundary_seal(d,o),w,o)
+        changed=dict(original,freeze=b"{}")
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_ORIGINAL_HASH_BINDING"):
+            _neutral14_original_binding_check(changed,week,observation)
+
+    def test_neutral14_original_first_main_refuses_replacement(self):
+        from unittest.mock import patch
+        from scripts.cycle_navigator import weekly_offline_issuer as mod
+        docs,observation,week=self._boundary_fixture()
+        artifacts=self._boundary_seal(docs,observation)
+        sha="a"*40
+        def git(repo,*args):
+            if args[0]=="rev-parse":return b"false" if "--is-shallow-repository" in args else sha.encode()
+            return str(self.generated+1).encode()
+        def blob(repo,commit,path):return artifacts[next(k for k,v in mod._NEUTRAL14_ORIGINAL_FILES.items() if path.endswith("/"+v))]
+        with patch.object(mod,"_vdr_git",side_effect=git),patch.object(mod,"_vdr_ref_blob",side_effect=blob):
+            with patch.object(mod,"_vdr_first_parent_touches",return_value=[sha]):
+                r=mod.neutral14_original_first_main_readback(None,week,observation,expected_native_main_sha=sha)
+                self.assertEqual(r["status"],"ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED")
+                self.assertEqual(r["first_main_commit"],sha)
+                r=mod.neutral14_original_first_main_readback(None,week,observation,expected_native_main_sha=sha,ref="untrusted-feature-branch")
+                self.assertEqual(r["reason"],"NEUTRAL14_NATIVE_MAIN_REQUIRED")
+                r=mod.neutral14_original_first_main_readback(None,week,observation,expected_native_main_sha="b"*40)
+                self.assertEqual(r["reason"],"NEUTRAL14_NATIVE_MAIN_MISMATCH")
+                def wrong_ancestor(repo,*args):
+                    if args[0]=="merge-base":raise subprocess.CalledProcessError(1,args)
+                    return git(repo,*args)
+                with patch.object(mod,"_vdr_git",side_effect=wrong_ancestor):
+                    r=mod.neutral14_original_first_main_readback(None,week,observation,expected_native_main_sha=sha)
+                    self.assertEqual(r["status"],"UNAVAILABLE")
+            with patch.object(mod,"_vdr_first_parent_touches",return_value=[sha,"b"*40]):
+                r=mod.neutral14_original_first_main_readback(None,week,observation,expected_native_main_sha=sha)
+                self.assertEqual(r["reason"],"NEUTRAL14_ORIGINAL_FIRST_MAIN_OR_REWRITE_UNPROVEN")
+
+    def test_neutral14_original_typed_alias_and_json_veto(self):
+        from scripts.cycle_navigator.weekly_offline_issuer import _neutral14_original_binding_check
+        for row in self.rows: row["close"]=1
+        docs,observation,week=self._boundary_fixture()
+        original=self._boundary_seal(docs,observation)
+        self.assertEqual(_neutral14_original_binding_check(original,week,observation)["status"],
+                         "ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED")
+        docs["freeze"]["neutral_forward_path_14d"]["assets"]["BTC"]["base"]=True
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_ORIGINAL_CANDIDATE_RECOMPUTE"):
+            _neutral14_original_binding_check(self._boundary_seal(docs,observation),week,observation)
+        d,o,w=self._boundary_fixture(); original=self._boundary_seal(d,o)
+        d["package"]["forecast_freeze"]["neutral_forward_path_14d"]["assets"]["BTC"]["base"]=True
+        original["package"]=_canonical(d["package"])
+        d["pointer"]["machine_package_sha256"]=hashlib.sha256(original["package"]).hexdigest()
+        original["pointer"]=_canonical(d["pointer"])
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_ORIGINAL_HASH_BINDING"):
+            _neutral14_original_binding_check(original,w,o)
+        d,o,w=self._boundary_fixture()
+        d["freeze"]["neutral_forward_path_14d"]["source_proof"]=dict(o["source_proof"],run_attempt=True)
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_NATIVE_SOURCE_BINDING"):
+            _neutral14_original_binding_check(self._boundary_seal(d,o),w,o)
+        d,o,w=self._boundary_fixture(); original=self._boundary_seal(d,o)
+        original["manifest"]=original["manifest"].replace(b'{"',b'{"issue_number":40,"',1)
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_ORIGINAL_DUPLICATE_KEY"):
+            _neutral14_original_binding_check(original,w,o)
+        original["manifest"]=b'{"bad":NaN}'
+        with self.assertRaisesRegex(ValueError,"NEUTRAL14_ORIGINAL_NONFINITE_JSON"):
+            _neutral14_original_binding_check(original,w,o)
 
 
 if __name__ == "__main__":

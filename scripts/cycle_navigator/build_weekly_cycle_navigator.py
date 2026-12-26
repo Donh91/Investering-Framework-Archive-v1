@@ -88,6 +88,131 @@ def assemble_weekly_package(value, source_manifest, capture, proof, *,
         return value, manifest, assemble(value, manifest)
 
 
+
+# Optional neutral14 original owner integration. Canonical 7D artifacts are
+# always built first; the 14D variant is an unpublished complete overlay.
+# No workflow may enable this until complete candidate finalizer/rebase/fallback
+# and first-main readback have been independently approved.
+_NEUTRAL14_OVERLAY_FILES={
+    "package":"CYCLE_NAVIGATOR_MACHINE_PACKAGE.json",
+    "freeze":"CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+    "manifest":"CYCLE_NAVIGATOR_SOURCE_MANIFEST.json",
+    "pointer":"CYCLE_NAVIGATOR_DELIVERY_POINTER.json",
+    "series":"CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json",
+    "site":"CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json",
+    "api":"CYCLE_NAVIGATOR_API_RECEIPT.json",
+}
+_NEUTRAL14_GLOBAL_FILES={
+    "latest":"05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json",
+    "index":"05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json",
+}
+
+def render_neutral14_preconsumption_overlay(baseline, original_value, extension, week_dir):
+    """Pure complete 9-file candidate; never modifies canonical 7D or publishes.
+    The existing downstream deterministic finalizers must run on this overlay
+    in a separate candidate worktree before any original commit is selected.
+    """
+    from scripts.cycle_navigator.native_source_reader_14d import strict_json
+    from scripts.cycle_navigator.weekly_offline_issuer import _neutral14_original_binding_check, _canonical
+    def need(ok,reason):
+        if not ok: raise ValueError(reason)
+    need(type(baseline) is dict and set(baseline)==set(_NEUTRAL14_OVERLAY_FILES)|set(_NEUTRAL14_GLOBAL_FILES)
+         and all(type(b) is bytes for b in baseline.values()),"NEUTRAL14_OVERLAY_BYTE_SET")
+    docs={k:strict_json(v) for k,v in baseline.items()}
+    p,f,m,t,b,r,a,l,i=(docs[k] for k in ("package","freeze","manifest","pointer","series","site","api","latest","index"))
+    need(type(original_value) is dict and _canonical(original_value.get("forecast_freeze"))==_canonical(f)
+         and _canonical(p.get("forecast_freeze"))==_canonical(f)
+         and baseline["latest"]==baseline["pointer"],"NEUTRAL14_BASELINE_FREEZE")
+    need(t.get("machine_package_sha256")==sha256_bytes(baseline["package"])
+         and t.get("forecast_freeze_sha256")==sha256_bytes(baseline["freeze"])
+         and p.get("source_manifest_sha256")==sha256_bytes(baseline["manifest"])
+         and r.get("source_forecast_freeze_sha256")==sha256_bytes(baseline["freeze"])
+         and r.get("source_manifest_sha256")==sha256_bytes(baseline["manifest"])
+         and a.get("output_sha256")==sha256_bytes(canonical_bytes(original_value)),"NEUTRAL14_BASELINE_HASH")
+    need("neutral_forward_path_14d" not in f and "neutral_forward_path_14d" not in m,
+         "NEUTRAL14_BASELINE_ALREADY_EXTENDED")
+    need(type(extension) is dict and extension.get("status")=="OWNER_CANDIDATE_PRESEAL_NO_RELEASE"
+         and type(extension.get("generated_unix")) is int and extension["generated_unix"]==p.get("generated_unix"),
+         "NEUTRAL14_PRESEAL_EXTENSION_REQUIRED")
+    candidate=extension.get("candidate");obs=extension.get("source_observation")
+    need(type(candidate) is dict and type(obs) is dict,"NEUTRAL14_PRESEAL_EXTENSION_REQUIRED")
+    v=deepcopy(original_value);v["forecast_freeze"]["neutral_forward_path_14d"]=deepcopy(candidate)
+    f2=deepcopy(v["forecast_freeze"])
+    m2=deepcopy(m)
+    m2["neutral_forward_path_14d"]={"source_class":obs.get("source_class"),
+        "payload_sha256":sha256_bytes(_canonical(candidate)),
+        "source_preflight_sha256":sha256_bytes(_canonical({k:v for k,v in obs.items() if k!="rows"}))}
+    p2=deepcopy(p);p2["forecast_freeze"]=f2;p2["source_manifest_sha256"]=sha256_bytes(canonical_bytes(m2))
+    t2=deepcopy(t);t2["machine_package_sha256"]=sha256_bytes(canonical_bytes(p2));t2["forecast_freeze_sha256"]=sha256_bytes(canonical_bytes(f2))
+    r2=deepcopy(r);r2["source_forecast_freeze_sha256"]=t2["forecast_freeze_sha256"];r2["source_manifest_sha256"]=p2["source_manifest_sha256"]
+    a2=deepcopy(a);a2["output_sha256"]=sha256_bytes(canonical_bytes(v))
+    i2=deepcopy(i);site=i2.get("latest_site_freeze")
+    need(type(site) is dict and site.get("source_forecast_freeze_sha256")==t.get("forecast_freeze_sha256")
+         and site.get("public_issue_number")==t.get("public_issue_number")
+         and site.get("forecast_week")==r.get("forecast_week")
+         and site.get("frozen_unix")==r.get("frozen_unix"),"NEUTRAL14_BASELINE_INDEX")
+    site["source_forecast_freeze_sha256"]=t2["forecast_freeze_sha256"]
+    overlay={k:canonical_bytes(x) for k,x in (("package",p2),("freeze",f2),("manifest",m2),("pointer",t2),("series",b),("site",r2),("api",a2),("latest",t2),("index",i2))}
+    readback=_neutral14_original_binding_check({k:overlay[k] for k in ("package","freeze","manifest","pointer","series","site")},week_dir,obs)
+    need(readback.get("status")=="ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED","NEUTRAL14_PRESEAL_BIND_FAILED")
+    # The complete overlay is a separate variant; the unchanged original is
+    # retainable verbatim, not reconstructed by reversing selected hashes.
+    return {"status":"NEUTRAL14_PRECONSUMPTION_OVERLAY_ONLY","overlay":overlay,
+        "baseline_sha256":{k:sha256_bytes(x) for k,x in baseline.items()},
+        "source_observation":obs,"week_dir":week_dir,"generated_unix":extension["generated_unix"]}
+
+def prepare_optional_neutral14_owner(repo,issue,public_issue,target_year,target_week):
+    """Default OFF. Reads only inside existing authorized weekly owner runtime."""
+    if os.environ.get("CN_NEUTRAL14_OWNER_ENABLED")!="1":
+        return None
+    try:
+        from scripts.cycle_navigator.native_source_reader_14d import NativeGET
+        from scripts.cycle_navigator.native_source_lineage_14d import prepare_weekly_owner_extension,capture_enabled_owner_guard
+        # Always bind the original owner before any optional source work. Even
+        # when source acquisition fails, enabled 7D publication needs this guard.
+        # The existing workflow already supplies this token; no new credential.
+        get=NativeGET(token=os.environ.get("GITHUB_TOKEN"),deadline_ns=time.monotonic_ns()+120_000_000_000)
+        guard=capture_enabled_owner_guard(repo,get,expected_issue=issue,expected_public_issue=public_issue,target_year=target_year,target_week=target_week)
+        runner=os.environ.get("RUNNER_TEMP")
+        if os.environ.get("GITHUB_ACTIONS")!="true" or not runner:
+            raise ValueError("NEUTRAL14_OWNER_GUARD_UNAVAILABLE")
+        root=Path(runner).resolve()
+        if root==repo or repo in root.parents:
+            raise ValueError("NEUTRAL14_GUARD_IN_REPOSITORY")
+        fd=os.open(root/"cn-neutral14-owner-guard.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(canonical_bytes(guard))
+        result=prepare_weekly_owner_extension(repo,get,expected_issue=issue,expected_public_issue=public_issue,target_year=target_year,target_week=target_week)
+        if result.get("status")=="OWNER_CANDIDATE_PRESEAL_NO_RELEASE":
+            return result
+    except Exception:
+        # Optional candidate only: retain canonical owner lane unchanged.
+        pass
+    return None
+
+def save_optional_neutral14_escrow(repo,target_dir,original_value,extension):
+    """Escrow only in runner temp (not Git); candidate finalizer is intentionally unwired."""
+    if extension is None:
+        return None
+    import base64
+    paths={k:target_dir/name for k,name in _NEUTRAL14_OVERLAY_FILES.items()}
+    paths.update({k:repo/name for k,name in _NEUTRAL14_GLOBAL_FILES.items()})
+    baseline={k:path.read_bytes() for k,path in paths.items()}
+    rendered=render_neutral14_preconsumption_overlay(baseline,original_value,extension,str(target_dir.relative_to(repo)))
+    runner=os.environ.get("RUNNER_TEMP")
+    if os.environ.get("GITHUB_ACTIONS")!="true" or not runner:
+        raise ValueError("NEUTRAL14_RUNNER_ESCROW_UNAVAILABLE")
+    root=Path(runner).resolve();need_path=root/"cn-neutral14-preconsumption.json"
+    if root==repo or repo in root.parents:
+        raise ValueError("NEUTRAL14_ESCROW_IN_REPOSITORY")
+    payload={**rendered,"overlay":{k:base64.b64encode(v).decode("ascii") for k,v in rendered["overlay"].items()},
+        "baseline":{k:base64.b64encode(v).decode("ascii") for k,v in baseline.items()}}
+    # No overwrite, no repo data publication. Raw source rows remain in runner escrow.
+    fd=os.open(need_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    with os.fdopen(fd,"wb") as stream:
+        stream.write(canonical_bytes(payload))
+    return {"status":"NEUTRAL14_ESCROW_PREPARED_NO_RELEASE","overlay_files":len(paths)}
+
 def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text())
 
@@ -1132,7 +1257,13 @@ def main() -> None:
                            "CN_DAILY_RECOVERY_COST_RESERVATION.json"))
     # A request that starts before day-one close but finishes after it
     # cannot be frozen as a prospective seven-day forecast.
+    neutral14_extension = prepare_optional_neutral14_owner(repo,issue,public_issue,target_year,target_week)
     generated_unix = int(time.time())
+    # The source-qualified candidate cannot be backdated if final preparation
+    # crossed the actual publication second. Keep the original 7D clock and
+    # its late-issuance quarantine; retain the enabled owner guard unchanged.
+    if neutral14_extension is not None and neutral14_extension["generated_unix"] != generated_unix:
+        neutral14_extension = None
     value = quarantine_late_daily_issuance(
         value, year=target_year, week=target_week,
         publication_clock=datetime.fromtimestamp(generated_unix, tz=timezone.utc))
@@ -1275,6 +1406,13 @@ def main() -> None:
     usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
     receipt = {"contract": "CYCLE_NAVIGATOR_API_RECEIPT_v1", "response_id": None, "model": value["issuer_method"], "api_request_performed": False, "input_tokens": int(usage.get("input_tokens", 0) or 0), "output_tokens": int(usage.get("output_tokens", 0) or 0), "output_sha256": sha256_bytes(canonical_bytes(value)), "issue_number": issue, "authority": "PUBLICATION_ONLY_NO_CANONICAL_OR_PORTFOLIO_AUTHORITY"}
     (target_dir / "CYCLE_NAVIGATOR_API_RECEIPT.json").write_bytes(canonical_bytes(receipt))
+    # Baseline canonical 7D is complete before optional candidate escrow.
+    if neutral14_extension is not None:
+        try:
+            save_optional_neutral14_escrow(repo,target_dir,value,neutral14_extension)
+        except Exception:
+            # Candidate failed; no baseline file changed and no paid retry.
+            print("NEUTRAL14_ESCROW_UNAVAILABLE_7D_RETAINED",file=sys.stderr)
     print(json.dumps(pointer, sort_keys=True))
 
 

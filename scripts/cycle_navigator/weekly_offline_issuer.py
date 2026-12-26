@@ -1152,5 +1152,246 @@ def finalize_strategic(value, capture, proof, *, generated_unix, target_year, ta
     return out
 
 
+def propose_neutral_14d(rows, source_proof, *, expected_binding, generated_unix, machine_issue_number):
+    """Pure candidate; caller must independently verify original source receipt.
+    expected_binding is independently authenticated by the original owner:
+    exact native run/attempt, committed snapshot, original receipt bytes, and
+    normalized tape bytes. An input proof cannot establish its own authority.
+    Caller must verify every original row hash/known-by clock against that
+    snapshot before invoking. This helper is unwired and cannot publish.
+    No publication, calibrated probability, directional edge or action authority.
+    """
+    from statistics import stdev
+    try:
+        if (type(generated_unix) is not int or generated_unix <= 0
+                or type(machine_issue_number) is not int or machine_issue_number <= 0):
+            raise ValueError('CLOCK_IDENTITY_INVALID')
+        clock = build_strategic_target_clock(generated_unix, machine_issue_number)
+        for stamp in (generated_unix, clock['origin_unix'], clock['target_unix']['14']):
+            datetime.fromtimestamp(stamp, timezone.utc)
+    except (ValueError,TypeError,OverflowError,OSError):
+        return {'contract':'CN_ORIGINAL_14D_CANDIDATE_v1', 'authority':'CANDIDATE_ONLY_NO_RELEASE',
+                'status':'UNAVAILABLE', 'method':'NC_VOL50_14D_V1', 'reason':'CLOCK_IDENTITY_INVALID', 'assets':{}}
+    result = {
+        'contract': 'CN_ORIGINAL_14D_CANDIDATE_v1',
+        'authority': 'CANDIDATE_ONLY_NO_RELEASE',
+        'status': 'UNAVAILABLE', 'method': 'NC_VOL50_14D_V1',
+        'semantics': 'NEUTRAL_TERMINAL_SENSITIVITY_NOT_CALIBRATED_INTERVAL',
+        'machine_issue_number': clock['machine_issue_number'],
+        'generated_unix': clock['generated_unix'],
+        'origin_unix': clock['origin_unix'],
+        'target_unix': clock['target_unix']['14'],
+        'horizon_days': 14, 'source_proof': None, 'assets': {},
+    }
+    def refuse(reason):
+        return {**result, 'reason': reason}
+    cut = generated_unix * 1000
+    hour = 3600000
+    end = cut // hour * hour
+    keys = {'contract', 'tape_sha256', 'original_receipt_sha256', 'cut_unix_ms',
+            'snapshot_sha', 'run_id', 'run_attempt', 'snapshot_known_ms'}
+    rowkeys = {'symbol', 'venue', 'quote', 'open_ms', 'close_ms', 'known_ms', 'close', 'original_row_sha256'}
+    def digest_ok(x):
+        return isinstance(x, str) and re.fullmatch(r'[0-9a-f]{64}', x) is not None
+    if type(source_proof) is not dict or set(source_proof) != keys:
+        return refuse('SOURCE_PROOF_SHAPE')
+    if (source_proof['contract'] != 'CN_NC_VOL50_PIT_INPUT_RECEIPT_v1'
+            or type(source_proof['cut_unix_ms']) is not int or source_proof['cut_unix_ms'] != cut
+            or not digest_ok(source_proof['tape_sha256'])
+            or not digest_ok(source_proof['original_receipt_sha256'])
+            or not isinstance(source_proof['snapshot_sha'], str)
+            or re.fullmatch(r'[0-9a-f]{40}', source_proof['snapshot_sha']) is None
+            or any(type(source_proof[k]) is not int or source_proof[k] <= 0
+                   for k in ('run_id','run_attempt','snapshot_known_ms'))
+            or source_proof['snapshot_known_ms'] > cut):
+        return refuse('SOURCE_PROOF_INVALID')
+    if type(expected_binding) is not dict or set(expected_binding) != keys - {'contract','cut_unix_ms'}:
+        return refuse('SOURCE_BINDING_REQUIRED')
+    if any(type(expected_binding[k]) is not type(source_proof[k]) or expected_binding[k] != source_proof[k]
+           for k in expected_binding):
+        return refuse('SOURCE_BINDING_MISMATCH')
+    if type(rows) is not list or len(rows) != 2 * 673:
+        return refuse('SOURCE_GRID_INCOMPLETE')
+    try:
+        if hashlib.sha256(_canonical(rows)).hexdigest() != source_proof['tape_sha256']:
+            return refuse('SOURCE_BYTES_UNBOUND')
+        by_symbol = {'BTCUSDT': {}, 'ETHUSDT': {}}
+        for row in rows:
+            if type(row) is not dict or set(row) != rowkeys:
+                return refuse('SOURCE_ROW_SHAPE')
+            symbol = row['symbol']
+            if (symbol not in by_symbol or row['venue'] != 'BINANCE_SPOT'
+                    or row['quote'] != 'USDT' or not digest_ok(row['original_row_sha256'])):
+                return refuse('SOURCE_IDENTITY_INVALID')
+            opened, closed, known, price = (row[k] for k in ('open_ms','close_ms','known_ms','close'))
+            if (any(type(x) is not int for x in (opened,closed,known))
+                    or closed != opened + hour - 1 or opened % hour
+                    or not closed < known <= source_proof['snapshot_known_ms'] <= cut or closed >= end):
+                return refuse('SOURCE_CLOCK_INVALID')
+            if type(price) not in (int,float) or not isfinite(price) or price <= 0:
+                return refuse('SOURCE_PRICE_INVALID')
+            if opened in by_symbol[symbol]:
+                return refuse('SOURCE_GRID_DUPLICATE')
+            by_symbol[symbol][opened] = row
+        grid = list(range(end - 673 * hour, end, hour))
+        assets = {}
+        for symbol, values in by_symbol.items():
+            if sorted(values) != grid:
+                return refuse('SOURCE_GRID_INCOMPLETE')
+            points = [values[t] for t in grid]
+            log_prices = [log(row['close']) for row in points]
+            returns = [b-a for a,b in zip(log_prices,log_prices[1:])]
+            sigma = stdev(returns)
+            p0 = points[-1]['close']
+            width = 0.674490 * sigma * sqrt(336)
+            if not isfinite(sigma) or sigma < 0 or not isfinite(width) or width < 0:
+                return refuse('SOURCE_BAND_INVALID')
+            low, high = p0 * exp(-width), p0 * exp(width)
+            if not all(isfinite(x) and x > 0 for x in (p0,low,high)) or not low <= p0 <= high:
+                return refuse('SOURCE_BAND_INVALID')
+            assets[symbol.removesuffix('USDT')] = {
+                'quote': 'USDT', 'venue': 'BINANCE_SPOT', 'reference': p0,
+                'reference_close_ms': points[-1]['close_ms'],
+                'reference_known_ms': points[-1]['known_ms'],
+                'reference_to_target_ms': clock['target_unix']['14'] * 1000 - points[-1]['close_ms'],
+                'reference_row_sha256': points[-1]['original_row_sha256'],
+                'return_count': len(returns), 'hourly_sample_sigma': sigma,
+                'base': p0, 'lower_sensitivity': low, 'upper_sensitivity': high,
+            }
+    except (ValueError,TypeError,KeyError,OverflowError,ZeroDivisionError):
+        return refuse('SOURCE_NUMERIC_OR_SHAPE_INVALID')
+    return {**result, 'status': 'SOURCE_BOUND_CANDIDATE', 'source_proof': dict(source_proof), 'assets': assets}
+
+
+# Detached proposed original-issuer readback, not a publisher or proof issuer.
+_NEUTRAL14_ORIGINAL_FILES={
+    "package":"CYCLE_NAVIGATOR_MACHINE_PACKAGE.json",
+    "freeze":"CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+    "manifest":"CYCLE_NAVIGATOR_SOURCE_MANIFEST.json",
+    "pointer":"CYCLE_NAVIGATOR_DELIVERY_POINTER.json",
+    "series":"CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json",
+    "site":"CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json",
+}
+def _neutral14_original_binding_check(artifacts, week_dir, source_observation):
+    """Pure check of ORIGINAL bytes at first-main; never constructs issuer proof.
+    source_observation must come from the independent authenticated native
+    source reader BEFORE sealing. The original owner is the trust boundary.
+    No replay proof or renamed historical aggregate is an original receipt.
+    """
+    def require(ok, reason):
+        if not ok: raise ValueError(reason)
+    match=re.fullmatch(r"05_CYCLE_NAVIGATOR/weekly/(\d{4})/W(\d{2})",week_dir)
+    require(match is not None,"NEUTRAL14_WEEK_PATH")
+    year,week=map(int,match.groups())
+    date.fromisocalendar(year,week,1)
+    require(type(artifacts) is dict and set(artifacts)==set(_NEUTRAL14_ORIGINAL_FILES)
+            and all(isinstance(v,bytes) for v in artifacts.values()),"NEUTRAL14_ORIGINAL_BYTE_SET")
+    def unique_object(pairs):
+        out={}
+        for k,v in pairs:
+            if k in out: raise ValueError("NEUTRAL14_ORIGINAL_DUPLICATE_KEY")
+            out[k]=v
+        return out
+    def reject_constant(_): raise ValueError("NEUTRAL14_ORIGINAL_NONFINITE_JSON")
+    docs={k:json.loads(v,object_pairs_hook=unique_object,parse_constant=reject_constant) for k,v in artifacts.items()}
+    require(all(type(v) is dict for v in docs.values()),"NEUTRAL14_ORIGINAL_DOC_SHAPE")
+    p,f,m,t,b,r=map(docs.__getitem__,("package","freeze","manifest","pointer","series","site"))
+    sha={k:hashlib.sha256(v).hexdigest() for k,v in artifacts.items()}
+    require(p.get("contract")=="CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1"
+            and m.get("contract")=="CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1"
+            and t.get("contract")=="CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+            and b.get("contract")=="CN_PUBLIC_SERIES_BINDING_v1"
+            and r.get("contract")=="CN_SITE_PUBLIC_FREEZE_RECEIPT_v1","NEUTRAL14_ORIGINAL_CONTRACT")
+    require(t.get("machine_package_sha256")==sha["package"] and t.get("forecast_freeze_sha256")==sha["freeze"]
+            and p.get("source_manifest_sha256")==sha["manifest"] and _canonical(p.get("forecast_freeze"))==_canonical(f)
+            and r.get("source_forecast_freeze_sha256")==sha["freeze"] and r.get("source_manifest_sha256")==sha["manifest"],"NEUTRAL14_ORIGINAL_HASH_BINDING")
+    issue,public,generated=p.get("issue_number"),p.get("public_issue_number"),p.get("generated_unix")
+    require(all(type(x) is int and x>0 for x in (issue,public,generated))
+            and all(x==issue and type(x) is int for x in (m.get("issue_number"),t.get("issue_number"),b.get("machine_issue_number"),r.get("machine_issue_number")))
+            and all(x==public and type(x) is int for x in (m.get("public_issue_number"),t.get("public_issue_number"),b.get("public_issue_number"),r.get("public_issue_number")))
+            and r.get("frozen_unix")==generated and type(r.get("frozen_unix")) is int,"NEUTRAL14_ORIGINAL_ISSUE_CLOCK")
+    fw=f"{year:04d}-W{week:02d}"
+    require(t.get("week_dir")==week_dir and all(type(x) is int for x in (t.get("iso_year"),t.get("iso_week"),m.get("target_iso_year"),m.get("target_iso_week")))
+            and (t.get("iso_year"),t.get("iso_week"))==(year,week)
+            and (m.get("target_iso_year"),m.get("target_iso_week"))==(year,week)
+            and b.get("forecast_week")==r.get("forecast_week")==fw
+            and r.get("source_forecast_freeze_path")==week_dir+"/"+_NEUTRAL14_ORIGINAL_FILES["freeze"]
+            and r.get("source_binding_path")==week_dir+"/"+_NEUTRAL14_ORIGINAL_FILES["series"]
+            and b.get("site_publication_receipt")==week_dir+"/"+_NEUTRAL14_ORIGINAL_FILES["site"],"NEUTRAL14_ORIGINAL_WEEK_PATH")
+    require(r.get("status")=="SITE_FROZEN_SOURCE_OF_RECORD"
+            and r.get("identity_basis")=="SITE_FROZEN_PUBLIC_SERIES_BINDING"
+            and b.get("site_publication_status")=="SITE_FROZEN_SOURCE_OF_RECORD","NEUTRAL14_ORIGINAL_SITE_RECEIPT")
+    # New block, absent in W52: never manufacture by extrapolating seven days.
+    candidate=f.get("neutral_forward_path_14d")
+    manifest_row=m.get("neutral_forward_path_14d")
+    require(type(candidate) is dict and type(manifest_row) is dict,"NEUTRAL14_NOT_IN_ORIGINAL_FREEZE")
+    clock=build_strategic_target_clock(generated,issue)
+    require(candidate.get("contract")=="CN_ORIGINAL_14D_CANDIDATE_v1"
+            and candidate.get("authority")=="CANDIDATE_ONLY_NO_RELEASE"
+            and candidate.get("status")=="SOURCE_BOUND_CANDIDATE"
+            and candidate.get("method")=="NC_VOL50_14D_V1" and all(type(candidate.get(k)) is int for k in ("horizon_days","machine_issue_number","generated_unix","origin_unix","target_unix")) and candidate.get("horizon_days")==14
+            and candidate.get("machine_issue_number")==issue and candidate.get("generated_unix")==generated
+            and candidate.get("origin_unix")==clock["origin_unix"] and candidate.get("target_unix")==clock["target_unix"]["14"]
+            and set(candidate.get("assets",{}))=={"BTC","ETH"},"NEUTRAL14_CANDIDATE_IDENTITY")
+    # Exact same native source hashes used during original owner pre-seal stage;
+    # reject replay-only even when other fields were copied to a new wrapper.
+    require(type(source_observation) is dict and source_observation.get("contract")=="CN_NEUTRAL14_NATIVE_ORIGINAL_PREFLIGHT_v1"
+            and source_observation.get("source_class")=="NEUTRAL14_DURABLE_NATIVE_SOURCE_v1"
+            and type(source_observation.get("machine_issue_number")) is int and source_observation.get("machine_issue_number")==issue
+            and type(source_observation.get("generated_unix")) is int and source_observation.get("generated_unix")==generated,"NEUTRAL14_NATIVE_ORIGINAL_PREFLIGHT_MISSING")
+    observed=source_observation.get("source_proof")
+    require(type(observed) is dict and observed.get("contract")=="CN_NC_VOL50_PIT_INPUT_RECEIPT_v1"
+            and type(observed.get("cut_unix_ms")) is int and observed.get("cut_unix_ms")==generated*1000
+            and type(observed.get("snapshot_known_ms")) is int and 0<observed["snapshot_known_ms"]<=generated*1000
+            and _canonical(candidate.get("source_proof"))==_canonical(observed),"NEUTRAL14_NATIVE_SOURCE_BINDING")
+    expected_binding=source_observation.get("expected_binding")
+    proposed=propose_neutral_14d(source_observation.get("rows"),observed,expected_binding=expected_binding,
+                                 generated_unix=generated,machine_issue_number=issue)
+    require(proposed.get("status")=="SOURCE_BOUND_CANDIDATE" and _canonical(proposed)==_canonical(candidate),"NEUTRAL14_ORIGINAL_CANDIDATE_RECOMPUTE")
+    # Hash only provenance metadata, never raw tape market values in the manifest.
+    provenance={k:v for k,v in source_observation.items() if k!="rows"}
+    require(manifest_row.get("source_class")==source_observation["source_class"]
+            and manifest_row.get("payload_sha256")==hashlib.sha256(_canonical(candidate)).hexdigest()
+            and manifest_row.get("source_preflight_sha256")==hashlib.sha256(_canonical(provenance)).hexdigest(),
+            "NEUTRAL14_ORIGINAL_MANIFEST_SOURCE_BINDING")
+    return {"status":"ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED","machine_issue_number":issue,
+            "public_issue_number":public,"generated_unix":generated,"origin_unix":clock["origin_unix"],
+            "target_unix":clock["target_unix"]["14"],"original_artifact_sha256":sha,
+            "source_preflight_sha256":manifest_row["source_preflight_sha256"]}
+
+def neutral14_original_first_main_readback(repo_root, week_dir, source_observation, *, expected_native_main_sha, ref="origin/main"):
+    """Read-only reuse of existing first-parent native Git proof. UNWIRED.
+    An authenticated native source reader is still mandatory. The caller must
+    independently read the authorized GitHub main SHA, not accept a submitted
+    SHA or derive it from this local checkout. This helper cannot authenticate
+    that caller, manufacture an original receipt, or publish anything.
+    """
+    try:
+        if not isinstance(week_dir,str) or not re.fullmatch(r"05_CYCLE_NAVIGATOR/weekly/\d{4}/W\d{2}",week_dir):
+            raise ValueError("NEUTRAL14_WEEK_PATH")
+        if ref!="origin/main" or not isinstance(expected_native_main_sha,str) or not re.fullmatch(r"[a-f0-9]{40}",expected_native_main_sha):
+            raise ValueError("NEUTRAL14_NATIVE_MAIN_REQUIRED")
+        commit=_vdr_git(repo_root,"rev-parse","--verify","--quiet","refs/remotes/origin/main^{commit}").decode().strip()
+        if commit!=expected_native_main_sha:raise ValueError("NEUTRAL14_NATIVE_MAIN_MISMATCH")
+        if not re.fullmatch(r"[a-f0-9]{40}",commit) or _vdr_git(repo_root,"rev-parse","--is-shallow-repository").decode().strip()!="false":
+            raise ValueError("NEUTRAL14_HISTORY_UNPROVEN")
+        paths={k:week_dir+"/"+name for k,name in _NEUTRAL14_ORIGINAL_FILES.items()}
+        touches={k:_vdr_first_parent_touches(repo_root,commit,path) for k,path in paths.items()}
+        if any(not isinstance(v,list) or len(v)!=1 for v in touches.values()) or len({v[0] for v in touches.values()})!=1:
+            raise ValueError("NEUTRAL14_ORIGINAL_FIRST_MAIN_OR_REWRITE_UNPROVEN")
+        original=touches["manifest"][0]
+        if not isinstance(original,str) or not re.fullmatch(r"[a-f0-9]{40}",original):raise ValueError("NEUTRAL14_ORIGINAL_COMMIT_INVALID")
+        _vdr_git(repo_root,"merge-base","--is-ancestor",original,commit)
+        artifacts={k:_vdr_ref_blob(repo_root,original,path) for k,path in paths.items()}
+        result=_neutral14_original_binding_check(artifacts,week_dir,source_observation)
+        committed=int(_vdr_git(repo_root,"show","-s","--format=%ct",original).decode().strip())
+        if committed<result["generated_unix"]:raise ValueError("NEUTRAL14_ORIGINAL_COMMIT_PRECEDES_GENERATION")
+        return {**result,"first_main_commit":original,"observed_ref_commit":commit,
+                "original_commit_clock_unix":committed,"clock_class":"MAIN_COMMITTER_CLOCK_NOT_HTTP_DELIVERY"}
+    except (ValueError,TypeError,KeyError,AttributeError,OSError,subprocess.SubprocessError,OverflowError,RecursionError) as exc:
+        reason=str(exc)
+        return {"status":"UNAVAILABLE","reason":reason if re.fullmatch(r"NEUTRAL14_[A-Z_]+",reason) else "NEUTRAL14_ORIGINAL_READBACK_UNPROVEN"}
+
+
 if __name__ == "__main__":
     raise SystemExit(vdr_shadow_readback_main())

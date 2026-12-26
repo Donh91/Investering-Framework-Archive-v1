@@ -25,6 +25,9 @@ jobs:
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # OFF until independent owner approval of complete producer integration.
+      CN_NEUTRAL14_OWNER_ENABLED: '0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -56,8 +59,18 @@ jobs:
           import hashlib,json
           from pathlib import Path
           import os
-          from scripts.cycle_navigator.publication_slot import MM_POINTER, verify
-          verify(Path.cwd(), MM_POINTER, os.environ['CN_PUBLICATION_SLOT_CREATED_AT'])
+          from scripts.cycle_navigator.publication_slot import MM_POINTER, verify, verify_late_scheduled_noop
+          created_at=os.environ['CN_PUBLICATION_SLOT_CREATED_AT']
+          late=verify_late_scheduled_noop(Path.cwd(), MM_POINTER, created_at,
+              event_name=os.environ['GITHUB_EVENT_NAME'], run_attempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          if late:
+              print("skip=true")
+              print("late_completed_noop=true")
+              print(f"mm_sha256={hashlib.sha256(MM_POINTER.read_bytes()).hexdigest()}")
+              print("CN_LATE_SCHEDULE_CURRENT_WEEK_READBACK_ONLY_ORIGINAL_SLOT_UNBOUND")
+              raise SystemExit(0)
+          verify(Path.cwd(), MM_POINTER, created_at)
+          print("late_completed_noop=false")
           mm=Path('research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json')
           if not mm.exists(): raise SystemExit('LATEST_MASTER_MONDAY_DELIVERY_POINTER_missing')
           value=json.loads(mm.read_text())
@@ -95,6 +108,7 @@ jobs:
           echo "CN_PUBLICATION_SLOT_CREATED_AT=$CN_PUBLICATION_SLOT_CREATED_AT" >> "$GITHUB_ENV"
           grep '^skip=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
           grep '^mm_sha256=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
+          grep '^late_completed_noop=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
 
       # The weekly CN publisher is an API-free deterministic issuer.
       # A paid-lane budget HOLD must never suppress this offline publication.
@@ -113,6 +127,25 @@ jobs:
             --master-monday-pointer research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json \
             --model gpt-6-sol \
             --max-output-tokens 12000 | tee runtime_cycle_navigator_pointer.json
+
+      - name: Retain unpublished builder snapshot for optional neutral14
+        if: steps.precheck.outputs.skip != 'true' && env.CN_NEUTRAL14_OWNER_ENABLED == '1'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,subprocess
+          from pathlib import Path
+          from scripts.cycle_navigator.native_source_lineage_14d import capture_preconsumption_commit
+          root=Path.cwd();runner=Path(os.environ['RUNNER_TEMP'])
+          escrow=runner/'cn-neutral14-preconsumption.json'
+          if not escrow.is_file(): raise SystemExit(0)
+          base=subprocess.run(['git','rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
+          checkpoint=capture_preconsumption_commit(root,runner,expected_parent=base)
+          fd=os.open(runner/'cn-neutral14-builder-state.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+          with os.fdopen(fd,'w') as f:json.dump({'base':base,'checkpoint':checkpoint},f,sort_keys=True)
+          PY
 
       - name: Bind Cycle Navigator to fresh Master Monday consumption receipt
         if: steps.precheck.outputs.skip != 'true'
@@ -202,10 +235,12 @@ jobs:
           python scripts/learning/strategic_compass.py --repo-root . | tee runtime_strategic_compass.json
 
       - name: Validate publication contract
-        if: steps.precheck.outputs.skip != 'true'
+        if: steps.precheck.outputs.skip != 'true' || steps.precheck.outputs.late_completed_noop == 'true'
+        env:
+          CN_LATE_COMPLETED_NOOP: ${{ steps.precheck.outputs.late_completed_noop }}
         run: |
           python - <<'PY'
-          import hashlib,json
+          import hashlib,json,os
           from pathlib import Path
           ptr=json.loads(Path('05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json').read_text())
           root=Path(ptr['week_dir'])
@@ -219,11 +254,21 @@ jobs:
             'CYCLE_NAVIGATOR_DELIVERY_POINTER.json',
             'CYCLE_NAVIGATOR_API_RECEIPT.json',
             'CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json',
+            'CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json',
           ]
           missing=[name for name in required if not (root/name).exists()]
           if missing: raise SystemExit('missing_cycle_navigator_artifacts:'+','.join(missing))
           machine=json.loads((root/'CYCLE_NAVIGATOR_MACHINE_PACKAGE.json').read_text())
           freeze=json.loads((root/'CYCLE_NAVIGATOR_FORECAST_FREEZE.json').read_text())
+          site=json.loads((root/'CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json').read_text())
+          if site.get('source_forecast_freeze_sha256')!=hashlib.sha256((root/'CYCLE_NAVIGATOR_FORECAST_FREEZE.json').read_bytes()).hexdigest():
+              raise SystemExit('site_freeze_source_hash_invalid')
+          if site.get('source_manifest_sha256')!=hashlib.sha256((root/'CYCLE_NAVIGATOR_SOURCE_MANIFEST.json').read_bytes()).hexdigest():
+              raise SystemExit('site_freeze_manifest_hash_invalid')
+          # Ordinary builder baseline must be 7D-only; an already-issued original
+          # 14D is read-only on the verified late-schedule path, never reissued.
+          if 'neutral_forward_path_14d' in freeze and os.environ.get('CN_LATE_COMPLETED_NOOP')!='true':
+              raise SystemExit('NEUTRAL14_CANDIDATE_FINALIZER_NOT_WIRED')
           receipt=machine.get('consumer_receipt') or {}
           if machine.get('publication_status')!='X_READY_NOT_CONFIRMED_PUBLISHED': raise SystemExit('publication_status_invalid')
           if receipt.get('contract')!='CONSUMER_RECEIPT_v1': raise SystemExit('consumer_receipt_missing')
@@ -286,6 +331,8 @@ jobs:
       - name: Commit complete weekly Cycle Navigator archive
         if: steps.precheck.outputs.skip != 'true'
         shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git config user.name framework-cycle-navigator-bot
@@ -313,19 +360,106 @@ jobs:
           fi
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "cycle-navigator: publish weekly package after final Master Monday"
+          baseline_commit="$(git rev-parse HEAD)"
+          export CN_NEUTRAL14_BASELINE_COMMIT="$baseline_commit"
+          if [[ "$CN_NEUTRAL14_OWNER_ENABLED" == 1 && -f "$RUNNER_TEMP/cn-neutral14-builder-state.json" && -f "$RUNNER_TEMP/cn-neutral14-preconsumption.json" ]]; then
+            # The 7D baseline is a completed local commit and is never reconstructed.
+            # Candidate failures before selection leave it byte-for-byte unchanged.
+            if python - <<'PY'
+          import json,os,time,subprocess
+          from pathlib import Path
+          from scripts.cycle_navigator.native_source_lineage_14d import build_complete_candidate_commit
+          runner=Path(os.environ['RUNNER_TEMP']);root=Path.cwd()
+          state=json.loads((runner/'cn-neutral14-builder-state.json').read_bytes())
+          escrow=json.loads((runner/'cn-neutral14-preconsumption.json').read_bytes())
+          baseline=subprocess.run(['git','rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
+          result=build_complete_candidate_commit(root,runner,preconsumption_commit=state['checkpoint'],original_parent=state['base'],baseline_commit=baseline,escrow=escrow,deadline_ns=time.monotonic_ns()+120_000_000_000)
+          fd=os.open(runner/'cn-neutral14-complete-state.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+          with os.fdopen(fd,'w') as f:json.dump(result,f,sort_keys=True)
+          PY
+            then echo 'NEUTRAL14_COMPLETE_CANDIDATE_PREPARED'; else echo 'NEUTRAL14_CANDIDATE_FAILED_7D_RETAINED'; fi
+          fi
           pushed=false
-          for attempt in 1 2 3; do
-            git rebase --abort 2>/dev/null || true
-            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
-            sleep $((attempt*5))
-          done
+          if [[ "$CN_NEUTRAL14_OWNER_ENABLED" == 1 ]]; then
+            # Enabled always uses the guarded original baseline, even if source,
+            # escrow or finalizer failed. Unknown owner never falls to legacy push.
+            if [[ ! -f "$RUNNER_TEMP/cn-neutral14-owner-guard.json" ]]; then echo 'NEUTRAL14_ENABLED_OWNER_GUARD_MISSING_NO_PUSH'; exit 1; fi
+            for attempt in 1 2 3; do
+              git rebase --abort 2>/dev/null || true
+              git fetch origin main
+              # Fresh native owner/current-main and source/owner pins on every attempt.
+              if ! python - <<'PY'
+          import json,os,time
+          from pathlib import Path
+          from scripts.cycle_navigator.native_source_reader_14d import NativeGET
+          from scripts.cycle_navigator.native_source_lineage_14d import select_enabled_original_variant
+          runner=Path(os.environ['RUNNER_TEMP'])
+          guard=json.loads((runner/'cn-neutral14-owner-guard.json').read_bytes())
+          state_path=runner/'cn-neutral14-complete-state.json'
+          state=json.loads(state_path.read_bytes()) if state_path.is_file() else None
+          escrow=json.loads((runner/'cn-neutral14-preconsumption.json').read_bytes()) if state is not None else None
+          selected=select_enabled_original_variant(Path.cwd(),NativeGET(token=os.environ['GITHUB_TOKEN'],deadline_ns=time.monotonic_ns()+30_000_000_000),guard,baseline_commit=os.environ['CN_NEUTRAL14_BASELINE_COMMIT'],state=state,escrow=escrow)
+          (runner/'cn-neutral14-selection.json').write_text(json.dumps(selected,sort_keys=True))
+          if selected['status']=='HOLD_OWNER_MOVED_NO_PUSH':raise SystemExit(2)
+          PY
+              then echo 'NEUTRAL14_LASTLOOK_UNAVAILABLE_OR_OWNER_MOVED_NO_PUSH'; exit 1; fi
+              read -r selected native_main original_base < <(python - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          s=json.loads((Path(os.environ['RUNNER_TEMP'])/'cn-neutral14-selection.json').read_bytes())
+          values=[s['commit'],s['native_main'],s['base']]
+          assert all(re.fullmatch(r'[a-f0-9]{40}',v) for v in values)
+          print(*values)
+          PY
+              )
+              git checkout --detach "$selected"
+              if git rebase --onto "$native_main" "$original_base" "$selected"; then
+                attempted="$(git rev-parse HEAD)"
+                git fetch origin main
+                # Last-look after rebase immediately before ordinary non-force push.
+                if python - <<'PY'
+          import json,os,time,subprocess
+          from pathlib import Path
+          from scripts.cycle_navigator.native_source_reader_14d import NativeGET
+          from scripts.cycle_navigator.native_source_lineage_14d import verify_enabled_rebased_selection
+          runner=Path(os.environ['RUNNER_TEMP'])
+          guard=json.loads((runner/'cn-neutral14-owner-guard.json').read_bytes())
+          state_path=runner/'cn-neutral14-complete-state.json'
+          state=json.loads(state_path.read_bytes()) if state_path.is_file() else None
+          escrow=json.loads((runner/'cn-neutral14-preconsumption.json').read_bytes()) if state is not None else None
+          prior=json.loads((runner/'cn-neutral14-selection.json').read_bytes())
+          head=subprocess.run(['git','rev-parse','HEAD'],check=True,capture_output=True,text=True).stdout.strip()
+          verify_enabled_rebased_selection(Path.cwd(),NativeGET(token=os.environ['GITHUB_TOKEN'],deadline_ns=time.monotonic_ns()+30_000_000_000),guard,baseline_commit=os.environ['CN_NEUTRAL14_BASELINE_COMMIT'],state=state,escrow=escrow,prior=prior,rebased_head=head)
+          PY
+                then
+                  if git push origin HEAD:main; then pushed=true; break; fi
+                  # Unknown push result: read actual main before a second attempt.
+                  git fetch origin main
+                  if git merge-base --is-ancestor "$attempted" origin/main; then pushed=true; break; fi
+                fi
+              fi
+              sleep $((attempt*5))
+            done
+          else
+            # Unchanged existing 7D path.
+            for attempt in 1 2 3; do
+              git rebase --abort 2>/dev/null || true
+              if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+              sleep $((attempt*5))
+            done
+          fi
           [ "$pushed" = true ]
           git fetch origin main
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Durable readback of complete Cycle Navigator package
-        if: steps.precheck.outputs.skip != 'true'
+        if: steps.precheck.outputs.skip != 'true' || steps.precheck.outputs.late_completed_noop == 'true'
         run: |
+          # Late no-op skipped the writer's fetch; verify against current remote
+          # main, without checking out or changing any committed forecast bytes.
+          if [ "${{ steps.precheck.outputs.late_completed_noop }}" = "true" ]; then
+            git fetch origin main
+          fi
           python - <<'PY'
           import hashlib,json,subprocess
           from pathlib import Path
@@ -341,6 +475,7 @@ jobs:
             root/'CYCLE_NAVIGATOR_DELIVERY_POINTER.json',
             root/'CYCLE_NAVIGATOR_API_RECEIPT.json',
             root/'CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json',
+            root/'CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json',
             Path('05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json'),
             Path('05_CYCLE_NAVIGATOR/track_record/CN_TRACK_RECORD_LEDGER.jsonl'),
             Path('05_CYCLE_NAVIGATOR/forward_range_ledger/CN_FORWARD_RANGE_LEDGER_v2.jsonl'),
@@ -374,6 +509,30 @@ jobs:
             --manifest runtime_cn_readback_manifest.json \
             --ref origin/main \
             --output runtime_cn_readback_receipt.json
+
+      - name: Verify optional original neutral14 first-main six-file readback
+        if: steps.precheck.outputs.skip != 'true' && env.CN_NEUTRAL14_OWNER_ENABLED == '1'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,time,subprocess
+          from pathlib import Path
+          from scripts.cycle_navigator.native_source_reader_14d import NativeGET
+          from scripts.cycle_navigator.weekly_offline_issuer import neutral14_original_first_main_readback
+          root=Path.cwd();runner=Path(os.environ['RUNNER_TEMP'])
+          ptr=json.loads((root/'05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json').read_bytes())
+          freeze=json.loads((root/ptr['week_dir']/'CYCLE_NAVIGATOR_FORECAST_FREEZE.json').read_bytes())
+          if 'neutral_forward_path_14d' not in freeze:raise SystemExit(0)
+          escrow=json.loads((runner/'cn-neutral14-preconsumption.json').read_bytes())
+          native=NativeGET(token=os.environ['GITHUB_TOKEN'],deadline_ns=time.monotonic_ns()+30_000_000_000).main().value
+          subprocess.run(['git','fetch','origin','main'],check=True)
+          result=neutral14_original_first_main_readback(root,ptr['week_dir'],escrow['source_observation'],expected_native_main_sha=native)
+          if result.get('status')!='ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED':raise SystemExit('NEUTRAL14_FIRST_MAIN_READBACK_UNPROVEN')
+          print('NEUTRAL14_ORIGINAL_BYTES_AND_SOURCE_BOUND_NOT_RELEASED')
+          PY
 
       # VDR_v1 SHADOW only (#2496; DOT #212/7577996006). Binds the shadow to the commit THIS job pushed after
       # rebase (HEAD) and to this run's identity, which the manifest's risk_shadow row records. The publication
