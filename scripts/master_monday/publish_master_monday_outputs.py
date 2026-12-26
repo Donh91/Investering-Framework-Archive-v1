@@ -5,6 +5,17 @@ from pathlib import Path
 from typing import Any
 
 def load(p:Path):return json.loads(p.read_text())
+def _calibration_memory_module():
+    """Sibling module loaded by path, so the publisher works as a script and when imported by tests."""
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('calibration_memory_v1',Path(__file__).with_name('calibration_memory_v1.py'))
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
+def _calibration_cohort_module():
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('calibration_cohort_v1',Path(__file__).with_name('calibration_cohort_v1.py'))
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    return module
 def canon(v:Any)->bytes:return (json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
 def sha(v:Any)->str:return hashlib.sha256(canon(v)).hexdigest()
 def parse_time(value:Any):
@@ -219,6 +230,12 @@ def weekly_section_has_evidence(context:dict[str,Any],section:Any)->bool:
         if key=='deterministic_range_baseline_learning':
             return (lane.get('contract')=='MASTER_MONDAY_DETERMINISTIC_RANGE_LEARNING_v1'
                     and not lane.get('diagnostics') and rows(lane.get('recent_scores')))
+        if key=='calibration_memory':
+            rollups=lane.get('outcome_rollups') if isinstance(lane.get('outcome_rollups'),dict) else {}
+            evaluable=any(isinstance(f,dict) and any(isinstance(c,dict) and c.get('status')=='EVALUABLE' for c in f.values())
+                          for f in rollups.values())
+            return (lane.get('contract')=='WEEKLY_CALIBRATION_MEMORY_v1' and lane.get('status')=='AVAILABLE'
+                    and (evaluable or any(isinstance(w,dict) and w.get('status')=='PUBLISHED' for w in lane.get('prior_weeks') or [])))
         if key=='compass_learning':
             return (lane.get('contract')=='MASTER_MONDAY_COMPASS_LEARNING_INPUT_v1'
                     and not lane.get('diagnostics') and any(rows(lane.get(k)) for k in
@@ -467,13 +484,17 @@ def main():
     shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
     shadow_reporting={'mode':'REPORT_AFTER_DECISION_NO_APPROVAL_PROMPT','human_confirmation_required':False,'decision':shadow}
     machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':a.api_status,'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
+    # Calibration memory: deterministic, model-independent record of this week's checkpoint and whether it was delivered.
+    memory=context.get('calibration_memory') if isinstance(context.get('calibration_memory'),dict) else None
+    machine['calibration_memory']=_calibration_memory_module().checkpoint_record(memory,a.api_status,api)
+    machine['calibration_cohort']=_calibration_cohort_module().machine_record(context.get('calibration_cohort'))
     # Narrative/readback only, after all frozen inputs and API analysis are fixed.
     if str(Path.cwd().resolve()) not in sys.path:
         sys.path.insert(0, str(Path.cwd().resolve()))
     from scripts.master_monday.c5_context_readback import read_c5_context
     machine['c5_context']=read_c5_context(Path.cwd(),datetime.now(timezone.utc))
     machine['package_sha256']=sha(machine);a.output_dir.mkdir(parents=True,exist_ok=True)
-    files={'MASTER_MONDAY_MACHINE_PACKAGE.json':machine,'MASTER_MONDAY_CALIBRATION_SCORECARD.json':scorecard,'MASTER_MONDAY_OPERATIONAL_TRANSLATION.json':translation,'MASTER_MONDAY_SHADOW_ADMISSION.json':shadow_reporting,'MASTER_MONDAY_LEARNING_DECISION_IMPACT.json':learning_impact}
+    files={'MASTER_MONDAY_MACHINE_PACKAGE.json':machine,'MASTER_MONDAY_CALIBRATION_SCORECARD.json':scorecard,'MASTER_MONDAY_OPERATIONAL_TRANSLATION.json':translation,'MASTER_MONDAY_SHADOW_ADMISSION.json':shadow_reporting,'MASTER_MONDAY_LEARNING_DECISION_IMPACT.json':learning_impact,'MASTER_MONDAY_CALIBRATION_MEMORY.json':{'record':machine['calibration_memory'],'memory':memory}}
     for name,obj in files.items():(a.output_dir/name).write_bytes(canon(obj))
     machine_path=a.output_dir/'MASTER_MONDAY_MACHINE_PACKAGE.json'
     handoff_manifest=Path('/tmp/master_monday_consumer_handoff.json')
@@ -501,7 +522,7 @@ def main():
     experiment_status=(context.get('experiment_learning') or {}).get('status','UNAVAILABLE_CONTEXT') if isinstance(context.get('experiment_learning'),dict) else 'UNAVAILABLE_CONTEXT'
     report=f"# MASTER MONDAY — {freeze['iso_year']}-W{int(freeze['iso_week']):02d}\n\nPreflight: **{preflight['packet']['status']}**\n\nAPI calibration: **{a.api_status.upper()}**\n\nExperiment registry evidence: **{experiment_status}**\n\nConsumer receipt: **{consumer_receipt.get('status','UNAVAILABLE')}**\n\nLearning decision impact: **{learning_impact.get('assessment_status','UNKNOWN')}**\n\n## Analysis layer\n\n```json\n{json.dumps(analysis,ensure_ascii=False,indent=2)}\n```\n\n## Operational translation\n\n```json\n{json.dumps(translation,ensure_ascii=False,indent=2)}\n```\n\n## Calibration scorecard\n\n```json\n{json.dumps(scorecard,ensure_ascii=False,indent=2)}\n```\n\n## Learning decision impact — 8 week shadow measurement\n\n```json\n{json.dumps(learning_impact,ensure_ascii=False,indent=2)}\n```\n\n## Autonomous shadow admission\n\nThis section is reporting-only. The OpenAI API lifecycle decision does not require owner confirmation.\n\n```json\n{json.dumps(shadow,ensure_ascii=False,indent=2)}\n```\n"
     (a.output_dir/'MASTER_MONDAY_REPORT.md').write_text(report)
-    pointer={'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'status':effective_status,'producer_status':producer_status,'machine_package_path':str(machine_path),'machine_package_sha256':machine['package_sha256'],'report_path':str(a.output_dir/'MASTER_MONDAY_REPORT.md'),'preflight_status':preflight['packet']['status'],'freeze_sha256':freeze['freeze_sha256'],'experiment_learning_status':experiment_status,'scorecard_status':scorecard.get('status','UNKNOWN'),'operational_translation_status':translation.get('status','UNKNOWN'),'translation_readiness_status':translation.get('status','UNKNOWN'),'shadow_admission_status':shadow.get('overall_status','UNKNOWN'),'shadow_admission_human_confirmation_required':False,'consumer_receipt_status':consumer_receipt.get('status','UNAVAILABLE'),'consumer_receipt_state':consumer_receipt.get('consumption_state','UNKNOWN'),'learning_decision_impact_status':learning_impact.get('assessment_status'),'learning_changed_calibration_decision':learning_impact.get('changed_calibration_decision')}
+    pointer={'contract':'MASTER_MONDAY_DELIVERY_POINTER_v1','iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'status':effective_status,'producer_status':producer_status,'machine_package_path':str(machine_path),'machine_package_sha256':machine['package_sha256'],'report_path':str(a.output_dir/'MASTER_MONDAY_REPORT.md'),'preflight_status':preflight['packet']['status'],'freeze_sha256':freeze['freeze_sha256'],'experiment_learning_status':experiment_status,'scorecard_status':scorecard.get('status','UNKNOWN'),'operational_translation_status':translation.get('status','UNKNOWN'),'translation_readiness_status':translation.get('status','UNKNOWN'),'shadow_admission_status':shadow.get('overall_status','UNKNOWN'),'shadow_admission_human_confirmation_required':False,'consumer_receipt_status':consumer_receipt.get('status','UNAVAILABLE'),'consumer_receipt_state':consumer_receipt.get('consumption_state','UNKNOWN'),'learning_decision_impact_status':learning_impact.get('assessment_status'),'learning_changed_calibration_decision':learning_impact.get('changed_calibration_decision'),'calibration_checkpoint_kind':machine['calibration_memory']['checkpoint_kind'],'calibration_checkpoint_verdict':machine['calibration_memory']['model_verdict_status']}
     pointer_path=a.output_dir/'MASTER_MONDAY_DELIVERY_POINTER.json'
     pointer_path.write_bytes(canon(pointer))
     # Version by exact delivered pointer bytes: retries or receipt corrections
