@@ -306,9 +306,9 @@ def copy_public_freeze_archive(root: Path, dist_data: Path, series: dict[str, An
                 or binding.get("contract") != "CN_PUBLIC_SERIES_BINDING_v1"
                 or binding.get("site_publication_status") != receipt["status"]
                 or receipt.get("forecast_week") != forecast_week or binding.get("forecast_week") != forecast_week
-                or receipt.get("source_binding_path") != str(binding_path.relative_to(root))
-                or binding.get("site_publication_receipt") != str(receipt_path.relative_to(root))
-                or receipt.get("source_forecast_freeze_path") != str(freeze_path.relative_to(root))
+                or receipt.get("source_binding_path") != binding_path.relative_to(root).as_posix()
+                or binding.get("site_publication_receipt") != receipt_path.relative_to(root).as_posix()
+                or receipt.get("source_forecast_freeze_path") != freeze_path.relative_to(root).as_posix()
                 or receipt.get("source_forecast_freeze_sha256") != sha256_bytes(raw)):
             raise SystemExit(f"public_freeze_archive_source_mismatch:{forecast_week}")
         for key in ("public_issue_number", "machine_issue_number"):
@@ -325,7 +325,7 @@ def copy_public_freeze_archive(root: Path, dist_data: Path, series: dict[str, An
                     or any(type(row.get(k)) is not int or row[k] != receipt[k]
                            for k in ("public_issue_number", "machine_issue_number"))):
                 raise SystemExit(f"public_freeze_archive_ledger_mismatch:{forecast_week}")
-        verified[str(receipt_path.relative_to(root))] = receipt
+        verified[receipt_path.relative_to(root).as_posix()] = receipt
         intraday = freeze.get("intraday_map") if isinstance(freeze.get("intraday_map"), dict) else {}
         verify_intraday_prices(range_rows, intraday)
         monday = window_bounds(int(year), int(week[1:]))["day_1_2"][0]
@@ -381,6 +381,19 @@ def copy_public_freeze_archive(root: Path, dist_data: Path, series: dict[str, An
                 or any(type(item.get(k)) is not int or item[k] != original[k]
                        for k in ("public_issue_number", "machine_issue_number"))):
             raise SystemExit("public_freeze_archive_lineage_mismatch")
+    # The rolling lineage eventually drops old weeks. A surviving weekly
+    # binding still requires its original site receipt, even after rollover.
+    for path in (root / "05_CYCLE_NAVIGATOR/weekly").glob("*/W*/CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json"):
+        if path.with_name(RECEIPT).relative_to(root).as_posix() in verified:
+            continue
+        week_id = f"{path.parent.parent.name}-{path.parent.name}"
+        try:
+            item = read_json(path)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"public_freeze_archive_unreadable:{week_id}") from exc
+        if (not isinstance(item, dict) or "site_publication_receipt" in item
+                or item.get("site_publication_status") == "SITE_FROZEN_SOURCE_OF_RECORD"):
+            raise SystemExit(f"public_freeze_archive_receipt_missing:{week_id}")
     archive.mkdir(parents=True, exist_ok=True)
     for out, payload in exports.items():
         out.parent.mkdir(parents=True, exist_ok=True)

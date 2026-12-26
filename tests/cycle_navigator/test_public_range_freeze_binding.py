@@ -20,7 +20,7 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
             series.parent.mkdir(parents=True)
             series.write_text(json.dumps({"current_public_projection": {
                 "forecast_week": "2026-W51", "public_issue_number": 38,
-                "binding_path": str(week / "CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json"),
+                "binding_path": (week / "CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json").as_posix(),
             }}))
             latest = root / cn / "site/dist/data/latest.json"
             latest.parent.mkdir(parents=True)
@@ -79,11 +79,11 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
             series.parent.mkdir(parents=True)
             lineage = [{
                 "forecast_week": f"2026-W{week}",
-                "site_publication_receipt": str(weekly / f"W{week}" / builder.RECEIPT),
+                "site_publication_receipt": (weekly / f"W{week}" / builder.RECEIPT).as_posix(),
                 "public_issue_number": week - 13, "machine_issue_number": week - 12,
             } for week in range(40, 52)]
             series.write_text(json.dumps({"recent_lineage": lineage, "current_public_projection": {
-                **lineage[-1], "binding_path": str(weekly / "W51" / binding),
+                **lineage[-1], "binding_path": (weekly / "W51" / binding).as_posix(),
             }}))
             dist = root / cn / "site/dist/data"
             dist.mkdir(parents=True)
@@ -119,13 +119,13 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                     (series, {"current_public_projection": {**no_path, "site_publication_status": "FAILED"}}),
                     (series, {"recent_lineage": [{**no_path, "site_publication_status": "SITE_FROZEN_SOURCE_OF_RECORD"}]}),
                     (series, {"current_public_projection": {**current, "machine_issue_number": 38}}),
-                    (series, {"current_public_projection": {**current, "site_publication_receipt": str(w50 / builder.RECEIPT)}}),
+                    (series, {"current_public_projection": {**current, "site_publication_receipt": (w50 / builder.RECEIPT).as_posix()}}),
                     (series, {"current_public_projection": {**current, "site_publication_status": "FAILED"}}),
                     (series, {"recent_lineage": [{**lineage[-2], "public_issue_number": 38}]}),
                     (w50 / freeze, (w50 / freeze).read_text() + " "),
                     (w50 / binding, {"machine_issue_number": 39}),
                     (w50 / builder.RECEIPT, {"scoring_valid_from_utc": "2026-12-08T00:00:00Z"}),
-                    (weekly / "W51" / builder.RECEIPT, {"source_forecast_freeze_path": str(w50 / freeze)}),
+                    (weekly / "W51" / builder.RECEIPT, {"source_forecast_freeze_path": (w50 / freeze).as_posix()}),
                 ):
                     original = path.read_bytes()
                     if isinstance(replacement, dict):
@@ -141,3 +141,32 @@ class TestPublicRangeFreezeBinding(unittest.TestCase):
                             self.assertEqual({p: p.read_bytes() for p in dist.rglob("*.json")}, outputs)
                         finally:
                             path.write_bytes(original)
+
+    def test_week_outside_recent_lineage_still_requires_its_bound_receipt(self):
+        cn = Path("05_CYCLE_NAVIGATOR")
+        weekly = cn / "weekly/2026"
+        binding = "CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for week in ("W40", "W51"):
+                folder = weekly / week
+                (root / folder).mkdir(parents=True)
+                for name in (builder.RECEIPT, binding, "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"):
+                    shutil.copyfile(folder / name, root / folder / name)
+            ledger = root / builder.LEDGER
+            ledger.parent.mkdir(parents=True)
+            shutil.copyfile(builder.LEDGER, ledger)
+            # Earlier X-only publications had no site receipt and must remain valid.
+            prior = root / weekly / "W39" / binding
+            prior.parent.mkdir()
+            shutil.copyfile(weekly / "W39" / binding, prior)
+            item = {"forecast_week": "2026-W51", "public_issue_number": 38,
+                    "machine_issue_number": 39, "site_publication_receipt": (weekly / "W51" / builder.RECEIPT).as_posix()}
+            series = {"recent_lineage": [item], "current_public_projection": item}
+            data = root / "dist"
+            self.assertEqual(builder.copy_public_freeze_archive(root, data, series), 2)
+            before = {p: p.read_bytes() for p in data.rglob("*.json")}
+            (root / weekly / "W40" / builder.RECEIPT).unlink()
+            with self.assertRaisesRegex(SystemExit, "public_freeze_archive_receipt_missing:2026-W40"):
+                builder.copy_public_freeze_archive(root, data, series)
+            self.assertEqual({p: p.read_bytes() for p in data.rglob("*.json")}, before)
