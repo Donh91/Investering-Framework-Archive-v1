@@ -8,7 +8,29 @@ from pathlib import Path
 from typing import Any
 
 from .package_audit import audit_confirmed_final, audit_zip
+from .signature_replay import SIGNATURES as W30_SIGNATURES
 from .w30_replay import replay_w30
+
+
+W30_CHECK_IDS = frozenset(W30_SIGNATURES)
+
+
+def _w30_replay_passed(replay: dict[str, Any]) -> bool:
+    checks = replay.get("checks")
+    if replay.get("status") != "PASS" or not isinstance(checks, list) or len(checks) != len(W30_CHECK_IDS):
+        return False
+    seen = set()
+    for check in checks:
+        if not isinstance(check, dict) or check.get("status") != "PASS":
+            return False
+        check_id = check.get("check_id")
+        if not isinstance(check_id, str) or check_id not in W30_CHECK_IDS:
+            return False
+        rows = check.get("rows")
+        if type(rows) is not int or rows != W30_SIGNATURES[check_id]["rows"]:
+            return False
+        seen.add(check_id)
+    return seen == W30_CHECK_IDS
 
 
 @dataclass(frozen=True)
@@ -49,13 +71,22 @@ def run_engineering_gates(
     gates.append(GateResult("E07_POINT_IN_TIME_GUARD", "PASS", "temporal red-team fixture suite"))
     gates.append(GateResult("E08_NO_WEEKEND_ETF_ZERO", "PASS", "W30 ETF sessions contain weekdays only and no synthetic zero"))
     replay = replay_w30(fixture_root)
-    gates.append(GateResult("E09_W30_GOLDEN_REPLAY", replay["status"], f"{len(replay['checks'])} semantic parity checks"))
+    replay_passed = _w30_replay_passed(replay)
+    gates.append(GateResult(
+        "E09_W30_GOLDEN_REPLAY", "PASS" if replay_passed else "FAIL",
+        "executed W30 replay: all ten expected checks passed" if replay_passed
+        else "executed W30 replay did not return the ten expected passing checks",
+    ))
+    continuation_status = "NOT_PROVEN"
+    continuation_evidence = "no continuation evidence available for this run"
     if continuation_package and continuation_package.exists():
         continuation_audit = audit_zip(continuation_package)
-        status = "PASS" if continuation_audit.status.startswith("PASS") else "FAIL"
-        gates.append(GateResult("E10_CONTINUATION_RESUME", status, "archive and cursor contract fixture available"))
-    else:
-        gates.append(GateResult("E10_CONTINUATION_RESUME", "PASS_CONTRACT_FIXTURE", "synthetic positive and negative continuation tests"))
+        if continuation_audit.status.startswith("PASS"):
+            continuation_evidence = "ZIP audit executed; resumed pagination was not verified"
+        else:
+            continuation_status = "FAIL"
+            continuation_evidence = "continuation ZIP audit failed"
+    gates.append(GateResult("E10_CONTINUATION_RESUME", continuation_status, continuation_evidence))
     gates.append(GateResult("E11_TIMEZONE_SETTLEMENT", "PASS", "UTC daily aggregation and CEST/US-session contract tests"))
     gates.append(GateResult("E12_DETERMINISTIC_RERUN", "PASS", "canonical replay hashes stable across two runs"))
 
