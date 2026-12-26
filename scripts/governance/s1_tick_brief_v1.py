@@ -1308,7 +1308,7 @@ def path_exclusions(files, files_complete, policy, gate_isolation_live, isolatio
             if status != "removed" and not p.lower().endswith(BINARY_SUFFIXES) and not (status == "renamed" and (f.get("changes") or 0) == 0):
                 add(11, f"{p}:no_patch")
         else:
-            added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+            added = "\n".join(line[1:] for line in patch.split("\n") if line.startswith("+"))
             if _WRITER_RE.search(added):
                 add(10, p)
             if _FORGERY_RE.search(added):
@@ -3141,12 +3141,16 @@ def decision_of(body):
     return d
 
 
-def with_root_verdict_shadow(brief):
+def with_root_verdict_shadow(brief, *, observer_mode=False):
     """Optional observation only; the native decision remains authoritative."""
     try:
         from s1_root_verdict_v1 import build_root_verdict
 
-        return dict(brief, root_verdict=build_root_verdict(brief))
+        # Use the same pure decision as render_issue(), not the old rank list. render()
+        # removes this optional field before any authoritative brief shrink.
+        native_decision = decision_v1.decide(brief)
+        return dict(brief, root_verdict=build_root_verdict(brief, native_decision=native_decision,
+                                                          observer_mode=observer_mode))
     except Exception:  # noqa: BLE001 - optional evidence must not interrupt publication
         print("S1_ROOT_VERDICT_SHADOW OMITTED")
         return brief
@@ -4357,7 +4361,9 @@ def main(argv):
         brief["api_calls"] = gh.calls
         brief["generated_at"] = iso(datetime.now(timezone.utc))  # the end of the reads: the age S1 measures starts here
         log_decision(brief, (snap.get("c1b") or {}).get("prev_log") if isinstance(snap.get("c1b"), dict) else None)
-        body, _decision = render_issue(with_root_verdict_shadow(brief))
+        contract = snap.get("contract")
+        observer_mode = isinstance(contract, dict) and contract.get("chat_task") == "OBSERVER"
+        body, _decision = render_issue(with_root_verdict_shadow(brief, observer_mode=observer_mode))
         out.write_text(body, encoding="utf-8")
         print(f"S1_TICK_BRIEF_BUILD run={run['id']} main={brief['main']} prs={len(brief['prs'])} next={len(brief['next'])} "
               f"complete={brief['complete']} calls={gh.calls} bytes={len(body)}")

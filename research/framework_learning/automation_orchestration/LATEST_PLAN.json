@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "becfcd179ee497e0249f3b7147450111400a6fc3979d3ff04f73f29ef467f21f",
+  "fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
   "fleet": {
-    "amber_count": 8,
-    "green_count": 198,
-    "red_count": 2,
+    "amber_count": 16,
+    "green_count": 192,
+    "red_count": 0,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-18T10:48:39Z",
+  "generated_at_utc": "2026-12-25T11:47:58Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -30,61 +30,12 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "items": [
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "LATEST_RUN_FAILED",
-        "route": "OBSERVE",
-        "signature": "85d1da8fb1762b6310ab",
-        "state": "OBSERVED"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED"
-      ],
-      "latest_head_sha": "1ebd506e1d917a389c68fafc1af3af59f57fc62b",
-      "latest_run_id": 49466894846,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/49466894846",
-      "model_lane": "GPT_6_LUNA",
-      "openai_enabled": false,
-      "recent_failure_count": 1,
-      "route": "LUNA_TRIAGE",
-      "scheduled": true,
-      "workflow": "cycle-navigator-weekly-publication.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    },
-    {
-      "cluster_id": null,
-      "existing_remediation": {
-        "finding": "LATEST_RUN_FAILED",
-        "route": "OBSERVE",
-        "signature": "e9fd7efdc36e5c119072",
-        "state": "OBSERVED"
-      },
-      "failure_streak": 1,
-      "findings": [
-        "LATEST_RUN_FAILED"
-      ],
-      "latest_head_sha": "682d7af15b00ce812e2dde5a971cd5174b3c8875",
-      "latest_run_id": 50072764419,
-      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50072764419",
-      "model_lane": "GPT_6_LUNA",
-      "openai_enabled": false,
-      "recent_failure_count": 1,
-      "route": "LUNA_TRIAGE",
-      "scheduled": true,
-      "workflow": "daily-settled-etf-calibration.yml",
-      "write_target_class": "DIRECT_MAIN",
-      "writer_group": "framework-main-writer"
-    }
-  ],
-  "material_delta": false,
+  "items": [],
+  "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
-    "luna_triage_count": 2,
+    "luna_triage_count": 0,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -93,6 +44,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-18T10:42:15.634097Z",
-  "source_health_status": "RED"
+  "source_health_generated_at_utc": "2026-12-25T11:42:19.931062Z",
+  "source_health_status": "AMBER"
 }

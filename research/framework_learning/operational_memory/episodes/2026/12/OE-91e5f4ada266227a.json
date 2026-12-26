@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/pullback_forensics/daily_shadow.py",
+    "tests/learning/test_daily_shadow.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "research",
+  "episode_id": "OE-91e5f4ada266227a",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "RESEARCH",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "SINGLE_ACCOUNT_OWNER_AUTHORIZED_MERGE. Passive coverage diagnostic only. No weights, source requests, candidate scoring or authority changes.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/pullback_forensics/daily_shadow.py": "4ca722a5852fcba550eba2354852e3ecbd1e40a1",
+    "tests/learning/test_daily_shadow.py": "f8fda0dedc6cbe71e680100370a813d5d23a0401"
+  },
+  "source_commit_sha": "91e5f4ada266227a2c00bf0c5a29df17736ec4cc",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-20T01:37:55+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "research: verify actual Deribit expiry coverage in Rolling14 (#2555)"
+}

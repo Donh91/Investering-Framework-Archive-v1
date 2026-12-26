@@ -440,7 +440,7 @@ def entry_facts(pr, files, files_complete, push_filters):
             if not name.endswith(BINARY_SUFFIXES) and (f.get("additions") or 0) + (f.get("deletions") or 0) > 0:
                 diff_x.add("patch_unread")
             continue
-        changed = "\n".join(line[1:] for line in patch.splitlines() if line[:1] in ("+", "-") and not line.startswith(("+++", "---")))
+        changed = "\n".join(line[1:] for line in patch.split("\n") if line[:1] in ("+", "-"))
         forms = word_forms(changed)
         diff_x |= {code for code in HARD_LINE_LISTS if JUDGMENT[code].search(forms) or (code in BODY_PATTERNS and BODY_PATTERNS[code].search(forms))}
     for code, rx in JUDGMENT.items():

@@ -1,0 +1,110 @@
+{
+  "authority": {
+    "forecast_change": false,
+    "market_threshold_change": false,
+    "portfolio_execution": false,
+    "purpose": "EVENT_DRIVEN_REASSESSMENT_ADMISSION_ONLY"
+  },
+  "cause_codes": [
+    "DATA_HEALTH_CHANGED",
+    "ACTION_STATE_CHANGED",
+    "MARKET_STATE_CHANGED",
+    "CAPITALIZATION_LADDER_CHANGED",
+    "PROTECTION_STATE_CHANGED"
+  ],
+  "contract": "COMPASS_EVENT_REFRESH_DECISION_v1",
+  "cooldown_seconds": 10800,
+  "current_action": "HOLD_WAIT_DATA_DEGRADED",
+  "current_data_status": "DEGRADED",
+  "current_ladder": [
+    [
+      "BTC",
+      "UNAVAILABLE"
+    ],
+    [
+      "ETH",
+      "UNAVAILABLE"
+    ],
+    [
+      "LARGE_CAPS",
+      "UNAVAILABLE"
+    ],
+    [
+      "MID_CAPS",
+      "UNAVAILABLE"
+    ],
+    [
+      "SMALL_CAPS",
+      "UNAVAILABLE"
+    ],
+    [
+      "MICROCAPS",
+      "UNAVAILABLE"
+    ],
+    [
+      "MEMES",
+      "UNAVAILABLE"
+    ]
+  ],
+  "current_market_state": {
+    "action_permission": "HOLD_WAIT_DATA_DEGRADED",
+    "btc_delta_pct": 0.4309113099322692,
+    "directional_state": "UNAVAILABLE",
+    "eth_delta_pct": 0.5741234365388426,
+    "eth_relative_state": "UNAVAILABLE",
+    "ethbtc_delta_pct": 0.15807777426495306,
+    "regime": "DATA_DEGRADED",
+    "summary": "Current market direction is unavailable because required state is degraded."
+  },
+  "current_protection_tracker": {
+    "authority": {
+      "new_market_classifier": false,
+      "portfolio_execution": false,
+      "wallet_specific": false
+    },
+    "confidence_quality": "LOW",
+    "contract": "COMPASS_PROTECTION_TRACKER_v1",
+    "data_quality": "DEGRADED",
+    "decisive_public_drivers": [],
+    "distribution_risk": "UNKNOWN",
+    "eta_window": "UNKNOWN",
+    "invalidation": "Fresh canonical market and Cycle Navigator evidence is required.",
+    "last_material_change_at": "2026-12-25T02:29:50Z",
+    "pullback_class": "UNKNOWN",
+    "pullback_risk_state": "UNAVAILABLE",
+    "reentry_message": "Re-entry review is unavailable until canonical evidence is healthy.",
+    "reentry_pending_before_gap": null,
+    "reentry_state": "UNAVAILABLE"
+  },
+  "dispatch": true,
+  "evaluated_at_utc": "2026-12-25T02:29:50Z",
+  "heat_detail": {
+    "btc_return_24h_pct": 4.91089,
+    "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+    "eth_return_24h_pct": 2.42404,
+    "existing_entry_temperature": "NORMAL",
+    "median_return_24h_pct": 1.5133
+  },
+  "heat_state": "NORMAL",
+  "last_request_age_seconds": 3907.0,
+  "last_requested_source_sha": "06acc9aae204882ad5f3ae94f9c7f17bee88df7c1331380a0482188e6fe087f5",
+  "latest_compass_source_packet_sha256": "06acc9aae204882ad5f3ae94f9c7f17bee88df7c1331380a0482188e6fe087f5",
+  "missing_freeze_observation_only": true,
+  "missing_scheduled_freeze": null,
+  "protective_bypass": true,
+  "reason": "MATERIAL_REASSESSMENT_REQUIRED",
+  "request_retry_seconds": 1200,
+  "scheduled_slot_proximity_seconds": 1800,
+  "seconds_to_next_scheduled_compass": 17230.0,
+  "source_packet_sha256": "8ba5ba472d9d0d2105999ab8f11e1e774af12a19ab5fd35b4e17d792db713cd7",
+  "suppressed_cause_codes": [],
+  "temporary_source_continuity": {
+    "active": true,
+    "expires_local_date": null,
+    "expiry_at_utc": "2026-12-25T04:00:00Z",
+    "policy": "STANDING_UNTIL_REBOUNDED",
+    "refresh_admitted": false,
+    "semantics": "SOURCE_FRESHNESS_MAINTENANCE_ONLY_NO_MARKET_OR_PORTFOLIO_ACTION"
+  },
+  "upstream_refresh_required": false
+}

@@ -346,20 +346,28 @@ def parse(payload: bytes, *, include_extra_windows: bool = False) -> tuple[list[
     return constituents, exclusions, aggregate
 
 
-def _walk_for_altcoin_props(value: Any) -> dict[str, Any] | None:
+def _all_altcoin_props(value: Any) -> list[dict[str, Any]]:
+    found = []
     if isinstance(value, dict):
-        if {"stats", "latestScores", "change"}.issubset(value) and ("score" in value or "series" in value):
-            return value
+        if "latestScores" in value and any(key in value for key in ("stats", "change", "score", "series")):
+            if not {"stats", "latestScores", "change"}.issubset(value) or not ("score" in value or "series" in value):
+                raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "incomplete Altcoin Season props")
+            found.append(value)
         for child in value.values():
-            found = _walk_for_altcoin_props(child)
-            if found is not None:
-                return found
+            found.extend(_all_altcoin_props(child))
     elif isinstance(value, list):
         for child in value:
-            found = _walk_for_altcoin_props(child)
-            if found is not None:
-                return found
-    return None
+            found.extend(_all_altcoin_props(child))
+    return found
+
+
+def _unique_bc_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
 
 
 def parse_blockchaincenter(payload: bytes) -> dict[str, Any]:
@@ -369,24 +377,36 @@ def parse_blockchaincenter(payload: bytes) -> dict[str, Any]:
     except Exception as exc:
         raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "invalid UTF-8/HTML") from exc
     pattern = re.compile(r"self\.__next_f\.push\(\[1,((?:\"(?:\\.|[^\"\\])*\")|null)\]\)", re.S)
+    candidates = []
     for script in parser.scripts:
-        if "latestScores" not in script:
-            continue
         for match in pattern.finditer(script):
             try:
                 flight_payload = json.loads(match.group(1))
             except json.JSONDecodeError:
                 continue
-            if not isinstance(flight_payload, str) or "latestScores" not in flight_payload:
+            if not isinstance(flight_payload, str):
                 continue
-            array_start = flight_payload.find("[")
-            try:
-                tree, _ = json.JSONDecoder().raw_decode(flight_payload, array_start)
-            except (json.JSONDecodeError, ValueError):
-                continue
-            props = _walk_for_altcoin_props(tree)
-            if props is not None:
-                return props
+            for row in flight_payload.split("\n"):
+                prefix = re.match(r"^[0-9a-fA-F]+:(?=\[)", row)
+                if prefix is None:
+                    continue
+                try:
+                    tree = json.loads(row[prefix.end():], object_pairs_hook=_unique_bc_object)
+                except (ValueError, RecursionError) as exc:
+                    # Ignore unrelated malformed Flight rows, but never silently
+                    # discard a broken candidate, even with an escaped key.
+                    keys = re.finditer(r'"(?:[A-Za-z]|\\u[0-9a-fA-F]{4})+"(?=\s*:)', row)
+                    if '"latestScores"' not in row and not any(json.loads(k.group()) == "latestScores" for k in keys):
+                        continue
+                    raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "invalid Altcoin Season model row") from exc
+                try:
+                    candidates.extend(_all_altcoin_props(tree))
+                except RecursionError as exc:
+                    raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "invalid Altcoin Season model row") from exc
+                if len(candidates) > 1:
+                    raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "ambiguous Altcoin Season props")
+    if len(candidates) == 1:
+        return candidates[0]
     raise E("BLOCKCHAINCENTER_SCHEMA_DRIFT", "Next.js Altcoin Season props not found")
 
 

@@ -61,6 +61,40 @@ class TestRootVerdict(unittest.TestCase):
         b["prs"][0]["review"]["changes_requested"] = True
         self.assertEqual(state(p), "FAIL")
 
+    def test_live_shadow_uses_only_bound_native_choice_not_first_rank(self):
+        b = fixture()
+        b["thin"] = {"executor": "LIVE"}
+        b["ranked"] = [dict(b["next"][0], pr=77), b["next"][0]]
+        b["next"] = []
+        decision = {"schema": "S1_DECISION_V1", "executor": "LIVE", "action": "MERGE",
+                    "main": M, "contract_blob": C, "run_id": 1, "run_attempt": 1, "pr": 9, "head": H}
+        b["decision"] = decision  # Embedded purported authority is deliberately ignored.
+        self.assertEqual(build_root_verdict(b)["candidate"]["kind"], "NONE")
+        shadow = build_root_verdict(b, native_decision=decision)
+        self.assertEqual(shadow["candidate"], {"kind": "MERGE", "pr": 9, "head": H})
+        self.assertEqual(shadow["preconditions"]["candidate"]["state"], "PASS")
+        self.assertEqual(shadow["next_action"], "NONE")
+        self.assertEqual(shadow["preconditions"]["execution_authority"]["state"], "FAIL")
+
+        for key, value in (("schema", "unexpected"), ("executor", "SHADOW"), ("main", H),
+                           ("contract_blob", H), ("run_id", True), ("run_attempt", 2),
+                           ("action", "NOOP"), ("pr", 77), ("head", M)):
+            with self.subTest(key=key):
+                shadow = build_root_verdict(b, native_decision=dict(decision, **{key: value}))
+                self.assertEqual(shadow["candidate"], {"kind": "NONE", "pr": None, "head": None})
+                self.assertEqual(shadow["next_action"], "NONE")
+
+    def test_observer_source_and_t2_are_required_without_legacy_paste(self):
+        b = fixture()
+        b["verdict"]["bootstrap_3b"] = None
+        self.assertEqual(build_root_verdict(b)["preconditions"]["pins"]["state"], "FAIL")
+        self.assertEqual(build_root_verdict(b, observer_mode=True)["preconditions"]["pins"]["state"], "PASS")
+        for key, value in (("source", "SOURCE_UNVERIFIED(3)"), ("t2", "BRIEF_UNVERIFIED(pins)"),
+                           ("main", H), ("contract_blob", H), ("bootstrap_3b", C)):
+            changed = dict(b, verdict=dict(b["verdict"], **{key: value}))
+            with self.subTest(key=key):
+                self.assertEqual(build_root_verdict(changed, observer_mode=True)["preconditions"]["pins"]["state"], "FAIL")
+
     def test_mutants(self):
         mutants = [
             ("pins", lambda b: b["pins"].update(ok=False)),

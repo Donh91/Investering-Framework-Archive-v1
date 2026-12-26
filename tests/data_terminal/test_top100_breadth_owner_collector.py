@@ -159,6 +159,56 @@ class Top100BreadthOwnerTests(unittest.TestCase):
         self.assertFalse(context["authority"]["binding"])
         self.assertFalse(context["authority"]["shared_row_tournament_eligible"])
 
+    def test_blockchaincenter_batched_flight_and_ambiguous_models(self):
+        raw = blockchaincenter_payload(dense=True)
+        retrieval = "2026-08-25T07:15:00Z"
+        marker = b"self.__next_f.push([1,"
+        flight, _ = json.JSONDecoder().raw_decode(raw.split(marker, 1)[1].decode())
+        tree = json.loads(flight.split(":", 1)[1])
+        alternate = json.loads(json.dumps(tree))
+        p = alternate[3]
+        p["change"]["90"]["ALT20"] = "0.20"
+        p["latestScores"]["90"] = 43
+        p["series"]["90"]["scores"][-1] = 43
+
+        def model(value, identifier="2c"):
+            return identifier + ":" + json.dumps(value, separators=(",", ":"))
+
+        def payload(*chunks):
+            return b"<html>" + b"".join(
+                b"<script>" + marker + json.dumps(chunk).encode() + b"])</script>"
+                for chunk in chunks) + b"</html>"
+
+        a, b = model(tree), model(alternate, "2d")
+        decoy = '35:I[84663,["$15","$16"],"default"]\n'
+        self.assertEqual(MODULE.build_rotation_context(payload(decoy + a), retrieval)["horizons"],
+                         MODULE.build_rotation_context(raw, retrieval)["horizons"])
+        self.assertEqual(MODULE.build_rotation_context(payload(a), retrieval)["headline"]["published_score"], 41)
+        self.assertEqual(MODULE.build_rotation_context(payload(b), retrieval)["headline"]["published_score"], 43)
+        escaped = b.replace('"latestScores":', r'"latest\u0053cores":', 1)
+        unrelated = r'aa:[{"latest\u0053coresNote":' + "\n"
+        self.assertEqual(MODULE.build_rotation_context(payload(unrelated + a), retrieval)["headline"]["published_score"], 41)
+        partial = json.loads(json.dumps(tree))
+        del partial[3]["stats"]
+        duplicate_key = a.replace('"latestScores":', '"latestScores":{"90":0},"latestScores":', 1)
+        for chunks in (
+            (a + "\n" + b,), (b + "\n" + a,), (a, b), (a + "\n" + a,),
+            (r'2c:[{"latest\u0053cores":{"90":43},"change":' + "\n" + a,),
+            (model([tree, alternate]),), (model(partial) + "\n" + b,),
+            ('2c:[{"latestScores":{"90":43},"change":\n' + b,), (duplicate_key,),
+        ):
+            with self.subTest(layout=chunks[0][:70]), self.assertRaises(MODULE.E) as raised:
+                MODULE.build_rotation_context(payload(*chunks), retrieval)
+            self.assertEqual(raised.exception.status, "BLOCKCHAINCENTER_SCHEMA_DRIFT")
+
+        for layout, chunks in (("batched", (a + "\n" + escaped,)),
+                               ("separate", (a, escaped)), ("reversed", (escaped, a))):
+            with self.subTest(escaped_layout=layout):
+                with self.assertRaises(MODULE.E) as raised:
+                    MODULE.build_rotation_context(payload(*chunks), retrieval)
+                self.assertEqual(raised.exception.status, "BLOCKCHAINCENTER_SCHEMA_DRIFT")
+        self.assertEqual(MODULE.build_rotation_context(payload(escaped), retrieval)["headline"]["published_score"], 43)
+
     def test_blockchaincenter_dense_series_preserves_calendar_gaps(self):
         context = MODULE.build_rotation_context(blockchaincenter_payload(dense=True), "2026-08-25T07:15:00Z")
         self.assertEqual(context["status"], "PASS")
