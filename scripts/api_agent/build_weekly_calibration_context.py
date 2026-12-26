@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from datetime import date, datetime, timezone, timedelta
 from pathlib import Path
@@ -705,7 +706,39 @@ def load_deterministic_range_learning(repo_root: Path, iso_year: int, iso_week: 
     }
 
 
-def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> dict[str, Any]:
+def load_latest_range_score(repo_root: Path, iso_year: int, iso_week: int) -> dict[str, Any]:
+    """The CN range score pointer, only when it scores exactly the completed week.
+
+    LATEST_RANGE_SCORE.json is "latest written", not "this week" and not "latest good week" (it pointed at 2026-W39 while
+    W46..W51 ran on the fallback). A pointer for another week yields its identity and
+    the reason only, never its scores.
+    """
+    path = repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json"
+    expected = f"{int(iso_year):04d}-W{int(iso_week):02d}"
+    try:
+        pointer = load_json(path)
+    except Exception:
+        return {"status": "UNAVAILABLE", "expected_forecast_week": expected}
+    if not isinstance(pointer, dict) or pointer.get("contract") != "CN_LATEST_RANGE_SCORE_POINTER_v1":
+        return {"status": "UNAVAILABLE", "expected_forecast_week": expected}
+    found = pointer.get("forecast_week")
+    if found != expected:
+        return {"status": "WEEK_MISMATCH", "expected_forecast_week": expected,
+                "pointer_forecast_week": found if isinstance(found, str) else None}
+    return pointer
+
+
+def compass_utc(raw: Any) -> datetime:
+    # datetime.fromisoformat silently truncates fractional digits after six.
+    fmt = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)"
+    if not isinstance(raw, str) or re.fullmatch(fmt, raw) is None:
+        raise ValueError("COMPASS_UTC_INVALID")
+    return ts(raw)
+
+
+def load_compass_learning(
+    repo_root: Path, start: datetime, end: datetime, *, frozen_at: datetime | None = None,
+) -> dict[str, Any]:
     """Load already-matured Compass evidence for weekly calibration without rescoring it."""
     tactical_root = repo_root / "04_MARKET_LEARNING/handlekompas/official/outcomes"
     strategic_root = repo_root / "04_MARKET_LEARNING/handlekompas/strategic/outcomes"
@@ -723,6 +756,62 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
             return False
         return start <= dt <= end
 
+    # The observed week selects the sample. The separate freeze limits which
+    # already-matured rows can be seen. Neither timestamp proves publication.
+    cutoff = end if frozen_at is None else frozen_at
+
+    def eligible(value: Any, path: Path, folder: Path, contract: str, id_key: str, source: str) -> bool:
+        def reject(reason: str) -> bool:
+            diagnostics.append({"path": path.relative_to(repo_root).as_posix(), "reason": reason})
+            return False
+
+        if not isinstance(value, dict):
+            return reject("OUTCOME_NOT_OBJECT")
+        if value.get("contract") != contract:
+            return False
+        try:
+            observed = compass_utc(value["target_observation_at_utc"])
+            if not start <= observed < end:
+                return False
+            issued = compass_utc(value["issued_at_utc"])
+            matured = compass_utc(value["matured_at_utc"])
+            basis = value.get("time_basis")
+            if basis is not None and not isinstance(basis, dict):
+                return reject("OUTCOME_TIME_BASIS_INVALID")
+            if basis and "start_reference_at_utc" in basis:
+                compass_utc(basis["start_reference_at_utc"])
+            for field in ("target_at_utc", "target_observation_open_at_utc", "target_source_window_end_utc"):
+                if value.get(field) is not None:
+                    compass_utc(value[field])
+        except (KeyError, ValueError, OverflowError, OSError):
+            return reject("OUTCOME_CLOCK_INVALID")
+        if not issued < observed <= matured:
+            return reject("OUTCOME_CLOCK_ORDER")
+        if matured >= end:
+            return reject("OUTCOME_LATE_EVIDENCE")
+        if matured > cutoff:
+            return reject("OUTCOME_AFTER_FREEZE")
+        ident, horizon = value.get(id_key), value.get("horizon")
+        if (not isinstance(ident, str) or not ident or "/" in ident or "\\" in ident
+                or horizon not in ("12h", "72h", "168h")):
+            return reject("OUTCOME_ID_INVALID")
+        # Use the same UTC date / ID / horizon as both immutable publishers.
+        day = issued.strftime("%Y/%m/%d")
+        if path != folder / day / f"{ident}_{horizon}.json" or path.is_symlink():
+            return reject("OUTCOME_PATH_MISMATCH")
+        forecast = folder.parent / source / day / f"{ident}.json"
+        if value.get("forecast_path") != forecast.relative_to(repo_root).as_posix():
+            return reject("OUTCOME_FORECAST_PATH_MISMATCH")
+        unsealed = {k: v for k, v in value.items() if k != "outcome_sha256"}
+        try:
+            body = json.dumps(unsealed, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
+            digest = hashlib.sha256(body.encode()).hexdigest()
+        except UnicodeError:
+            return reject("OUTCOME_ENCODING_INVALID")
+        if digest != value.get("outcome_sha256"):
+            return reject("OUTCOME_HASH_MISMATCH")
+        return True
+
     if tactical_root.exists():
         for path in sorted(tactical_root.rglob("*.json")):
             try:
@@ -730,7 +819,7 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
             except Exception:
                 diagnostics.append({"path": str(path), "reason": "TACTICAL_OUTCOME_UNREADABLE"})
                 continue
-            if value.get("contract") != "OFFICIAL_DAILY_COMPASS_OUTCOME_v1" or not in_window(value):
+            if not eligible(value, path, tactical_root, "OFFICIAL_DAILY_COMPASS_OUTCOME_v1", "compass_id", "daily"):
                 continue
             tactical.append({
                 "compass_id": value.get("compass_id"),
@@ -783,7 +872,7 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
             except Exception:
                 diagnostics.append({"path": str(path), "reason": "SHADOW_COMPASS_OUTCOME_UNREADABLE"})
                 continue
-            if value.get("contract") != "SHADOW_COMPASS_V2_OUTCOME_v1" or not in_window(value):
+            if not eligible(value, path, shadow_root, "SHADOW_COMPASS_V2_OUTCOME_v1", "forecast_id", "forecasts"):
                 continue
             shadow.append({
                 "forecast_id": value.get("forecast_id"),
@@ -808,6 +897,19 @@ def load_compass_learning(repo_root: Path, start: datetime, end: datetime) -> di
                 "source_path": str(path.relative_to(repo_root)),
             })
 
+    # A reissued ID on another date must not create another vote. Quarantine
+    # every conflicting occurrence rather than choosing a row by filename.
+    def unique_events(rows: list[dict[str, Any]], id_key: str) -> list[dict[str, Any]]:
+        groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in rows:
+            groups.setdefault((row[id_key], row["horizon"]), []).append(row)
+        for group in groups.values():
+            if len(group) > 1:
+                diagnostics.extend({"path": r["source_path"], "reason": "OUTCOME_ID_CONFLICT"} for r in group)
+        return [group[0] for group in groups.values() if len(group) == 1]
+
+    tactical = unique_events(tactical, "compass_id")
+    shadow = unique_events(shadow, "forecast_id")
     latest_strategic_path = repo_root / "04_MARKET_LEARNING/handlekompas/strategic/LATEST_STRATEGIC_COMPASS.json"
     latest_strategic = load_json(latest_strategic_path) if latest_strategic_path.exists() else {"status": "UNAVAILABLE"}
     shadow_official_comparison = pair_shadow_official_outcomes(tactical, shadow)
@@ -858,13 +960,14 @@ def main() -> None:
     freeze = load_json(args.freeze_file)
     preflight_file = args.preflight_file or args.freeze_file.with_name("MASTER_MONDAY_GAP_FILL_PACKAGE.json")
     weekly_owned = load_weekly_owned_context(args.weekly_pointer, args.capture_root, preflight_file, require_preflight=args.require_preflight)
-    start = ts(freeze["window_start_utc"])
-    end = ts(freeze["window_end_utc"])
+    start = compass_utc(freeze["window_start_utc"])
+    end = compass_utc(freeze["window_end_utc"])
     director_context = collect_director_context(args.daily_output_root, start, end)
     target_week = (date.fromisocalendar(int(freeze["iso_year"]), int(freeze["iso_week"]), 1)
                    + timedelta(days=7)).isocalendar()
+    frozen_at = compass_utc(freeze.get("created_at_utc", freeze.get("generated_at_utc", freeze["window_end_utc"])))
     prospective_bridge = load_bridge(args.repo_root, target_year=target_week.year, target_week=target_week.week,
-        freeze_at=ts(freeze.get("created_at_utc") or freeze.get("generated_at_utc") or freeze["window_end_utc"]))
+        freeze_at=frozen_at)
     context = {
         "contract": "WEEKLY_API_CALIBRATION_CONTEXT_v6",
         "authority": "SHADOW_ONLY",
@@ -879,10 +982,10 @@ def main() -> None:
         "legacy_research_context": load_legacy_context(args.legacy_root),
         "experiment_learning": load_experiment_learning(args.experiment_registry, args.experiment_outcome_root, start, end,
             repo_root=args.repo_root, forecast_root=args.experiment_forecast_root),
-        "cycle_navigator_range_score": load_json(args.repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json") if (args.repo_root / "05_CYCLE_NAVIGATOR/LATEST_RANGE_SCORE.json").exists() else {"status": "UNAVAILABLE"},
+        "cycle_navigator_range_score": load_latest_range_score(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"])),
         "cycle_navigator_prospective_range": prospective_bridge,
         "deterministic_range_baseline_learning": load_deterministic_range_learning(args.repo_root, int(freeze["iso_year"]), int(freeze["iso_week"])),
-        "compass_learning": load_compass_learning(args.repo_root, start, end),
+        "compass_learning": load_compass_learning(args.repo_root, start, end, frozen_at=frozen_at),
         "selection_rule": "latest eligible row per Europe/Copenhagen local date within frozen local week, deduplicated by timestamp and output hash",
         "handoff_targets": ["RAW_WEEKLY_CALIBRATION", "FORECAST_LEDGER", "MASTER_MONDAY_PREP", "SPECIALIST_REVIEW", "EXPERIMENT_GOVERNANCE_REVIEW"],
         "rules": [

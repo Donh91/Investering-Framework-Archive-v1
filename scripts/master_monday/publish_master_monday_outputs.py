@@ -26,7 +26,7 @@ def semantic_identities(value:Any)->set[str]:
     elif isinstance(value,list):
         for item in value:result.update(semantic_identities(item))
     return result
-def build_learning_decision_impact(context:dict[str,Any],learning:dict[str,Any]|None,receipt:dict[str,Any],iso_year:int,iso_week:int)->dict[str,Any]:
+def build_learning_decision_impact(context:dict[str,Any],learning:dict[str,Any]|None,receipt:dict[str,Any],iso_year:int,iso_week:int,api_status:str|None=None)->dict[str,Any]:
     base={
         'contract':'LEARNING_DECISION_IMPACT_v1',
         'authority':'SHADOW_MEASUREMENT_ONLY',
@@ -45,6 +45,13 @@ def build_learning_decision_impact(context:dict[str,Any],learning:dict[str,Any]|
     base['learning_input_present']=True
     base['learning_packet_generated_at_utc']=learning.get('generated_at_utc')
     base['learning_packet_sha256']=sha(learning)
+    no_model_status = {'owner_model_budget_hold':'NOT_EVALUABLE_OWNER_MODEL_BUDGET_HOLD',
+                       'eligibility_unknown':'NOT_EVALUABLE_ELIGIBILITY_UNKNOWN',
+                       'skipped':'NOT_EVALUABLE_NO_ELIGIBLE_INPUT'}
+    if api_status in no_model_status:
+        return {**base,'assessment_status':no_model_status[api_status],'reason':'No model calibration decision was made; this week cannot count as zero learning impact.'}
+    if api_status!='success':
+        return {**base,'assessment_status':'NOT_EVALUABLE_API_FAILURE','reason':'No verified model calibration decision was made; this week cannot count as zero learning impact.'}
     decision_time=parse_time(receipt.get('created_unix'))
     learning_time=parse_time(learning.get('generated_at_utc'))
     if decision_time is not None and learning_time is not None and learning_time>decision_time:
@@ -244,7 +251,7 @@ def analytical_translation(context:dict[str,Any],freeze:dict[str,Any],
           'portfolio_action':False,'model_weight_change':False,
           'model_utilization_verified':False}
     if api_status!='success':
-        return {**base,'reason':'API_FAILED'}
+        return {**base,'reason':{'owner_model_budget_hold':'OWNER_MODEL_BUDGET_HOLD','eligibility_unknown':'ELIGIBILITY_UNKNOWN','skipped':'NO_ELIGIBLE_INPUT'}.get(api_status,'API_FAILED')}
     try:
         if not calibration_context_matches_freeze(context,freeze):
             return {**base,'reason':'CONTEXT_FREEZE_MISMATCH'}
@@ -453,10 +460,22 @@ def weekly_scorecard(context,freeze,api,receipt,api_status):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'));a=ap.parse_args()
-    freeze=load(a.freeze);preflight=load(a.preflight);context=load(a.context);api=load(a.api_output) if a.api_output and a.api_output.exists() else {};receipt=load(a.api_receipt) if a.api_receipt and a.api_receipt.exists() else {}
+    freeze=load(a.freeze);preflight=load(a.preflight)
+    try:
+        context=load(a.context)
+    except (OSError, ValueError) as exc:
+        raise ValueError('MASTER_MONDAY_CONTEXT_UNAVAILABLE') from exc
+    if not isinstance(context,dict):
+        raise ValueError('MASTER_MONDAY_CONTEXT_UNAVAILABLE')
+    api=load(a.api_output) if a.api_output and a.api_output.exists() else {};receipt=load(a.api_receipt) if a.api_receipt and a.api_receipt.exists() else {}
+    if a.api_status in ('owner_model_budget_hold', 'eligibility_unknown') and ((a.api_output and a.api_output.exists()) or (a.api_receipt and a.api_receipt.exists())):
+        raise ValueError('NO_MODEL_CALL_WITH_API_ARTIFACT')
     learning=load(a.learning_packet) if a.learning_packet.exists() else None
-    learning_impact=build_learning_decision_impact(context,learning,receipt,int(freeze['iso_year']),int(freeze['iso_week']))
-    analysis=api.get('analysis') or api.get('calibration') or api.get('summary') or {'status':'UNAVAILABLE_API_FAILURE' if a.api_status!='success' else 'UNAVAILABLE_NOT_PRODUCED'}
+    learning_impact=build_learning_decision_impact(context,learning,receipt,int(freeze['iso_year']),int(freeze['iso_week']),a.api_status)
+    no_model_analysis = {'owner_model_budget_hold':'UNAVAILABLE_OWNER_MODEL_BUDGET_HOLD',
+                         'eligibility_unknown':'UNAVAILABLE_ELIGIBILITY_UNKNOWN'}
+    analysis=({'status':no_model_analysis[a.api_status]} if a.api_status in no_model_analysis else
+              api.get('analysis') or api.get('calibration') or api.get('summary') or {'status':'UNAVAILABLE_API_FAILURE' if a.api_status!='success' else 'UNAVAILABLE_NOT_PRODUCED'})
     translation=analytical_translation(context,freeze,api,receipt,a.api_status)
     scorecard=weekly_scorecard(context,freeze,api,receipt,a.api_status)
     if not calibration_context_matches_freeze(context,freeze):
@@ -466,7 +485,7 @@ def main():
     shadow_path=Path('research/api_agent/outputs/shadow_admission/LATEST_SHADOW_ADMISSION_DECISION.json')
     shadow=load(shadow_path) if shadow_path.exists() else {'contract':'SHADOW_ADMISSION_AI_DECISION_v1','overall_status':'NOT_YET_AVAILABLE','candidate_decisions':[],'master_monday_summary':'No autonomous shadow-admission decision has been published yet.'}
     shadow_reporting={'mode':'REPORT_AFTER_DECISION_NO_APPROVAL_PROMPT','human_confirmation_required':False,'decision':shadow}
-    machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':a.api_status,'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
+    machine={'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),'iso_year':freeze['iso_year'],'iso_week':freeze['iso_week'],'freeze_sha256':freeze['freeze_sha256'],'preflight_sha256':preflight['package_sha256'],'context_hash':context['context_hash'],'api_status':('failure' if a.api_status in no_model_analysis else a.api_status),'api_receipt':receipt,'analysis':analysis,'operational_translation':translation,'scorecard':scorecard,'shadow_admission':shadow_reporting,'learning_decision_impact':learning_impact,'authority':{'portfolio_action':False,'canonical_promotion':False,'model_weight_change':False}}
     # Narrative/readback only, after all frozen inputs and API analysis are fixed.
     if str(Path.cwd().resolve()) not in sys.path:
         sys.path.insert(0, str(Path.cwd().resolve()))

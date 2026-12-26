@@ -103,7 +103,8 @@ jobs:
         shell: bash
         env:
           # force_reissue is honoured only on the repository owner's own manual dispatch.
-          FORCE_REISSUE: ${{ (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && inputs.force_reissue) || false }}
+          # Owner model/budget hold: do not replace an already issued week's evidence.
+          FORCE_REISSUE: 'false'
         run: |
           set -euo pipefail
           python scripts/master_monday/weekly_publication_idempotency.py \
@@ -194,14 +195,22 @@ jobs:
           python - <<'PY' | tee runtime/weekly-calibration/eligibility.txt
           import json
           from pathlib import Path
-          value=json.loads(Path('runtime/weekly-calibration/context.json').read_text())
-          eligible=int(value.get('daily_director_count',0))>0
-          print(f"eligible={'true' if eligible else 'false'}")
-          print(f"daily_director_count={int(value.get('daily_director_count',0))}")
+          try:
+              value=json.loads(Path('runtime/weekly-calibration/context.json').read_text())
+          except (OSError, ValueError):
+              value=None
+          count=value.get('daily_director_count') if isinstance(value,dict) else None
+          if type(count) is not int or count < 0:
+              print('eligible=unknown')
+              print('daily_director_count=UNKNOWN')
+          else:
+              print(f"eligible={'true' if count > 0 else 'false'}")
+              print(f"daily_director_count={count}")
           PY
           grep '^eligible=' runtime/weekly-calibration/eligibility.txt >> "$GITHUB_OUTPUT"
       - name: Enforce weekly calibration lane and global budgets
-        if: steps.eligibility.outputs.eligible == 'true'
+        # Owner requires Sol 6.2+ high and a verified $20 ceiling; neither is admitted.
+        if: ${{ false }}
         run: |
           lane_cap_usd=2.50
           monthly_hard_stop_usd=40
@@ -221,19 +230,24 @@ jobs:
             --reserve-usd 4.0
       - name: Run Terra calibration
         id: api
-        if: steps.eligibility.outputs.eligible == 'true'
+        if: ${{ false }}
         continue-on-error: true
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: python scripts/api_agent/api_gateway.py --task WEEKLY_CALIBRATION_SHADOW --registry research/api_agent/API_TASK_REGISTRY_v1.json --prompt-file runtime/weekly-calibration/prompt.txt --context-file runtime/weekly-calibration/context.json --output-dir runtime/weekly-calibration/output --intended-write-prefix research/api_agent/outputs/weekly/
       - name: Write zero-cost no-eligible-input receipt
-        if: steps.eligibility.outputs.eligible != 'true'
+        if: steps.eligibility.outputs.eligible == 'false'
         run: |
           mkdir -p runtime/weekly-calibration/output
           python - <<'PY'
           import hashlib,json,time
           from pathlib import Path
-          c=json.loads(Path('runtime/weekly-calibration/context.json').read_text())
+          try:
+              c=json.loads(Path('runtime/weekly-calibration/context.json').read_text())
+          except (OSError, ValueError):
+              raise SystemExit('NO_ELIGIBLE_INPUT_NOT_VERIFIED')
+          if not isinstance(c,dict) or type(c.get('daily_director_count')) is not int or c['daily_director_count'] != 0:
+              raise SystemExit('NO_ELIGIBLE_INPUT_NOT_VERIFIED')
           raw=lambda v:(json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
           out={'status':'BLOCKED','summary':'Weekly calibration skipped because no eligible Daily Director rows were present in the frozen week.','evidence_for':[],'evidence_against':[],'uncertainties':['SKIPPED_NO_ELIGIBLE_INPUT'],'hypotheses':[],'forecast_candidates':[]}
           receipt={'contract':'API_AGENT_RECEIPT_v3','task':'WEEKLY_CALIBRATION_SHADOW','model':'gpt-5.6-terra','reasoning_effort':'medium','context_hash':hashlib.sha256(raw(c)).hexdigest(),'prompt_hash':None,'output_hash':hashlib.sha256(raw(out)).hexdigest(),'response_id':None,'input_tokens':0,'output_tokens':0,'estimated_cost_usd':0.0,'created_unix':int(time.time()),'status':'SKIPPED_NO_ELIGIBLE_INPUT','authority':{'portfolio_action':False,'framework_state_change':False,'model_weight_change':False,'canonical_promotion':False}}
@@ -241,7 +255,11 @@ jobs:
           PY
       - name: Record API result
         run: |
-          if [[ "${{ steps.eligibility.outputs.eligible }}" != "true" ]]; then echo skipped > runtime/weekly-calibration/api_status.txt; else echo '${{ steps.api.outcome }}' > runtime/weekly-calibration/api_status.txt; fi
+          case "${{ steps.eligibility.outputs.eligible }}" in
+            true) echo owner_model_budget_hold > runtime/weekly-calibration/api_status.txt ;;
+            false) echo skipped > runtime/weekly-calibration/api_status.txt ;;
+            *) echo eligibility_unknown > runtime/weekly-calibration/api_status.txt ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: always()
         with:
