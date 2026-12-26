@@ -1,0 +1,76 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-weekly-forensics-pullback-cutoff-v1",
+  "submitted_at_utc": "2026-12-20T01:05:02Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "North Star · weekly forensics #1553 / #1177",
+    "source_paths": [
+      "scripts/framework_intelligence/weekly_forensics_v1.py",
+      "scripts/framework_intelligence/weekly_forensics_replay_v1.py",
+      "04_MARKET_LEARNING/pullback_learning/LATEST.json",
+      "research/framework_learning/weekly_forensics/snapshots/2026/W50/FINAL.json"
+    ]
+  },
+  "title": "Bind weekly Pullback sample to the correct field, time and main history",
+  "objective": "Repair the original weekly reader and its historical replay. Show the research-only reference-window size from the current producer when valid. Distinguish report time from the Sunday replay cutoff. Use only a completed local cutoff and its eligible first-parent main history. Preserve all frozen artifacts and suspension.",
+  "finding_key": "WEEKLY_FORENSICS_PULLBACK_SAMPLE_AND_ASOF_V1",
+  "primary_target": "scripts/framework_intelligence/weekly_forensics_v1.py",
+  "allowed_change_scope": [
+    "scripts/framework_intelligence/weekly_forensics_v1.py",
+    "scripts/framework_intelligence/weekly_forensics_replay_v1.py",
+    "tests/framework_intelligence/test_weekly_forensics_v1.py",
+    "tests/framework_intelligence/test_weekly_forensics_replay_v1.py"
+  ],
+  "evidence": [
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/49228744210/job/151447913204",
+      "summary": "Attempt 1 checked out 6b92e3f7a88b986c9133ae6899341581de022ff8. Source 5695c9a3a366b4d49eed33905bb00eff76962c00 had adaptive_evidence.observation_count=180 at 2026-12-13T18:33:39.097880Z."
+    },
+    {
+      "kind": "COMMIT",
+      "ref": "826ef24574c10ba324872d5763536867fc829a43",
+      "summary": "W50 FINAL d3a6ad0a95ddbfa2d020c384c42e2d87d8692561 showed observation_count=None. The old field is absent. The adaptive sample is neither a lifetime total nor a count of matured episodes."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1553#issuecomment-7877950976",
+      "summary": "Original claim and two natural jobs. All 13 W38 to W50 FINALs contain the missing field. Preserve them."
+    },
+    {
+      "kind": "TEST",
+      "ref": "tests/framework_intelligence/test_weekly_forensics_replay_v1.py",
+      "summary": "Local Git controls at 9e33f96f7a38a1bea77d147c70bbae13d8364ac0 reproduced a 22:30Z Sunday as-of selecting a 22:45Z commit and a Monday merge exposing its Sunday side branch. No evidence that this changed the stored historical replay."
+    }
+  ],
+  "reproduction": "At 6b92e3f7a88b986c9133ae6899341581de022ff8 run the weekly writer in a disposable copy with --mode FINAL --as-of-utc 2026-12-14T06:41:29.309011Z and an empty temporary output root. Compare the Pullback finding to the nested prior window. In a separate temporary git fixture replay at 2026-12-20T22:30:00Z with a 22:45Z commit. Then replay after a Monday --no-ff merge with a Sunday side commit. Verify cutoff, ancestry and actual selected values.",
+  "acceptance_tests": {
+    "positive": [
+      "Run both weekly forensics unittest modules with nonzero collection. Preserve zero and 180 when valid. Report the source time and report generation time explicitly, and retain the episode suspension finding.",
+      "Test Copenhagen winter, summer and year boundaries. Only use completed Sunday cutoffs and first-parent history from the checked-out main revision. Confirm frozen FINALs, stored replay and Master Monday delta stay unchanged."
+    ],
+    "negative": [
+      "Missing or malformed evidence, future timestamps, policy mismatches including numeric booleans, invalid counts and authority changes must never supply a sample.",
+      "Reject selection of a later Sunday commit and a pre-cutoff side branch merged after the cutoff. Prove the tests fail against the original readers. No new episode, warning or execution rights."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "scheduling or workflow changes",
+    "historical rewrites or backfills",
+    "Pullback eligibility or live alert rules",
+    "Master Monday decision authority"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Require current task binding, four-file scope, independent exact-head review and CI. Read back the first naturally generated weekly pack with its run, attempt, actual checkout, source blob, output commit and sample time. Preserve suspension and immutable older FINALs. Observe historical replay only if it naturally runs. Never dispatch or remove the frozen baseline for verification."
+}
