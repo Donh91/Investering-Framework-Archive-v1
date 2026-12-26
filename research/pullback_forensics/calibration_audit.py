@@ -280,6 +280,136 @@ def paired(rows, models=("CN", "RV7h", "RV30", "DVOL")):
     }
 
 
+def terminal_pair_candidate(snapshot, score, *, asset, target_end_utc, prereg, custody, seen):
+    """Research-only pairing gate. Custody MUST already be independently verified by caller.
+
+    This helper does not prove first-main, source receipts or native score-chain admission,
+    settle any ledger, compute losses or change the existing calibration projection.
+    Both point candidates were issued in one remembered snapshot (centre and p0).
+    """
+    def unknown(reason):
+        return {"status": "UNKNOWN", "reason": reason}
+
+    def clock(value):
+        t = a.utc(value)
+        if a.iso(t) != value:
+            raise ValueError("noncanonical clock")
+        return t
+
+    def positive(value):
+        return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+    def sha(value):
+        return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+    def commit(value):
+        return isinstance(value, str) and len(value) == 40 and all(c in "0123456789abcdef" for c in value)
+
+    try:
+        if prereg["metric"] != "TERMINAL_ABSOLUTE_ERROR" or prereg["baseline"] != "REMEMBERED_P0":
+            return unknown("PREREG_METHOD")
+        if not sha(prereg["binding_sha256"]) or prereg["binding_sha256"] != custody["prereg_binding_sha256"]:
+            return unknown("PREREG_BINDING")
+        if custody["memory_chain_verified"] is not True or custody["score_chain_verified"] is not True:
+            return unknown("NATIVE_CHAIN_UNVERIFIED")
+        if snapshot["contract"] != live.K.MEMORY_CONTRACT or score["contract"] != live.SCORE_CONTRACT or score["test_id"] != live.TEST_ID:
+            return unknown("NATIVE_CONTRACT")
+        if not sha(snapshot["row_sha256"]) or live.row_sha(snapshot) != snapshot["row_sha256"] or custody["memory_row_sha256"] != snapshot["row_sha256"]:
+            return unknown("MEMORY_IDENTITY")
+        if not sha(score["row_sha256"]) or live.row_sha(score) != score["row_sha256"] or custody["score_row_sha256"] != score["row_sha256"]:
+            return unknown("SCORE_IDENTITY")
+        if not all(commit(x) for x in (prereg["first_main_commit"], custody["memory_first_main_commit"], custody["score_first_main_commit"], snapshot["source_commit"])):
+            return unknown("MAIN_ACK_MISSING")
+        if prereg["first_main_commit"] != custody["prereg_first_main_commit"]:
+            return unknown("PREREG_ACK_MISMATCH")
+        if any(type(custody[k]) is not int or custody[k] != 1 for k in ("memory_first_main_introductions", "score_first_main_introductions")):
+            return unknown("ORIGINAL_AMBIGUOUS")
+        issued = clock(snapshot["issued_at_utc"])
+        anchor = clock(snapshot["issue_hour_utc"])
+        published = clock(custody["memory_first_main_utc"])
+        target = clock(target_end_utc)
+        scored_at = clock(score["scored_at_utc"])
+        score_published = clock(custody["score_first_main_utc"])
+        if custody["admission_floor_verified"] is not True:
+            return unknown("ADMISSION_FLOOR_UNVERIFIED")
+        floor = clock(custody["eligible_from_utc"])
+        if not clock(prereg["first_main_utc"]) <= floor < issued <= published < target <= scored_at <= score_published:
+            return unknown("CLOCK_ORDER")
+        if max(scored_at, score_published) > target + live.GRACE:
+            return unknown("GRACE")
+        if target != target.replace(hour=0, minute=0, second=0, microsecond=0):
+            return unknown("TARGET_NOT_DAY_END")
+        if anchor != anchor.replace(minute=0, second=0, microsecond=0) or not 0 <= (issued - anchor).total_seconds() <= live.K.FRESHNESS_SLA_MINUTES * 60:
+            return unknown("ANCHOR_FRESHNESS")
+        if (target - anchor).total_seconds() not in {d * 86400 for d in range(1, 8)}:
+            return unknown("NOMINAL_LEAD_OFF_GRID")
+        lead = (target - issued).total_seconds()
+        lo, hi = prereg["lead_seconds_range"]
+        if not (type(lo) is int and type(hi) is int and 0 < lo <= lead <= hi <= 7 * 86400):
+            return unknown("LEAD_NOT_REGISTERED")
+        if custody.get("memory_publication_ack_verified") is not True:
+            return unknown("PUBLICATION_ACK_UNVERIFIED")
+        # Supplementary archive availability limit; this is not website delivery proof.
+        if type(prereg.get("publication_freshness_sla_minutes")) is not int or prereg["publication_freshness_sla_minutes"] != live.K.FRESHNESS_SLA_MINUTES:
+            return unknown("PUBLICATION_SLA_NOT_REGISTERED")
+        if (published - anchor).total_seconds() > prereg["publication_freshness_sla_minutes"] * 60:
+            return unknown("PUBLICATION_SLA_EXPIRED")
+        publication_lead = (target - published).total_seconds()
+        practical = prereg.get("publication_lead_seconds_range")
+        if not isinstance(practical, (tuple, list)) or len(practical) != 2:
+            return unknown("PUBLICATION_LEAD_NOT_REGISTERED")
+        p_lo, p_hi = practical
+        if not (type(p_lo) is int and type(p_hi) is int and 0 < p_lo <= publication_lead <= p_hi <= 7 * 86400):
+            return unknown("PUBLICATION_LEAD_NOT_REGISTERED")
+        start = max(target - a.DAY, live.ceil_hour(issued))
+        if (target - start) < live.MIN_BARS * H:
+            return unknown("SHORT_DAY")
+        if score["target_end_utc"] != target_end_utc or score["scored_from_utc"] != a.iso(start):
+            return unknown("TARGET_MISMATCH")
+        expected = {"iso_week": snapshot["iso_week"], "issue_hour_utc": snapshot["issue_hour_utc"],
+                    "issued_at_utc": snapshot["issued_at_utc"], "row_sha256": snapshot["row_sha256"]}
+        if score["snapshot"] != expected or asset not in ("BTC", "ETH"):
+            return unknown("SNAPSHOT_MISMATCH")
+        y, w, _ = anchor.isocalendar()
+        if snapshot["iso_week"] != f"{y}-W{w:02d}":
+            return unknown("WEEK_MISMATCH")
+        frozen = snapshot["assets"][asset]
+        days = [d for d in frozen["days"] if d["end_utc"] == target_end_utc]
+        if len(days) != 1 or not positive(days[0]["centre"]) or not positive(frozen["p0"]):
+            return unknown("POINT_UNAVAILABLE")
+        result = score["assets"][asset]
+        observed = result["close"]
+        if not positive(observed) or result["status"] not in (live.SCORED, live.TIE, live.NO_PROBABILITY):
+            return unknown("OUTCOME_UNAVAILABLE")
+        if result["status"] == live.TIE and observed != frozen["p0"]:
+            return unknown("TIE_MISMATCH")
+        if result["status"] == live.SCORED and observed == frozen["p0"]:
+            return unknown("TIE_MISMATCH")
+        p0, terminal = custody["p0"], custody["terminal"]
+        if snapshot["inputs_as_of"]["hourly_as_of_utc"] != snapshot["issue_hour_utc"] or p0["replay_commit"] != snapshot["source_commit"] or terminal["replay_commit"] != custody["score_first_main_commit"]:
+            return unknown("SOURCE_COMMIT_MISMATCH")
+        if not (sha(snapshot["inputs_as_of"]["hourly_files_sha256"]) and snapshot["inputs_as_of"]["hourly_files_sha256"] == p0["hourly_files_sha256"]):
+            return unknown("INPUT_MANIFEST")
+        for proof in (p0, terminal):
+            if (proof["asset"], proof["venue"], proof["quote"], proof["kind"]) != (asset, "BINANCE_SPOT", frozen["quote"], "HOURLY_CLOSE") or frozen["quote"] != "USDT":
+                return unknown("MARKET_IDENTITY")
+            if proof["spot_status"] not in ("PASS", "OK") or not sha(proof["source_sha256"]):
+                return unknown("SOURCE_STATUS")
+            if clock(proof["close_utc"]) - H != clock(proof["open_utc"]) or not positive(proof["close"]):
+                return unknown("BAR_IDENTITY")
+        if clock(p0["close_utc"]) != anchor or not anchor <= clock(p0["known_at_utc"]) <= issued or p0["close"] != frozen["p0"]:
+            return unknown("P0_CUSTODY")
+        if clock(terminal["close_utc"]) != target or not target <= clock(terminal["known_at_utc"]) <= scored_at or terminal["close"] != observed or terminal["full_pass_census_verified"] is not True:
+            return unknown("TERMINAL_CUSTODY")
+        key = (prereg["binding_sha256"], snapshot["row_sha256"], asset, target_end_utc)
+        if key in seen:
+            return unknown("DUPLICATE")
+        return {"status": "PAIRABLE", "key": key, "writer_lead_seconds": int(lead),
+                "publication_lead_seconds": int(publication_lead), "authority": "CALLER_ATTESTED_RESEARCH_ONLY"}
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        return unknown("MALFORMED")
+
+
 def run(root, asof, iv_dir=None):
     tapes = {}
     if iv_dir is not None and not iv_dir.is_dir():
