@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/site/premium-v2/graph-b/official-source-adapter.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/kompas-live-week.mjs",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/kompas-live-week.test.mjs",
+    "05_CYCLE_NAVIGATOR/site/source-adapter/official-source-adapter.mjs",
+    "05_CYCLE_NAVIGATOR/site/tests/cn-v2-real-public-adapter.test.mjs"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "05_CYCLE_NAVIGATOR",
+  "episode_id": "OE-93cc81ac2b37a320",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "site-validate-cn-graph-windows-kompas-live-source",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Owner-directed paired release after verified #2543 producer squash e5852058. Exact-head independent technical review, native CI, W52 combined replay and immediate safepoint verified. No 14D activation or market authority change.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/site/premium-v2/graph-b/official-source-adapter.test.mjs": "60945e0ae91f01451c0c038dd44571a401c80fb2",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/kompas-live-week.mjs": "a1f9d4ad015caab3c1605148af55f995d0716a30",
+    "05_CYCLE_NAVIGATOR/site/premium-v2/kompas-live-week.test.mjs": "f204d638760ce83470d414f171aa845c6eda7ca6",
+    "05_CYCLE_NAVIGATOR/site/source-adapter/official-source-adapter.mjs": "27f61005d69b5429e085232b1b84d3b7624d17e3",
+    "05_CYCLE_NAVIGATOR/site/tests/cn-v2-real-public-adapter.test.mjs": "bb5c828e3bbfcfd3397f8c6ab6fe4b22cae30972"
+  },
+  "source_commit_sha": "93cc81ac2b37a32071de5e9bac994e12c5f23687",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-26T11:56:03+01:00",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "fix(site): validate CN Graph B windows and Kompas Live source agreement (#2541)"
+}

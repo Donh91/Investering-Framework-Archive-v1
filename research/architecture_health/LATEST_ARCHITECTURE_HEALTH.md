@@ -2,7 +2,7 @@
 Status: **GREEN**
 Status scope: **ARCHITECTURE_EVIDENCE_ONLY_NOT_AGGREGATE_SYSTEM_HEALTH**
 Aggregate system health claim: **NOT ASSERTED**
-Generated: 2026-12-26T09:06:51.811231Z
+Generated: 2026-12-26T11:13:44.815887Z
 
 Owners: 4/6 PASS
 Accepted DATA PINGs: 0
@@ -11,13 +11,13 @@ Experiment candidates: 1011
 Codex-ready remediation tasks: 4
 
 ## Freshness hours
-- capture: 1.7996697863888889
-- daily_director: 6.542725341944444
-- weekly_calibration: 127.04307731527778
-- etf_owner: 0.2922490927777778
-- experiment_registry: 0.004947564166666666
-- experiment_receipt_sync: 0.33633645305555554
-- remediation_queue: 11.289392008611111
+- capture: 3.9143933019444446
+- daily_director: 8.6574488575
+- weekly_calibration: 129.15780083083334
+- etf_owner: 2.406972608333333
+- experiment_registry: 2.119671079722222
+- experiment_receipt_sync: 2.451059968611111
+- remediation_queue: 13.404115524166667
 
 ## Evidence health (last 14d)
 - Forecasts due in window: 278

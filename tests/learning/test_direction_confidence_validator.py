@@ -951,3 +951,71 @@ def test_deadline_prefix_accepts_only_complete_short_success():
         return CompletedProcess(args, 0, f"2 {head}\n1 {parent}\n")
 
     assert owner._publication_by_deadline(git, head, deadline) == head
+
+
+def _historical_cache_fixture(tmp_path, monkeypatch):
+    """Keep the original real-Git source evidence; mock only extra synthetic forecast anchors."""
+    from datetime import timedelta
+
+    root, first, outcome_path, original = complete_ledger_fixture(tmp_path)
+    base = json.loads(first.read_text())
+    extra_commit = "e" * 40
+    original_read = owner.exact_hourly_close_at_commit
+
+    def source_read(root, commit, due, target, **kwargs):
+        if commit == extra_commit:
+            return {"close": 100.0}  # synthetic forecast start only, never outcome evidence
+        return original_read(root, commit, due, target, **kwargs)
+
+    monkeypatch.setattr(owner, "exact_hourly_close_at_commit", source_read)
+    # First extra issue precedes the outcome's 11:15Z measurement; the following
+    # two have the identical eligible outcome set. Names deliberately reverse time order.
+    for name, hour in (("z-before", 11), ("b-after", 12), ("a-after", 13)):
+        row = json.loads(json.dumps(base))
+        close = datetime(2026, 8, 31, hour, tzinfo=timezone.utc)
+        row.update(
+            issued_at_utc=owner.iso(close + timedelta(minutes=10)),
+            source_candle_open_utc=owner.iso(close - timedelta(hours=1)),
+            source_price_observation_utc=owner.iso(close),
+            production_context={**base["production_context"], "commit_sha": extra_commit},
+        )
+        row["horizons"]["1H"].update(
+            source_cutoff_utc=owner.iso(close),
+            due_at_utc=owner.iso(close + timedelta(hours=1)),
+        )
+        write_json(first.with_name(name + ".json"), row)
+    return root, first, outcome_path, original
+
+
+def test_historical_calibration_cache_reuses_only_exact_known_group(tmp_path, monkeypatch):
+    root, _, _, original = _historical_cache_fixture(tmp_path, monkeypatch)
+    scorer = owner.calibration_summary_from_rows
+    calls = []
+
+    def observe(rows, cfg, issued):
+        assert all(owner.parse_utc(row["measured_at_utc"]) <= issued for row in rows)
+        calls.append(tuple(row["prediction_sha256"] for row in rows))
+        return scorer(rows, cfg, issued)
+
+    monkeypatch.setattr(owner, "calibration_summary_from_rows", observe)
+    receipt = validate_repository(root)
+    assert receipt["prediction_rows_validated"] == 4
+    assert receipt["outcome_rows_validated"] == 1
+    assert calls == [(original["prediction_sha256"],)]
+    # No cached result survives the invocation, even with identical paths and indices.
+    assert validate_repository(root) == receipt
+    assert calls == [(original["prediction_sha256"],)] * 2
+
+
+def test_historical_calibration_cache_rejects_malformed_unused_group(tmp_path, monkeypatch):
+    root, first, outcome_path, row = _historical_cache_fixture(tmp_path, monkeypatch)
+    pred = json.loads(first.read_text())
+    pred["horizons"]["1H"]["targets"]["BTC"]["votes"] = [None]
+    write_json(first, pred)
+    row["votes"] = [None]
+    row["prediction_sha256"] = owner.file_hash(first)
+    write_json(outcome_path, row)
+    # No prediction carries a numeric probability, but every historically known
+    # scored group must still be reconstructed and reject malformed input.
+    with pytest.raises(AttributeError, match="has no attribute 'get'"):
+        validate_repository(root)
