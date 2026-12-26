@@ -44,7 +44,7 @@ def guarded(fn, *args):
         return {"status": "UNKNOWN", "error_class": type(exc).__name__}
 
 
-def endpoint(asset, start, end):
+def endpoint(asset, start, end, reads=None):
     require(asset in CN.ASSETS)
     route = (
         f"/api/v2/public/get_volatility_index_data?currency={asset}"
@@ -55,20 +55,29 @@ def endpoint(asset, start, end):
         def redirect_request(self, *args, **kwargs):
             return None
 
-    with urllib.request.build_opener(NoRedirect).open(
+    opener = urllib.request.build_opener(NoRedirect)
+    started = dt.datetime.now(UTC)
+    with opener.open(
         "https://www.deribit.com" + route, timeout=7
     ) as response:
         require(response.status == 200)
         body = response.read(256001)
+        received = dt.datetime.now(UTC)
         require(len(body) <= 256000)
+        if reads is not None:
+            reads[asset] = {
+                "request_started_utc": started.isoformat(),
+                "body_read_utc": received.isoformat(),
+                "sha256": LIVE.K.sha256_bytes(body),
+            }
         return json.loads(body, object_pairs_hook=audit.unique)
 
 
-def tape(asset, now):
+def tape(asset, now, reads=None):
     # Current bar excluded. At most 33 days, within one provider page.
     end = int((now.replace(minute=0, second=0, microsecond=0) - H).timestamp()) * 1000
     start = end - 33 * 86400000
-    payload = endpoint(asset, start, end - 1)
+    payload = endpoint(asset, start, end - 1, reads)
     result = payload["result"]
     require("error" not in payload and result["continuation"] is None)
     data = {}
@@ -689,7 +698,7 @@ def _tenors(asset, observed, legs):
     return result
 
 
-def skew_health(now):
+def skew_health(now, *, capture=False):
     # Existing public passive pilot only. Never inspect a restricted chain or score skew.
     from scripts.daily_capture import pullback_forensics_collector as pilot
 
@@ -750,6 +759,8 @@ def skew_health(now):
             require(re.fullmatch(r"[a-f0-9]{64}", receipt["payload_sha256"]))
         nearest[asset] = _tenors(asset, observed, entry["expiries_1_to_60d"])
         health[asset] = len(entry["expiries_1_to_60d"])
+    if capture:
+        return doc, digest
     return {
         "status": "COVERAGE_ONLY",
         "age_hours": round(age, 2),
@@ -763,6 +774,104 @@ def skew_health(now):
             for h in ("7d", "30d")
         },
         "source_sha256": digest,
+    }
+
+
+SEVEN_TITLE = "## Rolling14 seven-day interval protocol, amendment to #2551 and #2555"
+SEVEN_SHA = "6c6c934a449cf68d394d9d77e7089213e5224e3e4b2577064c2ed8a995699a8e"
+
+
+def _seven_options(now, anchor):
+    # Reuse the public pilot's archived pointer, digest, URL, status and leg gates.
+    doc, digest = skew_health(now, capture=True)
+    observed = utc(doc["observed_at_utc"])
+    evidence = {
+        "observed_at_utc": doc["observed_at_utc"],
+        "run_id": doc["run_id"],
+        "source_sha256": digest,
+    }
+    if anchor - observed > DAY:
+        return {**evidence, "status": "ABSTAIN_AGE"}
+    chains = {}
+    requests = {}
+    for asset in CN.ASSETS:
+        entry = doc["lane2b_moneyness_skew"][asset]
+        requests[asset] = {k: entry["source_receipts"][k]["retrieved_at_utc"]
+                           for k in ("summary", "instruments")}
+        chains[asset] = {utc(v["expiration_timestamp_utc"]): v
+                         for v in entry["expiries_1_to_60d"]}
+    evidence["request_started_utc"] = requests
+    common = chains["BTC"].keys() & chains["ETH"].keys()
+    target = anchor + 7 * DAY
+    left = max((x for x in common if x < target), default=None)
+    right = min((x for x in common if target < x), default=None)
+    if left is None or right is None:
+        return {**evidence, "status": "ABSTAIN_BRACKET"}
+    evidence["offset_hours"] = [(x - target) / H for x in (left, right)]
+    if right - left > 7 * DAY:
+        return {**evidence, "status": "ABSTAIN_DISTANCE"}
+    weight = (target - left) / (right - left)
+    q = {}
+    for asset, chain in chains.items():
+        total = 0.0
+        for expiry, share in ((left, 1 - weight), (right, weight)):
+            leg = chain[expiry]
+            if not (0.88 <= leg["put_90m_actual_moneyness"] <= 0.92
+                    and 1.08 <= leg["call_110m_actual_moneyness"] <= 1.12):
+                return {**evidence, "status": "ABSTAIN_LEGS"}
+            variance = ((leg["put_90m_mark_iv"] / 100) ** 2
+                        + (leg["call_110m_mark_iv"] / 100) ** 2) / 2
+            total += share * ((expiry - anchor) / H) * variance / 8760
+        require(math.isfinite(total) and total > 0)
+        q[asset] = math.sqrt(total)
+    return {**evidence, "status": "FROZEN", "q": q}
+
+
+def _seven_scale(vol):
+    if vol is not None and math.isfinite(vol) and vol > 0:
+        return vol * math.sqrt(168 / 8760)
+    return None
+
+
+def freeze_seven(now, market, tapes, completed, registry, reads):
+    """Fixed pre-issue width terms, never outcomes. Admission needs later main proof."""
+    require(registry.count(SEVEN_TITLE) == 1)
+    section = SEVEN_TITLE + registry.split(SEVEN_TITLE)[1].split("\n## ")[0]
+    require(LIVE.K.sha256_bytes(section.strip().encode()) == SEVEN_SHA)
+    anchor = now.replace(hour=0, minute=0, second=0, microsecond=0) + DAY
+    closed = now.replace(minute=0, second=0, microsecond=0) - H
+    require(now <= completed < anchor and anchor - closed <= 30 * H)
+    checkout = audit.a._git(ROOT, "rev-parse", "HEAD")
+    require(re.fullmatch(r"[a-f0-9]{40}", checkout))
+    controls, tape_digests = {}, {}
+    lag = anchor - 7 * DAY
+    for asset in CN.ASSETS:
+        tape_data = tapes[asset]
+        rv = inputs(now, asset, market, tapes)["RV30"]
+        delayed = audit.dvol(tape_data, lag)
+        controls[asset] = {"RV30": _seven_scale(rv), "DVOL_lag7": _seven_scale(delayed)}
+        if delayed is not None:
+            receipt = reads[asset]
+            require(now <= utc(receipt["request_started_utc"])
+                    <= utc(receipt["body_read_utc"]) <= completed)
+            require(re.fullmatch(r"[a-f0-9]{64}", receipt["sha256"]))
+            key = str(int((lag - H).timestamp()) * 1000)
+            tape_digests[asset] = CN.digest([asset, key, tape_data[key]])
+    return {
+        "method": "R14-7D-1",
+        "method_sha256": SEVEN_SHA,
+        "checkout": checkout,
+        "status": "PENDING_MAIN_PROOF",
+        "decision": "INSUFFICIENT_EVIDENCE",
+        "issue_hour_utc": iso(anchor),
+        "target_end_utc": iso(anchor + 7 * DAY),
+        "rv_close_utc": iso(closed),
+        "lag_close_utc": iso(lag),
+        "tapes_read_by_utc": completed.isoformat(),
+        "dvol_receipts": reads,
+        "lag_bar_sha256": tape_digests,
+        "controls": controls,
+        "options": guarded(_seven_options, now, anchor),
     }
 
 
@@ -784,9 +893,12 @@ def recovery_coverage(now, archive, cn):
 
 
 def run(now):
-    registration((ROOT / LIVE.REGISTRY).read_text(encoding="utf-8"))
+    registry = (ROOT / LIVE.REGISTRY).read_text(encoding="utf-8")
+    registration(registry)
     market, _, quality = audit.rolling.load_market(ROOT, now - 63 * DAY, now)
-    tapes = {a: guarded(tape, a, now) for a in CN.ASSETS}
+    reads = {}
+    tapes = {a: guarded(tape, a, now, reads) for a in CN.ASSETS}
+    seven = guarded(freeze_seven, now, market, tapes, dt.datetime.now(UTC), registry, reads)
     marks = {a: fingerprints(now, a, inputs(now, a, market, tapes)) for a in CN.ASSETS}
     records, census = history(now, market, tapes)
     cn = guarded(weekly, now, records)
@@ -799,6 +911,7 @@ def run(now):
         "clock": "PRE_ISSUE_MAIN_COMMIT_DAILY_INPUTS_MAX_BAR_AGE_30H",
         "status": "RESEARCH_ONLY",
         "fingerprints": marks,
+        "seven_day_width": seven,
         "provider_bars": {
             a: len(data) if "status" not in data else None for a, data in tapes.items()
         },
