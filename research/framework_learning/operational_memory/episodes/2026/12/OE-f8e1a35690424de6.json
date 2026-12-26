@@ -1,0 +1,42 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/health/build_operations_dashboard.py",
+    "tests/health/test_operations_dashboard.py",
+    "tests/health/test_operations_dashboard_weekly_hash.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-f8e1a35690424de6",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "health-verify-dashboard-weekly-target-reviewed-pin-closure",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Owner-authorized exact-head release of #2586, including fifth test-only Work handback. Native 5/5 CI and independent exact-head Codex review; recovery scope and expected parent safepoint verified. Separate #2502 convergence and actual downstream use remain required.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "25306819bfde277c1f15c466bcd12fe16d60dc7d",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "3d04d5e0291a986153ce73b0fb85b459f7a4f865",
+    "scripts/health/build_operations_dashboard.py": "08e9932bc1366eed5a4f3f74293a6a814e7982bc",
+    "tests/health/test_operations_dashboard.py": "bacf1edea92a31b86ebcde3d9c42a0dcd788e8f9",
+    "tests/health/test_operations_dashboard_weekly_hash.py": "36217d5572dd232362ad36a752746315e4ef4a43"
+  },
+  "source_commit_sha": "f8e1a35690424de61a05767e5c6790e82c1226c6",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-26T18:40:43+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "fix(health): verify dashboard weekly target and reviewed pin closure (#562)"
+}
