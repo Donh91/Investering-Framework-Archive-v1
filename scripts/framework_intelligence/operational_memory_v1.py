@@ -73,6 +73,41 @@ def prefix(paths):
 def blob(root,rev,path):
     x=git(root,"rev-parse",f"{rev}:{path}",check=False).strip()
     return x if re.fullmatch(r"[0-9a-f]{40}",x) else None
+def blob_many(root,rev,requested):
+    """Exact literal tree identities; one successful batch proves absence."""
+    requested=list(dict.fromkeys(requested))
+    if not re.fullmatch(r"[0-9a-f]{40}",rev):
+        raise RuntimeError("operational_memory_revision_not_immutable")
+    if any(not isinstance(p,str) or not p or p.startswith("/") or
+           any(x in (".","..","") for x in p.split("/")) or
+           any(ord(c)<32 or ord(c)==127 for c in p) for p in requested):
+        raise RuntimeError("operational_memory_invalid_path")
+    out={}
+    for i in range(0,len(requested),128):
+        chunk=requested[i:i+128]; wanted=set(chunk); found={}; kinds={}; extras=[]; seen=set()
+        raw=git(root,"--literal-pathspecs","ls-tree","-t","-z","--full-tree",rev,"--",*chunk)
+        if raw and not raw.endswith("\0"):
+            raise RuntimeError("operational_memory_incomplete_tree")
+        for record in raw.split("\0")[:-1]:
+            info,sep,path=record.partition("\t")
+            fields=info.split()
+            if not sep or len(fields)!=3:
+                raise RuntimeError("operational_memory_malformed_tree")
+            mode,kind,oid=fields
+            if (mode,kind) not in {("040000","tree"),("100644","blob"),("100755","blob"),("120000","blob"),("160000","commit")} or not re.fullmatch(r"[0-9a-f]{40}",oid):
+                raise RuntimeError("operational_memory_malformed_tree_identity")
+            if path in seen:
+                raise RuntimeError("operational_memory_duplicate_tree_path")
+            seen.add(path)
+            if path not in wanted:
+                extras.append((path,kind));continue
+            found[path]=oid;kinds[path]=kind
+        for path,kind in extras:
+            ancestor=kind=="tree" and any(p.startswith(path+"/") for p in wanted)
+            descendant=any(kinds.get(p)=="tree" and path.startswith(p+"/") for p in wanted)
+            if not (ancestor or descendant):raise RuntimeError("operational_memory_unexpected_tree_path")
+        out.update((p,found.get(p)) for p in chunk)
+    return out
 def compat(src,cur):
     if not src:return {"status":"UNKNOWN","same":0,"changed":0,"removed":0,"checked":0}
     same=changed=removed=0
@@ -98,7 +133,7 @@ def paths(root,sha):
 def episode(root,r):
     s=r["subject"]
     if not s or s.lower().startswith(SELF_PREFIX):return None
-    ps=paths(root,r["sha"]);op=operation(s);src={p:blob(root,r["sha"],p) for p in ps[:25]}
+    ps=paths(root,r["sha"]);op=operation(s);src=blob_many(root,r["sha"],ps[:25])
     body=" ".join(x.strip() for x in r["body"].splitlines() if x.strip())[:600] or s
     return {"contract":"OPERATIONAL_EPISODE_v1","episode_id":"OE-"+r["sha"][:16],"source_kind":"MERGED_MAIN_COMMIT","source_commit_sha":r["sha"],"source_timestamp":r["timestamp"],"task_class":task_class(s+"\n"+r["body"],ps),"operation_type":op,"task_summary":s,"resolution_summary":body,"failure_signature":signature(s) if op in {"FIX","HARDEN"} else None,"changed_paths":ps,"dominant_path_prefix":prefix(ps),"source_blob_shas":src,"outcome":"MERGED_TO_MAIN","failed_approaches":[],"reusable_pattern":None,"evidence_limits":["Merged commit proves accepted repository change, not causal effectiveness by itself.","No failed approach is inferred unless separately evidenced.","No chain-of-thought or raw prompt is stored."],"authority":AUTH}
 def ep_path(out,e):
@@ -124,18 +159,18 @@ def index(root,eps,when):
     for e in eps:
         k=(e.get("task_class",""),e.get("failure_signature",""))
         if k[1]:latest[k]=e["episode_id"]
-    cache={};rows=[]
+    pinned=head(root)
+    cache=blob_many(root,pinned,[p for e in eps for p in (e.get("source_blob_shas") or {})]);rows=[]
     for e in eps:
         src=e.get("source_blob_shas") or {}
-        for p in src:
-            if p not in cache:cache[p]=blob(root,"HEAD",p)
         cp=compat(src,{p:cache.get(p) for p in src});k=(e.get("task_class",""),e.get("failure_signature",""))
         newer=latest.get(k) if k[1] and latest.get(k)!=e["episode_id"] else None
         tier="REVALIDATE" if cp["status"] in {"DRIFTED","REMOVED"} else "WARM"
         rows.append({"episode_id":e["episode_id"],"source_commit_sha":e["source_commit_sha"],"source_timestamp":e["source_timestamp"],"task_class":e["task_class"],"operation_type":e["operation_type"],"task_summary":e["task_summary"],"failure_signature":e.get("failure_signature"),"dominant_path_prefix":e.get("dominant_path_prefix"),"changed_paths":e.get("changed_paths",[])[:25],"compatibility":cp,"retrieval_tier":tier,"newer_related_episode":newer,"episode_path":e["_path"]})
     total=len(rows);now=utc_ts(when);cutoff=now-timedelta(days=HOT_WINDOW_DAYS) if now else None
     rows=[r for r in rows if in_hot_set(r,cutoff)]
-    return {"contract":"OPERATIONAL_MEMORY_INDEX_v1","authority":AUTH,"generated_at_utc":when,"source_head_sha":head(root),"episode_count":len(rows),"total_episode_count":total,"hot_set_policy":{"rolling_rule":"UPDATE/RESEARCH automated data-writer subject (writer prefix + Actions run id, or known bot phrase), no PR reference","rolling_operation_types":sorted(ROLLING_OPERATION_TYPES),"routine_subject_pattern":ROUTINE_SUBJECT.pattern,"routine_phrases":list(ROUTINE_PHRASES),"rolling_window_days":HOT_WINDOW_DAYS,"always_kept":"ALL_OTHER_ROWS","cold_store":"episodes/ immutable, unchanged"},"rows":rows}
+    if head(root)!=pinned:raise RuntimeError("operational_memory_source_head_moved")
+    return {"contract":"OPERATIONAL_MEMORY_INDEX_v1","authority":AUTH,"generated_at_utc":when,"source_head_sha":pinned,"episode_count":len(rows),"total_episode_count":total,"hot_set_policy":{"rolling_rule":"UPDATE/RESEARCH automated data-writer subject (writer prefix + Actions run id, or known bot phrase), no PR reference","rolling_operation_types":sorted(ROLLING_OPERATION_TYPES),"routine_subject_pattern":ROUTINE_SUBJECT.pattern,"routine_phrases":list(ROUTINE_PHRASES),"rolling_window_days":HOT_WINDOW_DAYS,"always_kept":"ALL_OTHER_ROWS","cold_store":"episodes/ immutable, unchanged"},"rows":rows}
 def candidates(idx,when):
     g=defaultdict(list)
     for r in idx["rows"]:

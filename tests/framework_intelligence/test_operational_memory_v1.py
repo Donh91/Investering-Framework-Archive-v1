@@ -152,5 +152,63 @@ class OperationalMemoryV1Test(unittest.TestCase):
             self.assertEqual(health['total_episode_count'], 1)
             self.assertEqual(state['hot_window_days'], 14)
 
+class OperationalMemoryBatchTest(unittest.TestCase):
+    REV = 'a' * 40
+    OID = 'b' * 40
+
+    def record(self, path, mode='100644', kind='blob', oid=None):
+        return f'{mode} {kind} {oid or self.OID}\t{path}\0'
+
+    def test_batch_uses_pinned_literal_tree_and_complete_128_path_chunks(self):
+        paths = [f'dir/file-{i:03d}' for i in range(129)] + ['missing', 'dir']
+        def reply(root, *args):
+            self.assertEqual(root, Path('.'))
+            self.assertEqual(args[:7], ('--literal-pathspecs', 'ls-tree', '-t', '-z', '--full-tree', self.REV, '--'))
+            chunk = args[7:]
+            # Include ancestor/descendant rows emitted by git -t for literal directories.
+            if 'dir' in chunk:
+                return self.record('dir', '040000', 'tree') + ''.join(
+                    self.record(p) for p in paths if p.startswith('dir/'))
+            return self.record('dir', '040000', 'tree') + ''.join(self.record(p) for p in chunk)
+        with mock.patch.object(mod, 'git', side_effect=reply) as git:
+            actual = mod.blob_many(Path('.'), self.REV, paths + [paths[0]])
+        expected = {p: self.OID for p in paths}
+        expected['missing'] = None
+        self.assertEqual(actual, expected)
+        self.assertEqual([len(c.args[8:]) for c in git.call_args_list], [128, 3])
+
+    def test_batch_rejects_malformed_or_unavailable_tree(self):
+        good = self.record('file')
+        cases = [
+            ('unterminated', good[:-1]),
+            ('malformed', '100644 blob ' + self.OID + '\0'),
+            ('wrong-kind', self.record('file', kind='tree')),
+            ('wrong-hash', self.record('file', oid='invalid')),
+            ('duplicate', good + good),
+            ('unexpected-path', self.record('other')),
+        ]
+        for label, reply in cases:
+            with self.subTest(label=label), mock.patch.object(mod, 'git', return_value=reply):
+                with self.assertRaises(RuntimeError):
+                    mod.blob_many(Path('.'), self.REV, ['file'])
+        with mock.patch.object(mod, 'git', side_effect=RuntimeError('tree unavailable')):
+            with self.assertRaises(RuntimeError):
+                mod.blob_many(Path('.'), self.REV, ['file'])
+
+    def test_batch_rejects_invalid_paths_and_unpinned_revision_before_git(self):
+        with mock.patch.object(mod, 'git') as git:
+            for path in ('', '../x', 'a//b', 'a\nother', '/x'):
+                with self.subTest(path=path), self.assertRaises(RuntimeError):
+                    mod.blob_many(Path('.'), self.REV, [path])
+            with self.assertRaises(RuntimeError):
+                mod.blob_many(Path('.'), 'HEAD', ['file'])
+        git.assert_not_called()
+
+    def test_batch_index_rejects_moved_head(self):
+        with mock.patch.object(mod, 'head', side_effect=[self.REV, self.OID]), \
+             mock.patch.object(mod, 'blob_many', return_value={}):
+            with self.assertRaisesRegex(RuntimeError, 'operational_memory_source_head_moved'):
+                mod.index(Path('.'), [], '2026-12-25T00:00:00Z')
+
 if __name__ == '__main__':
     unittest.main()
