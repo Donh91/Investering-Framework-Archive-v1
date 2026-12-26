@@ -9,6 +9,20 @@ SPEC = importlib.util.spec_from_file_location("s1_chief_handoff_v1", PATH)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
+
+# Older diagnostic fixtures intentionally lack native classifier evidence.
+# Legacy replay is explicit and cannot be mistaken for a full native census.
+def legacy_handoff(*args):
+    return MODULE.handoff(*args, require_native=False)
+
+
+def legacy_completion(*args):
+    return MODULE.completion(*args, require_native=False)
+
+
+def legacy_build_checks(*args):
+    return MODULE.build_checks(*args, require_native=False)
+
 HEAD = "a" * 40
 CLOCK = "2026-12-18T21:15:00Z"
 
@@ -31,7 +45,7 @@ def fixture():
 class HandoffTest(unittest.TestCase):
     def test_exact_native_shape_is_advisory_only(self):
         d, b = fixture()
-        result = MODULE.handoff(d, b, CLOCK)
+        result = legacy_handoff(d, b, CLOCK)
         self.assertEqual(result["status"], "SHADOW_ONLY")
         self.assertEqual(result["authority"], "NONE")
         self.assertFalse(result["merge_authorized"])
@@ -43,17 +57,17 @@ class HandoffTest(unittest.TestCase):
         for field, value in (("run_attempt", True), ("run_attempt", 1.0),
                              ("run_attempt", 2), ("run_id", float(d["run_id"]))):
             with self.subTest(field=field, value=value):
-                self.assertEqual(MODULE.handoff(d, dict(b, **{field: value}), CLOCK)["status"],
+                self.assertEqual(legacy_handoff(d, dict(b, **{field: value}), CLOCK)["status"],
                                  "UNVERIFIED")
         b["repo"]["identity"] = 1
-        self.assertEqual(MODULE.handoff(d, b, CLOCK)["status"], "UNVERIFIED")
+        self.assertEqual(legacy_handoff(d, b, CLOCK)["status"], "UNVERIFIED")
 
     def test_fork_and_missing_detail_preserve_other_high_cases(self):
         d, b = fixture()
         b["prs"] += [{"n": 6, "head": "b" * 40, "skip": "B1:fork_head"},
                      {"n": 7, "head": "c" * 40, "lane": {"risk_floor": "LOW"}},
                      {"n": 8, "skip": "NOT_READ"}]
-        r = MODULE.handoff(d, b, CLOCK)
+        r = legacy_handoff(d, b, CLOCK)
         self.assertEqual(r["status"], "SHADOW_PARTIAL")
         self.assertEqual(r["skipped_entries"], 1)
         self.assertEqual(r["unknown_entries"], 2)
@@ -63,7 +77,7 @@ class HandoffTest(unittest.TestCase):
     def test_duplicate_identity_is_not_selected_or_allowed_to_clear_other_cases(self):
         d, b = fixture()
         b["prs"] += [entry(6), entry(6, "b" * 40)]
-        r = MODULE.handoff(d, b, CLOCK)
+        r = legacy_handoff(d, b, CLOCK)
         self.assertEqual(r["status"], "SHADOW_PARTIAL")
         self.assertEqual(r["unknown_entries"], 2)
         self.assertEqual([x["pr"] for x in r["cases"]], [5])
@@ -71,7 +85,7 @@ class HandoffTest(unittest.TestCase):
     def test_item_risk_is_not_silently_discarded(self):
         d, b = fixture()
         b["prs"][0] = dict(entry(risk="LOW"), item={"risk": "HIGH"})
-        r = MODULE.handoff(d, b, CLOCK)
+        r = legacy_handoff(d, b, CLOCK)
         self.assertEqual(r["cases"][0]["item_risk"], "HIGH")
 
     def test_missing_and_noncanonical_timestamps_fail_closed(self):
@@ -81,15 +95,15 @@ class HandoffTest(unittest.TestCase):
                               ("2026-12-18 21:15:00Z", "UNVERIFIED"),
                               ("2026-12-18T21:15Z", "UNVERIFIED")):
             with self.subTest(now=now):
-                self.assertEqual(MODULE.handoff(d, b, now)["status"], expected)
+                self.assertEqual(legacy_handoff(d, b, now)["status"], expected)
 
     def test_open_draft_ids_not_guessed_and_head_changes_key(self):
         d, b = fixture()
         b["drafts"] = [999]
-        first = MODULE.handoff(d, b, CLOCK)
+        first = legacy_handoff(d, b, CLOCK)
         updated = copy.deepcopy(b)
         updated["prs"][0]["head"] = "b" * 40
-        second = MODULE.handoff(d, updated, CLOCK)
+        second = legacy_handoff(d, updated, CLOCK)
         self.assertEqual([x["pr"] for x in first["cases"]], [5])
         self.assertNotEqual(first["cases"][0]["key"], second["cases"][0]["key"])
 
@@ -120,32 +134,32 @@ def publications():
 class CompletionTest(unittest.TestCase):
     def test_medium_veto_and_diff_survive_together(self):
         d, b = snapshot()
-        result = MODULE.completion(native(d, b), CLOCK)
+        result = legacy_completion(native(d, b), CLOCK)
         case, = result["cases"]
         self.assertEqual(case["flags"], ["RECHECK_FINDINGS", "INSPECT_DIFF"])
         self.assertEqual(case["gates"], ["C2"])
         self.assertEqual(result["drafts_to_read"], [7, 8])
-        self.assertEqual(result["coordination"], "RECHECK_CLAIMS")
+        self.assertEqual(result["coordination"], "RECONCILE_EXECUTOR_FIRST")
         self.assertFalse(result["merge_authorized"])
 
     def test_skipped_only_no_text_leak_and_clean_medium(self):
         d, b = snapshot()
         b["prs"] = [entry(risk="LOW")]
         d["skipped"] = ["5:C2:judgment:x6:UNTRUSTED_PATH"]
-        result = MODULE.completion(native(d, b), CLOCK)
+        result = legacy_completion(native(d, b), CLOCK)
         self.assertEqual(result["cases"][0]["gates"], ["C2"])
         self.assertNotIn("UNTRUSTED_PATH", json.dumps(result))
         d["skipped"] = []
-        self.assertEqual(MODULE.completion(native(d, b), CLOCK)["cases"], [])
+        self.assertEqual(legacy_completion(native(d, b), CLOCK)["cases"], [])
 
     def test_held_or_inflight_never_recommends_parallel_work(self):
         d, b = snapshot()
         for change in (dict(action="MERGE"), dict(unverified=["unknown"]),
                        dict(halt="stop"), dict(merge={}), dict(executor="OFF")):
-            r = MODULE.completion(native(dict(d, **change), b), CLOCK)
+            r = legacy_completion(native(dict(d, **change), b), CLOCK)
             self.assertEqual(r["coordination"], "RECONCILE_EXECUTOR_FIRST")
         b["open_intents"] = [5]
-        self.assertEqual(MODULE.completion(native(d, b), CLOCK)["coordination"],
+        self.assertEqual(legacy_completion(native(d, b), CLOCK)["coordination"],
                          "RECONCILE_EXECUTOR_FIRST")
 
     def test_ambiguous_brief_and_draft_collisions(self):
@@ -153,19 +167,19 @@ class CompletionTest(unittest.TestCase):
         body = native(d, b)
         for bad in [body + body, body.replace('"run_id":', '"run_id": 1, "run_id":'),
                     body[:-2], *(native(d, dict(b, drafts=x)) for x in [[5], [7, 7], [True]])]:
-            r = MODULE.completion(bad, CLOCK)
+            r = legacy_completion(bad, CLOCK)
             self.assertEqual(r["status"], "UNVERIFIED")
             self.assertNotIn("drafts_to_read", r)
 
     def test_research_bound_to_both_publications(self):
         body = native(*snapshot())
         q, r = publications()
-        result = MODULE.completion(body, CLOCK, q, r)
+        result = legacy_completion(body, CLOCK, q, r)
         self.assertEqual(result["research_to_check"][0]["signature"], "1" * 20)
         self.assertNotIn("sample", json.dumps(result))
         for field in ("candidate_id", "candidate_sha256", "task_contract_sha256", "state"):
             bad = dict(r, tasks=[dict(r["tasks"][0], **{field: "other"})])
-            partial = MODULE.completion(body, CLOCK, q, bad)
+            partial = legacy_completion(body, CLOCK, q, bad)
             self.assertEqual(partial["research_status"], "UNVERIFIED")
             self.assertNotIn("research_to_check", partial)
             self.assertEqual(len(partial["cases"]), 1)
@@ -174,7 +188,7 @@ class CompletionTest(unittest.TestCase):
         q, r = publications()
         for bad in [dict(r, generated_at_utc="2026-12-16T21:15:00Z"),
                     dict(r, tasks=[]), dict(r, tasks=r["tasks"] * 2), None]:
-            result = MODULE.completion(native(*snapshot()), CLOCK, q, bad)
+            result = legacy_completion(native(*snapshot()), CLOCK, q, bad)
             self.assertEqual(result["status"], "SHADOW_PARTIAL")
             self.assertNotIn("research_to_check", result)
 
@@ -195,7 +209,7 @@ class BuildChecksTest(unittest.TestCase):
                             for n in (5, 7, 8)], mentions=[[7, "1" * 20]])
 
     def check_build(self):
-        return MODULE.build_checks(self.body, CLOCK, self.q, self.r,
+        return legacy_build_checks(self.body, CLOCK, self.q, self.r,
                                    self.c, self.root, self.expected)
 
     def test_candidate_canonical_hash_and_existing_draft_reference(self):
@@ -253,7 +267,7 @@ class BuildChecksTest(unittest.TestCase):
             now = CLOCK.replace("T21", f"T{hour}")
             d["generated_at"] = b["generated_at"] = now
             d["expires_at"] = now.replace(":15:", ":59:")
-            result = MODULE.build_checks(native(d, b), now, self.q, self.r,
+            result = legacy_build_checks(native(d, b), now, self.q, self.r,
                                          self.c, self.root, self.expected)
             self.assertLessEqual(len(result["draft_checks"]), 4)
             visited.extend(t["pr"] for t in result["draft_checks"])
@@ -268,13 +282,13 @@ class BriefGateTests(unittest.TestCase):
                          open=["C2:owner_gated", "C2:owner_gated"]) for n in range(1, 9)]
         b["prs"][-1]["open"] = ["C6:threads_unreadable", "C4:ci_failed"]
         before = copy.deepcopy((d, b))
-        out = MODULE.handoff(d, b, CLOCK)
+        out = legacy_handoff(d, b, CLOCK)
         self.assertEqual((d, b), before)
         self.assertEqual(out["status"], "SHADOW_ONLY")
         self.assertEqual([x["pr"] for x in out["cases"]], list(range(1, 9)))
         self.assertEqual([x["gates"] for x in out["cases"]], [["C2"]] * 7 + [["C4", "C6"]])
         d["skipped"] = ["8:C4:ci_failed", "7:C2:owner_gated"]
-        self.assertEqual(out["cases"], MODULE.handoff(d, b, CLOCK)["cases"])
+        self.assertEqual(out["cases"], legacy_handoff(d, b, CLOCK)["cases"])
         self.assertEqual(out["authority"], "NONE")
         self.assertIs(out["merge_authorized"], False)
         self.assertIs(out["owner_approval_requested"], False)
@@ -285,12 +299,12 @@ class BriefGateTests(unittest.TestCase):
         d, b = fixture()
         row = entry(risk="LOW")
         b["prs"] = [row]
-        clean = MODULE.handoff(d, b, CLOCK)
+        clean = legacy_handoff(d, b, CLOCK)
         self.assertEqual((clean["status"], clean["cases"]), ("SHADOW_ONLY", []))
         del row["open"]
         for value in ({}, {"open": None}, {"open": "C2:owner_gated"}, {"open": {}}):
             b["prs"] = [dict(row, **value)]
-            out = MODULE.handoff(d, b, CLOCK)
+            out = legacy_handoff(d, b, CLOCK)
             self.assertEqual((out["status"], out["unknown_entries"]), ("SHADOW_PARTIAL", 1))
             self.assertEqual(out["cases"][0]["next"], "VERIFY_PR_GATES")
 
@@ -304,7 +318,7 @@ class BriefGateTests(unittest.TestCase):
             row["open"] = ["C3:privacy_line:PRIVATE", "C1:PRIVATE", "C3:gate_drift",
                            None, {}, "C0:x", "C7:x", "B1:x", "C5:", "C6:  ", "C4:x\ny"]
             b["prs"] = [row]
-            out = MODULE.handoff(d, b, CLOCK)
+            out = legacy_handoff(d, b, CLOCK)
             case, = out["cases"]
             self.assertEqual(out["status"], "SHADOW_PARTIAL")
             self.assertEqual(case["gates"], ["C1", "C3", "C9"])
@@ -316,7 +330,7 @@ class BriefGateTests(unittest.TestCase):
         d, b = fixture()
         d["skipped"] = None
         b["prs"] = [dict(entry(risk="LOW"), open=["C5:changes_requested"])]
-        out = MODULE.handoff(d, b, CLOCK)
+        out = legacy_handoff(d, b, CLOCK)
         self.assertEqual(out["status"], "SHADOW_PARTIAL")
         self.assertEqual(out["cases"][0]["gates"], ["C5"])
 
@@ -334,6 +348,88 @@ class BriefGateTests(unittest.TestCase):
             data["title"] = "Æ 🌍"
             path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
             self.assertFalse(MODULE._candidate_matches(root, task))
+
+
+class NativeGateCensusTest(unittest.TestCase):
+    def native_snapshot(self):
+        d, b = fixture()
+        policy = "CODEX_CLAUDE_OR_OFFLINE_RECALL"
+        d.update(review_policy=policy, executor="LIVE", skipped=[])
+        b.update(thin={"review_policy": policy, "fallback_route": "OFF", "executor": "LIVE"}, open_intents=[])
+        def row(n):
+            return dict(entry(n, risk="MEDIUM"), paths=["scripts/example.py"], mergeable="clean",
+                        author={"codex": True, "s1": False},
+                        review={"codex": {"status": "NONE"}},
+                        thin={"risk": "MEDIUM", "x": [], "diff_x": [], "push": [],
+                              "claude": "NONE", "hold_labels": []})
+        b["prs"] = [row(n) for n in range(1, 8)]
+        d["skipped"] = [f"{n}:C5:independent_review_required" for n in range(1, 7)]
+        return d, b
+
+    def test_seventh_native_review_gate_is_not_lost(self):
+        d, b = self.native_snapshot()
+        before = copy.deepcopy((d, b))
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual((d, b), before)
+        self.assertEqual(out["status"], "SHADOW_ONLY")
+        self.assertEqual(out["native_gate_census"], "CLASSIFIED")
+        self.assertEqual([x["pr"] for x in out["cases"]], list(range(1, 8)))
+        self.assertTrue(all(x["gates"] == ["C5"] and x["next"] == "CHIEF_RECHECK_INDEPENDENT_REVIEW"
+                            for x in out["cases"]))
+        self.assertEqual(out["authority"], "NONE")
+        self.assertFalse(out["merge_authorized"])
+        self.assertFalse(out["owner_approval_requested"])
+
+    def test_other_native_gates_veto_and_negative_inputs(self):
+        d, b = self.native_snapshot()
+        b["prs"][-1]["thin"].update(claude="VETO", diff_x=["x4"])
+        last = MODULE.handoff(d, b, CLOCK)["cases"][-1]
+        self.assertEqual(last["gates"], ["C2", "C5"])
+        self.assertEqual(last["next"], "RECHECK_FINDINGS")
+        self.assertNotIn("x4", json.dumps(last))
+        d, b = self.native_snapshot()
+        for change in ({"thin": None}, {"open_intents": [5]},
+                       {"thin": {"review_policy": "NATIVE_GATES", "fallback_route": "OFF"}},
+                       {"thin": {"review_policy": d["review_policy"], "fallback_route": "UNKNOWN"}}):
+            out = MODULE.handoff(d, dict(b, **change), CLOCK)
+            self.assertEqual(out["status"], "SHADOW_PARTIAL")
+            self.assertEqual(out["native_gate_census"], "UNVERIFIED")
+            self.assertIn("VERIFY_PR_GATES", out["cases"][-1]["flags"])
+            self.assertFalse(out["merge_authorized"])
+        d, b = self.native_snapshot()
+        b["prs"] += [copy.deepcopy(b["prs"][-1])]
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual(out["status"], "SHADOW_PARTIAL")
+        self.assertNotIn(7, [x["pr"] for x in out["cases"]])
+        d, b = fixture()
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual(out["status"], "SHADOW_PARTIAL")
+        self.assertFalse(out["merge_authorized"])
+        legacy = MODULE.handoff(d, b, CLOCK, require_native=False)
+        self.assertEqual(legacy["native_gate_census"], "LEGACY_UNCLASSIFIED")
+
+    def test_complete_native_census_only_recommends_claim_recheck(self):
+        d, b = self.native_snapshot()
+        d.update(action="NOOP", halt=None, merge=None, unverified=[])
+        b["drafts"] = []
+        out = MODULE.completion(native(d, b), CLOCK)
+        self.assertEqual(out["status"], "SHADOW_ONLY")
+        self.assertEqual(out["native_gate_census"], "CLASSIFIED")
+        self.assertEqual(out["coordination"], "RECHECK_CLAIMS")
+        self.assertFalse(out["merge_authorized"])
+
+    def test_classifier_missing_and_unverified_fail_closed(self):
+        from unittest.mock import patch
+        d, b = self.native_snapshot()
+        with patch.object(MODULE, "_native_classifier", side_effect=ImportError("fixture")):
+            out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual(out["status"], "SHADOW_PARTIAL")
+        self.assertEqual(out["native_gate_census"], "UNVERIFIED")
+        b["prs"][-1]["review"]["codex"]["status"] = "NOT_PROVEN"
+        out = MODULE.handoff(d, b, CLOCK)
+        self.assertEqual(out["status"], "SHADOW_PARTIAL")
+        self.assertIn("VERIFY_PR_GATES", out["cases"][-1]["flags"])
+        self.assertFalse(out["merge_authorized"])
 
 
 if __name__ == "__main__":
