@@ -1,16 +1,14 @@
 {
   "active_signal_signature": [
-    "breadth_material_delta",
-    "breadth_regime_change",
     "classified_evidential",
     "classified_new_information"
   ],
-  "adaptive_score": 4.4875,
+  "adaptive_score": 2.15,
   "adaptive_score_threshold": 3.0,
   "attention_weights": {
     "breadth_material_delta": 1.05,
     "breadth_regime_change": 1.0,
-    "classified_evidential": 1.2,
+    "classified_evidential": 1.25,
     "classified_new_information": 1.25,
     "framework_data_gap": 0.7,
     "research_novelty": 0.8,
@@ -25,7 +23,9 @@
     "portfolio_execution": false,
     "threshold_change": false
   },
-  "blockers": [],
+  "blockers": [
+    "ADAPTIVE_SCORE_BELOW_THRESHOLD"
+  ],
   "canonical_effect": false,
   "classified_delta_counts": {
     "CONTEXT_ONLY": 1,
@@ -33,26 +33,24 @@
     "NEW_INFORMATION": 1
   },
   "contract": "NATIVE_OTA_ADAPTIVE_GATE_v1",
-  "decision": "RUN_ADAPTIVE_FULL_OTA",
-  "decision_hash_sha256": "e70d71891968d53eaa261cd24204f4baf62f56eadfdfa47e4a645a5f0d5e5501",
+  "decision": "NO_ADAPTIVE_FULL_OTA",
+  "decision_hash_sha256": "25a8d74261b41c42b24672ec50827e0d4bf70388ad23daf24027bb3c5ca38d4b",
   "framework_data_gap_count": 0,
   "full_ota_runs_this_iso_week_before_decision": 0,
-  "generated_at_utc": "2026-12-16T09:39:01.786037Z",
+  "generated_at_utc": "2026-12-23T01:47:38.317215Z",
   "hours_since_latest_full_ota": null,
-  "latest_breadth_advance_ratio": 0.56,
+  "latest_breadth_advance_ratio": 0.68,
   "latest_full_ota_utc": null,
   "learning_update": "BOOST_NOVEL_ACTIVE_SIGNALS",
   "market_semantics_changed": false,
   "portfolio_rules_changed": false,
-  "previous_adaptive_breadth_advance_ratio": 0.27,
+  "previous_adaptive_breadth_advance_ratio": 0.56,
   "reasons": [
-    "breadth_material_delta",
-    "breadth_regime_change",
     "classified_evidential",
     "classified_new_information"
   ],
   "research_primary_action": "QUEUE_BOUNDED_RESEARCH",
-  "run_full_ota": true,
+  "run_full_ota": false,
   "schema_version": 1,
   "self_development_scope": [
     "ADAPTIVE_CADENCE",
@@ -61,15 +59,15 @@
     "NOVELTY_WEIGHTING"
   ],
   "signal_contributions": {
-    "breadth_material_delta": 1.0,
-    "breadth_regime_change": 1.425,
-    "classified_evidential": 0.8625,
-    "classified_new_information": 1.2,
+    "breadth_material_delta": 0.0,
+    "breadth_regime_change": 0.0,
+    "classified_evidential": 0.9,
+    "classified_new_information": 1.25,
     "framework_data_gap": 0.0,
     "research_novelty": 0.0,
     "settled_transition": 0.0
   },
   "source_policy": "READ_EXISTING_GITHUB_OWNERS_ONLY_NO_NEW_MARKET_SOURCE_CALLS",
-  "state_hash_sha256": "e270b9f1c7227b5ed34b9a14b5ea3ad3c1b9ef2bd379ac9f6422ad7d1a619e7c",
+  "state_hash_sha256": "74253f6e47e6f73a16bf6f81a55ba16a4e26e24a9421e0fe521cc89f682c050c",
   "thresholds_changed": false
 }

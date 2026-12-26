@@ -14,6 +14,8 @@ from scripts.learning.compass_outcomes import action_quality, mature_one, persis
 # calibration regressions, without adding a second workflow or test scheduler.
 # unittest collects imported TestCase subclasses when this module is executed.
 from tests.learning.test_action_compass_exit_calibration import MODULE as PROTECTION_CALIBRATION, ProtectionCalibrationTests
+from tests.learning.test_compass_hourly_admission import HourlyAdmissionRegressionTests
+from tests.learning.test_compass_outcome_end_to_end import OutcomeEndpointRegressionTests
 
 
 class CompassOutcomeTest(unittest.TestCase):
@@ -61,9 +63,9 @@ class CompassOutcomeTest(unittest.TestCase):
         path = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-16.csv"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "btc_close", "eth_close", "ethbtc_close"])
+            writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "spot_status", "btc_close", "eth_close", "ethbtc_close"])
             writer.writeheader()
-            writer.writerow({"timestamp_utc": "2026-09-16T23:00:00Z", "btc_close": "95", "eth_close": "47", "ethbtc_close": "0.4947"})
+            writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-16T23:00:00Z", "btc_close": "95", "eth_close": "47", "ethbtc_close": "0.4947"})
 
     def test_v41_observed_nowcast_cannot_mint_official_12h_forecast_outcome(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -233,10 +235,10 @@ class CompassOutcomeTest(unittest.TestCase):
             path = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-16.csv"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "source_window_end_utc", "btc_close"])
+                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "spot_status", "source_window_end_utc", "btc_close"])
                 writer.writeheader()
                 for hour, price in [(20, 90), (21, 92), (22, 95), (23, 110)]:
-                    writer.writerow({"timestamp_utc": f"2026-09-16T{hour:02d}:00:00Z",
+                    writer.writerow({"spot_status": "PASS", "timestamp_utc": f"2026-09-16T{hour:02d}:00:00Z",
                                      "source_window_end_utc": "2026-09-17T01:00:00Z", "btc_close": price})
             early = mature_one(root, forecast, "12h", datetime(2026, 9, 17, 0, 30, tzinfo=timezone.utc), Path("04_MARKET_LEARNING/handlekompas/official"))
             self.assertEqual(early["status"], "PENDING_TARGET_EVIDENCE")
@@ -258,13 +260,13 @@ class CompassOutcomeTest(unittest.TestCase):
             path = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-16.csv"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "source_window_end_utc", "btc_close"])
+                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "spot_status", "source_window_end_utc", "btc_close"])
                 writer.writeheader()
-                writer.writerow({"timestamp_utc": "2026-09-16T23:00:00Z",
+                writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-16T23:00:00Z",
                                  "source_window_end_utc": "2026-09-16T23:30:00Z", "btc_close": "110"})
-                writer.writerow({"timestamp_utc": "2026-09-16T22:00:00Z",
+                writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-16T22:00:00Z",
                                  "source_window_end_utc": "invalid", "btc_close": "120"})
-                writer.writerow({"timestamp_utc": "2026-09-16T23:30:00Z",
+                writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-16T23:30:00Z",
                                  "source_window_end_utc": "2026-09-17T02:00:00Z", "btc_close": "130"})
             result = mature_one(root, forecast, "12h", datetime(2026, 9, 17, 2, tzinfo=timezone.utc), Path("04_MARKET_LEARNING/handlekompas/official"))
             self.assertEqual(result["status"], "PENDING_TARGET_EVIDENCE")
@@ -303,10 +305,10 @@ class CompassOutcomeTest(unittest.TestCase):
             path = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-16.csv"
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "btc_close", "eth_close", "ethbtc_close"])
+                writer = csv.DictWriter(handle, fieldnames=["timestamp_utc", "spot_status", "btc_close", "eth_close", "ethbtc_close"])
                 writer.writeheader()
-                writer.writerow({"timestamp_utc": "2026-09-16T23:00:00Z", "btc_close": "95", "eth_close": "47", "ethbtc_close": "0.4947"})
-                writer.writerow({"timestamp_utc": "2026-09-17T00:00:00Z", "btc_close": "150", "eth_close": "75", "ethbtc_close": "0.5"})
+                writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-16T23:00:00Z", "btc_close": "95", "eth_close": "47", "ethbtc_close": "0.4947"})
+                writer.writerow({"spot_status": "PASS", "timestamp_utc": "2026-09-17T00:00:00Z", "btc_close": "150", "eth_close": "75", "ethbtc_close": "0.5"})
             result = mature_one(root, freeze_path, "12h", datetime(2026, 9, 17, 2, 0, tzinfo=timezone.utc), Path("04_MARKET_LEARNING/handlekompas/official"))
             outcome = json.loads((root / result["path"]).read_text())
             self.assertAlmostEqual(outcome["realized"]["btc_mfe_pct"], -5.0)
@@ -426,13 +428,21 @@ class CompassOutcomeTest(unittest.TestCase):
         self.assertEqual(shallow.returncode, 0, shallow.stderr)
         fetch_main = ["git", "fetch", "--quiet", "--no-tags"]
         if shallow.stdout.strip() == "true":
-            fetch_main.append("--unshallow")
+            fetch_main.extend(["--unshallow", "--filter=blob:none"])
         fetch_main.extend(["origin", "refs/heads/main"])
         main_history = subprocess.run(
             fetch_main, cwd=root, capture_output=True, text=True,
             timeout=120, check=False,
         )
         self.assertEqual(main_history.returncode, 0, main_history.stderr)
+        self.assertNotIn("filtering not recognized", main_history.stderr.lower())
+        self.assertNotIn("filtering not supported", main_history.stderr.lower())
+        complete_history = subprocess.run(
+            ["git", "rev-parse", "--is-shallow-repository"], cwd=root,
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        self.assertEqual(complete_history.returncode, 0, complete_history.stderr)
+        self.assertEqual(complete_history.stdout.strip(), "false")
         belongs_to_main = subprocess.run(
             ["git", "merge-base", "--is-ancestor", pinned_commit, "FETCH_HEAD"],
             cwd=root,

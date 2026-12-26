@@ -1,0 +1,115 @@
+{
+  "ai_analysis": {
+    "actual_model_calls": 6,
+    "api_agent_receipts": 6,
+    "daily_conflict_review_model_calls": 0,
+    "daily_director_model_calls": 4,
+    "daily_director_receipts": 4,
+    "estimated_cost_usd": 0.148179,
+    "input_tokens": 227221,
+    "output_tokens": 18285,
+    "zero_cost_skips": 0
+  },
+  "authority": "OPERATIONAL_OBSERVABILITY_ONLY",
+  "contract": "DAILY_MACHINE_THROUGHPUT_RECEIPT_v1",
+  "durable_repository_throughput": {
+    "created_evidence_paths": 4804,
+    "durable_end_state_bytes": 9831075,
+    "modified_evidence_paths": 7,
+    "normalized_json_scalar_values": 181016,
+    "normalized_values_total_structural": 182293,
+    "touched_evidence_paths": 4811,
+    "unique_end_state_content_hashes": 4800
+  },
+  "efficiency": {
+    "actual_model_calls_per_100_core_observation_units": 19.354839,
+    "api_cost_usd_per_100_core_observation_units": 0.477997,
+    "new_experiment_candidates_per_1000_normalized_values": 0.0384,
+    "new_experiment_candidates_per_100_core_observation_units": 22.580645
+  },
+  "failures": {
+    "owner_failures": 2,
+    "scheduled_workflow_failed_runs": 0,
+    "workflow_failed_runs": 2
+  },
+  "generated_at_utc": "2026-12-26T03:30:13.203936Z",
+  "instrumentation": {
+    "exact_metrics": [
+      "workflow run counts within the closed window",
+      "unique hourly rows persisted at the window-end commit for the local day",
+      "live-anchor capture count",
+      "owner invocation outcomes exposed by immutable capture indexes",
+      "durable repository bytes and scalar JSON leaves at window close",
+      "API-agent receipts, model calls, token usage and recorded cost",
+      "new experiment/forecast/outcome files created in the window"
+    ],
+    "physical_external_source_calls": {
+      "exact_total_physical_http_calls": null,
+      "instrumented_count": 252,
+      "instrumented_scope": "HOURLY_SEQUENCE source_records with one recorded URL/response per record",
+      "reason": "Existing point-in-time and specialist owners do not all expose one physical-request counter per network request. No inferred total is permitted.",
+      "status": "PARTIAL_INSTRUMENTATION",
+      "unmetered_owner_collection_attempts": 48
+    },
+    "semantic_warning": "Counts measure machine throughput and observability only. They do not measure forecast skill, information value or portfolio edge by themselves."
+  },
+  "learning_activity": {
+    "experiment_candidates_created": 7,
+    "experiment_dispatch_artifacts_created": 6,
+    "experiment_observations_created": 3953,
+    "forecast_memory_created": 20,
+    "outcome_memory_created": 18
+  },
+  "market_observation_throughput": {
+    "core_observation_units": 31,
+    "hourly_nonempty_normalized_cells": 1277,
+    "hourly_sequence_runs": 28,
+    "instrumented_physical_source_calls": 252,
+    "instrumented_source_response_bytes": 1638473,
+    "instrumented_source_rows_returned": 5276,
+    "live_anchor_captures": 8,
+    "live_anchor_normalized_scalar_values": 1815,
+    "owner_collection_attempts": 48,
+    "owner_declared_artifact_bytes": 41974090,
+    "owner_declared_raw_source_bytes": 6137453,
+    "owner_expected_skips": 13,
+    "owner_failures": 2,
+    "owner_successes": 33,
+    "unique_hourly_observation_rows": 23
+  },
+  "market_rule_change": false,
+  "model_weight_change": false,
+  "portfolio_action": false,
+  "receipt_sha256": "d0bc3cdc1fba05e3ce3fd5fbdc3828178e34b9a313bda5fd650fa20186508829",
+  "status": "PASS",
+  "window": {
+    "closed_window": true,
+    "end_commit_sha": "9cb93ca117f10c9718773415db5b785ff949fe35",
+    "end_utc": "2026-12-25T23:00:00Z",
+    "local_date": "2026-12-25",
+    "start_commit_sha": "e5bb27dc441dc6efbe46e2cb454349eb81a35b64",
+    "start_utc": "2026-12-24T23:00:00Z",
+    "timezone": "Europe/Copenhagen"
+  },
+  "workflow_activity": {
+    "by_conclusion": {
+      "cancelled": 2,
+      "failure": 2,
+      "skipped": 892,
+      "success": 104
+    },
+    "by_event": {
+      "issue_comment": 892,
+      "pull_request": 9,
+      "schedule": 17,
+      "workflow_dispatch": 69,
+      "workflow_run": 13
+    },
+    "cancelled_runs": 2,
+    "failed_runs": 2,
+    "runs_started": 1000,
+    "scheduled_failed_runs": 0,
+    "scheduled_runs": 17,
+    "scheduled_success_rate_pct": 100.0
+  }
+}

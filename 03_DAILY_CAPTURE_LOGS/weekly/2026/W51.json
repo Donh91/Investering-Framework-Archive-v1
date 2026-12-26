@@ -1,8 +1,8 @@
 {
   "authority": "SHADOW_CALIBRATION_INPUT_ONLY",
-  "capture_count": 6,
+  "capture_count": 84,
   "capture_status_counts": {
-    "COMPLETE": 6
+    "COMPLETE": 84
   },
   "contract": "WEEKLY_RAW_CALIBRATION_PACK_v3",
   "day_window_actuals": {
@@ -10,80 +10,80 @@
     "windows": {
       "DAY1_2": {
         "btc": {
-          "close": 46855.3,
+          "close": 44306.35,
           "high": 48031.87,
-          "low": 46755.0,
+          "low": 43675.0,
           "open": 47601.21
         },
         "eth": {
-          "close": 1461.68,
+          "close": 1381.24,
           "high": 1490.31,
-          "low": 1457.19,
+          "low": 1351.2,
           "open": 1469.86
         },
         "ethbtc": {
-          "close": 0.0312,
+          "close": 0.03117,
           "high": 0.03144,
-          "low": 0.03085,
+          "low": 0.03024,
           "open": 0.03088
         },
-        "observed_hours": 10,
+        "observed_hours": 48,
         "window_end_utc": "2026-12-16T00:00:00Z",
         "window_start_utc": "2026-12-14T00:00:00Z"
       },
       "DAY3_4": {
         "btc": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 44843.37,
+          "high": 46493.32,
+          "low": 42507.0,
+          "open": 44306.36
         },
         "eth": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 1437.69,
+          "high": 1508.54,
+          "low": 1304.55,
+          "open": 1381.22
         },
         "ethbtc": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 0.03206,
+          "high": 0.03255,
+          "low": 0.03057,
+          "open": 0.03118
         },
-        "observed_hours": 0,
+        "observed_hours": 48,
         "window_end_utc": "2026-12-18T00:00:00Z",
         "window_start_utc": "2026-12-16T00:00:00Z"
       },
       "DAY5_7": {
         "btc": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 46442.97,
+          "high": 47478.0,
+          "low": 43817.8,
+          "open": 44843.36
         },
         "eth": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 1541.58,
+          "high": 1589.97,
+          "low": 1415.08,
+          "open": 1437.68
         },
         "ethbtc": {
-          "close": null,
-          "high": null,
-          "low": null,
-          "open": null
+          "close": 0.03319,
+          "high": 0.03379,
+          "low": 0.03183,
+          "open": 0.03206
         },
-        "observed_hours": 0,
+        "observed_hours": 72,
         "window_end_utc": "2026-12-21T00:00:00Z",
         "window_start_utc": "2026-12-18T00:00:00Z"
       }
     }
   },
-  "eligible_capture_count": 6,
+  "eligible_capture_count": 84,
   "enriched_hourly_path": "weekly/2026/W51/WEEKLY_HOURLY_ENRICHED.csv",
   "forecast_evaluation_performed": false,
   "framework_state_change": false,
-  "generated_at_utc": "2026-12-14T10:14:59Z",
+  "generated_at_utc": "2026-12-21T07:32:14Z",
   "handoff_targets": [
     "RAW_WEEKLY_CALIBRATION",
     "FORECAST_LEDGER_EVALUATION",
@@ -94,317 +94,158 @@
   ],
   "hourly_gap_diagnostics": {
     "expected_hours": 168,
-    "max_contiguous_gap_hours": 158,
-    "missing_hour_count": 158,
-    "missing_hours_utc": [
-      "2026-12-14T10:00:00Z",
-      "2026-12-14T11:00:00Z",
-      "2026-12-14T12:00:00Z",
-      "2026-12-14T13:00:00Z",
-      "2026-12-14T14:00:00Z",
-      "2026-12-14T15:00:00Z",
-      "2026-12-14T16:00:00Z",
-      "2026-12-14T17:00:00Z",
-      "2026-12-14T18:00:00Z",
-      "2026-12-14T19:00:00Z",
-      "2026-12-14T20:00:00Z",
-      "2026-12-14T21:00:00Z",
-      "2026-12-14T22:00:00Z",
-      "2026-12-14T23:00:00Z",
-      "2026-12-15T00:00:00Z",
-      "2026-12-15T01:00:00Z",
-      "2026-12-15T02:00:00Z",
-      "2026-12-15T03:00:00Z",
-      "2026-12-15T04:00:00Z",
-      "2026-12-15T05:00:00Z",
-      "2026-12-15T06:00:00Z",
-      "2026-12-15T07:00:00Z",
-      "2026-12-15T08:00:00Z",
-      "2026-12-15T09:00:00Z",
-      "2026-12-15T10:00:00Z",
-      "2026-12-15T11:00:00Z",
-      "2026-12-15T12:00:00Z",
-      "2026-12-15T13:00:00Z",
-      "2026-12-15T14:00:00Z",
-      "2026-12-15T15:00:00Z",
-      "2026-12-15T16:00:00Z",
-      "2026-12-15T17:00:00Z",
-      "2026-12-15T18:00:00Z",
-      "2026-12-15T19:00:00Z",
-      "2026-12-15T20:00:00Z",
-      "2026-12-15T21:00:00Z",
-      "2026-12-15T22:00:00Z",
-      "2026-12-15T23:00:00Z",
-      "2026-12-16T00:00:00Z",
-      "2026-12-16T01:00:00Z",
-      "2026-12-16T02:00:00Z",
-      "2026-12-16T03:00:00Z",
-      "2026-12-16T04:00:00Z",
-      "2026-12-16T05:00:00Z",
-      "2026-12-16T06:00:00Z",
-      "2026-12-16T07:00:00Z",
-      "2026-12-16T08:00:00Z",
-      "2026-12-16T09:00:00Z",
-      "2026-12-16T10:00:00Z",
-      "2026-12-16T11:00:00Z",
-      "2026-12-16T12:00:00Z",
-      "2026-12-16T13:00:00Z",
-      "2026-12-16T14:00:00Z",
-      "2026-12-16T15:00:00Z",
-      "2026-12-16T16:00:00Z",
-      "2026-12-16T17:00:00Z",
-      "2026-12-16T18:00:00Z",
-      "2026-12-16T19:00:00Z",
-      "2026-12-16T20:00:00Z",
-      "2026-12-16T21:00:00Z",
-      "2026-12-16T22:00:00Z",
-      "2026-12-16T23:00:00Z",
-      "2026-12-17T00:00:00Z",
-      "2026-12-17T01:00:00Z",
-      "2026-12-17T02:00:00Z",
-      "2026-12-17T03:00:00Z",
-      "2026-12-17T04:00:00Z",
-      "2026-12-17T05:00:00Z",
-      "2026-12-17T06:00:00Z",
-      "2026-12-17T07:00:00Z",
-      "2026-12-17T08:00:00Z",
-      "2026-12-17T09:00:00Z",
-      "2026-12-17T10:00:00Z",
-      "2026-12-17T11:00:00Z",
-      "2026-12-17T12:00:00Z",
-      "2026-12-17T13:00:00Z",
-      "2026-12-17T14:00:00Z",
-      "2026-12-17T15:00:00Z",
-      "2026-12-17T16:00:00Z",
-      "2026-12-17T17:00:00Z",
-      "2026-12-17T18:00:00Z",
-      "2026-12-17T19:00:00Z",
-      "2026-12-17T20:00:00Z",
-      "2026-12-17T21:00:00Z",
-      "2026-12-17T22:00:00Z",
-      "2026-12-17T23:00:00Z",
-      "2026-12-18T00:00:00Z",
-      "2026-12-18T01:00:00Z",
-      "2026-12-18T02:00:00Z",
-      "2026-12-18T03:00:00Z",
-      "2026-12-18T04:00:00Z",
-      "2026-12-18T05:00:00Z",
-      "2026-12-18T06:00:00Z",
-      "2026-12-18T07:00:00Z",
-      "2026-12-18T08:00:00Z",
-      "2026-12-18T09:00:00Z",
-      "2026-12-18T10:00:00Z",
-      "2026-12-18T11:00:00Z",
-      "2026-12-18T12:00:00Z",
-      "2026-12-18T13:00:00Z",
-      "2026-12-18T14:00:00Z",
-      "2026-12-18T15:00:00Z",
-      "2026-12-18T16:00:00Z",
-      "2026-12-18T17:00:00Z",
-      "2026-12-18T18:00:00Z",
-      "2026-12-18T19:00:00Z",
-      "2026-12-18T20:00:00Z",
-      "2026-12-18T21:00:00Z",
-      "2026-12-18T22:00:00Z",
-      "2026-12-18T23:00:00Z",
-      "2026-12-19T00:00:00Z",
-      "2026-12-19T01:00:00Z",
-      "2026-12-19T02:00:00Z",
-      "2026-12-19T03:00:00Z",
-      "2026-12-19T04:00:00Z",
-      "2026-12-19T05:00:00Z",
-      "2026-12-19T06:00:00Z",
-      "2026-12-19T07:00:00Z",
-      "2026-12-19T08:00:00Z",
-      "2026-12-19T09:00:00Z",
-      "2026-12-19T10:00:00Z",
-      "2026-12-19T11:00:00Z",
-      "2026-12-19T12:00:00Z",
-      "2026-12-19T13:00:00Z",
-      "2026-12-19T14:00:00Z",
-      "2026-12-19T15:00:00Z",
-      "2026-12-19T16:00:00Z",
-      "2026-12-19T17:00:00Z",
-      "2026-12-19T18:00:00Z",
-      "2026-12-19T19:00:00Z",
-      "2026-12-19T20:00:00Z",
-      "2026-12-19T21:00:00Z",
-      "2026-12-19T22:00:00Z",
-      "2026-12-19T23:00:00Z",
-      "2026-12-20T00:00:00Z",
-      "2026-12-20T01:00:00Z",
-      "2026-12-20T02:00:00Z",
-      "2026-12-20T03:00:00Z",
-      "2026-12-20T04:00:00Z",
-      "2026-12-20T05:00:00Z",
-      "2026-12-20T06:00:00Z",
-      "2026-12-20T07:00:00Z",
-      "2026-12-20T08:00:00Z",
-      "2026-12-20T09:00:00Z",
-      "2026-12-20T10:00:00Z",
-      "2026-12-20T11:00:00Z",
-      "2026-12-20T12:00:00Z",
-      "2026-12-20T13:00:00Z",
-      "2026-12-20T14:00:00Z",
-      "2026-12-20T15:00:00Z",
-      "2026-12-20T16:00:00Z",
-      "2026-12-20T17:00:00Z",
-      "2026-12-20T18:00:00Z",
-      "2026-12-20T19:00:00Z",
-      "2026-12-20T20:00:00Z",
-      "2026-12-20T21:00:00Z",
-      "2026-12-20T22:00:00Z",
-      "2026-12-20T23:00:00Z"
-    ],
-    "observed_hours": 10,
+    "max_contiguous_gap_hours": 0,
+    "missing_hour_count": 0,
+    "missing_hours_utc": [],
+    "observed_hours": 168,
     "per_field_completeness": {
       "btc_close": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "btc_long_short_ratio": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "btc_open_interest": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "btc_quote_volume": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "btc_taker_buy_quote_share": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "btc_trade_count": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_close": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_long_short_ratio": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_open_interest": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_quote_volume": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_taker_buy_quote_share": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "eth_trade_count": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       },
       "ethbtc_close": {
-        "complete_hours": 10,
-        "coverage_pct": 5.952
+        "complete_hours": 168,
+        "coverage_pct": 100.0
       }
     }
   },
   "hourly_ingestion_diagnostics": [],
   "hourly_sequence": {
     "btc": {
-      "down_hours": 7,
-      "max_abs_return_1h_pct": 1.17177456044,
-      "max_range_1h_pct": 1.62605938834,
+      "down_hours": 84,
+      "max_abs_return_1h_pct": 2.28957945959,
+      "max_range_1h_pct": 3.51329344757,
       "price_oi_state_counts": {
-        "PRICE_DOWN_OI_DOWN": 5,
-        "PRICE_DOWN_OI_UP": 2,
-        "PRICE_UP_OI_DOWN": 2,
-        "PRICE_UP_OI_UP": 1
+        "PRICE_DOWN_OI_DOWN": 44,
+        "PRICE_DOWN_OI_UP": 40,
+        "PRICE_UP_OI_DOWN": 41,
+        "PRICE_UP_OI_UP": 43
       },
-      "up_hours": 3,
+      "up_hours": 84,
       "week_range": {
-        "close": 46855.3,
+        "close": 46442.97,
         "high": 48031.87,
-        "low": 46755.0,
+        "low": 42507.0,
         "open": 47601.21
       }
     },
     "contract": "WEEKLY_HOURLY_SEQUENCE_EVIDENCE_v2",
-    "derivatives_oi_complete_hours": 10,
+    "derivatives_oi_complete_hours": 168,
     "eth": {
-      "down_hours": 4,
-      "max_abs_return_1h_pct": 1.58780216917,
-      "max_range_1h_pct": 2.206987421,
+      "down_hours": 78,
+      "max_abs_return_1h_pct": 3.4466302189,
+      "max_range_1h_pct": 4.4203198574,
       "price_oi_state_counts": {
-        "PRICE_DOWN_OI_DOWN": 3,
-        "PRICE_DOWN_OI_UP": 1,
-        "PRICE_UP_OI_DOWN": 2,
-        "PRICE_UP_OI_UP": 4
+        "PRICE_DOWN_OI_DOWN": 37,
+        "PRICE_DOWN_OI_UP": 41,
+        "PRICE_UP_OI_DOWN": 47,
+        "PRICE_UP_OI_UP": 43
       },
-      "up_hours": 6,
+      "up_hours": 90,
       "week_range": {
-        "close": 1461.68,
-        "high": 1490.31,
-        "low": 1457.19,
+        "close": 1541.58,
+        "high": 1589.97,
+        "low": 1304.55,
         "open": 1469.86
       }
     },
     "ethbtc": {
-      "down_hours": 3,
-      "up_hours": 6,
+      "down_hours": 68,
+      "up_hours": 91,
       "week_range": {
-        "close": 0.0312,
-        "high": 0.03144,
-        "low": 0.03085,
+        "close": 0.03319,
+        "high": 0.03379,
+        "low": 0.03024,
         "open": 0.03088
       }
     },
     "expected_hourly_rows": 168,
     "first_hour_utc": "2026-12-14T00:00:00Z",
-    "hourly_coverage_pct": 5.952,
-    "last_hour_utc": "2026-12-14T09:00:00Z",
-    "long_short_complete_hours": 10,
+    "hourly_coverage_pct": 100.0,
+    "last_hour_utc": "2026-12-20T23:00:00Z",
+    "long_short_complete_hours": 168,
     "market_interpretation": false,
-    "observed_hourly_rows": 10,
+    "observed_hourly_rows": 168,
     "sequence_evidence_only": true,
-    "spot_complete_hours": 10,
-    "spot_flow_complete_hours": 10,
+    "spot_complete_hours": 168,
+    "spot_flow_complete_hours": 168,
     "spot_flow_readback": {
       "BTC": {
         "contract": "WEEKLY_SPOT_FLOW_READBACK_v1",
         "market_interpretation": false,
-        "net_aggressive_quote_flow_sum": -18845107.073610008,
-        "observed_hours": 10,
+        "net_aggressive_quote_flow_sum": 358485193.0910301,
+        "observed_hours": 168,
         "quote_unit": "USDT",
-        "quote_volume_sum": 370926039.7335,
+        "quote_volume_sum": 8638128521.61794,
         "semantics": "RETAINED_SPOT_EXCHANGE_BARS_NOT_MARKET_WIDE_CVD_OR_BUY_CONFIRMATION",
-        "source_rows_sha256": "1b60bb64b090813dfd81df4a021ad8a7baacc9c9de91c225c56e388cd16e6abe",
+        "source_rows_sha256": "d9c15986ba6c83dec4e4408f6856d354d7637215e48ffeb95c6b70a7c14004aa",
         "status": "COMPLETE_FOR_OBSERVED_ROWS",
         "symbol": "BTCUSDT",
-        "taker_buy_quote_share_weighted": 0.4745972174303,
-        "taker_buy_quote_volume_sum": 176040466.32996,
-        "taker_sell_quote_volume_sum": 194885573.40357,
-        "valid_flow_hours": 10,
+        "taker_buy_quote_share_weighted": 0.5207501655129169,
+        "taker_buy_quote_volume_sum": 4498306857.35439,
+        "taker_sell_quote_volume_sum": 4139821664.26336,
+        "valid_flow_hours": 168,
         "weekly_completeness_authority": "PARENT_HOURLY_GAP_DIAGNOSTICS"
       },
       "ETH": {
         "contract": "WEEKLY_SPOT_FLOW_READBACK_v1",
         "market_interpretation": false,
-        "net_aggressive_quote_flow_sum": 3014649.0982500017,
-        "observed_hours": 10,
+        "net_aggressive_quote_flow_sum": 34449371.58551979,
+        "observed_hours": 168,
         "quote_unit": "USDT",
-        "quote_volume_sum": 156389745.57183,
+        "quote_volume_sum": 3577977362.20091,
         "semantics": "RETAINED_SPOT_EXCHANGE_BARS_NOT_MARKET_WIDE_CVD_OR_BUY_CONFIRMATION",
-        "source_rows_sha256": "e8958b9fe75068889355284c14d43d5a3537a401ef05455f0a25c76642491fe1",
+        "source_rows_sha256": "aa1e787e3a4fc2d502574683b6322a17d6842174f1cfb063d01d40a6a62bdcc5",
         "status": "COMPLETE_FOR_OBSERVED_ROWS",
         "symbol": "ETHUSDT",
-        "taker_buy_quote_share_weighted": 0.5096382569305523,
-        "taker_buy_quote_volume_sum": 79702197.33504,
-        "taker_sell_quote_volume_sum": 76687548.23679,
-        "valid_flow_hours": 10,
+        "taker_buy_quote_share_weighted": 0.5048140846207365,
+        "taker_buy_quote_volume_sum": 1806213366.8931699,
+        "taker_sell_quote_volume_sum": 1771763995.30765,
+        "valid_flow_hours": 168,
         "weekly_completeness_authority": "PARENT_HOURLY_GAP_DIAGNOSTICS"
       }
     }
@@ -413,32 +254,34 @@
   "iso_year": 2026,
   "owner_health": {
     "binance_microstructure": {
-      "PASS": 6
+      "PASS": 84
     },
     "binance_spot": {
-      "DISABLED": 6
+      "DISABLED": 84
     },
     "cfgi_sentiment": {
-      "PASS": 6
+      "FAIL": 5,
+      "PASS": 79
     },
     "fred_macro": {
-      "DISABLED": 4,
-      "PASS": 2
+      "DISABLED": 32,
+      "FAIL": 23,
+      "PASS": 29
     },
     "okx_swap": {
-      "PASS": 6
+      "PASS": 84
     },
     "top100_breadth": {
-      "PASS": 6
+      "PASS": 84
     }
   },
   "portfolio_action": false,
   "raw_outcome_analysis": false,
-  "readiness": "DEGRADED",
+  "readiness": "READY",
   "readiness_components": {
-    "anchor_lane": "DEGRADED",
-    "hourly_sequence_lane": "DEGRADED",
-    "rotation_context_lane": "NOT_YET_AVAILABLE"
+    "anchor_lane": "READY",
+    "hourly_sequence_lane": "READY",
+    "rotation_context_lane": "DEGRADED"
   },
   "rotation_context": {
     "authority": "SHADOW_CALIBRATION_INPUT_ONLY",
@@ -451,7 +294,7 @@
     "historical_backfill_materialized_as_daily_rows": false,
     "market_interpretation": false,
     "portfolio_action": false,
-    "readiness": "NOT_YET_AVAILABLE",
+    "readiness": "DEGRADED",
     "readiness_basis": "7_DAY_NEAR_TERM_WINDOW",
     "source_contract": "BLOCKCHAINCENTER_ALTCOIN_SEASON_SHADOW_CONTEXT_v1",
     "windows": {
@@ -924,9 +767,123 @@
             "source_raw_sha256": "edf3e40a126253557cc9056abb5bd3878e3a7e78e23cf7349043ff00db45470b",
             "source_states": {},
             "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 71,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "93592d80a683ea976b36006144b77dd351b39431c9eaa7f87e826f2c4ed9fea8",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-15",
+            "retrieved_at_utc": "2026-12-15T01:48:03.728330Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_context_snapshot.json",
+            "source_raw_sha256": "1fc8d3698d39b3b8421b395f20da9a29d1fd52bb312200a7bf361a11498db9d6",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "e531887cd9885bf1245ba385e26c43e218c916244326726373dcb24d862438bf",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-16",
+            "retrieved_at_utc": "2026-12-16T17:16:25.846726Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_context_snapshot.json",
+            "source_raw_sha256": "2ac6949f64f313ff84636964c5215a33618aa3ec3dcf62f7ead7f3a14de1a056",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 63,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "04135e71cfd36a5ba1407f80f3fae14275d20dbb9742166e5186764a541c6366",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-17",
+            "retrieved_at_utc": "2026-12-17T13:09:18.368173Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_context_snapshot.json",
+            "source_raw_sha256": "4fe0144e66197bdfe1343ae1d0267c178486836a7185e04f6ddd124bacb4dca2",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 61,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "74ebd5a6f8dced3fcd67d7a43121f2fdfd3e1d3677327f74cac6fd62f2cc34ab",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-18",
+            "retrieved_at_utc": "2026-12-18T12:49:16.162234Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_context_snapshot.json",
+            "source_raw_sha256": "9044b7f070311f52a495a08999dec9367307fd45ccbae752aa9ac19c48f8d7f3",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "99e7dbf36a55c4f05b1007c6bf540e48e03bcb4e750e78595c9f4c8d18c83662",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-19",
+            "retrieved_at_utc": "2026-12-19T12:11:54.131456Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_context_snapshot.json",
+            "source_raw_sha256": "0c1c624bc46a255761daa1a6871a353a5379fd46840db3e33a5e1dbc7ddc15c8",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 59,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "bef436a6f581d79f7a62f0b9cfd8f87a3140d9568c97f9d9284ac59b0a0d4b53",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-20",
+            "retrieved_at_utc": "2026-12-20T12:20:28.593160Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_context_snapshot.json",
+            "source_raw_sha256": "b315f24d6a65754c6e7e7f369a090160e2ac654ff3fd96910e0a7d285325e34a",
+            "source_states": {},
+            "status": "DEGRADED"
           }
         ],
-        "degraded_days": 9,
+        "degraded_days": 15,
         "expected_days": 28,
         "forward_fill": false,
         "horizons": {
@@ -1078,33 +1035,33 @@
           },
           "component_reconciliation": "NOT_AVAILABLE_FROM_CAPTURED_PAGE",
           "evidence_grade": "PUBLISHED_LABEL_ONLY",
-          "observed_days": 20,
-          "passing_days": 20,
+          "observed_days": 26,
+          "passing_days": 26,
           "score": {
-            "change": 7.0,
+            "change": 2.0,
             "first": 57.0,
-            "latest": 64.0,
-            "maximum": 69.0,
-            "mean": 60.3,
+            "latest": 59.0,
+            "maximum": 71.0,
+            "mean": 61.307692307692,
             "minimum": 52.0,
-            "observation_count": 20
+            "observation_count": 26
           },
           "source_contract": "COINMARKETCAP_ALTCOIN_SEASON_SHADOW_CROSSCHECK_v1",
           "source_state_counts": {
-            "BETWEEN_PUBLISHED_THRESHOLDS": 20
+            "BETWEEN_PUBLISHED_THRESHOLDS": 26
           },
           "status_counts": {
-            "PASS": 20
+            "PASS": 26
           }
         },
         "interpolation": false,
         "minimum_pass_days_for_ready": 21,
-        "observed_days": 20,
+        "observed_days": 26,
         "passing_coverage_pct": 39.286,
         "passing_days": 11,
         "readiness": "MATURING",
         "status_counts": {
-          "DEGRADED": 9,
+          "DEGRADED": 15,
           "PASS": 11
         },
         "window_end_utc_exclusive": "2026-12-21T00:00:00Z",
@@ -2327,9 +2284,123 @@
             "source_raw_sha256": "edf3e40a126253557cc9056abb5bd3878e3a7e78e23cf7349043ff00db45470b",
             "source_states": {},
             "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 71,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "93592d80a683ea976b36006144b77dd351b39431c9eaa7f87e826f2c4ed9fea8",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-15",
+            "retrieved_at_utc": "2026-12-15T01:48:03.728330Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_context_snapshot.json",
+            "source_raw_sha256": "1fc8d3698d39b3b8421b395f20da9a29d1fd52bb312200a7bf361a11498db9d6",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "e531887cd9885bf1245ba385e26c43e218c916244326726373dcb24d862438bf",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-16",
+            "retrieved_at_utc": "2026-12-16T17:16:25.846726Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_context_snapshot.json",
+            "source_raw_sha256": "2ac6949f64f313ff84636964c5215a33618aa3ec3dcf62f7ead7f3a14de1a056",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 63,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "04135e71cfd36a5ba1407f80f3fae14275d20dbb9742166e5186764a541c6366",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-17",
+            "retrieved_at_utc": "2026-12-17T13:09:18.368173Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_context_snapshot.json",
+            "source_raw_sha256": "4fe0144e66197bdfe1343ae1d0267c178486836a7185e04f6ddd124bacb4dca2",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 61,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "74ebd5a6f8dced3fcd67d7a43121f2fdfd3e1d3677327f74cac6fd62f2cc34ab",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-18",
+            "retrieved_at_utc": "2026-12-18T12:49:16.162234Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_context_snapshot.json",
+            "source_raw_sha256": "9044b7f070311f52a495a08999dec9367307fd45ccbae752aa9ac19c48f8d7f3",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "99e7dbf36a55c4f05b1007c6bf540e48e03bcb4e750e78595c9f4c8d18c83662",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-19",
+            "retrieved_at_utc": "2026-12-19T12:11:54.131456Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_context_snapshot.json",
+            "source_raw_sha256": "0c1c624bc46a255761daa1a6871a353a5379fd46840db3e33a5e1dbc7ddc15c8",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 59,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "bef436a6f581d79f7a62f0b9cfd8f87a3140d9568c97f9d9284ac59b0a0d4b53",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-20",
+            "retrieved_at_utc": "2026-12-20T12:20:28.593160Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_context_snapshot.json",
+            "source_raw_sha256": "b315f24d6a65754c6e7e7f369a090160e2ac654ff3fd96910e0a7d285325e34a",
+            "source_states": {},
+            "status": "DEGRADED"
           }
         ],
-        "degraded_days": 10,
+        "degraded_days": 16,
         "expected_days": 56,
         "forward_fill": false,
         "horizons": {
@@ -2482,41 +2553,156 @@
           },
           "component_reconciliation": "NOT_AVAILABLE_FROM_CAPTURED_PAGE",
           "evidence_grade": "PUBLISHED_LABEL_ONLY",
-          "observed_days": 48,
-          "passing_days": 48,
+          "observed_days": 54,
+          "passing_days": 54,
           "score": {
-            "change": 11.0,
+            "change": 6.0,
             "first": 53.0,
-            "latest": 64.0,
-            "maximum": 69.0,
-            "mean": 52.958333333333,
+            "latest": 59.0,
+            "maximum": 71.0,
+            "mean": 54.259259259259,
             "minimum": 39.0,
-            "observation_count": 48
+            "observation_count": 54
           },
           "source_contract": "COINMARKETCAP_ALTCOIN_SEASON_SHADOW_CROSSCHECK_v1",
           "source_state_counts": {
-            "BETWEEN_PUBLISHED_THRESHOLDS": 48
+            "BETWEEN_PUBLISHED_THRESHOLDS": 54
           },
           "status_counts": {
-            "PASS": 48
+            "PASS": 54
           }
         },
         "interpolation": false,
         "minimum_pass_days_for_ready": 42,
-        "observed_days": 48,
+        "observed_days": 54,
         "passing_coverage_pct": 67.857,
         "passing_days": 38,
         "readiness": "MATURING",
         "status_counts": {
-          "DEGRADED": 10,
+          "DEGRADED": 16,
           "PASS": 38
         },
         "window_end_utc_exclusive": "2026-12-21T00:00:00Z",
         "window_start_utc": "2026-10-26T00:00:00Z"
       },
       "7d": {
-        "daily_observations": [],
-        "degraded_days": 0,
+        "daily_observations": [
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 71,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "93592d80a683ea976b36006144b77dd351b39431c9eaa7f87e826f2c4ed9fea8",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-15",
+            "retrieved_at_utc": "2026-12-15T01:48:03.728330Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-15/rotation_context_snapshot.json",
+            "source_raw_sha256": "1fc8d3698d39b3b8421b395f20da9a29d1fd52bb312200a7bf361a11498db9d6",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "e531887cd9885bf1245ba385e26c43e218c916244326726373dcb24d862438bf",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-16",
+            "retrieved_at_utc": "2026-12-16T17:16:25.846726Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-16/rotation_context_snapshot.json",
+            "source_raw_sha256": "2ac6949f64f313ff84636964c5215a33618aa3ec3dcf62f7ead7f3a14de1a056",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 63,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "04135e71cfd36a5ba1407f80f3fae14275d20dbb9742166e5186764a541c6366",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-17",
+            "retrieved_at_utc": "2026-12-17T13:09:18.368173Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-17/rotation_context_snapshot.json",
+            "source_raw_sha256": "4fe0144e66197bdfe1343ae1d0267c178486836a7185e04f6ddd124bacb4dca2",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 61,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "74ebd5a6f8dced3fcd67d7a43121f2fdfd3e1d3677327f74cac6fd62f2cc34ab",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-18",
+            "retrieved_at_utc": "2026-12-18T12:49:16.162234Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-18/rotation_context_snapshot.json",
+            "source_raw_sha256": "9044b7f070311f52a495a08999dec9367307fd45ccbae752aa9ac19c48f8d7f3",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 67,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "99e7dbf36a55c4f05b1007c6bf540e48e03bcb4e750e78595c9f4c8d18c83662",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-19",
+            "retrieved_at_utc": "2026-12-19T12:11:54.131456Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-19/rotation_context_snapshot.json",
+            "source_raw_sha256": "0c1c624bc46a255761daa1a6871a353a5379fd46840db3e33a5e1dbc7ddc15c8",
+            "source_states": {},
+            "status": "DEGRADED"
+          },
+          {
+            "failure_state": "BLOCKCHAINCENTER_SCHEMA_DRIFT",
+            "method_crosscheck": {
+              "failure_state": null,
+              "published_score": 59,
+              "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_method_crosscheck_snapshot.json",
+              "source_raw_sha256": "bef436a6f581d79f7a62f0b9cfd8f87a3140d9568c97f9d9284ac59b0a0d4b53",
+              "source_state": "BETWEEN_PUBLISHED_THRESHOLDS",
+              "status": "PASS"
+            },
+            "methodology_fingerprint_sha256": "652f18b80d8f4af9aa6a5a441d783ff8332713a1aedeb81e2fd280d9dbfcb7ed",
+            "observation_date_utc": "2026-12-20",
+            "retrieved_at_utc": "2026-12-20T12:20:28.593160Z",
+            "scores": {},
+            "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/12/2026-12-20/rotation_context_snapshot.json",
+            "source_raw_sha256": "b315f24d6a65754c6e7e7f369a090160e2ac654ff3fd96910e0a7d285325e34a",
+            "source_states": {},
+            "status": "DEGRADED"
+          }
+        ],
+        "degraded_days": 6,
         "expected_days": 7,
         "forward_fill": false,
         "horizons": {
@@ -2661,28 +2847,34 @@
           },
           "component_reconciliation": "NOT_AVAILABLE_FROM_CAPTURED_PAGE",
           "evidence_grade": "PUBLISHED_LABEL_ONLY",
-          "observed_days": 0,
-          "passing_days": 0,
+          "observed_days": 6,
+          "passing_days": 6,
           "score": {
-            "change": null,
-            "first": null,
-            "latest": null,
-            "maximum": null,
-            "mean": null,
-            "minimum": null,
-            "observation_count": 0
+            "change": -12.0,
+            "first": 71.0,
+            "latest": 59.0,
+            "maximum": 71.0,
+            "mean": 64.666666666667,
+            "minimum": 59.0,
+            "observation_count": 6
           },
           "source_contract": "COINMARKETCAP_ALTCOIN_SEASON_SHADOW_CROSSCHECK_v1",
-          "source_state_counts": {},
-          "status_counts": {}
+          "source_state_counts": {
+            "BETWEEN_PUBLISHED_THRESHOLDS": 6
+          },
+          "status_counts": {
+            "PASS": 6
+          }
         },
         "interpolation": false,
         "minimum_pass_days_for_ready": 5,
-        "observed_days": 0,
+        "observed_days": 6,
         "passing_coverage_pct": 0.0,
         "passing_days": 0,
-        "readiness": "NOT_YET_AVAILABLE",
-        "status_counts": {},
+        "readiness": "DEGRADED",
+        "status_counts": {
+          "DEGRADED": 6
+        },
         "window_end_utc_exclusive": "2026-12-21T00:00:00Z",
         "window_start_utc": "2026-12-14T00:00:00Z"
       }
@@ -2693,14 +2885,25 @@
   "settled_etf": {
     "authority": "SHADOW_CALIBRATION_INPUT_ONLY",
     "contract": "WEEKLY_SETTLED_ETF_CALIBRATION_v1",
-    "records": [],
+    "records": [
+      {
+        "BTC": -289.0,
+        "ETH": -46.5,
+        "session_date": "2026-12-14"
+      },
+      {
+        "BTC": -250.8,
+        "ETH": 14.0,
+        "session_date": "2026-12-15"
+      }
+    ],
     "session_counts": {
-      "BTC": 0,
-      "ETH": 0
+      "BTC": 2,
+      "ETH": 2
     },
     "week_total_reported_units": {
-      "BTC": null,
-      "ETH": null
+      "BTC": -539.8,
+      "ETH": -32.5
     }
   },
   "source_capture_paths": [
@@ -2709,6 +2912,84 @@
     "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/042311_gh-49211790736-1.json",
     "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/063237_gh-49227461089-1.json",
     "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/070301_gh-49231774086-1.json",
-    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/093141_gh-49254845756-1.json"
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/093141_gh-49254845756-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/103644_gh-49265634473-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/143334_gh-49309899441-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/154052_gh-49324436998-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/183453_gh-49361343552-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/222511_gh-49407726890-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/14/223730_gh-49409872741-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/003101_gh-49429278346-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/033827_gh-49456258476-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/064034_gh-49481024893-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/083109_gh-49497585267-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/104809_gh-49522165168-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/123048_gh-49540028080-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/131933_gh-49548997996-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/152604_gh-49575435371-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/163756_gh-49589912528-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/202131_gh-49638117262-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/15/203303_gh-49640224317-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/003410_gh-49684114354-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/010528_gh-49689181143-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/042114_gh-49717309089-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/053756_gh-49727485262-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/063301_gh-49735610299-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/080618_gh-49749081224-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/093150_gh-49764416881-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/093634_gh-49765247047-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/122633_gh-49795987772-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/140108_gh-49809147503-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/155840_gh-49838939925-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/173803_gh-49861106376-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/192944_gh-49884557732-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/213831_gh-49910899500-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/214308_gh-49911853864-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/16/233131_gh-49931331057-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/014810_gh-49953544800-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/023327_gh-49959962678-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/063528_gh-49992782115-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/072001_gh-49999522305-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/104113_gh-50032519997-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/113923_gh-50043732755-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/143726_gh-50077285389-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/155037_gh-50093108181-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/182522_gh-50125481643-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/184925_gh-50129727853-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/203729_gh-50151436899-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/211307_gh-50158507700-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/17/233813_gh-50184425925-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/003627_gh-50193588622-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/034025_gh-50218570751-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/063757_gh-50241289060-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/084319_gh-50258236841-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/111503_gh-50283191627-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/133743_gh-50306149971-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/154730_gh-50330159006-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/180634_gh-50356445698-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/183836_gh-50361695890-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/211004_gh-50388601487-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/18/230129_gh-50406085532-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/003140_gh-50418394828-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/061402_gh-50452964049-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/082443_gh-50464827788-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/104245_gh-50477428987-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/124304_gh-50488569978-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/150042_gh-50501963047-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/173732_gh-50518168289-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/202335_gh-50534522240-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/214442_gh-50543289204-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/19/235422_gh-50556053840-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/023305_gh-50570563092-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/062225_gh-50590525920-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/064528_gh-50592547371-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/064947_gh-50592979179-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/104635_gh-50614947434-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/113315_gh-50619339688-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/151748_gh-50642462312-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/153352_gh-50644147683-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/174449_gh-50658344770-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/193651_gh-50670354331-1.json",
+    "03_DAILY_CAPTURE_LOGS/captures/2026/12/20/203935_gh-50676532710-1.json"
   ]
 }
