@@ -29,9 +29,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          stop="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/1087/comments?per_page=100" |
+            jq -sr '
+              if length == 0 or any(.[]; type != "array") or ([.[][]] | length == 0)
+                 or any(.[][]; type != "object" or (.body | type) != "string")
+              then error("INVALID_TERMINAL_LOOKUP")
+              else any(.[][]; .body | split("\n") | any(startswith("ALPHA_PROOF_TERMINAL:")))
+              end')"
+          case "$stop" in
+            true)
+              echo "terminal=true" >> "$GITHUB_OUTPUT"
+              echo "SHADOW04_ALREADY_TERMINAL"
+              exit 0 ;;
+            false) ;;
+            *) exit 1 ;;
+          esac
           mkdir -p /tmp/previous-state
           found=false
-          for run_id in $(gh run list --workflow alpha-proof-supervisor.yml --status completed --limit 20 --json databaseId --jq '.[].databaseId'); do
+          completed=$(gh run list --workflow alpha-proof-supervisor.yml --status completed --limit 20 --json databaseId --jq '.[].databaseId')
+          for run_id in $completed; do
             rm -rf /tmp/previous-state/*
             if gh run download "$run_id" -n alpha-proof-state -D /tmp/previous-state >/dev/null 2>&1; then
               if [ -f /tmp/previous-state/proof_state.json ]; then
@@ -42,6 +58,11 @@ jobs:
             fi
           done
           if [ "$found" != "true" ]; then
+            # A missing state in the bounded history is not a new experiment.
+            if [ -n "$completed" ]; then
+              echo "::error::SHADOW04_PRIOR_STATE_UNAVAILABLE"
+              exit 1
+            fi
             cp 06_RESEARCH_LAB/alpha_lab/proof_state.json /tmp/proof_state.json
           fi
           cp /tmp/proof_state.json /tmp/proof_state.before.json
