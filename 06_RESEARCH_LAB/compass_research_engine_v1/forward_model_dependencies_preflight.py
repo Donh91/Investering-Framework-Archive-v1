@@ -77,7 +77,7 @@ def validate_spec(spec, pin, source_bytes, sensor_bytes):
     for f in rows.values():
         require(set(f) == FEATURE_KEYS and f["mode"] in ("REQUIRED", "CONTEXT_ONLY"), "FEATURE_KEYS")
         require(all(label(f[k]) for k in ("subject_id", "transform_id", "transform_version", "source_name", "source_contract", "source_family", "owner_path", "dependency_group", "venue", "unit", "grain", "calendar")), "FEATURE_IDENTITY")
-        require(all(integer(f[k], 1) for k in ("lookback_ms", "required_count", "max_age_ms")), "FEATURE_COVERAGE_POLICY")
+        require(integer(f["lookback_ms"], 1) and integer(f["required_count"], 2) and integer(f["max_age_ms"], 1), "FEATURE_COVERAGE_POLICY")
         require(is_sha(f["rights_receipt_sha256"]) and is_sha(f["research_admission_sha256"]), "FEATURE_RECEIPTS")
         # A feature label, role, receipt or transform version is not a new
         # semantic feature. Distinct asset/subject or named transformation

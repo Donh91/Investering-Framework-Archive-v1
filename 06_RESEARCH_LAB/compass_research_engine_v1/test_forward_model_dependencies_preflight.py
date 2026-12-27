@@ -133,6 +133,21 @@ class DependenciesTest(unittest.TestCase):
         self.assertEqual(run(self.s,self.rows)["required_errors"]["btc"],"STALE")
     def test_coverage_count(self):
         self.assertEqual(self.mutate("row_count",672)["required_errors"]["btc"],"COVERAGE")
+    def test_single_observation_cannot_span_nonzero_window(self):
+        for h in (336, 720):
+            for count, span in ((1, 672*H), (2, 672*H), (1, 0)):
+                with self.subTest(h=h, count=count, span=span):
+                    s = spec()
+                    s["features"][0].update(required_count=count, lookback_ms=span)
+                    rows = [observed(f) for f in s["features"]]
+                    call = lambda: assess_primary(s, seal(s), SOURCE, SENSOR, rows,
+                                                  cutoff_ms=CUT, horizon_h=h)
+                    if count == 1:
+                        with self.assertRaisesRegex(ValueError, "FEATURE_COVERAGE_POLICY"):
+                            call()
+                    else:
+                        self.assertEqual(call()["disposition"], "DETACHED_STRUCTURAL_MATCH")
+
     def test_coverage_window(self):
         self.assertEqual(self.mutate("observed_oldest_ms",CUT-673*H)["required_errors"]["btc"],"COVERAGE")
     def test_boolean_clock_not_integer(self):
