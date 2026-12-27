@@ -224,6 +224,6 @@ def main():
     ap=argparse.ArgumentParser();ap.add_argument("--repo-root",type=Path,default=Path.cwd());ap.add_argument("--output",type=Path,required=True);ap.add_argument("--now-utc")
     a=ap.parse_args();now=parse(a.now_utc) if a.now_utc else datetime.now(timezone.utc).replace(microsecond=0)
     if now is None:raise ValueError("INVALID_NOW")
-    report=build(a.repo_root,now);a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+    report=build(a.repo_root,now);a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,sort_keys=True,separators=(",",":"))+"\n")
     print(json.dumps({"contract":report["contract"],"integrity_revision":report["integrity_revision"],"event_count":report["event_count"],"provisional_independent_family_count":report["provisional_independent_family_count"]}))
 if __name__=="__main__":main()

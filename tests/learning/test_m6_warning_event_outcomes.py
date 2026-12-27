@@ -1,6 +1,7 @@
 from __future__ import annotations
 import csv,importlib.util,json,tempfile,unittest
 from pathlib import Path
+from unittest import mock
 ROOT=Path(__file__).resolve().parents[2]
 SPEC=importlib.util.spec_from_file_location("m6",ROOT/"scripts/learning/m6_warning_event_outcomes.py")
 M=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(M)
@@ -18,6 +19,30 @@ class M6WarningEventTests(unittest.TestCase):
         with p.open("w",newline="") as fh:
             w=csv.DictWriter(fh,fieldnames=fields);w.writeheader()
             for row in rows:w.writerow(row)
+
+    def test_main_writes_compact_full_event_index(self):
+        # Format-only recovery: preserve the entire generated report and its order.
+        report={"contract":M.INDEX_CONTRACT,"integrity_revision":M.INTEGRITY_REVISION,
+          "event_count":2,"provisional_independent_family_count":1,"warning_is_sell":False,
+          "events":[
+            {"event_id":"M6E-1","source_hash":"a"*64,"independent_family_weight":1.0,
+             "outcome_tape_bindings":[{"path":"hourly/a.csv","sha256":"b"*64}],
+             "horizons":{"24h":{"maturity_state":"MATURED","BTC":{"mae_pct":-2.5,"first_reclaim":None}}}},
+            {"event_id":"M6E-2","independent_family_weight":0.0,
+             "horizons":{"24h":{"maturity_state":"UNKNOWN_INCOMPLETE_TAPE"},"30d":{"maturity_state":"PENDING"}}}
+          ]}
+        before=json.loads(json.dumps(report))
+        with mock.patch.object(M,"build",return_value=report), mock.patch("sys.argv",[
+            "m6","--output","LATEST.json","--now-utc","2026-10-08T00:00:00Z"]), \
+             mock.patch.object(Path,"mkdir"), mock.patch.object(Path,"write_text") as write, \
+             mock.patch("builtins.print"):
+            M.main()
+        write.assert_called_once()
+        data=write.call_args.args[0]
+        self.assertEqual(json.loads(data),before)
+        self.assertEqual(report,before)
+        self.assertEqual(data,json.dumps(before,sort_keys=True,separators=(",",":"))+"\n")
+        self.assertLess(len(data),len(json.dumps(before,indent=2,sort_keys=True)+"\n"))
 
     def test_building_is_watch_only_not_event(self):
         with tempfile.TemporaryDirectory() as t:
