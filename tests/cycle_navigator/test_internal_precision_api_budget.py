@@ -764,7 +764,7 @@ class W46SameMondayInternalPrecisionAmendmentTests(unittest.TestCase):
         # explicit later missing-history gate proves the W46 import/guard ran.
         ptr = self.repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
         ptr.write_text(json.dumps({
-            "iso_year": 2026, "iso_week": 46, "completed_source_week": 45,
+            "iso_year": 2026, "iso_week": 46, "completed_source_year": 2026, "completed_source_week": 45,
             "issue_number": 34,
             "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W46",
         }))
