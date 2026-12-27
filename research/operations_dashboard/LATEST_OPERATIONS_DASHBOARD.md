@@ -1,45 +1,45 @@
 # Operations Dashboard
 
 Overall: **AMBER**
-Generated: `2026-12-27T11:40:43.174488Z`
+Generated: `2026-12-27T20:57:13.770029Z`
 
 ## Systems
 
 | System | Status | Detail | Age hours |
 |---|---:|---|---:|
-| `daily_capture` | **GREEN** | FRESH | 4.391 |
-| `openai_daily_director` | **AMBER** | SEMANTIC_STATUS_DEGRADED | 9.847 |
-| `weekly_output` | **GREEN** | FRESH | 153.607 |
-| `automation_health` | **AMBER** | AMBER | 0.342 |
-| `architecture_health` | **GREEN** | GREEN | 0.291 |
-| `experiment_lifecycle` | **GREEN** | FRESH | 2.416 |
-| `experiment_receipt_sync` | **GREEN** | FRESH | 2.705 |
-| `remediation_maturation` | **GREEN** | FRESH | 0.171 |
+| `daily_capture` | **GREEN** | FRESH | 2.456 |
+| `openai_daily_director` | **AMBER** | SEMANTIC_STATUS_DEGRADED | 1.782 |
+| `weekly_output` | **GREEN** | FRESH | 162.883 |
+| `automation_health` | **AMBER** | AMBER | 0.085 |
+| `architecture_health` | **GREEN** | GREEN | 0.037 |
+| `experiment_lifecycle` | **GREEN** | FRESH | 1.781 |
+| `experiment_receipt_sync` | **GREEN** | FRESH | 11.98 |
+| `remediation_maturation` | **GREEN** | FRESH | 9.447 |
 
 ## Source coverage (advisory, not producer/consumer acceptance)
 
 | Lane | Cadence | Source state | Schedule observation | Source age (h) | Consumer |
 |---|---|---|---|---:|---|
-| hourly | HOURLY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.679 | UNKNOWN |
-| daily_live_anchor | SIX_PER_LOCAL_DAY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 4.391 | UNKNOWN |
-| settled_etf | SETTLED_SESSION_DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 21.542 | UNKNOWN |
-| stablecoin_liquidity | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 22.176 | UNKNOWN |
-| market_breadth | CHECKPOINT | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 1.326 | UNKNOWN |
-| btc_dominance | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 21.77 | UNKNOWN |
-| news_intelligence | DAILY_DISCOVERY | MISSING_OR_DEGRADED (NEWS_DISCOVERY_NOT_VERIFIED) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 21.466 | UNKNOWN |
-| entry_signals | EVENT_AND_HOURLY_FALLBACK | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 1.413 | UNKNOWN |
-| shadow_registry_weekly | WEEKLY_REVIEWED_PR | DELAYED_SOURCE (BEYOND_OBSERVATIONAL_AGE_WINDOW) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 297.025 | UNKNOWN |
-| edge_research | PROSPECTIVE_EVENT_DRIVEN | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | NATIVE_SCHEDULE_UNVERIFIED | 2.416 | UNKNOWN |
+| hourly | HOURLY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.954 | UNKNOWN |
+| daily_live_anchor | SIX_PER_LOCAL_DAY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 2.456 | UNKNOWN |
+| settled_etf | SETTLED_SESSION_DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.46 | UNKNOWN |
+| stablecoin_liquidity | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 7.257 | UNKNOWN |
+| market_breadth | CHECKPOINT | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 3.533 | UNKNOWN |
+| btc_dominance | DAILY | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 7.008 | UNKNOWN |
+| news_intelligence | DAILY_DISCOVERY | MISSING_OR_DEGRADED (NEWS_DISCOVERY_NOT_VERIFIED) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 6.337 | UNKNOWN |
+| entry_signals | EVENT_AND_HOURLY_FALLBACK | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 0.059 | UNKNOWN |
+| shadow_registry_weekly | WEEKLY_REVIEWED_PR | DELAYED_SOURCE (BEYOND_OBSERVATIONAL_AGE_WINDOW) | LAST_SCHEDULE_SUCCESS_NOT_COVERAGE | 306.3 | UNKNOWN |
+| edge_research | PROSPECTIVE_EVENT_DRIVEN | OBSERVED_SOURCE (SOURCE_ROW_PRESENT) | NATIVE_SCHEDULE_UNVERIFIED | 1.781 | UNKNOWN |
 
 A successful schedule does not prove a complete source, verified news, point-in-time first-known, consumer readback or financial edge.
 
 ## AI and learning activity
 
-- OpenAI receipts this month: **296**
-- OpenAI estimated cost this month: **$9.770477 from receipts**
+- OpenAI receipts this month: **300**
+- OpenAI estimated cost this month: **$9.847952 from receipts**
 - Pending forecast candidates: **365**
-- Experiment candidates: **1017**
-- Experiment dispatch requests: **3**
+- Experiment candidates: **1023**
+- Experiment dispatch requests: **10**
 - Codex-ready remediation tasks: **6**
 - Needs-more-evidence items: **7**
 
@@ -51,11 +51,11 @@ Open incident references: **30**
 
 | Task | Receipts | Known estimated USD | Unknown-cost receipts | Gateway PASS | Retries |
 |---|---:|---:|---:|---:|---:|
-| `SHADOW_COMPASS_V2` | 50 | $3.030612 | 0 | 50 | 0 |
+| `SHADOW_COMPASS_V2` | 51 | $3.088374 | 0 | 51 | 0 |
 | `DAILY_CONFLICT_REVIEW` | 26 | $2.980870 | 0 | 26 | 0 |
 | `MONTHLY_LEARNING_ADVERSARIAL` | 3 | $0.918810 | 0 | 3 | 0 |
 | `MONTHLY_LEARNING_ANALYST` | 3 | $0.907312 | 0 | 3 | 0 |
-| `DAILY_DIRECTOR_SHADOW` | 103 | $0.637747 | 0 | 103 | 0 |
+| `DAILY_DIRECTOR_SHADOW` | 106 | $0.657461 | 0 | 106 | 0 |
 | `DECISION_MISS_AUDIT` | 26 | $0.475861 | 0 | 26 | 0 |
 | `CN_INTERNAL_LONG_HORIZON_SCORER` | 8 | $0.245585 | 0 | 8 | 0 |
 | `WEEKLY_ADVERSARIAL_REVIEW` | 4 | $0.212152 | 0 | 4 | 0 |
@@ -71,4 +71,4 @@ A gateway PASS alone is not measured downstream value or investment edge.
 - **P1** `automation_health` - SEMANTIC_STATUS_AMBER
 - **P1** `openai_daily_director` - SEMANTIC_STATUS_DEGRADED
 
-Dashboard SHA-256: `d49a86a5ea41831fbea47cb3e80b533a5211efbefc4d65e3643ffbf3457311aa`
+Dashboard SHA-256: `3792cf67bad179596012f0b40f0dc04fb750d1759aa632d771e319bdaf826956`
