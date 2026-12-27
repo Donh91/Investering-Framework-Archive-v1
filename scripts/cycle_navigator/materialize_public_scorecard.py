@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -39,10 +40,10 @@ def parse_utc(value: str) -> datetime:
 
 def load_hourly_rows(root: Path, iso_year: int, iso_week: int) -> list[dict[str, str]]:
     rows: dict[datetime, dict[str, str]] = {}
-    hourly_root = root / "03_DAILY_CAPTURE_LOGS/hourly" / str(iso_year)
-    if not hourly_root.is_dir():
-        return []
-    for path in sorted(hourly_root.rglob("*.csv")):
+    monday = date.fromisocalendar(iso_year, iso_week, 1)
+    years = {monday.year, (monday + timedelta(days=6)).year}
+    hourly_root = root / "03_DAILY_CAPTURE_LOGS/hourly"
+    for path in sorted(p for y in years for p in (hourly_root / str(y)).rglob("*.csv")):
         try:
             with path.open(newline="", encoding="utf-8") as handle:
                 for row in csv.DictReader(handle):
@@ -55,6 +56,9 @@ def load_hourly_rows(root: Path, iso_year: int, iso_week: int) -> list[dict[str,
                         continue
                     if str(row.get("spot_status") or "").upper() not in {"PASS", "OK"}:
                         continue
+                    if (stamp in rows or stamp.minute or stamp.second or stamp.microsecond
+                            or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.0+)?(?:Z|[+-][0-9]{2}:[0-9]{2})", row.get("timestamp_utc") or "") is None):
+                        raise SystemExit("public_scorecard_duplicate_or_off_grid_hour")
                     rows[stamp] = row
         except (OSError, csv.Error):
             continue
@@ -209,8 +213,11 @@ def main() -> None:
     root = args.repo_root.resolve()
 
     pointer = read_json(root / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json")
-    year = int(pointer["iso_year"])
+    year = int(pointer["completed_source_year"])
     completed_week = int(pointer["completed_source_week"])
+    target = date.fromisocalendar(int(pointer["iso_year"]), int(pointer["iso_week"]), 1)
+    if date.fromisocalendar(year, completed_week, 1) != target - timedelta(days=7):
+        raise SystemExit("public_scorecard_completed_week_identity_mismatch")
     current_week_dir = root / str(pointer["week_dir"])
 
     binding_path = root / "05_CYCLE_NAVIGATOR/weekly" / str(year) / f"W{completed_week:02d}" / "CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json"
@@ -223,6 +230,8 @@ def main() -> None:
     machine_issue = int(binding["machine_issue_number"])
     forecast_week = str(binding["forecast_week"])
 
+    if forecast_week != f"{year:04d}-W{completed_week:02d}":
+        raise SystemExit("public_binding_forecast_week_mismatch")
     prior_freeze_path = root / "05_CYCLE_NAVIGATOR/weekly" / str(year) / f"W{completed_week:02d}" / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
     if not prior_freeze_path.is_file():
         raise SystemExit("public_market_structure_prior_freeze_missing")
@@ -277,11 +286,13 @@ def main() -> None:
     machine_score = read_json(current_week_dir / "CYCLE_NAVIGATOR_SCORECARD.json")
     if int(machine_score.get("issue_scored") or -1) != machine_issue:
         raise SystemExit("public_binding_machine_score_mismatch")
-    if int(machine_score.get("completed_iso_week") or -1) != completed_week:
+    if (machine_score.get("completed_iso_year"), machine_score.get("completed_iso_week")) != (year, completed_week):
         raise SystemExit("public_binding_completed_week_mismatch")
 
     actual_path = root / "03_DAILY_CAPTURE_LOGS/weekly" / str(year) / f"W{completed_week:02d}.json"
     actual = read_json(actual_path)
+    if (actual.get("iso_year"), actual.get("iso_week")) != (year, completed_week):
+        raise SystemExit("public_scorecard_actuals_week_mismatch")
     if actual.get("readiness") != "READY" or int((actual.get("hourly_gap_diagnostics") or {}).get("observed_hours", 0) or 0) != 168:
         raise SystemExit("public_scorecard_requires_168h_actuals")
 
@@ -297,6 +308,8 @@ def main() -> None:
     intraday_rows = [r for r in ledger_rows if r.get("window") in {"day_1_2", "day_3_4", "day_5_7"}]
     expected = {(a, w) for a in ("BTC", "ETH") for w in ("day_1_2", "day_3_4", "day_5_7")}
     actual_keys = {(str(r.get("asset")), str(r.get("window"))) for r in intraday_rows}
+    if len(intraday_rows) != len(actual_keys):
+        raise SystemExit("public_range_freeze_duplicate")
     if actual_keys != expected:
         raise SystemExit("public_range_freeze_incomplete:" + json.dumps({"expected": sorted(expected), "actual": sorted(actual_keys)}))
 

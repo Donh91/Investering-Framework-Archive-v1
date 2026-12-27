@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -189,12 +190,45 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+# The original W38 delivery pointer predates completed_source_year. Preserve
+# precisely that historical input, not a missing-year fallback for newer weeks.
+W38_LEGACY_POINTER_SHA256 = "cca9d318a6bb710f6094ea24b941fa29d14c2c2d599fc392eceda2f1d01bc985"
+
+
+def completed_pointer_identity(ptr: dict[str, Any], *, pointer_raw: bytes | None = None) -> tuple[int, int]:
+    target = date.fromisocalendar(int(ptr["iso_year"]), int(ptr["iso_week"]), 1)
+    prior = (target - timedelta(weeks=1)).isocalendar()
+    completed = (prior.year, prior.week)
+    raw = (json.dumps(ptr, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    legacy = (completed == (2026, 37) and "completed_source_year" not in ptr
+              and pointer_raw == raw
+              and hashlib.sha256(pointer_raw).hexdigest() == W38_LEGACY_POINTER_SHA256)
+    if int(ptr["completed_source_week"]) != prior.week or (
+            not legacy and ptr.get("completed_source_year") != prior.year):
+        raise SystemExit("INTERNAL_PRECISION_WEEK_IDENTITY_MISMATCH")
+    return completed
+
+
+def completed_source_identity(ptr: dict[str, Any], score: dict[str, Any], *, pointer_raw: bytes | None = None) -> tuple[int, int]:
+    completed = completed_pointer_identity(ptr, pointer_raw=pointer_raw)
+    if (score.get("completed_iso_year"), score.get("completed_iso_week")) != completed:
+        raise SystemExit("INTERNAL_PRECISION_SCORE_WEEK_IDENTITY_MISMATCH")
+    return completed
+
+
+def parameter_rows_for_week(params: list[dict[str, Any]], year: int, week: int, issue: int) -> list[dict[str, Any]]:
+    return [r for r in params if int(r.get("completed_iso_year", -1)) == year
+            and int(r.get("completed_iso_week", -1)) == week
+            and int(r.get("issue_scored", -1)) == issue]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
     args = ap.parse_args()
     repo = args.repo_root.resolve()
-    ptr = read_json(repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json")
+    pointer_raw = (repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json").read_bytes()
+    ptr = json.loads(pointer_raw)
     root = repo / ptr["week_dir"]
     required = [
         "CYCLE_NAVIGATOR_INTERNAL_PRECISION_FREEZE.json",
@@ -227,9 +261,8 @@ def main() -> None:
     if missing_current:
         raise SystemExit("INTERNAL_PRECISION_CURRENT_FREEZE_COVERAGE_MISSING:" + ",".join(missing_current))
 
-    completed_week = int(ptr["completed_source_week"])
-    target_year = int(ptr["iso_year"])
-    prior = repo / "05_CYCLE_NAVIGATOR/weekly" / str(target_year) / f"W{completed_week:02d}" / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+    completed_year, completed_week = completed_source_identity(ptr, score, pointer_raw=pointer_raw)
+    prior = repo / "05_CYCLE_NAVIGATOR/weekly" / str(completed_year) / f"W{completed_week:02d}" / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
     if not prior.exists():
         raise SystemExit("INTERNAL_PRECISION_PRIOR_FREEZE_MISSING")
     expected = expected_parameter_ids(read_json(prior))
@@ -276,7 +309,7 @@ def main() -> None:
     if current_score_key not in score_keys:
         raise SystemExit("INTERNAL_PRECISION_SUMMARY_ROW_MISSING")
     prior_sha = sha256_path(prior)
-    current_param_rows = [r for r in params if int(r.get("completed_iso_week", -1)) == completed_week and int(r.get("issue_scored", -1)) == int(score["issue_scored"])]
+    current_param_rows = parameter_rows_for_week(params, completed_year, completed_week, int(score["issue_scored"]))
     if len(current_param_rows) != len(expected):
         raise SystemExit("INTERNAL_PRECISION_PARAMETER_LEDGER_WEEK_COVERAGE_MISMATCH")
     if any(r.get("source_prior_public_freeze_sha256") != prior_sha for r in current_param_rows):
