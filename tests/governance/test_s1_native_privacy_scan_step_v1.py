@@ -205,6 +205,28 @@ class NativePrivacyScanStep(unittest.TestCase):
         code,out,_=fx.cli(GITHUB_EVENT_NAME="push")
         self.assertEqual((code,out["result"]),(0,"SKIPPED_NOT_PR"))
 
+    def test_default_record_cannot_self_admit_and_exact_field_keeps_detector(self):
+        import hashlib
+        import re
+        from unittest.mock import patch
+        scanner = step.scanner
+        # Benign artificial marker, not a credential or production rule.
+        head = "a" * 40
+        content = "x" * scanner.MAX_TEXT_BYTES + "SYNTHETIC_MARKER"
+        row = dict(path="README.md", status="modified", head_sha=head,
+                   patch="@@ -1,1 +1,1 @@\n-old\n+Public release notes.\n",
+                   patch_complete=True, binary=False, is_symlink=False,
+                   content=content, content_head_sha=head)
+        record = dict(repo=REPO, head=head, pr_head_sha=head, changed_files_count_head_sha=head,
+                      changed_files_count=1, pages_complete=True,
+                      title="Update public documentation", body="Public docs typo fix.", files=[row])
+        binding = (len(content.encode()), hashlib.sha256(content.encode()).hexdigest())
+        record["exact_native_fields"] = {"content": binding}
+        with patch.object(scanner, "KNOWN_SECRET_OR_RESTRICTED_DESIGN", (("SYNTHETIC_RULE", re.compile("SYNTHETIC_MARKER")),)):
+            self.assertEqual(scanner.scan_pr(record)["result"], "UNKNOWN")
+            self.assertEqual(scanner._scan_pr(record,{("README.md","content"):binding})["result"], "RESTRICTED_CONTENT")
+            self.assertEqual(scanner._scan_pr(record,{("README.md","content"):(binding[0],"0"*64)})["result"], "UNKNOWN")
+
     def test_large_source_wrong_hash_missing_or_total_budget_failed(self):
         from unittest.mock import patch
         def huge(fx):fx.write("docs/huge.md", "Public harmless notes.\n" * 30000)
