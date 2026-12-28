@@ -106,6 +106,119 @@ class NativePrivacyScanStep(unittest.TestCase):
         self.tmp = tempfile.mkdtemp(prefix="s1scanstep-")
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
+    def _bounded_env(self, fx):
+        return {"GITHUB_JOB": "privacy-scan", "GITHUB_SHA": fx.merge,
+                "GITHUB_WORKFLOW_REF": REPO + "/.github/workflows/data-architecture-gate.yml@refs/pull/7/merge"}
+
+    def test_large_full_field_requires_native_worker_and_binding(self):
+        def huge(fx):
+            fx.write("docs/huge.md", "Public harmless notes.\n" * 30000)
+        fx = Fixture(self.tmp, huge)
+        code, out, _ = fx.cli()
+        self.assertEqual((code, out["result"]), (1, "UNKNOWN"))
+        code, out, _ = fx.cli(**self._bounded_env(fx))
+        self.assertEqual((code, out["result"]), (0, "NO_RESTRICTED_CONTENT"))
+        self.assertEqual(out["head_sha"], fx.head)
+        self.assertEqual(out["full_field_scan"]["input_sha256"], out["scanner_result"]["input_sha256"])
+        self.assertEqual({x["field"] for x in out["full_field_scan"]["fields"]}, {"patch","content"})
+        import copy
+        for alter in (
+                lambda x:x["full_field_scan"].pop("fields"),
+                lambda x:x["full_field_scan"].update(input_sha256="0"*64),
+                lambda x:x["full_field_scan"]["fields"].append(x["full_field_scan"]["fields"][0]),
+                lambda x:x["full_field_scan"]["fields"][0].update(bytes=1),
+                lambda x:x["full_field_scan"].update(combined_byte_limit=1)):
+            invalid=copy.deepcopy(out)
+            alter(invalid)
+            self.assertFalse(step._nominal_worker_binding(invalid,fx.env(**self._bounded_env(fx))))
+        code, out, _ = fx.cli(**dict(self._bounded_env(fx), GITHUB_SHA="a"*40))
+        self.assertEqual((code, out["result"]), (1, "UNKNOWN"))
+
+    def test_worker_failure_timeout_missing_receipt_are_unknown(self):
+        from unittest.mock import Mock, patch
+        fx = Fixture(self.tmp, clean_change)
+        env = fx.env(**self._bounded_env(fx))
+        for exit_code, data in ((1,b""),(0,b""),(0,b"{}"),(0,b'{"contract":"S1_NATIVE_PRIVACY_SCAN_STEP_V1","result":"NO_RESTRICTED_CONTENT"}'),(0,b'{"contract":"S1_NATIVE_PRIVACY_SCAN_STEP_V1","result":"HIGH_IMPACT_PATH_ONLY","result":"UNKNOWN"}')):
+            process = Mock()
+            process.returncode = exit_code
+            process.communicate.return_value = (data, None)
+            with patch.object(step.subprocess, "Popen", return_value=process):
+                self.assertEqual(step._bounded_native_worker(str(fx.repo),env)["result"],"UNKNOWN")
+        process = Mock()
+        process.communicate.side_effect = [subprocess.TimeoutExpired("worker", 1),(b"",None)]
+        with patch.object(step.subprocess,"Popen",return_value=process), patch.object(step.os,"killpg"):
+            self.assertEqual(step._bounded_native_worker(str(fx.repo),env)["result"],"UNKNOWN")
+
+    def test_nominal_worker_envelopes_complete_or_unknown(self):
+        import copy
+        from unittest.mock import Mock, patch
+        def worker(fx, value):
+            process = Mock(returncode=0)
+            process.communicate.return_value = (json.dumps(value).encode(), None)
+            with patch.object(step.subprocess, "Popen", return_value=process):
+                return step._bounded_native_worker(str(fx.repo),fx.env(**self._bounded_env(fx)))["result"]
+        for change, expected in (
+                (clean_change,"NO_RESTRICTED_CONTENT"),
+                (lambda f:f.write("00_FMOS/NOTE.md","Harmless text.\n"),"HIGH_IMPACT_PATH_ONLY"),
+                (lambda f:f.write(".github/workflows/data-architecture-gate.yml", WORKFLOW.read_text()+"\n# harmless comment\n"),"HIGH_IMPACT_PATH_ONLY")):
+            with self.subTest(expected=expected):
+                with tempfile.TemporaryDirectory() as d:
+                    fx=Fixture(d,change)
+                    old_code, old, _ = fx.cli()
+                    code, real, _=fx.cli(**self._bounded_env(fx))
+                    self.assertEqual((old_code,old["result"],code,real["result"]),(0,expected,0,expected))
+                    self.assertEqual(worker(fx,real),expected)
+                    self.assertEqual(real["wrapper_reasons"],old["wrapper_reasons"])
+                    self.assertEqual(real["scanner_result"],old["scanner_result"])
+                    self.assertEqual(real["scan_code"],old["scan_code"])
+                    for key in ("run","scanner_result","scan_code","files","files_binding_sha256","wrapper_reasons","title_sha256","event_base_sha","pr_number"):
+                        invalid=copy.deepcopy(real)
+                        invalid.pop(key)
+                        self.assertEqual(worker(fx,invalid),"UNKNOWN",key)
+                    for mutate in (
+                        lambda r:r["run"].update(GITHUB_SHA="a"*40),
+                        lambda r:r["scanner_result"].update(findings_count=999),
+                        lambda r:r["scanner_result"].update(result="UNKNOWN"),
+                        lambda r:r["scan_code"].update(identical_to_base_parent=not real["scan_code"]["identical_to_base_parent"]),
+                        lambda r:r["files"][0].update(head_blob_sha="a"*40),
+                        lambda r:r.update(wrapper_reasons=["UNRELATED_REASON"]),
+                        lambda r:r.update(result="SKIPPED_NOT_PR")):
+                        invalid=copy.deepcopy(real)
+                        mutate(invalid)
+                        self.assertEqual(worker(fx,invalid),"UNKNOWN")
+                    if expected=="HIGH_IMPACT_PATH_ONLY":
+                        invalid=copy.deepcopy(real)
+                        invalid["scanner_result"]["findings"]=[]
+                        invalid["scanner_result"]["findings_count"]=0
+                        self.assertEqual(worker(fx,invalid),"UNKNOWN")
+                        invalid=copy.deepcopy(real)
+                        invalid["scanner_result"]["findings"][0]["reason"]="SYNTHETIC_CONTENT_RULE"
+                        self.assertEqual(worker(fx,invalid),"UNKNOWN")
+
+    def test_authenticated_worker_does_not_accept_skipped_not_pr(self):
+        from unittest.mock import Mock, patch
+        fx=Fixture(self.tmp,clean_change)
+        p=Mock(returncode=0)
+        p.communicate.return_value=(json.dumps({"contract":step.CONTRACT,"result":"SKIPPED_NOT_PR"}).encode(),None)
+        with patch.object(step.subprocess,"Popen",return_value=p):
+            self.assertEqual(step._bounded_native_worker(str(fx.repo),fx.env(**self._bounded_env(fx)))["result"],"UNKNOWN")
+        code,out,_=fx.cli(GITHUB_EVENT_NAME="push")
+        self.assertEqual((code,out["result"]),(0,"SKIPPED_NOT_PR"))
+
+    def test_large_source_wrong_hash_missing_or_total_budget_failed(self):
+        from unittest.mock import patch
+        def huge(fx):fx.write("docs/huge.md", "Public harmless notes.\n" * 30000)
+        fx=Fixture(self.tmp,huge)
+        g=step.Git(str(fx.repo))
+        record,binding,reasons=step.build_record(g,fx.event,REPO,fx.head,fx.base,fx.head)
+        self.assertEqual(reasons,[])
+        expected=step._complete_large_fields(g,record,binding,fx.base,fx.head)
+        self.assertTrue(expected)
+        with patch.object(step,"FULL_FIELD_TOTAL_BYTES",100):
+            with self.assertRaises(ValueError):step._complete_large_fields(g,record,binding,fx.base,fx.head)
+        record["files"][0]["patch"] += "changed"
+        with self.assertRaises(ValueError):step._complete_large_fields(g,record,binding,fx.base,fx.head)
+
     def test_clean_diff_is_no_restricted_content_and_exit_zero(self):
         fx = Fixture(self.tmp, clean_change)
         code, out, _ = fx.cli()

@@ -19,6 +19,23 @@ def sample(files=None, title="Update public documentation", body="Public docs ty
                 changed_files_count=len(files), pages_complete=True,
                 title=title, body=body, files=files)
 
+class QualifiedCompleteField(unittest.TestCase):
+    def test_default_record_cannot_self_admit_and_exact_field_keeps_detector(self):
+        import hashlib
+        import re
+        from unittest.mock import patch
+        from scripts.governance import s1_diff_scan_v1 as scanner
+        # Benign artificial marker, not a credential or production rule.
+        content = "x" * scanner.MAX_TEXT_BYTES + "SYNTHETIC_MARKER"
+        record = sample([f(content=content)])
+        binding = (len(content.encode()), hashlib.sha256(content.encode()).hexdigest())
+        record["exact_native_fields"] = {"content": binding}
+        with patch.object(scanner, "KNOWN_SECRET_OR_RESTRICTED_DESIGN", (("SYNTHETIC_RULE", re.compile("SYNTHETIC_MARKER")),)):
+            self.assertEqual(scanner.scan_pr(record)["result"], "UNKNOWN")
+            self.assertEqual(scanner._scan_pr(record,{("README.md","content"):binding})["result"], "RESTRICTED_CONTENT")
+            self.assertEqual(scanner._scan_pr(record,{("README.md","content"):(binding[0],"0"*64)})["result"], "UNKNOWN")
+
+
 class PrivacyScan(unittest.TestCase):
     def check(self, d, result):
         out = scan_pr(d)
