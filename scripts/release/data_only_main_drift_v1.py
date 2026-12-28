@@ -18,7 +18,8 @@ The structural checks (a STOP names the first that fails):
 - the head contains the reviewed main, and the current main descends from the reviewed main;
 - the reviewed main is the one merge base of head and current main (the merge uses exactly the base the review saw);
 - the drift (reviewed main -> current main) has at most T3's 100 commits and fewer than ANALYSIS_MAX_DRIFT_FILES
-  paths, and touches no code path under T3's rule;
+  paths, and touches no code path under T3's rule. The capture producer is linear: no merges, and the list
+  of all per-commit path changes must equal the net list without repetitions (rejects alter-restore);
 - stricter than T3, which reads paths only: no drift entry is an executable, a symlink or a gitlink on either side,
   and no drift path is a git control file (`.gitattributes`, `.gitmodules`, `.gitignore`, ... at any depth), because
   those change how the reviewed code is checked out;
@@ -39,9 +40,9 @@ Computed is not tested, and bound is not verified. When the structural checks pa
 (`merge_tree_computed`). Test evidence (S1_MERGED_TREE_TEST_EVIDENCE_v1, a JSON file) is then bound
 (`test_evidence_bound`, status BOUND_NOT_VERIFIED) when it names this head, this reviewed main, this current main
 and this computed tree, and its `tested_commit` is a commit in the repository whose tree is the computed tree and
-whose parents are exactly the head and the current main (a plain `git merge` of the two, or GitHub's pull-request
-merge commit). Its result must be PASS with failed == errors == 0 and passed > 0. Every drift needs it: the number of
-drift files does not tell whether data changes what tests see.
+whose parents are current main first, reviewed head second (GitHub pull-request merge order). Its result must
+be PASS with failed == errors == 0 and passed > 0. Every drift needs it: the number of drift files does not tell
+whether data changes what tests see.
 
 Binding is all the tool checks. It cannot tell who issued the evidence, which command ran or whether the full suite
 ran, and it does not re-run anything: the evidence is only as good as the run that wrote it. `full_ci_verified` is
@@ -108,8 +109,8 @@ DATA_PRODUCERS = (
 NOTE = ("Evidence only, not a release route: under the current rules a moved main still stops the owner-gated "
         "release (MAIN_MOVED_REVALIDATE), and sha=<head> protects the head, not main.")
 EVIDENCE_LIMITS = ("Binding only, not verified full CI: the tool checks that the evidence names this head, reviewed "
-                   "main, current main and computed tree, and that tested_commit holds that tree with the head and "
-                   "the current main as parents. It does not check who issued the evidence, which command ran, or "
+                   "main, current main and computed tree, and that tested_commit holds that tree with current main first "
+                   "and the head second. It does not check who issued the evidence, which command ran, or "
                    "whether the full suite ran.")
 
 
@@ -253,7 +254,9 @@ def _evidence(root, path, *, head, reviewed_main, current_main, tree):
     if got.returncode != 0 or got.stdout.strip() != tree:
         return "TEST_EVIDENCE_OTHER_TREE", None, digest
     parents = _git(root, "rev-list", "--parents", "-n", "1", tested)
-    if parents.returncode != 0 or sorted(parents.stdout.split()[1:]) != sorted([head, current_main]):
+    if parents.returncode == 0 and parents.stdout.split() == [tested, head, current_main]:
+        return "TEST_EVIDENCE_WRONG_PARENT_ORDER", None, digest
+    if parents.returncode != 0 or parents.stdout.split() != [tested, current_main, head]:
         return "TEST_EVIDENCE_NOT_A_MERGE_OF_HEAD_AND_MAIN", None, digest
     if doc["result"] != "PASS" or doc["failed"] or doc["errors"] or not doc["passed"]:
         return "TEST_EVIDENCE_NOT_PASSING", None, digest
@@ -344,6 +347,24 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, test_evidence=No
     unclassified = [p for p in drift if not _is_data_path(p)]
     if unclassified:
         return stop("UNCLASSIFIED_PATH_IN_DRIFT", unclassified_paths=unclassified)
+
+    # Endpoint diffs hide alter-restore. A linear producer writes each capture at most once.
+    # Ancestry was checked above, so any merge in the range disqualifies this narrow proof.
+    span = f"{reviewed_main}..{current_main}"
+    merges = _git(repo_root, "rev-list", "--merges", "-1", span)
+    if merges.returncode:
+        return stop("DRIFT_UNREADABLE")
+    if merges.stdout:
+        return stop("DRIFT_NOT_LINEAR")
+    if out["drift_commits"] > 1:
+        try:
+            history = _git(repo_root, "log", "--format=", "--name-only", "--no-renames", "-z", span)
+        except UnicodeDecodeError:
+            return stop("DRIFT_UNREADABLE")
+        if history.returncode:
+            return stop("DRIFT_UNREADABLE")
+        if sorted(p for p in history.stdout.split("\0") if p) != drift:
+            return stop("DRIFT_HISTORY_MISMATCH")
 
     pr_paths = changed_between(repo_root, reviewed_main, head)
     if pr_paths is None:

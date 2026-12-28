@@ -128,10 +128,10 @@ class Fixture(unittest.TestCase):
         return sha
 
     def merged_for_tests(self, cur, head=None):
-        """The commit a test run checks out: head merged with the current main, as a local `git merge` makes it."""
+        """The commit a test run checks out: GitHub PR merge order, current main first and head second."""
         r = self.repo
-        r.git("checkout", "--quiet", "--detach", head or self.head)
-        r.git("merge", "--quiet", "--no-ff", "--no-edit", cur)
+        r.git("checkout", "--quiet", "--detach", cur)
+        r.git("merge", "--quiet", "--no-ff", "--no-edit", head or self.head)
         sha = r.git("rev-parse", "HEAD")
         r.git("checkout", "--quiet", "main")
         return sha
@@ -467,6 +467,44 @@ class DataClassification(Fixture):
         self.assertEqual((producers[0]["workflow"], producers[0]["writer"]),
                          (".github/workflows/daily-raw-owner-capture.yml", "scripts/daily_capture/build_capture_index.py"))
         self.assertFalse(hasattr(D, "DATA_SUFFIXES"))                          # no type rule left: .json is not enough
+
+
+class History(Fixture):
+    def test_linear_independent_captures_still_bind(self):
+        self.main_commit({CAP_C: "{}"})
+        cur = self.main_commit({CAP_NEW: "{}"})
+        out = self.run_tool(current=cur, evidence=self.evidence(cur))
+        self.assertEqual(out["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND")
+        self.assertEqual(out["drift_paths"], [CAP_C, CAP_NEW])
+        self.assertFalse(out["release_authorized"] or out["full_ci_verified"])
+
+    def test_restored_code_source_or_control_cannot_hide_behind_capture(self):
+        for path in ("scripts/governance/gate.py", CAP_A, REGISTRY):
+            with self.subTest(path=path):
+                self.repo.git("reset", "--quiet", "--hard", self.m0)
+                self.main_commit({path: "changed"})
+                cur = self.main_commit({path: BASE_FILES.get(path), CAP_NEW: "{}"})
+                self.assertStop(self.run_tool(current=cur, evidence=self.evidence(cur)), "DRIFT_HISTORY_MISMATCH")
+
+    def test_no_net_delta_after_code_restore_still_stops(self):
+        self.main_commit({"AGENTS.md": "changed"})
+        cur = self.main_commit({"AGENTS.md": BASE_FILES["AGENTS.md"]})
+        self.assertStop(self.run_tool(current=cur, evidence=self.evidence(cur)), "DRIFT_HISTORY_MISMATCH")
+
+    def test_reviewed_base_via_second_parent_is_not_a_producer_chain(self):
+        g = self.repo.git
+        tree = g("rev-parse", self.main_commit({CAP_NEW: "{}"}) + "^{tree}")
+        other = g("commit-tree", tree, "-m", "other history")
+        cur = g("commit-tree", tree, "-p", other, "-p", self.m0, "-m", "joined")
+        self.assertStop(self.run_tool(current=cur, evidence=self.evidence(cur)), "DRIFT_NOT_LINEAR")
+
+    def test_swapping_tested_parents_changes_the_first_parent_diff(self):
+        g = self.repo.git
+        cur = self.main_commit({CAP_NEW: "{}"})
+        good = self.merged_for_tests(cur)
+        bad = g("commit-tree", g("rev-parse", good + "^{tree}"), "-p", self.head, "-p", cur, "-m", "reversed")
+        self.assertNotEqual(g("diff", "--name-only", good + "^1", good), g("diff", "--name-only", bad + "^1", bad))
+        self.assertStop(self.run_tool(current=cur, evidence=self.evidence(cur, tested=bad)), "TEST_EVIDENCE_WRONG_PARENT_ORDER")
 
 
 class TestEvidence(Fixture):
