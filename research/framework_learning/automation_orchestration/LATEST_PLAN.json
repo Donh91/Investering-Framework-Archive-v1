@@ -4,21 +4,21 @@
     "luna_required": false,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": false
+    "sol_6_1_required": true
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
+  "fingerprint": "3e4e33e17c5f50b528da06f2845d30090b2e508e9651d34358b14e7c30cde4e7",
   "fleet": {
-    "amber_count": 8,
-    "green_count": 200,
-    "red_count": 0,
+    "amber_count": 33,
+    "green_count": 174,
+    "red_count": 1,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-28T12:21:07Z",
+  "generated_at_utc": "2026-12-28T13:39:34Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -30,20 +30,40 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "items": [],
-  "material_delta": false,
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": null,
+      "failure_streak": 19,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "latest_head_sha": "58ac2483931a2039d9384e339187c29801604970",
+      "latest_run_id": 52305585669,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52305585669",
+      "model_lane": "GPT_6_1_SOL",
+      "openai_enabled": false,
+      "recent_failure_count": 19,
+      "route": "SOL_DIAGNOSIS",
+      "scheduled": true,
+      "workflow": "framework-metronome.yml",
+      "write_target_class": "NO_REPO_WRITE",
+      "writer_group": "framework-metronome"
+    }
+  ],
+  "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
     "luna_triage_count": 0,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 0
+    "sol_6_1_diagnosis_count": 1
   },
   "source_authority": {
     "codex_ready": "VALID",
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-27T20:52:07.596649Z",
-  "source_health_status": "AMBER"
+  "source_health_generated_at_utc": "2026-12-28T13:32:43.257367Z",
+  "source_health_status": "RED"
 }

@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-28T12:22:30Z",
+  "generated_at_utc": "2026-12-28T13:41:11Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,19 +15,46 @@
   },
   "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "0d5fbc720363c09a2454cf41c539f4dceaa5d1ea0dbbc57d2f2a0aa56e7b6eea",
+  "plan_fingerprint": "3e4e33e17c5f50b528da06f2845d30090b2e508e9651d34358b14e7c30cde4e7",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
     "luna_triage_count": 0,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 0
+    "sol_6_1_diagnosis_count": 1
   },
-  "sol_6_1_diagnosis": null,
+  "sol_6_1_diagnosis": {
+    "evidence_against": [
+      "A cross-workflow shared cause is not established: only one workflow item is supplied, and clusters is empty.",
+      "Only the latest head SHA is supplied. The evidence does not establish that all 19 failures occurred at the same revision.",
+      "No failed-job details, error signatures, dependency records, or successful comparison runs are supplied. Repetition alone cannot distinguish a persistent defect from multiple causes."
+    ],
+    "evidence_for": [
+      "framework-metronome.yml has a failure_streak of 19 and recent_failure_count of 19, supporting investigation of a recurring failure mode before treating failures independently. These counts should not be treated as separate corroborating observations.",
+      "The latest run is 52305585669 at head 58ac2483931a2039d9384e339187c29801604970, providing a concrete anchor for read-only run comparison and potential shared-head matching.",
+      "The workflow is scheduled, making recurring execution conditions relevant to diagnosis; no specific scheduling fault is demonstrated."
+    ],
+    "forecast_candidates": [],
+    "hypotheses": [
+      "Persistent workflow-local cause: the streak may reflect one recurring failure signature rather than 19 independent incidents. Bounded diagnostic: compare the latest run, two earlier failures from the streak, and the nearest preceding success if available. Record the failed job/step, normalized error, head SHA, trigger, and first failing boundary. Different signatures would weaken a single-cause explanation.",
+      "Upstream dependency or shared execution cause: unavailable inputs, a directly connected workflow, or a common execution condition could explain repeated failures. Bounded diagnostic: inspect declared direct dependencies and existing corresponding run records around the latest failure; compare artifact/input availability and failure order. Do not infer cross-workflow causation from matching head SHAs alone.",
+      "Revision-specific versus revision-independent cause: the latest head may identify a regression, but earlier failure revisions are unknown. Bounded diagnostic: compare revisions in the selected run sample. A matching signature across revisions would weaken a latest-head-only explanation; differing signatures at one head would weaken a single revision-based explanation.",
+      "Duplicate remediation risk is unresolved because existing_remediation and cluster_id are null. Bounded diagnostic: check the authoritative remediation record for this workflow, writer group, head, and observed failure signature before considering a separate repair path. Preserve any existing scope and state."
+    ],
+    "status": "DEGRADED",
+    "summary": "Prioritize the 19-failure framework-metronome.yml streak as a candidate recurring incident, not 19 independently diagnosed failures. Cross-workflow deduplication remains unresolved because the supplied context contains one workflow and no populated clusters. Limit follow-up to read-only signature comparison, direct-dependency correlation, and remediation-state verification; no repair authorization or state change is supported.",
+    "uncertainties": [
+      "The root error, failed job/step, failure timestamps, first failing revision, and last successful run are missing.",
+      "No upstream/downstream topology or peer workflow health is supplied; an empty cluster list does not establish independence.",
+      "existing_remediation=null does not establish that no authoritative remediation exists.",
+      "openai_enabled=false and model_lane=GPT_6_1_SOL are supplied metadata, not evidence identifying the failing execution path or proving a model-service dependency.",
+      "The supplied health snapshot was generated at 2026-12-28T13:32:43.257367Z; subsequent run and remediation state is not supplied."
+    ]
+  },
   "source_authority": {
     "codex_ready": "VALID",
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-27T20:52:07.596649Z"
+  "source_health_generated_at_utc": "2026-12-28T13:32:43.257367Z"
 }
