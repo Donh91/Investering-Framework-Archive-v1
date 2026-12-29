@@ -75,7 +75,38 @@ def parse_dt(value: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-def validate_evidence(forecast: dict[str, Any], evidence: dict[str, Any], repo_root: Path) -> None:
+def _response_time(value: str) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError("LOCAL_RESPONSE_TIME_INVALID")
+    instant = parse_dt(value)
+    if instant.isoformat().replace("+00:00", "Z") != value:
+        raise ValueError("LOCAL_RESPONSE_TIME_INVALID")
+    return instant
+
+
+def validate_response(evidence: dict[str, Any], due: datetime, as_of: datetime | None) -> None:
+    if "local_response_v1" not in evidence:
+        if evidence.get("source_publication_lag_seconds") is None:
+            raise ValueError("LOCAL_RESPONSE_MISSING")
+        return  # Historical numeric lag belongs to the original batch clock.
+    clock = evidence["local_response_v1"]
+    if (not isinstance(clock, dict)
+            or set(clock) != {"batch_cutoff_utc", "target_to_receipt_seconds", "independent_receipt_utc"}
+            or clock["independent_receipt_utc"] is not None
+            or evidence["source_publication_lag_seconds"] is not None):
+        raise ValueError("LOCAL_RESPONSE_AUTHORITY_INVALID")
+    cutoff = _response_time(clock["batch_cutoff_utc"])
+    received = _response_time(evidence["source_retrieved_at_utc"])
+    lag = clock["target_to_receipt_seconds"]
+    if (not due <= cutoff <= received or (as_of is not None and received > as_of)
+            or type(lag) not in (int, float) or lag != round((received - due).total_seconds(), 6)):
+        raise ValueError("LOCAL_RESPONSE_CLOCK_INVALID")
+    if evidence.get("evidence_sha256") != digest({k: v for k, v in evidence.items() if k != "evidence_sha256"}):
+        raise ValueError("LOCAL_RESPONSE_EVIDENCE_DIGEST_MISMATCH")
+
+
+def validate_evidence(forecast: dict[str, Any], evidence: dict[str, Any], repo_root: Path,
+                      *, as_of: datetime | None = None) -> None:
     if evidence.get("contract") != EVIDENCE_CONTRACT:
         raise ValueError("WRONG_SETTLEMENT_EVIDENCE_CONTRACT")
     if evidence.get("forecast_id") != forecast.get("forecast_id"):
@@ -110,6 +141,7 @@ def validate_evidence(forecast: dict[str, Any], evidence: dict[str, Any], repo_r
     payload = raw_path.read_bytes()
     if len(payload) != evidence.get("source_raw_bytes") or digest_bytes(payload) != evidence.get("source_raw_sha256"):
         raise ValueError("SETTLEMENT_RAW_PAYLOAD_HASH_MISMATCH")
+    validate_response(evidence, due, as_of)
     authority = evidence.get("authority") or {}
     if any(authority.get(key) is not False for key in AUTHORITY):
         raise ValueError("SETTLEMENT_EVIDENCE_AUTHORITY_INVALID")
@@ -134,6 +166,8 @@ def binding_for(forecast: dict[str, Any], evidence_reference: str, evidence: dic
         "source_instrument": evidence["source_instrument"],
         "authority": AUTHORITY,
     }
+    if "local_response_v1" in evidence:
+        binding["local_response_v1"] = evidence["local_response_v1"]
     binding["binding_sha256"] = digest(binding)
     return binding
 
@@ -213,7 +247,7 @@ def main() -> None:
             evidence: dict[str, Any] | None = None
             if evidence_path.exists():
                 evidence = read(evidence_path)
-                validate_evidence(forecast, evidence, repo_root)
+                validate_evidence(forecast, evidence, repo_root, as_of=now)
             elif now <= due + timedelta(hours=args.max_evidence_lag_hours):
                 pre_pending += 1
                 continue

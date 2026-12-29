@@ -135,6 +135,71 @@ class ExactSettlementMaturationTests(unittest.TestCase):
         self.assertEqual(binding["source_candle_close_utc"], ev["source_candle_close_utc"])
         self.assertFalse(binding["authority"]["scientific_skill_authority"])
 
+    def timed_fixture(self):
+        fc, ev, _ = self.write_valid_fixture()
+        ev["source_publication_lag_seconds"] = None
+        ev["local_response_v1"] = {"batch_cutoff_utc": "2026-08-15T14:02:50Z",
+                                    "target_to_receipt_seconds": 86.0,
+                                    "independent_receipt_utc": None}
+        return fc, ev
+
+    def replace_evidence(self, ev):
+        ev.pop("evidence_sha256", None)
+        ev["evidence_sha256"] = digest(ev)
+        path = self.evidence / (ev["forecast_id"] + ".json")
+        path.write_bytes(canon(ev))
+        return path
+
+    def test_response_clock_bound_once_without_moving_outcome(self):
+        fc, ev = self.timed_fixture()
+        self.replace_evidence(ev)
+        result = self.run_wrapper()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        name = fc["forecast_id"] + ".json"
+        before = [(folder / name).read_bytes() for folder in (self.outcomes, self.bindings)]
+        outcome, binding = map(json.loads, before)
+        self.assertEqual(outcome["evidence_lag_hours"], 0)
+        self.assertEqual(outcome["settlement_target_utc"], fc["outcome_due_utc"])
+        self.assertEqual(binding["local_response_v1"], ev["local_response_v1"])
+        self.assertEqual(binding["source_retrieved_at_utc"], ev["source_retrieved_at_utc"])
+        self.assertIsNone(binding["source_publication_lag_seconds"])
+        self.assertFalse(binding["authority"]["scientific_skill_authority"])
+        self.assertEqual(binding["evidence_sha256"], digest(ev))
+        self.assertEqual(self.run_wrapper().returncode, 0)
+        self.assertEqual(before, [(folder / name).read_bytes() for folder in (self.outcomes, self.bindings)])
+
+    def test_response_mismatch_stops_before_writes_even_with_recomputed_hash(self):
+        for key, value in (("batch_cutoff_utc", "2026-08-15T14:01:33Z"),
+                           ("batch_cutoff_utc", "2026-08-15T14:03:01Z"),
+                           ("batch_cutoff_utc", "2026-08-15T14:02:50"),
+                           ("target_to_receipt_seconds", 85.0),
+                           ("target_to_receipt_seconds", True),
+                           ("independent_receipt_utc", "2026-08-15T14:03:00Z"),
+                           ("source_publication_lag_seconds", 0), ("local_response_v1", None)):
+            fc, ev = self.timed_fixture()
+            container = ev if key in ev else ev["local_response_v1"]
+            container[key] = value
+            self.replace_evidence(ev)
+            result = self.run_wrapper()
+            self.assertEqual(result.returncode, 2, (key, result.stdout))
+            self.assertIn("LOCAL_RESPONSE", result.stdout)
+            self.assertFalse((self.outcomes / (fc["forecast_id"] + ".json")).exists())
+            self.assertFalse((self.bindings / (fc["forecast_id"] + ".json")).exists())
+
+    def test_future_or_unbound_response_rejected(self):
+        fc, ev = self.timed_fixture()
+        path = self.replace_evidence(ev)
+        result = self.run_wrapper(now="2026-08-15T14:02:59Z")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("LOCAL_RESPONSE_CLOCK_INVALID", result.stdout)
+        ev["local_response_v1"]["batch_cutoff_utc"] = "2026-08-15T14:02:51Z"
+        path.write_bytes(canon(ev))
+        self.assertIn("LOCAL_RESPONSE_EVIDENCE_DIGEST_MISMATCH", self.run_wrapper().stdout)
+        del ev["local_response_v1"]
+        self.replace_evidence(ev)
+        self.assertIn("LOCAL_RESPONSE_MISSING", self.run_wrapper().stdout)
+        self.assertFalse((self.outcomes / (fc["forecast_id"] + ".json")).exists())
+
     def test_tampered_raw_payload_fails_closed_before_maturation(self):
         fc, _, raw_path = self.write_valid_fixture()
         raw_path.write_bytes(b"tampered")
