@@ -6,6 +6,7 @@ Reject gaps and mismatched snapshots instead of inferring the population from ex
 """
 from collections import Counter
 from datetime import datetime, timezone
+from decimal import Decimal
 from hashlib import sha256
 import json
 import os
@@ -98,7 +99,42 @@ def snapshot(registry, context, receipt, output):
     projected = [{field: indexed[key][field] for field in FIELDS} for key in actual]
     require(json.dumps(projected, sort_keys=True) ==
             json.dumps(view["decision_relevant_matured_examples"], sort_keys=True), "projection drift")
-    return rec["created_unix"], stamp, indexed, actual, output_summary(output)
+    return rec["created_unix"], stamp, indexed, actual, output_summary(output), rec
+
+
+def receipt_usage(receipts):
+    """Whole historical responses only. Never price examples or infer an invoice."""
+    unavailable = {"status": "UNAVAILABLE"}
+    if not receipts:
+        return unavailable
+    seen = set()
+    inputs = outputs = 0
+    estimated = Decimal(0)
+    for rec in receipts:
+        ids = rec.get("response_ids")
+        count = rec.get("attempt_count")
+        # A missing usage block can be encoded as zero by the gateway. Do not
+        # attribute a partial total, or count the same response twice on retry.
+        if (not _integer(count) or not count or not isinstance(ids, list)
+                or len(ids) != count or ids[-1] != rec["response_id"]
+                or any(not isinstance(key, str) or not key or key != key.strip() for key in ids)
+                or len(set(ids)) != count or not seen.isdisjoint(ids)):
+            return unavailable
+        seen.update(ids)
+        if not all(_integer(rec.get(k)) and rec[k] > 0 for k in ("input_tokens", "output_tokens")):
+            return unavailable
+        cost = rec.get("estimated_cost_usd")
+        if type(cost) not in (int, float):
+            return unavailable
+        amount = Decimal(str(cost))
+        if (not amount.is_finite() or amount < 0 or amount.as_tuple().exponent < -8
+                or amount.adjusted() > 15):
+            return unavailable
+        inputs += rec["input_tokens"]
+        outputs += rec["output_tokens"]
+        estimated += amount
+    return {"status": "REPORTED", "attempts": len(seen), "input_tokens": inputs,
+            "output_tokens": outputs, "estimated_cost_usd": format(estimated, ".8f")}
 
 
 def change_fields(old, current):
@@ -134,7 +170,9 @@ def replay(snapshots):
     runs = slots = deferred = resolved_later = withdrawn = 0
     statuses = Counter()
     forecast_slots = named_examples = named_changes = 0
-    for now, stamp, rows, actual, response in snapshots:
+    receipts = []
+    for now, stamp, rows, actual, response, rec in snapshots:
+        receipts.append(rec)
         if previous is not None:
             require(now > last_time and stamp >= last_stamp, "clock reversal or repeat")
             require(previous.keys() <= rows.keys(), "missing candidates")
@@ -208,6 +246,7 @@ def replay(snapshots):
         "compact_list_utf8_bytes": dict(list_bytes),
         "shadow_deferred": deferred, "shadow_seen_later": resolved_later,
         "shadow_outstanding": len(pending), "shadow_unresolved": withdrawn,
+        "actual_receipt_usage": receipt_usage(receipts),
         "actual_responses": {
             "status_counts": dict(statuses), "forecast_slots": forecast_slots,
             "displayed_ids_mentioned": named_examples, "changed_displayed_ids_mentioned": named_changes,

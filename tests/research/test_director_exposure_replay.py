@@ -131,6 +131,31 @@ class DirectorExposureReplay(unittest.TestCase):
         no_change = replay.replay([snap(0), snap(1, response=reply)])
         self.assertEqual(no_change["actual_responses"]["changed_displayed_ids_mentioned"], 0)
 
+    def test_whole_run_usage_is_distinct_from_example_bytes(self):
+        def measured(tick, **changes):
+            reg, ctx, receipt, out = packet(tick)
+            record = {**json.loads(receipt), "response_id": f"r{tick}", "response_ids": [f"r{tick}"],
+                      "attempt_count": 1, "input_tokens": 400, "output_tokens": 30,
+                      "estimated_cost_usd": 0.00012345, **changes}
+            return replay.snapshot(reg, ctx, raw(record), out)
+
+        self.assertEqual(replay.receipt_usage([]), {"status": "UNAVAILABLE"})
+        before = measured(0)
+        retried = measured(1, response_ids=["attempt", "r1"], attempt_count=2)
+        report = replay.replay([before, retried])
+        self.assertEqual(report["actual_receipt_usage"], {
+            "status": "REPORTED", "attempts": 3, "input_tokens": 800,
+            "output_tokens": 60, "estimated_cost_usd": "0.00024690"})
+        self.assertNotIn("shadow_receipt_usage", report)
+        for bad in [snap(1), measured(1, input_tokens=True), measured(1, output_tokens=0),
+                    measured(1, estimated_cost_usd=float("nan")), measured(1, estimated_cost_usd=-1),
+                    measured(1, attempt_count=True), measured(1, response_ids=["different"]),
+                    measured(1, response_ids=["r0", "r1"], attempt_count=2),
+                    measured(1, response_ids=["r1", "r1"], attempt_count=2)]:
+            limited = replay.replay([before, bad])
+            self.assertEqual(limited["actual_receipt_usage"], {"status": "UNAVAILABLE"})
+            self.assertEqual(limited["immediate"], report["immediate"])
+
     def test_decoded_id_boundaries_include_control_whitespace(self):
         first, second, other = (f"EC-{i:020x}" for i in range(3))
         reply = {"status": "BLOCKED", "forecast_candidates": [],
@@ -183,6 +208,9 @@ class DirectorExposureReplay(unittest.TestCase):
             self.skipTest("historical Director publications not installed")
         report = replay.replay(replay.history(TIP, 60))
         self.assertEqual((report["runs"], report["slots_per_lane"]), (60, 1200))
+        self.assertEqual(report["actual_receipt_usage"], {
+            "status": "REPORTED", "attempts": 60, "input_tokens": 2877909,
+            "output_tokens": 171398, "estimated_cost_usd": "0.37348990"})
         self.assertEqual(report["unique"], {"actual": 23, "shadow": 283})
         self.assertEqual(report["changes"], {"increase": 155, "entry": 126})
         self.assertEqual(report["immediate"], {"actual": {"increase": 17, "entry": 3},
