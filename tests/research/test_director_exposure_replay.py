@@ -18,7 +18,7 @@ def raw(obj):
 
 
 def packet(tick, ids=range(30), changed=(), protected=(), drift=False, increment=1,
-           contract="EXPERIMENT_OUTCOME_COUNTS_v2"):
+           contract="EXPERIMENT_OUTCOME_COUNTS_v2", response=None):
     rows = [{"candidate_id": f"EC-{i:020x}", "state": replay.PRIORITY[i % 2] if i in protected
              else replay.PRIORITY[-1], "kind": "TEST", "title": "case",
              "observation_count": 4, "matured_outcome_count": 1 + (increment if i in changed else 0)} for i in ids]
@@ -35,7 +35,7 @@ def packet(tick, ids=range(30), changed=(), protected=(), drift=False, increment
         examples["decision_relevant_matured_examples"].reverse()
     ctx = raw({"experiment_learning": examples, "learning_context_provenance": [
         {"field": "experiment_learning", "path": replay.REGISTRY, "sha256": hashlib.sha256(reg).hexdigest()}]})
-    out = b"{}"
+    out = raw({"status": "READY", "forecast_candidates": []} if response is None else response)
     receipt = raw({"contract": "API_AGENT_RECEIPT_v3", "task": "DAILY_DIRECTOR_SHADOW",
                    "status": "PASS", "response_id": "test", "created_unix": 1767225600 + tick,
                    "context_hash": hashlib.sha256(ctx).hexdigest(), "output_hash": hashlib.sha256(out).hexdigest()})
@@ -118,6 +118,28 @@ class DirectorExposureReplay(unittest.TestCase):
         self.assertEqual((final["shadow_unresolved"], final["shadow_seen_later"]), (1, 2))
         self.assertEqual((final["shadow_deferred"], final["shadow_outstanding"]), (3, 0))
 
+    def test_receipt_pass_is_separate_from_output_status_and_mentions(self):
+        shown, extra, hidden = (f"EC-{i:020x}" for i in (0, 1, 29))
+        reply = {"status": "DEGRADED", "forecast_candidates": [{"rationale": f"{shown} {hidden}"}],
+                 "summary": f"{shown} {extra}x prefix{extra}"}
+        report = replay.replay([snap(0), snap(1, changed=(0, 29), response=reply)])
+        self.assertEqual(report["actual_responses"], {
+            "status_counts": {"READY": 1, "DEGRADED": 1}, "forecast_slots": 1,
+            "displayed_ids_mentioned": 1, "changed_displayed_ids_mentioned": 1})
+        self.assertEqual(report["decision_quality"], "UNKNOWN")
+        self.assertEqual(report["economic_effect"], "UNKNOWN")
+        no_change = replay.replay([snap(0), snap(1, response=reply)])
+        self.assertEqual(no_change["actual_responses"]["changed_displayed_ids_mentioned"], 0)
+
+    def test_unknown_output_is_not_zero_even_with_matching_digest(self):
+        for response in ({}, {"status": "PASS", "forecast_candidates": []},
+                         {"status": "READY", "forecast_candidates": [None]},
+                         {"status": "READY", "forecast_candidates": {}}):
+            with self.assertRaises(ValueError):
+                snap(1, response=response)
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            replay.output_summary(b'{"status":"READY","status":"BLOCKED","forecast_candidates":[]}')
+
     def test_refuse_mixed_bytes_and_projection(self):
         original = packet(1)
         for i in (0, 1, 3):
@@ -162,6 +184,9 @@ class DirectorExposureReplay(unittest.TestCase):
         self.assertEqual(report["adjacent_increases"], {"actual": 17, "shadow": 17, "both": 10})
         sizes = report["compact_list_utf8_bytes"]
         self.assertEqual((sizes["actual"], sizes["shadow"]), (268177, 268284))
-        self.assertGreater(sizes["shadow_with_changes"], sizes["shadow"])
+        self.assertEqual(sizes["shadow_with_changes"], 282628)
+        self.assertEqual(report["actual_responses"], {
+            "status_counts": {"DEGRADED": 60}, "forecast_slots": 110,
+            "displayed_ids_mentioned": 0, "changed_displayed_ids_mentioned": 0})
         self.assertEqual((report["shadow_deferred"], report["shadow_seen_later"]), (22, 22))
         self.assertEqual((report["shadow_outstanding"], report["shadow_unresolved"]), (0, 0))

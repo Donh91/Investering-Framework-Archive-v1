@@ -35,6 +35,19 @@ def _integer(value):
     return type(value) is int and value >= 0
 
 
+def output_summary(output):
+    """Report observable fields of the actual response. No shadow decision exists."""
+    doc = json.loads(output, object_pairs_hook=_unique)
+    require(isinstance(doc, dict) and doc.get("status") in ("READY", "DEGRADED", "BLOCKED"),
+            "unknown response status")
+    forecasts = doc.get("forecast_candidates")
+    require(isinstance(forecasts, list) and all(isinstance(item, dict) for item in forecasts),
+            "unknown forecast slots")
+    # Count exact ID tokens once per response. A mention does not establish influence.
+    named = set(re.findall(r"\bEC-[0-9a-f]{20}\b", json.dumps(doc, ensure_ascii=False)))
+    return doc["status"], len(forecasts), named
+
+
 def snapshot(registry, context, receipt, output):
     """Verify archived bytes and reproduce the visible order independently."""
     src, ctx, rec = (json.loads(raw, object_pairs_hook=_unique)
@@ -74,7 +87,7 @@ def snapshot(registry, context, receipt, output):
     projected = [{field: indexed[key][field] for field in FIELDS} for key in actual]
     require(json.dumps(projected, sort_keys=True) ==
             json.dumps(view["decision_relevant_matured_examples"], sort_keys=True), "projection drift")
-    return rec["created_unix"], stamp, indexed, actual
+    return rec["created_unix"], stamp, indexed, actual, output_summary(output)
 
 
 def change_fields(old, current):
@@ -108,7 +121,9 @@ def replay(snapshots):
     adjacent = Counter()
     list_bytes = Counter()
     runs = slots = deferred = resolved_later = withdrawn = 0
-    for now, stamp, rows, actual in snapshots:
+    statuses = Counter()
+    forecast_slots = named_examples = named_changes = 0
+    for now, stamp, rows, actual, response in snapshots:
         if previous is not None:
             require(now > last_time and stamp >= last_stamp, "clock reversal or repeat")
             require(previous.keys() <= rows.keys(), "missing candidates")
@@ -135,6 +150,12 @@ def replay(snapshots):
                 if key in pending:
                     withdrawn += 1
                 pending[key] = (pending.get(key, (runs,))[0], runs)
+        status, proposals, named = response
+        statuses[status] += 1
+        forecast_slots += proposals
+        matched = named.intersection(actual)
+        named_examples += len(matched)
+        named_changes += len(matched.intersection(changes))
         # Preserve every supported/negative slot. Oldest outstanding changes first.
         reserved = [k for k in actual if k not in pool]
         order = sorted(pool, key=lambda k: (pending[k][0] if k in pending else runs + 1, -pool[k], k))
@@ -176,6 +197,10 @@ def replay(snapshots):
         "compact_list_utf8_bytes": dict(list_bytes),
         "shadow_deferred": deferred, "shadow_seen_later": resolved_later,
         "shadow_outstanding": len(pending), "shadow_unresolved": withdrawn,
+        "actual_responses": {
+            "status_counts": dict(statuses), "forecast_slots": forecast_slots,
+            "displayed_ids_mentioned": named_examples, "changed_displayed_ids_mentioned": named_changes,
+        },
         "decision_quality": "UNKNOWN", "economic_effect": "UNKNOWN",
     }
 
