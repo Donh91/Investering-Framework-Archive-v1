@@ -61,6 +61,33 @@ class DirectorExposureReplay(unittest.TestCase):
         self.assertEqual(result["shadow_outstanding"], 0)
         self.assertEqual(result["changes"], {"increase": 28, "entry": 0})
 
+    def test_only_same_pool_increases_have_an_explicit_baseline(self):
+        old = {"state": replay.PRIORITY[-1], "matured_outcome_count": 5}
+        current = dict(old, matured_outcome_count=8)
+        supported = dict(old, state=replay.PRIORITY[0])
+        self.assertEqual(replay.change_fields(old, current), {
+            "change": "increase", "previous_matured_outcome_count": 5, "matured_outcome_delta": 3})
+        self.assertEqual(replay.change_fields(None, current), {"change": "entry"})
+        self.assertEqual(replay.change_fields(supported, current), {"change": "entry"})
+        self.assertEqual(replay.change_fields(old, supported), {})
+        self.assertEqual(replay.change_fields(old, old), {})
+        with self.assertRaisesRegex(ValueError, "count reversal"):
+            replay.change_fields(current, old)
+        self.assertEqual(replay.compact_size(["ø"]), 6)
+
+    def test_reentry_after_gap_cannot_use_an_old_display(self):
+        before = snap(0)
+        displaced = snap(1, changed=range(1, 21))
+        back = snap(2, changed=range(21))
+        report = replay.replay([before, displaced, back])
+        # ID 0 was absent from the intervening shadow list, but present in the registry.
+        self.assertEqual(report["immediate"]["shadow"]["increase"], 21)
+        self.assertEqual(report["adjacent_increases"], {"actual": 20, "shadow": 19, "both": 19})
+        sizes = report["compact_list_utf8_bytes"]
+        tag_size = replay.compact_size({"change": "increase", "previous_matured_outcome_count": 1,
+                                        "matured_outcome_delta": 1}) - 1
+        self.assertEqual(sizes["shadow_with_changes"] - sizes["shadow"], 21 * tag_size)
+
     def test_new_entry_is_not_a_known_delta(self):
         result = replay.replay([snap(0), snap(1, ids=range(31), changed=(29,))])
         self.assertEqual(result["changes"], {"increase": 1, "entry": 1})
@@ -132,5 +159,9 @@ class DirectorExposureReplay(unittest.TestCase):
         self.assertEqual(report["changes"], {"increase": 155, "entry": 126})
         self.assertEqual(report["immediate"], {"actual": {"increase": 17, "entry": 3},
                                               "shadow": {"increase": 155, "entry": 104}})
+        self.assertEqual(report["adjacent_increases"], {"actual": 17, "shadow": 17, "both": 10})
+        sizes = report["compact_list_utf8_bytes"]
+        self.assertEqual((sizes["actual"], sizes["shadow"]), (268177, 268284))
+        self.assertGreater(sizes["shadow_with_changes"], sizes["shadow"])
         self.assertEqual((report["shadow_deferred"], report["shadow_seen_later"]), (22, 22))
         self.assertEqual((report["shadow_outstanding"], report["shadow_unresolved"]), (0, 0))

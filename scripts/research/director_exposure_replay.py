@@ -77,6 +77,25 @@ def snapshot(registry, context, receipt, output):
     return rec["created_unix"], stamp, indexed, actual
 
 
+def change_fields(old, current):
+    """Offline only. An entry has no comparable prior in this pool."""
+    if current["state"] != PRIORITY[-1]:
+        return {}
+    if old is None or old["state"] != PRIORITY[-1]:
+        return {"change": "entry"}
+    before = old["matured_outcome_count"]
+    delta = current["matured_outcome_count"] - before
+    require(delta >= 0, "count reversal")
+    if not delta:
+        return {}
+    return {"change": "increase", "previous_matured_outcome_count": before,
+            "matured_outcome_delta": delta}
+
+
+def compact_size(examples):
+    return len(json.dumps(examples, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
 def replay(snapshots):
     """First run is a baseline. Each count increase is one changed candidate per run."""
     last_time = previous = last_stamp = None
@@ -85,6 +104,9 @@ def replay(snapshots):
     totals = Counter()
     seen = {"actual": set(), "shadow": set()}
     hits = {lane: Counter() for lane in seen}
+    last_display = {lane: set() for lane in seen}
+    adjacent = Counter()
+    list_bytes = Counter()
     runs = slots = deferred = resolved_later = withdrawn = 0
     for now, stamp, rows, actual in snapshots:
         if previous is not None:
@@ -102,13 +124,12 @@ def replay(snapshots):
                 withdrawn += 1
         changes = {}
         if previous is not None:
-            for key, count in pool.items():
-                old = previous.get(key)
-                if old is None or old["state"] != PRIORITY[-1]:
-                    changes[key] = "entry"
-                elif count > old["matured_outcome_count"]:
-                    changes[key] = "increase"
-            for key, group in changes.items():
+            for key in pool:
+                fields = change_fields(previous.get(key), rows[key])
+                if fields:
+                    changes[key] = fields
+            for key, fields in changes.items():
+                group = fields["change"]
                 totals[group] += 1
                 # Only the latest count can still be displayed. Preserve queue age.
                 if key in pending:
@@ -119,9 +140,23 @@ def replay(snapshots):
         order = sorted(pool, key=lambda k: (pending[k][0] if k in pending else runs + 1, -pool[k], k))
         shadow = (reserved + order)[:LIMIT]
         require(len(shadow) == len(actual), "slot count drift")
+        # Compare adjacent lists by run and ID. Never compare to a stale last sighting.
+        paired = {}
         for lane, ids in (("actual", actual), ("shadow", shadow)):
             seen[lane].update(ids)
-            hits[lane].update(changes[key] for key in ids if key in changes)
+            hits[lane].update(changes[key]["change"] for key in ids if key in changes)
+            paired[lane] = {key for key in ids if key in last_display[lane]
+                            and changes.get(key, {}).get("change") == "increase"}
+            adjacent[lane] += len(paired[lane])
+            last_display[lane] = set(ids)
+            examples = [{field: rows[key][field] for field in FIELDS} for key in ids]
+            list_bytes[lane] += compact_size(examples)
+            if lane == "shadow":
+                # A deferred count shown later is not a new delta on its display date.
+                tagged = [{**example, **changes.get(example["candidate_id"], {})}
+                          for example in examples]
+                list_bytes["shadow_with_changes"] += compact_size(tagged)
+        adjacent["both"] += len(paired["actual"] & paired["shadow"])
         for key in shadow:
             if key in pending:
                 # A later count cannot establish visibility of a superseded value.
@@ -137,6 +172,8 @@ def replay(snapshots):
         "runs": runs, "slots_per_lane": slots, "unique": {k: len(v) for k, v in seen.items()},
         "changes": {g: totals[g] for g in groups},
         "immediate": {k: {g: c[g] for g in groups} for k, c in hits.items()},
+        "adjacent_increases": dict(adjacent),
+        "compact_list_utf8_bytes": dict(list_bytes),
         "shadow_deferred": deferred, "shadow_seen_later": resolved_later,
         "shadow_outstanding": len(pending), "shadow_unresolved": withdrawn,
         "decision_quality": "UNKNOWN", "economic_effect": "UNKNOWN",
