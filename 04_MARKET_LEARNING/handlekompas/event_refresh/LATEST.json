@@ -6,36 +6,40 @@
     "purpose": "EVENT_DRIVEN_REASSESSMENT_ADMISSION_ONLY"
   },
   "cause_codes": [
-    "MARKET_STATE_CHANGED"
+    "DATA_HEALTH_CHANGED",
+    "ACTION_STATE_CHANGED",
+    "MARKET_STATE_CHANGED",
+    "CAPITALIZATION_LADDER_CHANGED",
+    "PROTECTION_STATE_CHANGED"
   ],
   "contract": "COMPASS_EVENT_REFRESH_DECISION_v1",
   "cooldown_seconds": 10800,
-  "current_action": "HOLD_WAIT",
-  "current_data_status": "OK",
+  "current_action": "HOLD_WAIT_DATA_DEGRADED",
+  "current_data_status": "DEGRADED",
   "current_ladder": [
     [
       "BTC",
-      "HOLD"
+      "UNAVAILABLE"
     ],
     [
       "ETH",
-      "HOLD"
+      "UNAVAILABLE"
     ],
     [
       "LARGE_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MID_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "SMALL_CAPS",
-      "WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MICROCAPS",
-      "HARD_WAIT"
+      "UNAVAILABLE"
     ],
     [
       "MEMES",
@@ -43,17 +47,14 @@
     ]
   ],
   "current_market_state": {
-    "action_permission": "HOLD_WAIT",
-    "btc_delta_pct": -0.20089295865838297,
-    "directional_state": "BEARISH",
-    "eth_delta_pct": -0.4389413842445178,
-    "eth_relative_state": "WEAKENING",
-    "ethbtc_delta_pct": -0.2494543186778997,
-    "market_observation_open_utc": "2026-12-29T15:00:00Z",
-    "new_price_observation": true,
-    "predecessor_market_observation_open_utc": "2026-12-29T14:00:00Z",
-    "regime": "BEARISH",
-    "summary": "BTC and ETH are both declining over the latest governed comparison interval; this does not create sell authority."
+    "action_permission": "HOLD_WAIT_DATA_DEGRADED",
+    "btc_delta_pct": -0.15993176023948452,
+    "directional_state": "UNAVAILABLE",
+    "eth_delta_pct": -0.09257760657754854,
+    "eth_relative_state": "UNAVAILABLE",
+    "ethbtc_delta_pct": 0.09377930603313711,
+    "regime": "DATA_DEGRADED",
+    "summary": "Current market direction is unavailable because required state is degraded."
   },
   "current_protection_tracker": {
     "authority": {
@@ -63,34 +64,20 @@
     },
     "confidence_quality": "LOW",
     "contract": "COMPASS_PROTECTION_TRACKER_v1",
-    "data_quality": "OK",
-    "decisive_public_drivers": [
-      "Completed-week source price moves and bounded original weekly ranges."
-    ],
+    "data_quality": "DEGRADED",
+    "decisive_public_drivers": [],
     "distribution_risk": "UNKNOWN",
-    "eta_window": "UNAVAILABLE",
-    "invalidation": "Source-bound recovery and durable improved breadth weaken downside concern.",
-    "last_material_change_at": "2026-12-29T03:26:10Z",
-    "public_explanation": {
-      "action_authority": false,
-      "contract": "CN_PUBLIC_PROTECTION_COPY_v1",
-      "forecast_week": "2026-W52",
-      "method": "EXISTING_WEEKLY_LLM_PUBLIC_LANGUAGE_FILTER",
-      "onset_end_utc": null,
-      "onset_start_utc": null,
-      "risk_class": "RENEWED-RETEST RISK AFTER A SHARP SELLOFF AND PARTIAL REPAIR; SEVERITY AND ONSET ARE UNQUANTIFIED.",
-      "risk_state": "ELEVATED",
-      "summary": "Pullback risk remains elevated after a sharp decline and incomplete recovery; distribution is not confirmed.",
-      "watch_for": "Watch whether the recovery holds as Ethereum strengthens relative to Bitcoin and participation broadens.",
-      "weakens_if": "Concern eases if prices remain resilient while relative strength, participation and flows improve together."
-    },
-    "pullback_class": "RENEWED-RETEST RISK AFTER A SHARP SELLOFF AND PARTIAL REPAIR; SEVERITY AND ONSET ARE UNQUANTIFIED.",
-    "pullback_risk_state": "ELEVATED",
-    "reentry_message": "No re-entry review is active.",
-    "reentry_state": "INACTIVE"
+    "eta_window": "UNKNOWN",
+    "invalidation": "Fresh canonical market and Cycle Navigator evidence is required.",
+    "last_material_change_at": "2026-12-29T17:31:08Z",
+    "pullback_class": "UNKNOWN",
+    "pullback_risk_state": "UNAVAILABLE",
+    "reentry_message": "Re-entry review is unavailable until canonical evidence is healthy.",
+    "reentry_pending_before_gap": null,
+    "reentry_state": "UNAVAILABLE"
   },
   "dispatch": true,
-  "evaluated_at_utc": "2026-12-29T16:26:42Z",
+  "evaluated_at_utc": "2026-12-29T17:31:08Z",
   "heat_detail": {
     "btc_return_24h_pct": -0.46112,
     "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
@@ -99,22 +86,22 @@
     "median_return_24h_pct": 0.10878
   },
   "heat_state": "NORMAL",
-  "last_request_age_seconds": 7439.0,
-  "last_requested_source_sha": "a8e906b81aef318feee3d86e7bff44a2528015a40d605d8d0688b1e57c4bce42",
-  "latest_compass_source_packet_sha256": "382a9442cb311ff129af855e7071960117ff6a0bd629160b883e7cbb19a67d9d",
+  "last_request_age_seconds": 3866.0,
+  "last_requested_source_sha": "284102cef19dd8bdb085424f1bee7e3be1b5db8ac520102b9290d932c6676e8d",
+  "latest_compass_source_packet_sha256": "284102cef19dd8bdb085424f1bee7e3be1b5db8ac520102b9290d932c6676e8d",
   "missing_freeze_observation_only": true,
   "missing_scheduled_freeze": null,
   "protective_bypass": true,
   "reason": "MATERIAL_REASSESSMENT_REQUIRED",
   "request_retry_seconds": 1200,
   "scheduled_slot_proximity_seconds": 1800,
-  "seconds_to_next_scheduled_compass": 10218.0,
-  "source_packet_sha256": "284102cef19dd8bdb085424f1bee7e3be1b5db8ac520102b9290d932c6676e8d",
+  "seconds_to_next_scheduled_compass": 6352.0,
+  "source_packet_sha256": "0ab391ee47d074c5c115d6428aed4a48be1bfc91fa589b882a15417ba1df7bd2",
   "suppressed_cause_codes": [],
   "temporary_source_continuity": {
     "active": true,
     "expires_local_date": null,
-    "expiry_at_utc": "2026-12-29T18:00:00Z",
+    "expiry_at_utc": "2026-12-29T19:00:00Z",
     "policy": "STANDING_UNTIL_REBOUNDED",
     "refresh_admitted": false,
     "semantics": "SOURCE_FRESHNESS_MAINTENANCE_ONLY_NO_MARKET_OR_PORTFOLIO_ACTION"
