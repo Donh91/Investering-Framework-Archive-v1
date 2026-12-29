@@ -131,6 +131,12 @@ class DirectorExposureReplay(unittest.TestCase):
         no_change = replay.replay([snap(0), snap(1, response=reply)])
         self.assertEqual(no_change["actual_responses"]["changed_displayed_ids_mentioned"], 0)
 
+    def test_decoded_id_boundaries_include_control_whitespace(self):
+        first, second, other = (f"EC-{i:020x}" for i in range(3))
+        reply = {"status": "BLOCKED", "forecast_candidates": [],
+                 "summary": f"first\n{first}", "uncertainties": [f"second\t{second}", {other: None}]}
+        self.assertEqual(replay.output_summary(raw(reply)), ("BLOCKED", 0, {first, second}))
+
     def test_unknown_output_is_not_zero_even_with_matching_digest(self):
         for response in ({}, {"status": "PASS", "forecast_candidates": []},
                          {"status": "READY", "forecast_candidates": [None]},

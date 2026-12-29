@@ -44,7 +44,18 @@ def output_summary(output):
     require(isinstance(forecasts, list) and all(isinstance(item, dict) for item in forecasts),
             "unknown forecast slots")
     # Count exact ID tokens once per response. A mention does not establish influence.
-    named = set(re.findall(r"\bEC-[0-9a-f]{20}\b", json.dumps(doc, ensure_ascii=False)))
+    # Search decoded values: serializing a newline would insert a literal 'n'
+    # just before an ID and hide its word boundary. Object keys are schema.
+    named = set()
+    pending = [doc]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+        elif isinstance(value, str):
+            named.update(re.findall(r"\bEC-[0-9a-f]{20}\b", value))
     return doc["status"], len(forecasts), named
 
 
