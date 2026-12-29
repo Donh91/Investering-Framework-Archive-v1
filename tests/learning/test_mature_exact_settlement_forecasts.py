@@ -135,6 +135,89 @@ class ExactSettlementMaturationTests(unittest.TestCase):
         self.assertEqual(binding["source_candle_close_utc"], ev["source_candle_close_utc"])
         self.assertFalse(binding["authority"]["scientific_skill_authority"])
 
+    def test_both_cli_layouts_keep_local_time_without_independent_admission(self):
+        # Exercise the two scheduled layouts offline, with a synthetic price response
+        # and a local clock sample. No fixture mode, network or production writes.
+        import os
+        from unittest.mock import patch
+
+        with patch.object(sys, "path", [str(ROOT), *sys.path]):
+            from scripts.learning import forecast_settlement_price_owner as owner
+            from scripts.experiments import experiment_lifecycle as lifecycle
+
+        fc = forecast()
+        fc["scientific_admission"] = {"status": "QUALIFIED_FOR_FORWARD_TEST"}
+        name = fc["forecast_id"] + ".json"
+        cutoff = "2026-08-15T14:02:50Z"
+        receipt = "2026-08-15T14:03:00.500000Z"
+        opened = owner.unix_ms(owner.last_closed_minute_open(owner.parse_dt(fc["outcome_due_utc"])))
+        payload = canon([[opened, "100", "103", "99", "102", "1", opened + 59999]])
+        for base, frozen, ev, raw, out, bindings in (
+            ("research/framework_memory", "forecast_memory", "settlement_evidence",
+             "settlement_raw", "outcome_memory", "settlement_bindings"),
+            ("research/api_agent/forecast_candidates", "FROZEN", "SETTLEMENT_EVIDENCE",
+             "SETTLEMENT_RAW", "MATURED", "SETTLEMENT_BINDINGS"),
+        ):
+            with self.subTest(root=base):
+                forecasts, evidence, raw_root, outputs, bound = (
+                    Path(base) / folder for folder in (frozen, ev, raw, out, bindings))
+                path = self.root / forecasts / "2026/08" / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(canon(fc))
+                args = ["owner", "--forecast-root", str(forecasts), "--output-root", str(evidence),
+                        "--raw-root", str(raw_root), "--now-utc", cutoff]
+                cmd = [sys.executable, str(WRAPPER), "--forecast-root", str(forecasts),
+                       "--settlement-evidence-root", str(evidence), "--output-root", str(outputs),
+                       "--binding-root", str(bound), "--repo-root", ".", "--max-evidence-lag-hours", "24"]
+                clock = owner.ResponseClock(owner.parse_dt(cutoff), lambda: owner.parse_dt(receipt))
+                with patch.object(sys, "argv", args), patch.object(owner, "ResponseClock", return_value=clock), \
+                        patch.object(owner, "fetch_bytes", return_value=payload) as fetch:
+                    cwd = Path.cwd()
+                    try:
+                        os.chdir(self.root)
+                        owner.main()
+                        owner.main()
+                    finally:
+                        os.chdir(cwd)
+                    fetch.assert_called_once()
+                # A receiver reading before local completion must publish nothing.
+                early = subprocess.run(cmd + ["--now-utc", "2026-08-15T14:03:00Z"],
+                                       cwd=self.root, capture_output=True, text=True)
+                self.assertNotEqual(early.returncode, 0)
+                self.assertIn("LOCAL_RESPONSE_CLOCK_INVALID", early.stdout)
+                for folder in (outputs, bound):
+                    self.assertFalse((self.root / folder / name).exists())
+                paths = [self.root / d / name for d in (evidence, outputs, bound)]
+                for expected in (1, 0):
+                    result = subprocess.run(cmd + ["--now-utc", "2026-08-15T14:05:00Z"],
+                                            cwd=self.root, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["bindings_created"], expected)
+                    if expected:
+                        first = [p.read_bytes() for p in paths]
+                    else:
+                        self.assertEqual([p.read_bytes() for p in paths], first)
+                record, outcome, binding = map(json.loads, first)
+                self.assertEqual(record["source_raw_path"], (raw_root / fc["forecast_id"] / "source.json").as_posix())
+                self.assertEqual(record["source_raw_sha256"], digest_bytes(payload))
+                self.assertEqual(binding["outcome_sha256"], digest(outcome))
+                self.assertEqual(binding["outcome_path"], (outputs / name).as_posix())
+                for item in (binding, outcome):
+                    self.assertEqual(item["evidence_path"], (evidence / name).as_posix())
+                    self.assertEqual(item["evidence_sha256"], digest(record))
+                for item in (record, binding):
+                    self.assertEqual(item["source_retrieved_at_utc"], receipt)
+                    self.assertIsNone(item["source_publication_lag_seconds"])
+                    self.assertEqual(item["local_response_v1"], {
+                        "batch_cutoff_utc": cutoff, "target_to_receipt_seconds": 86.5,
+                        "independent_receipt_utc": None})
+                lifecycle.validate_original_settlement_evidence(fc, record, self.root)
+                if base == "research/framework_memory":
+                    refusals = []
+                    self.assertFalse(lifecycle.outcome_bound_to_frozen_forecast(
+                        outcome, fc, self.root.resolve() / outputs, nonadmission=refusals))
+                    self.assertEqual(refusals, ["FORECAST_SOURCE_ANCHOR_REJECTED"])
+
     def timed_fixture(self):
         fc, ev, _ = self.write_valid_fixture()
         ev["source_publication_lag_seconds"] = None
