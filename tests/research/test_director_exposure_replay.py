@@ -17,11 +17,13 @@ def raw(obj):
     return json.dumps(obj, sort_keys=True).encode()
 
 
-def packet(tick, ids=range(30), changed=(), protected=(), drift=False):
+def packet(tick, ids=range(30), changed=(), protected=(), drift=False, increment=1,
+           contract="EXPERIMENT_OUTCOME_COUNTS_v2"):
     rows = [{"candidate_id": f"EC-{i:020x}", "state": replay.PRIORITY[i % 2] if i in protected
              else replay.PRIORITY[-1], "kind": "TEST", "title": "case",
-             "observation_count": 4, "matured_outcome_count": 1 + (i in changed)} for i in ids]
+             "observation_count": 4, "matured_outcome_count": 1 + (increment if i in changed else 0)} for i in ids]
     reg = raw({"contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
+               "outcome_count_contract": contract,
                "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "candidate_count": len(rows),
                "state_counts": Counter(row["state"] for row in rows), "candidates": rows,
                "generated_at_utc": f"2026-01-01T00:00:{tick:02d}Z"})
@@ -71,6 +73,16 @@ class DirectorExposureReplay(unittest.TestCase):
         self.assertEqual(result["shadow_unresolved"], 10)
         self.assertEqual(result["shadow_seen_later"], 0)
 
+    def test_superseded_value_is_unresolved_at_cutoff(self):
+        runs = [snap(0, ids=range(21), protected=range(20)),
+                snap(1, ids=range(21), protected=range(20), changed=(20,)),
+                snap(2, ids=range(21), protected=range(20), changed=(20,), increment=2)]
+        cutoff = replay.replay(runs)
+        self.assertEqual((cutoff["shadow_unresolved"], cutoff["shadow_outstanding"]), (1, 1))
+        later = replay.replay(runs + [snap(3, ids=range(21), changed=(20,), increment=2)])
+        self.assertEqual((later["shadow_unresolved"], later["shadow_seen_later"]), (1, 1))
+        self.assertEqual(later["shadow_outstanding"], 0)
+
     def test_refuse_mixed_bytes_and_projection(self):
         original = packet(1)
         for i in (0, 1, 3):
@@ -80,6 +92,11 @@ class DirectorExposureReplay(unittest.TestCase):
                 replay.snapshot(*mixed)
         with self.assertRaisesRegex(ValueError, "projection"):
             snap(1, drift=True)
+        for version in (None, "EXPERIMENT_OUTCOME_COUNTS_v1"):
+            with self.assertRaisesRegex(ValueError, "count contract"):
+                snap(1, contract=version)
+        with self.assertRaisesRegex(ValueError, "missing maturity"):
+            snap(1, changed=(0,), increment=-1)
         with self.assertRaisesRegex(ValueError, "identity"):
             snap(1, ids=[0, 0])
         with self.assertRaises(ValueError):

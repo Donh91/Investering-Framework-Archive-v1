@@ -40,7 +40,8 @@ def snapshot(registry, context, receipt, output):
     src, ctx, rec = (json.loads(raw, object_pairs_hook=_unique)
                      for raw in (registry, context, receipt))
     require(rec["task"] == "DAILY_DIRECTOR_SHADOW" and rec["contract"] == "API_AGENT_RECEIPT_v3"
-            and rec["status"] == "PASS" and rec["response_id"], "unconfirmed run")
+            and rec["status"] == "PASS" and isinstance(rec["response_id"], str)
+            and rec["response_id"].strip(), "unconfirmed run")
     require(rec["context_hash"] == sha256(context).hexdigest()
             and rec["output_hash"] == sha256(output).hexdigest(), "receipt mismatch")
     refs = [row for row in ctx["learning_context_provenance"] if row["field"] == "experiment_learning"]
@@ -51,6 +52,7 @@ def snapshot(registry, context, receipt, output):
     view = ctx["experiment_learning"]
     require(src["contract"] == "EXPERIMENT_LIFECYCLE_REGISTRY_v1"
             and src["authority"] == view["authority"] == "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "authority")
+    require(src.get("outcome_count_contract") == "EXPERIMENT_OUTCOME_COUNTS_v2", "count contract")
     rows = src["candidates"]
     require(isinstance(rows, list) and rows, "missing roster")
     indexed = {}
@@ -60,6 +62,7 @@ def snapshot(registry, context, receipt, output):
         require(isinstance(state, str) and state and
                 (not state.startswith("MATURED") or state in PRIORITY), "state")
         require(_integer(row["matured_outcome_count"]) and _integer(row["observation_count"]), "count")
+        require(state not in PRIORITY or row["matured_outcome_count"] > 0, "missing maturity")
         indexed[key] = row
     counts = Counter(row["state"] for row in rows)
     for owner in (src, view):
@@ -95,7 +98,8 @@ def replay(snapshots):
         # A departure is unresolved evidence, never a successful display.
         for key in list(pending):
             if key not in pool:
-                withdrawn += len(pending.pop(key))
+                pending.pop(key)
+                withdrawn += 1
         changes = {}
         if previous is not None:
             for key, count in pool.items():
@@ -106,7 +110,10 @@ def replay(snapshots):
                     changes[key] = "increase"
             for key, group in changes.items():
                 totals[group] += 1
-                pending.setdefault(key, []).append(runs)
+                # Only the latest count can still be displayed. Preserve queue age.
+                if key in pending:
+                    withdrawn += 1
+                pending[key] = (pending.get(key, (runs,))[0], runs)
         # Preserve every supported/negative slot. Oldest outstanding changes first.
         reserved = [k for k in actual if k not in pool]
         order = sorted(pool, key=lambda k: (pending[k][0] if k in pending else runs + 1, -pool[k], k))
@@ -118,20 +125,20 @@ def replay(snapshots):
         for key in shadow:
             if key in pending:
                 # A later count cannot establish visibility of a superseded value.
-                batch = pending.pop(key)
-                withdrawn += len(batch) - 1
-                resolved_later += int(batch[-1] < runs)
+                _, changed_at = pending.pop(key)
+                resolved_later += int(changed_at < runs)
         deferred += sum(key in pending for key in changes)
         slots += len(actual)
         runs += 1
         previous, last_time, last_stamp = rows, now, stamp
     require(runs >= 2, "no comparison")
+    require(deferred == resolved_later + withdrawn + len(pending), "unbalanced deferrals")
     return {
         "runs": runs, "slots_per_lane": slots, "unique": {k: len(v) for k, v in seen.items()},
         "changes": {g: totals[g] for g in groups},
         "immediate": {k: {g: c[g] for g in groups} for k, c in hits.items()},
         "shadow_deferred": deferred, "shadow_seen_later": resolved_later,
-        "shadow_outstanding": sum(map(len, pending.values())), "shadow_unresolved": withdrawn,
+        "shadow_outstanding": len(pending), "shadow_unresolved": withdrawn,
         "decision_quality": "UNKNOWN", "economic_effect": "UNKNOWN",
     }
 
