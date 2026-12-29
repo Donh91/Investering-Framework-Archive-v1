@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-29T11:35:26Z",
+  "generated_at_utc": "2026-12-29T13:03:50Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,27 +15,32 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Both workflows have only a one-run failure streak; the supplied data does not establish a persistent defect.",
-      "No job or step logs, error messages, or dependency-health details are supplied, so a shared dependency failure or code defect is unconfirmed."
+      "Both workflows have failure_streak=1; the supplied data does not establish a persistent failure.",
+      "The workflows use different write-target classes (DIRECT_MAIN and BRANCH_ONLY), so a shared write-path failure is not demonstrated.",
+      "No job-level logs, error messages, or failure-step details are supplied to identify a dependency failure or code defect."
     ],
     "evidence_for": [
-      "Both scheduled workflows have a latest run marked failed and a recent failure count of 2.",
-      "Both items name the existing writer group as framework-main-writer; their existing remediation state is OBSERVED."
+      "Both workflows report LATEST_RUN_FAILED and recent_failure_count=2.",
+      "Each failure already has an OBSERVED remediation record; preserve that state and do not create duplicate remediation.",
+      "Both records name framework-main-writer as the existing writer group."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Batch as two failed scheduled runs for follow-up by the existing framework-main-writer owner; the available evidence is insufficient to establish a common cause.",
-      "For each workflow, classify the cause as undetermined pending run-level failure details. A transient execution issue is possible, but neither transient noise nor a persistent defect is established."
+      "Batch these as two routine latest-run failures for first-pass inspection; available evidence is insufficient to classify either as transient noise, dependency failure, or code defect.",
+      "For cycle-navigator-weekly-publication.yml, failure class is undetermined. A single-failure streak leaves transient execution noise possible, but the two recent failures warrant checking the run details.",
+      "For shadow-registry-weekly.yml, failure class is undetermined. A single-failure streak leaves transient execution noise possible, but the two recent failures warrant checking the run details.",
+      "The existing framework-main-writer group should inspect both workflows next; the evidence does not establish a common cause."
     ],
     "status": "DEGRADED",
-    "summary": "Two scheduled workflows failed. Triage is limited by absent job-level evidence; keep their existing OBSERVED remediation states unchanged. The existing framework-main-writer group should inspect the failed runs next.",
+    "summary": "Two scheduled workflows have latest-run failures and existing OBSERVED remediation. Batch for inspection by framework-main-writer; do not infer a shared cause or escalate remediation authority from the supplied summary alone.",
     "uncertainties": [
-      "Failure logs, failed job and step names, and error messages are absent for both runs.",
-      "No evidence identifies a shared dependency, distinguishes transient execution noise from a code defect, or confirms whether the two failures are related."
+      "Missing job and step logs, error messages, and failure timestamps prevent distinguishing transient execution noise from missing evidence, dependency failure, or likely code defect.",
+      "The meaning and time window of recent_failure_count=2 are not provided.",
+      "No more specific existing owner than writer_group is supplied."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "e5dd2c6e4fcb03e8d5486a0c260255bc757bbc96808fd42f66d8f7d96ef8d729",
+  "plan_fingerprint": "0a485e3fed3854c23d460e4f4b9f1d14ab6d3e7dda94d1524ee18b97d133e98b",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 1,
@@ -49,5 +54,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-29T00:43:30.936582Z"
+  "source_health_generated_at_utc": "2026-12-29T12:55:34.480445Z"
 }
