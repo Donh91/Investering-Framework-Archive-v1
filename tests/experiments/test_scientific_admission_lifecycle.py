@@ -112,6 +112,114 @@ def run(repo: Path, output: dict, captured: str = "2026-08-23T20:00:00Z", files:
     return json.loads(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout)
 
 
+class RegistryProjectionTest(unittest.TestCase):
+    def test_existing_admission_corpus_matches_director_projection(self):
+        # Exercise the checked-out admission versions, even when the last
+        # operations run already dropped the fields in the lifecycle snapshot.
+        from rebuild_experiment_registry import bind_admissions
+
+        root = REPO / "research/experiment_lifecycle"
+        published = json.loads((root / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json").read_bytes())
+        rows = [{"candidate_id": item["candidate_id"]} for item in reversed(published["candidates"])]
+        value = {"candidate_count": len(rows), "candidates": rows, "rules": {}}
+        bind_admissions(value, root)
+        expected = {r["candidate_id"]: (r["status"], r["semantic_fingerprint"])
+                    for r in published["candidates"]}
+        self.assertEqual(len(expected), len(rows))
+        self.assertEqual({r["candidate_id"]: (r["scientific_admission_status"], r["semantic_fingerprint"])
+                          for r in rows}, expected)
+        print("Verified frozen admission projections:", len(rows))
+
+
+class RegistryRebuildTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        self.root = self.repo / "research/experiment_lifecycle"
+        self.memory = self.repo / "research/framework_memory"
+        self.output = self.root / "LATEST_EXPERIMENT_REGISTRY.json"
+        self.summary = self.root / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"
+        run(self.repo, {"forecast_candidates": [], "experiment_candidates": [pair("Pair A"), pair("Pair B")]})
+        self.before = self.output.read_bytes()
+
+    def rebuild(self, *, reject=False):
+        result = subprocess.run([
+            sys.executable, str(SCRIPT.with_name("rebuild_experiment_registry.py")),
+            "--candidate-root", "research/experiment_lifecycle/candidates",
+            "--observation-root", "research/experiment_lifecycle/observations",
+            "--forecast-root", "research/framework_memory/forecast_memory",
+            "--outcome-root", "research/framework_memory/outcome_memory",
+            "--receipt-root", "research/experiment_lifecycle/receipts",
+            "--output", "research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json",
+        ], cwd=self.repo, capture_output=True, text=True)
+        if reject:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("rebuild_admission", result.stderr)
+            self.assertEqual(self.output.read_bytes(), self.before)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(self.output.read_bytes())
+
+    def test_director_rebuild_parity_across_maturation_and_replay(self):
+        original = json.loads(self.before)
+        admissions = self.summary.read_bytes()
+        self.assertEqual({r["scientific_admission_status"] for r in original["candidates"]},
+                         {module.QUALIFIED, "SEMANTIC_DUPLICATE_KEEP_SHADOW"})
+        # The old CLI serialized base.registry directly. It cannot satisfy this comparison.
+        rebuilt = self.rebuild()
+        self.assertEqual(rebuilt, {**original, "generated_at_utc": rebuilt["generated_at_utc"]})
+        forecast = next(r for r in original["candidates"] if r["forecast_ids"])
+        self.assertEqual(forecast["state"], "WAITING_FOR_MATURITY")
+        outcome = self.memory / "outcome_memory/matured.json"
+        outcome.parent.mkdir(parents=True, exist_ok=True)
+        outcome.write_bytes(canonical({"contract": "MATURED_OUTCOME_v3", "status": "MATURED",
+                                       "forecast_id": forecast["forecast_ids"][0]}))
+        after = self.rebuild()
+        row = next(r for r in after["candidates"] if r["candidate_id"] == forecast["candidate_id"])
+        self.assertEqual(row["state"], "MATURED_INCONCLUSIVE")
+        self.assertEqual(row["scientific_score_eligible_outcome_count"], 0)
+        for key in ("scientific_admission_status", "semantic_fingerprint"):
+            self.assertEqual(row[key], forecast[key])
+        repeated = self.rebuild()
+        self.assertEqual(repeated, {**after, "generated_at_utc": repeated["generated_at_utc"]})
+        self.assertEqual(self.summary.read_bytes(), admissions)
+
+    def test_missing_summary_or_frozen_record_preserves_output(self):
+        saved = self.summary.read_bytes()
+        self.summary.unlink()
+        self.rebuild(reject=True)
+        self.summary.write_bytes(saved)
+        next((self.root / "admission").rglob("*.json")).unlink()
+        self.rebuild(reject=True)
+
+    def test_stale_or_ambiguous_summary_preserves_output(self):
+        saved = self.summary.read_bytes()
+        for field in ("candidate_id", "status", "semantic_fingerprint"):
+            with self.subTest(field=field):
+                value = json.loads(saved)
+                first, second = value["candidates"]
+                first[field] = "0" * 64 if field == "semantic_fingerprint" else second[field]
+                self.summary.write_bytes(canonical(value))
+                self.rebuild(reject=True)
+        self.summary.write_bytes(b'{"candidate_count":2,' + saved[1:])
+        self.rebuild(reject=True)
+
+    def test_candidate_substitution_at_equal_count_preserves_output(self):
+        path = next((self.root / "candidates").rglob("*.json"))
+        candidate = json.loads(path.read_bytes())
+        candidate["candidate_id"] = "EC-" + "0" * 20
+        path.write_bytes(canonical(candidate))
+        self.rebuild(reject=True)
+
+    def test_frozen_semantics_must_match_fingerprint(self):
+        path = next((self.root / "admission").rglob("*.json"))
+        frozen = json.loads(path.read_bytes())
+        frozen["semantic_spec"] = {}
+        path.write_bytes(canonical(frozen))
+        self.rebuild(reject=True)
+
+
 class ScientificAdmissionLifecycleTest(unittest.TestCase):
     def test_semantic_duplicate_is_kept_shadow_and_does_not_receive_forward_execution(self):
         with tempfile.TemporaryDirectory() as td:
