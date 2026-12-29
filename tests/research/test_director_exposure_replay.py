@@ -1,0 +1,111 @@
+"""Offline exposure checks. No dates, outcomes or examples are written to the archive."""
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts.api_agent.augment_director_learning_context import experiment_learning
+from scripts.research import director_exposure_replay as replay
+
+TIP = "1580191fe598a1173ab3f66c2bd95860ddc81e97"
+
+
+def raw(obj):
+    return json.dumps(obj, sort_keys=True).encode()
+
+
+def packet(tick, ids=range(30), changed=(), protected=(), drift=False):
+    rows = [{"candidate_id": f"EC-{i:020x}", "state": replay.PRIORITY[i % 2] if i in protected
+             else replay.PRIORITY[-1], "kind": "TEST", "title": "case",
+             "observation_count": 4, "matured_outcome_count": 1 + (i in changed)} for i in ids]
+    reg = raw({"contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
+               "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "candidate_count": len(rows),
+               "state_counts": Counter(row["state"] for row in rows), "candidates": rows,
+               "generated_at_utc": f"2026-01-01T00:00:{tick:02d}Z"})
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "registry.json"
+        path.write_bytes(reg)
+        examples = experiment_learning(path)
+    if drift:
+        examples["decision_relevant_matured_examples"].reverse()
+    ctx = raw({"experiment_learning": examples, "learning_context_provenance": [
+        {"field": "experiment_learning", "path": replay.REGISTRY, "sha256": hashlib.sha256(reg).hexdigest()}]})
+    out = b"{}"
+    receipt = raw({"contract": "API_AGENT_RECEIPT_v3", "task": "DAILY_DIRECTOR_SHADOW",
+                   "status": "PASS", "response_id": "test", "created_unix": 1767225600 + tick,
+                   "context_hash": hashlib.sha256(ctx).hexdigest(), "output_hash": hashlib.sha256(out).hexdigest()})
+    return reg, ctx, receipt, out
+
+
+def snap(*args, **kwargs):
+    return replay.snapshot(*packet(*args, **kwargs))
+
+
+class DirectorExposureReplay(unittest.TestCase):
+    def test_priority_and_deferred_at_cutoff(self):
+        before = snap(0)
+        after = snap(1, changed=range(28), protected=(28, 29))
+        result = replay.replay([before, after])
+        self.assertEqual(result["immediate"]["shadow"]["increase"], 18)
+        self.assertEqual(result["shadow_outstanding"], 10)
+        self.assertEqual(result["decision_quality"], "UNKNOWN")
+        self.assertEqual(result["economic_effect"], "UNKNOWN")
+        next_run = snap(2, changed=range(28), protected=(28, 29))
+        result = replay.replay([before, after, next_run])
+        self.assertEqual(result["shadow_seen_later"], 10)
+        self.assertEqual(result["shadow_outstanding"], 0)
+        self.assertEqual(result["changes"], {"increase": 28, "entry": 0})
+
+    def test_new_entry_is_not_a_known_delta(self):
+        result = replay.replay([snap(0), snap(1, ids=range(31), changed=(29,))])
+        self.assertEqual(result["changes"], {"increase": 1, "entry": 1})
+        self.assertEqual(result["immediate"]["actual"], {"increase": 0, "entry": 0})
+        self.assertEqual(result["immediate"]["shadow"], result["changes"])
+
+    def test_unshown_values_remain_unresolved(self):
+        result = replay.replay([snap(0), snap(1, changed=range(30)),
+                                snap(2, changed=range(30), protected=range(20, 30))])
+        self.assertEqual(result["shadow_unresolved"], 10)
+        self.assertEqual(result["shadow_seen_later"], 0)
+
+    def test_refuse_mixed_bytes_and_projection(self):
+        original = packet(1)
+        for i in (0, 1, 3):
+            mixed = list(original)
+            mixed[i] += b" "
+            with self.assertRaises(ValueError):
+                replay.snapshot(*mixed)
+        with self.assertRaisesRegex(ValueError, "projection"):
+            snap(1, drift=True)
+        with self.assertRaisesRegex(ValueError, "identity"):
+            snap(1, ids=[0, 0])
+        with self.assertRaises(ValueError):
+            replay._unique([("count", 1), ("count", 2)])
+        self.assertFalse(replay._integer(True))
+
+    def test_unsafe_history_is_not_zero(self):
+        before = snap(1, changed=(29,))
+        for bad in [before, snap(2), snap(2, ids=range(29))]:
+            with self.assertRaises(ValueError):
+                replay.replay([before, bad])
+        with self.assertRaises(ValueError):
+            replay.replay([before])
+        with self.assertRaises(ValueError):
+            list(replay.history("main", 60))
+
+    def test_frozen_sixty_publications_in_full_checkout(self):
+        # The existing full-suite job checks out complete history. Allow offline source tarballs.
+        if subprocess.run(["git", "cat-file", "-e", TIP + "^{commit}"],
+                          capture_output=True).returncode:
+            self.skipTest("historical Director publications not installed")
+        report = replay.replay(replay.history(TIP, 60))
+        self.assertEqual((report["runs"], report["slots_per_lane"]), (60, 1200))
+        self.assertEqual(report["unique"], {"actual": 23, "shadow": 283})
+        self.assertEqual(report["changes"], {"increase": 155, "entry": 126})
+        self.assertEqual(report["immediate"], {"actual": {"increase": 17, "entry": 3},
+                                              "shadow": {"increase": 155, "entry": 104}})
+        self.assertEqual((report["shadow_deferred"], report["shadow_seen_later"]), (22, 22))
+        self.assertEqual((report["shadow_outstanding"], report["shadow_unresolved"]), (0, 0))

@@ -1,0 +1,165 @@
+"""Read-only comparison of archived Director examples. No live imports or model calls.
+
+Run from a full checkout: python -m scripts.research.director_exposure_replay TIP COUNT
+TIP is a pinned publication commit. COUNT is the number of consecutive archived runs.
+Reject gaps and mismatched snapshots instead of inferring the population from examples.
+"""
+from collections import Counter
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+import re
+import subprocess
+import sys
+
+REGISTRY = "research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json"
+ROOT = "research/api_agent/outputs/daily/"
+PRIORITY = ("MATURED_SUPPORTED", "MATURED_NOT_SUPPORTED", "MATURED_INCONCLUSIVE")
+FIELDS = ("candidate_id", "state", "kind", "title", "matured_outcome_count", "observation_count")
+LIMIT = 20
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def _unique(pairs):
+    result = dict(pairs)
+    require(len(pairs) == len(result), "duplicate JSON key")
+    return result
+
+
+def _integer(value):
+    return type(value) is int and value >= 0
+
+
+def snapshot(registry, context, receipt, output):
+    """Verify archived bytes and reproduce the visible order independently."""
+    src, ctx, rec = (json.loads(raw, object_pairs_hook=_unique)
+                     for raw in (registry, context, receipt))
+    require(rec["task"] == "DAILY_DIRECTOR_SHADOW" and rec["contract"] == "API_AGENT_RECEIPT_v3"
+            and rec["status"] == "PASS" and rec["response_id"], "unconfirmed run")
+    require(rec["context_hash"] == sha256(context).hexdigest()
+            and rec["output_hash"] == sha256(output).hexdigest(), "receipt mismatch")
+    refs = [row for row in ctx["learning_context_provenance"] if row["field"] == "experiment_learning"]
+    require(len(refs) == 1 and refs[0]["path"] == REGISTRY
+            and refs[0]["sha256"] == sha256(registry).hexdigest(), "wrong input generation")
+    stamp = datetime.strptime(src["generated_at_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    require(_integer(rec["created_unix"]) and stamp.timestamp() <= rec["created_unix"], "future input")
+    view = ctx["experiment_learning"]
+    require(src["contract"] == "EXPERIMENT_LIFECYCLE_REGISTRY_v1"
+            and src["authority"] == view["authority"] == "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "authority")
+    rows = src["candidates"]
+    require(isinstance(rows, list) and rows, "missing roster")
+    indexed = {}
+    for row in rows:
+        key, state = row["candidate_id"], row["state"]
+        require(re.fullmatch(r"EC-[0-9a-f]{20}", key) and key not in indexed, "candidate identity")
+        require(isinstance(state, str) and state and
+                (not state.startswith("MATURED") or state in PRIORITY), "state")
+        require(_integer(row["matured_outcome_count"]) and _integer(row["observation_count"]), "count")
+        indexed[key] = row
+    counts = Counter(row["state"] for row in rows)
+    for owner in (src, view):
+        require(_integer(owner["candidate_count"]) and owner["candidate_count"] == len(indexed)
+                and owner["state_counts"] == dict(counts)
+                and all(_integer(v) for v in owner["state_counts"].values()), "incomplete roster")
+    ranked = [key for state in PRIORITY for key in sorted(indexed) if indexed[key]["state"] == state]
+    actual = ranked[:LIMIT]
+    projected = [{field: indexed[key][field] for field in FIELDS} for key in actual]
+    require(json.dumps(projected, sort_keys=True) ==
+            json.dumps(view["decision_relevant_matured_examples"], sort_keys=True), "projection drift")
+    return rec["created_unix"], stamp, indexed, actual
+
+
+def replay(snapshots):
+    """First run is a baseline. Each count increase is one changed candidate per run."""
+    last_time = previous = last_stamp = None
+    pending = {}
+    groups = ("increase", "entry")
+    totals = Counter()
+    seen = {"actual": set(), "shadow": set()}
+    hits = {lane: Counter() for lane in seen}
+    runs = slots = deferred = resolved_later = withdrawn = 0
+    for now, stamp, rows, actual in snapshots:
+        if previous is not None:
+            require(now > last_time and stamp >= last_stamp, "clock reversal or repeat")
+            require(previous.keys() <= rows.keys(), "missing candidates")
+            require(stamp != last_stamp or previous == rows, "generation changed at fixed time")
+            require(all(rows[key]["matured_outcome_count"] >= old["matured_outcome_count"]
+                        for key, old in previous.items()), "count reversal")
+        pool = {key: row["matured_outcome_count"] for key, row in rows.items()
+                if row["state"] == PRIORITY[-1]}
+        # A departure is unresolved evidence, never a successful display.
+        for key in list(pending):
+            if key not in pool:
+                withdrawn += len(pending.pop(key))
+        changes = {}
+        if previous is not None:
+            for key, count in pool.items():
+                old = previous.get(key)
+                if old is None or old["state"] != PRIORITY[-1]:
+                    changes[key] = "entry"
+                elif count > old["matured_outcome_count"]:
+                    changes[key] = "increase"
+            for key, group in changes.items():
+                totals[group] += 1
+                pending.setdefault(key, []).append(runs)
+        # Preserve every supported/negative slot. Oldest outstanding changes first.
+        reserved = [k for k in actual if k not in pool]
+        order = sorted(pool, key=lambda k: (pending[k][0] if k in pending else runs + 1, -pool[k], k))
+        shadow = (reserved + order)[:LIMIT]
+        require(len(shadow) == len(actual), "slot count drift")
+        for lane, ids in (("actual", actual), ("shadow", shadow)):
+            seen[lane].update(ids)
+            hits[lane].update(changes[key] for key in ids if key in changes)
+        for key in shadow:
+            if key in pending:
+                # A later count cannot establish visibility of a superseded value.
+                batch = pending.pop(key)
+                withdrawn += len(batch) - 1
+                resolved_later += int(batch[-1] < runs)
+        deferred += sum(key in pending for key in changes)
+        slots += len(actual)
+        runs += 1
+        previous, last_time, last_stamp = rows, now, stamp
+    require(runs >= 2, "no comparison")
+    return {
+        "runs": runs, "slots_per_lane": slots, "unique": {k: len(v) for k, v in seen.items()},
+        "changes": {g: totals[g] for g in groups},
+        "immediate": {k: {g: c[g] for g in groups} for k, c in hits.items()},
+        "shadow_deferred": deferred, "shadow_seen_later": resolved_later,
+        "shadow_outstanding": sum(map(len, pending.values())), "shadow_unresolved": withdrawn,
+        "decision_quality": "UNKNOWN", "economic_effect": "UNKNOWN",
+    }
+
+
+def _git(*args):
+    return subprocess.check_output(["git", "--no-replace-objects", *args], timeout=30,
+                                   env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+
+
+def history(tip, count):
+    require(re.fullmatch("[0-9a-f]{40}", tip) and 2 <= count <= 100, "pin and count required")
+    revisions = _git("rev-list", "--first-parent", "--max-count=" + str(count),
+                     tip, "--", ROOT).decode().splitlines()
+    require(len(revisions) == count and revisions[0] == tip, "incomplete history or wrong tip")
+    for rev in reversed(revisions):
+        names = _git("diff-tree", "-r", "--no-commit-id", "--name-only",
+                     rev + "^", rev, "--", ROOT).decode().splitlines()
+        paths = [s for s in names if re.fullmatch(ROOT + r"\d{4}/\d\d/\d\d/\d{6}/context\.json", s)]
+        require(len(paths) == 1, "ambiguous publication")
+        prefix = rev + ":" + paths[0].removesuffix("context.json")
+        yield snapshot(_git("show", rev + "^:" + REGISTRY), _git("show", prefix + "context.json"),
+                       _git("show", prefix + "DAILY_DIRECTOR_RECEIPT.json"),
+                       _git("show", prefix + "DAILY_DIRECTOR_OUTPUT.json"))
+
+
+if __name__ == "__main__":
+    try:
+        report = replay(history(sys.argv[1], int(sys.argv[2])))
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, subprocess.SubprocessError):
+        sys.exit("UNAVAILABLE: missing or inconsistent Director archive")
+    print(json.dumps(report, sort_keys=True))
