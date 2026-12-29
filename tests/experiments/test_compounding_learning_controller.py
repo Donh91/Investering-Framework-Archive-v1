@@ -325,10 +325,11 @@ class CompoundingLearningControllerTest(unittest.TestCase):
                 "candidates": [{**identity, "status": status} for identity in ids],
             }))
             producer = root / "scripts/experiments/unified_experimental_adjudication.py"
-            subprocess.run([sys.executable, str(producer), "--lifecycle-registry", str(source),
+            produce = [sys.executable, str(producer), "--lifecycle-registry", str(source),
                             "--admission-registry", str(admission), "--output", str(weekly),
                             "--shadow-registry", str(root / "absent"),
-                            "--shared-row-latest", str(root / "absent")], check=True)
+                            "--shared-row-latest", str(root / "absent")]
+            subprocess.run(produce, check=True)
             out = json.loads(weekly.read_text())
             state_path = base / "STATE.json"
             reader = root / "scripts/research/compounding_learning_controller.py"
@@ -366,11 +367,11 @@ class CompoundingLearningControllerTest(unittest.TestCase):
                 row["scientific_score_nonadmission_counts_v1"] = {reason: 1}
             saved = source.read_text()
             source.write_text(json.dumps(lifecycle))
-            self.assertEqual(run()[field], {"status": "STALE_OR_INCONSISTENT"})
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
             source.write_text(saved)
             out[field]["first_refusal_outcome_counts"][first] = True
             weekly.write_text(json.dumps(out))
-            self.assertEqual(run()[field], {"status": "STALE_OR_INCONSISTENT"})
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
             out[field]["first_refusal_outcome_counts"][first] = 1
             out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-08T00:00:00Z"
             weekly.write_text(json.dumps(out))
@@ -386,10 +387,31 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-02T00:00:00Z"
             weekly.write_text(json.dumps(out))
             rewind = run()
-            self.assertEqual(rewind[field], {"status": "STALE_OR_INCONSISTENT"})
+            self.assertEqual(rewind[field]["status"], "STALE_OR_INCONSISTENT")
             self.assertEqual(rewind["adjudication_generated_at_utc"], refreshed["adjudication_generated_at_utc"])
             self.assertEqual(subprocess.run(check).returncode, 1)
             self.assertIn("COMPOUNDING_LEARNING_ADJUDICATION_DRIFT", json.loads(health.read_text())["blockers"])
+            # A newly available candidate file causes a coverage-only state write.
+            # It must not turn a replay into a new current diagnostic on the next run.
+            spec = {"kind": "FORECAST_TEST", "target_metric_path": "x", "target_direction": "RANGE",
+                    "novelty_reason": "Y", "target_unit_contract_version": "v2", "components": []}
+            cid = ids[0]["candidate_id"]
+            path = exp / "candidates" / (cid + ".json")
+            path.parent.mkdir()
+            path.write_text(json.dumps({"contract": "EXPERIMENT_CANDIDATE_v1", "candidate_id": cid, "spec": spec}))
+            for _ in range(2):
+                rejected = run()
+                self.assertNotEqual(rejected["coarse_family_coverage"], before["coarse_family_coverage"])
+                self.assertEqual(rejected[field]["status"], "STALE_OR_INCONSISTENT")
+                self.assertNotIn("first_refusal_outcome_counts", rejected[field])
+                self.assertEqual(rejected[field]["last_reconciled"]["adjudication_generated_at_utc"],
+                                 refreshed["adjudication_generated_at_utc"])
+            # A newly rebuilt weekly file with different inputs at the old registry
+            # timestamp must not displace the previously reconciled source binding.
+            source.write_text(json.dumps(lifecycle))
+            subprocess.run(produce, check=True)
+            self.assertEqual(json.loads(weekly.read_text())[field]["status"], "RECONCILED")
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
             self.assertEqual(other_files(), original)
 
     def test_policy_firewall_fails_closed(self):

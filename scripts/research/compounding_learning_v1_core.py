@@ -941,17 +941,29 @@ def _persist_event_append_only(event):
 
 def _weekly_diagnostic(registry, admission, adjudication, previous, as_of):
     """Report aggregates only after matching the two inputs used for this run."""
-    reported = adjudication.get("nonadmission_diagnostic_v1")
-    if not isinstance(reported, dict) or reported.get("status") != "RECONCILED":
+    # A coverage or product refresh may independently rewrite STATE. Carry only
+    # the last reconciled source binding across such writes, never its totals.
+    field = "nonadmission_diagnostic_v1"
+    old = previous.get(field, {})
+    if not isinstance(old, dict):
         return {"status": "UNAVAILABLE"}
+    bound = old if old.get("status") == "RECONCILED" else old.get("last_reconciled", {})
+    keys = ("adjudication_generated_at_utc", "registry_generated_at_utc", "inputs_sha256")
+    if not isinstance(bound, dict) or (bound and not all(isinstance(bound.get(k), str) for k in keys)):
+        return {"status": "UNAVAILABLE"}
+    carry = {"last_reconciled": {k: bound[k] for k in keys}} if bound else {}
+    stale = {"status": "STALE_OR_INCONSISTENT", **carry}
+    reported = adjudication.get(field)
+    if not isinstance(reported, dict) or reported.get("status") != "RECONCILED":
+        return {"status": "UNAVAILABLE", **carry}
     stamp = _dt(adjudication.get("generated_at_utc"))
     prior = _dt(previous.get("adjudication_generated_at_utc"))
     if stamp is None or stamp > as_of or (prior is not None and stamp < prior):
-        return {"status": "STALE_OR_INCONSISTENT"}
+        return stale
     summary = adjudication.get("summary")
     if (not isinstance(summary, dict) or type(summary.get("candidate_count")) is not int
             or summary["candidate_count"] != reported.get("registry_candidate_count")):
-        return {"status": "STALE_OR_INCONSISTENT"}
+        return stale
 
     # Use the producer's contract after the ordinary input and authority checks.
     sys.path.insert(0, str(ROOT / "scripts" / "experiments"))
@@ -964,7 +976,14 @@ def _weekly_diagnostic(registry, admission, adjudication, previous, as_of):
     )
     # Python equality treats True and 1 as equal, even inside nested counters.
     if json.dumps(expected, sort_keys=True) != json.dumps(reported, sort_keys=True):
-        return {"status": "STALE_OR_INCONSISTENT"}
+        return stale
+    if bound:
+        old_week = _dt(bound["adjudication_generated_at_utc"])
+        old_source = _dt(bound["registry_generated_at_utc"])
+        source = _dt(expected["registry_generated_at_utc"])
+        if (old_week is None or old_source is None or source is None or stamp < old_week or source < old_source
+                or ((stamp == old_week or source == old_source) and expected["inputs_sha256"] != bound["inputs_sha256"])):
+            return stale
     return {k: v for k, v in expected.items() if k != "first_refusals_by_candidate"}
 
 
