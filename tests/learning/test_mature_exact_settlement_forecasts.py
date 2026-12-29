@@ -186,6 +186,14 @@ class ExactSettlementMaturationTests(unittest.TestCase):
             self.assertFalse((self.outcomes / (fc["forecast_id"] + ".json")).exists())
             self.assertFalse((self.bindings / (fc["forecast_id"] + ".json")).exists())
 
+    def test_malformed_legacy_lag_is_not_a_valid_clock(self):
+        fc, ev, _ = self.write_valid_fixture()
+        for invalid in (False, "86", [], -1):
+            ev["source_publication_lag_seconds"] = invalid
+            self.replace_evidence(ev)
+            self.assertIn("LOCAL_RESPONSE_MISSING", self.run_wrapper().stdout)
+            self.assertFalse((self.outcomes / (fc["forecast_id"] + ".json")).exists())
+
     def test_future_or_unbound_response_rejected(self):
         fc, ev = self.timed_fixture()
         path = self.replace_evidence(ev)

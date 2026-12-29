@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -86,7 +87,8 @@ def _response_time(value: str) -> datetime:
 
 def validate_response(evidence: dict[str, Any], due: datetime, as_of: datetime | None) -> None:
     if "local_response_v1" not in evidence:
-        if evidence.get("source_publication_lag_seconds") is None:
+        legacy = evidence.get("source_publication_lag_seconds")
+        if type(legacy) not in (int, float) or not 0 <= legacy < math.inf:
             raise ValueError("LOCAL_RESPONSE_MISSING")
         return  # Historical numeric lag belongs to the original batch clock.
     clock = evidence["local_response_v1"]

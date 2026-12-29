@@ -307,8 +307,9 @@ def run_one(forecast_path: Path, output_root: Path, raw_root: Path, now: datetim
         if existing.get("forecast_sha256") != digest(forecast) or existing.get("contract") != EVIDENCE_CONTRACT:
             raise RuntimeError(f"EVIDENCE_COLLISION:{forecast['forecast_id']}")
         return "DUPLICATE_NOOP"
-    # Keep fixtures deterministic and never label a fixture read as a live response.
-    clock = None if fixture_dir is not None else (response_clock or ResponseClock(now))
+    # Only the live CLI supplies a shared clock. The historical replay owner calls
+    # run_one directly and must retain the original as-of semantics.
+    clock = response_clock if fixture_dir is None else None
     if clock is not None and clock.cutoff != now:
         raise SettlementSourceError("RESPONSE_CLOCK_CUTOFF_MISMATCH")
     payload, url, obs = source_observation(spec, target, fixture_dir, response_clock=clock)
