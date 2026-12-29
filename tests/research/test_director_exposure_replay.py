@@ -79,9 +79,17 @@ class DirectorExposureReplay(unittest.TestCase):
                 snap(2, ids=range(21), protected=range(20), changed=(20,), increment=2)]
         cutoff = replay.replay(runs)
         self.assertEqual((cutoff["shadow_unresolved"], cutoff["shadow_outstanding"]), (1, 1))
-        later = replay.replay(runs + [snap(3, ids=range(21), changed=(20,), increment=2)])
+        # Releasing all 20 protected rows also creates 20 entries. The older
+        # count uses one slot, leaving exactly one new entry for the next run.
+        runs.append(snap(3, ids=range(21), changed=(20,), increment=2))
+        later = replay.replay(runs)
         self.assertEqual((later["shadow_unresolved"], later["shadow_seen_later"]), (1, 1))
-        self.assertEqual(later["shadow_outstanding"], 0)
+        self.assertEqual(later["changes"], {"increase": 2, "entry": 20})
+        self.assertEqual(later["immediate"]["shadow"], {"increase": 0, "entry": 19})
+        self.assertEqual(later["shadow_outstanding"], 1)
+        final = replay.replay(runs + [snap(4, ids=range(21), changed=(20,), increment=2)])
+        self.assertEqual((final["shadow_unresolved"], final["shadow_seen_later"]), (1, 2))
+        self.assertEqual((final["shadow_deferred"], final["shadow_outstanding"]), (3, 0))
 
     def test_refuse_mixed_bytes_and_projection(self):
         original = packet(1)
