@@ -324,18 +324,22 @@ class CompoundingLearningControllerTest(unittest.TestCase):
                 "authority": "RESEARCH_ONLY_NON_CANONICAL",
                 "candidates": [{**identity, "status": status} for identity in ids],
             }))
-            producer = root / "scripts/experiments/unified_experimental_adjudication.py"
-            produce = [sys.executable, str(producer), "--lifecycle-registry", str(source),
-                            "--admission-registry", str(admission), "--output", str(weekly),
-                            "--shadow-registry", str(root / "absent"),
-                            "--shared-row-latest", str(root / "absent")]
-            subprocess.run(produce, check=True)
+
+            def produce():
+                subprocess.run([
+                    sys.executable, "scripts/experiments/unified_experimental_adjudication.py",
+                    "--lifecycle-registry", str(source), "--admission-registry", str(admission),
+                    "--output", str(weekly), "--shadow-registry", str(root / "absent"),
+                    "--shared-row-latest", str(root / "absent"),
+                ], cwd=root, check=True)
+
+            produce()
             out = json.loads(weekly.read_text())
             state_path = base / "STATE.json"
-            reader = root / "scripts/research/compounding_learning_controller.py"
 
             def run(*extra):
-                subprocess.run([sys.executable, str(reader), *extra], check=True)
+                subprocess.run([sys.executable, "scripts/research/compounding_learning_controller.py", *extra],
+                               cwd=root, check=True)
                 return json.loads(state_path.read_text())
 
             def other_files():
@@ -380,16 +384,21 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             self.assertEqual(refreshed["adjudication_generated_at_utc"], out["generated_at_utc"])
             self.assertEqual(refreshed["evidence_fingerprint"], before["evidence_fingerprint"])
             health = root / "health.json"
-            check = [sys.executable, str(repo / "scripts/health/build_compounding_learning_health.py"),
-                     "--repo-root", str(root), "--output", str(health)]
-            subprocess.run(check, check=True)
+
+            def run_health():
+                return subprocess.run([
+                    sys.executable, "scripts/health/build_compounding_learning_health.py",
+                    "--repo-root", str(root), "--output", str(health),
+                ], cwd=repo).returncode
+
+            self.assertEqual(run_health(), 0)
             self.assertEqual(json.loads(health.read_text())["status"], "PASS")
             out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-02T00:00:00Z"
             weekly.write_text(json.dumps(out))
             rewind = run()
             self.assertEqual(rewind[field]["status"], "STALE_OR_INCONSISTENT")
             self.assertEqual(rewind["adjudication_generated_at_utc"], refreshed["adjudication_generated_at_utc"])
-            self.assertEqual(subprocess.run(check).returncode, 1)
+            self.assertEqual(run_health(), 1)
             self.assertIn("COMPOUNDING_LEARNING_ADJUDICATION_DRIFT", json.loads(health.read_text())["blockers"])
             # A newly available candidate file causes a coverage-only state write.
             # It must not turn a replay into a new current diagnostic on the next run.
@@ -409,7 +418,7 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             # A newly rebuilt weekly file with different inputs at the old registry
             # timestamp must not displace the previously reconciled source binding.
             source.write_text(json.dumps(lifecycle))
-            subprocess.run(produce, check=True)
+            produce()
             self.assertEqual(json.loads(weekly.read_text())[field]["status"], "RECONCILED")
             self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
             self.assertEqual(other_files(), original)
