@@ -287,6 +287,58 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             self.assertFalse(result["automatic_child_experiment_allowed"])
             self.assertTrue(result.get("checkpoint_may_not_emit_skill_verdict", True))
 
+    def test_published_week_and_next_split_generation(self):
+        # Full-history CI replays the original inputs without rewriting any publication.
+        repo = Path(__file__).resolve().parents[2]
+        aligned = "240e6bf9334580b628e4e323eb6af35c99a4a16e"
+        split = "4f2b57104e421a50d5b30a482169c75cec7a345d"
+        git = ["git", "--no-replace-objects"]
+        for rev in (aligned, split):
+            if subprocess.run(git + ["cat-file", "-e", rev + "^{commit}"], cwd=repo,
+                              capture_output=True, timeout=15).returncode:
+                self.skipTest("published lifecycle history unavailable in this checkout")
+
+        def published(rev, path):
+            return json.loads(subprocess.check_output(
+                git + ["show", rev + ":research/experiment_lifecycle/" + path], cwd=repo, timeout=15))
+
+        with patch.object(sys, "path", [str(repo / "scripts/experiments"), *sys.path]):
+            from unified_experimental_adjudication import build
+
+        registry = published(aligned, "LATEST_EXPERIMENT_REGISTRY.json")
+        admissions = published(aligned, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json")
+        week = published(aligned, "weekly_adjudication/LATEST.json")
+        field = "nonadmission_diagnostic_v1"
+        replay = build(registry, admissions, {}, {}, week["generated_at_utc"])
+        self.assertEqual(replay["candidate_actions"], week["candidate_actions"])
+        self.assertEqual(replay["escalation_queue"], week["escalation_queue"])
+        self.assertEqual(replay["summary"]["action_counts"], week["summary"]["action_counts"])
+        self.assertEqual(week["summary"]["action_counts"]["ARCHIVE_ONLY_DUPLICATE"], 558)
+        diagnostic = replay[field]
+        self.assertEqual(diagnostic["status"], "RECONCILED")
+        self.assertEqual(diagnostic["registry_candidate_count"], 1026)
+        anchor = "FORECAST_SOURCE_ANCHOR_REJECTED"
+        other = "OUTCOME_PREREQUISITE_NOT_MET"
+        self.assertEqual(diagnostic["candidate_groups"], {anchor: 312, "MIXED": 19, other: 1})
+        self.assertEqual(diagnostic["first_refusal_outcome_counts"], {
+            anchor: 1933, "BINDING_OR_OTHER_VALIDATION_REJECTED": 203, other: 205})
+        self.assertEqual(diagnostic["first_refusals_by_candidate"]["EC-0258e3807909a4d1987f"], {anchor: 235})
+        incoming = {**week, field: diagnostic}
+        now = datetime(2026, 12, 29, 11, tzinfo=UTC)
+        receipt = controller._weekly_diagnostic(registry, admissions, incoming, {}, now)
+        self.assertEqual(receipt, {k: v for k, v in diagnostic.items() if k != "first_refusals_by_candidate"})
+
+        # A later settlement refresh touches only one register. Both registries now have 1,032 IDs.
+        latest = published(split, "LATEST_EXPERIMENT_REGISTRY.json")
+        earlier = published(split, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json")
+        self.assertEqual((latest["candidate_count"], earlier["candidate_count"]), (1032, 1032))
+        self.assertNotEqual(latest["generated_at_utc"], earlier["generated_at_utc"])
+        self.assertEqual(build(latest, earlier, {}, {}, "2026-12-29T11:00:00Z")[field], {"status": "UNAVAILABLE"})
+        stale = controller._weekly_diagnostic(latest, earlier, incoming, {field: receipt}, now)
+        self.assertEqual(stale["status"], "STALE_OR_INCONSISTENT")
+        self.assertEqual(stale["last_reconciled"]["inputs_sha256"], receipt["inputs_sha256"])
+        self.assertNotIn("first_refusal_outcome_counts", stale)
+
     def test_weekly_cli_to_controller_is_diagnostic_only(self):
         field = "nonadmission_diagnostic_v1"
         with tempfile.TemporaryDirectory() as td:
