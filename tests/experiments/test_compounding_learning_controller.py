@@ -292,8 +292,9 @@ class CompoundingLearningControllerTest(unittest.TestCase):
         repo = Path(__file__).resolve().parents[2]
         aligned = "240e6bf9334580b628e4e323eb6af35c99a4a16e"
         split = "4f2b57104e421a50d5b30a482169c75cec7a345d"
+        parent = "811312cb92102eaaf688f239216972890f603a56"
         git = ["git", "--no-replace-objects"]
-        for rev in (aligned, split):
+        for rev in (aligned, split, parent):
             if subprocess.run(git + ["cat-file", "-e", rev + "^{commit}"], cwd=repo,
                               capture_output=True, timeout=15).returncode:
                 self.skipTest("published lifecycle history unavailable in this checkout")
@@ -333,7 +334,44 @@ class CompoundingLearningControllerTest(unittest.TestCase):
         earlier = published(split, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json")
         self.assertEqual((latest["candidate_count"], earlier["candidate_count"]), (1032, 1032))
         self.assertNotEqual(latest["generated_at_utc"], earlier["generated_at_utc"])
-        self.assertEqual(build(latest, earlier, {}, {}, "2026-12-29T11:00:00Z")[field], {"status": "UNAVAILABLE"})
+        at = "2026-12-29T11:00:00Z"
+        raw = build(latest, earlier, {}, {}, at)
+        self.assertEqual(raw[field], {"status": "UNAVAILABLE"})
+
+        # Isolate the clock check. Model the rebuild's admission projection on the
+        # actual settlement rows, without importing another branch or changing either clock.
+        admission_by_id = {a["candidate_id"]: a for a in earlier["candidates"]}
+        self.assertEqual(set(admission_by_id), {r["candidate_id"] for r in latest["candidates"]})
+        enriched = []
+        for row in latest["candidates"]:
+            record = admission_by_id[row["candidate_id"]]
+            enriched.append({**row, "scientific_admission_status": record["status"],
+                             "semantic_fingerprint": record["semantic_fingerprint"]})
+        restored = {**latest, "candidates": enriched,
+                    "rules": {**latest["rules"], "new_forward_execution_requires": "QUALIFIED_FOR_FORWARD_TEST"},
+                    "scientific_admission_registry_path": "research/experiment_lifecycle/LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"}
+        self.assertEqual(sum(r["matured_outcome_count"] for r in enriched), 2362)
+        projected = build(restored, earlier, {}, {}, at)
+        self.assertEqual(projected, raw)
+        self.assertEqual(controller._weekly_diagnostic(restored, earlier, projected, {field: receipt}, now),
+                         {"status": "UNAVAILABLE", "last_reconciled": {
+                             k: receipt[k] for k in ("adjudication_generated_at_utc", "registry_generated_at_utc", "inputs_sha256")
+                         }})
+        # The preceding Director pair shares that very same admission file.
+        # Its valid totals can be read against its own source, never against the later rebuild.
+        paired = published(parent, "LATEST_EXPERIMENT_REGISTRY.json")
+        self.assertEqual(published(parent, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"), earlier)
+        current = build(paired, earlier, {}, {}, at)
+        verified = controller._weekly_diagnostic(paired, earlier, current, {field: receipt}, now)
+        self.assertEqual(verified["status"], "RECONCILED")
+        self.assertEqual(verified["registry_candidate_count"], 1032)
+        self.assertEqual(sum(verified["first_refusal_outcome_counts"].values()), 2341)
+        self.assertNotEqual(verified["inputs_sha256"], receipt["inputs_sha256"])
+        drift = controller._weekly_diagnostic(restored, earlier, current, {field: verified}, now)
+        self.assertEqual(drift["status"], "STALE_OR_INCONSISTENT")
+        self.assertNotIn("first_refusal_outcome_counts", drift)
+        self.assertEqual(drift["last_reconciled"]["inputs_sha256"], verified["inputs_sha256"])
+
         stale = controller._weekly_diagnostic(latest, earlier, incoming, {field: receipt}, now)
         self.assertEqual(stale["status"], "STALE_OR_INCONSISTENT")
         self.assertEqual(stale["last_reconciled"]["inputs_sha256"], receipt["inputs_sha256"])
