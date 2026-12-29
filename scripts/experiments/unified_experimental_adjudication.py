@@ -119,10 +119,11 @@ def nonadmission_diagnostic(lifecycle, admissions, actions, generated_at):
             action = weekly[cid]
             status = admitted[cid]["status"]
             if (not isinstance(status, str) or not status or not isinstance(row["state"], str)
-                    or status != row["scientific_admission_status"] or status != action["scientific_admission_status"]
+                    or status != row["scientific_admission_status"]
                     or not re.fullmatch(r"[a-f0-9]{64}", row["semantic_fingerprint"])
                     or admitted[cid]["semantic_fingerprint"] != row["semantic_fingerprint"]
-                    or action["lifecycle_state"] != row["state"]):
+                    or action != candidate_action(row, admitted[cid])
+                    or action["canonical_effect"] is not False or action["portfolio_execution"] is not False):
                 return unavailable
             for key in ("matured_outcome_count", "scientific_score_eligible_outcome_count"):
                 if type(row[key]) is not int or type(action[key]) is not int or row[key] != action[key]:
@@ -144,7 +145,7 @@ def nonadmission_diagnostic(lifecycle, admissions, actions, generated_at):
             if rule != ("NO_PREREGISTERED_DECISION_RULE" if eligible else None):
                 return unavailable
             missing_rule += int(bool(eligible))
-            group = next(iter(counts), "ALL_ELIGIBLE") if len(counts) <= 1 else "MIXED"
+            group = "MIXED" if len(counts) > 1 else next(iter(counts), "ALL_ELIGIBLE")
             groups[group] += 1
             refusals.update(counts)
             by_candidate[cid] = counts.copy()
@@ -159,7 +160,7 @@ def nonadmission_diagnostic(lifecycle, admissions, actions, generated_at):
         "inputs_sha256": hashlib.sha256(inputs.encode()).hexdigest(),
         "registry_candidate_count": len(registry), "candidate_groups": dict(groups),
         "first_refusal_outcome_counts": dict(refusals),
-        "candidates_without_decision_rule": missing_rule,
+        "candidates_reaching_no_rule_gate": missing_rule,
         "first_refusals_by_candidate": by_candidate,
     }
 

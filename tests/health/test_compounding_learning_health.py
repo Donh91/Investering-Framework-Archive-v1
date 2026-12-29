@@ -126,6 +126,16 @@ class CompoundingLearningHealthTest(unittest.TestCase):
             weekly.write_text(json.dumps(out))
             stale()
             out[field]["first_refusal_outcome_counts"][first] = 1
+            for target, key, wrong in (
+                (out["candidate_actions"][0], "selected_action", "CONTINUE_OBSERVING"),
+                (out["candidate_actions"][0], "portfolio_execution", True),
+                (out["summary"], "candidate_count", 3),
+                (out, "canonical_effect", True),
+            ):
+                old, target[key] = target[key], wrong
+                weekly.write_text(json.dumps(out))
+                stale()
+                target[key] = old
             out["candidate_actions"].pop()
             weekly.write_text(json.dumps(out))
             stale()

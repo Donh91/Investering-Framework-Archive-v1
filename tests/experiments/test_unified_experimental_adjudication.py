@@ -84,7 +84,7 @@ class NonadmissionDiagnosticTest(unittest.TestCase):
                          {self.clock: 1933, self.binding: 203, self.prerequisite: 205})
         self.assertEqual(diagnostic["candidate_groups"], {self.clock: 312, "MIXED": 19, self.prerequisite: 1})
         self.assertEqual(diagnostic["first_refusals_by_candidate"]["EC-" + "0" * 20], {self.clock: 235})
-        self.assertEqual(diagnostic["candidates_without_decision_rule"], 0)
+        self.assertEqual(diagnostic["candidates_reaching_no_rule_gate"], 0)
         self.assertFalse(output["shadow_registry_snapshot"]["current"])
         self.assertEqual(output["summary"]["action_counts"], {"KEEP_SHADOW_INCONCLUSIVE": 332})
         self.assertEqual(output["escalation_queue"], [])
@@ -101,7 +101,7 @@ class NonadmissionDiagnosticTest(unittest.TestCase):
             row["scientific_score_eligible_outcome_count"] = 1
             row["matured_state_reason_v1"] = "NO_PREREGISTERED_DECISION_RULE"
         output = self.build(lifecycle, admissions)
-        self.assertEqual(output[self.field]["candidates_without_decision_rule"], 2)
+        self.assertEqual(output[self.field]["candidates_reaching_no_rule_gate"], 2)
         self.assertEqual(output[self.field]["first_refusal_outcome_counts"],
                          {"SETTLEMENT_SOURCE_ANCHOR_REJECTED": 1})
         self.assertEqual(output["escalation_queue"], [])

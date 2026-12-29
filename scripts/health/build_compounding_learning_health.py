@@ -26,6 +26,14 @@ def diagnostic_readback(root: Path, weekly: dict) -> dict:
     reported = weekly.get("nonadmission_diagnostic_v1")
     if not isinstance(reported, dict) or reported.get("status") != "RECONCILED":
         return {"status": "UNAVAILABLE"}
+    summary = weekly.get("summary")
+    flags = ("canonical_effect", "portfolio_execution", "automatic_market_rule_change",
+             "automatic_threshold_change", "automatic_weight_change")
+    if (weekly.get("authority") != "RESEARCH_ONLY_NON_CANONICAL"
+            or any(weekly.get(k) is not False for k in flags)
+            or not isinstance(summary, dict) or type(summary.get("candidate_count")) is not int
+            or summary["candidate_count"] != reported.get("registry_candidate_count")):
+        return {"status": "STALE_OR_INCONSISTENT"}
     base = root / "research/experiment_lifecycle"
     expected = nonadmission_diagnostic(
         load(base / "LATEST_EXPERIMENT_REGISTRY.json") or {},
