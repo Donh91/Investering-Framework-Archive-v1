@@ -60,6 +60,76 @@ class CompoundingLearningHealthTest(unittest.TestCase):
             self.assertEqual(process.returncode, 0)
             self.assertEqual(output["status"], "PASS")
 
+    def test_weekly_cli_to_health_rejects_stale_or_altered_explanations(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.seed(root)
+            exp = root / "research/experiment_lifecycle"
+            weekly = exp / "weekly_adjudication/LATEST.json"
+            source = exp / "LATEST_EXPERIMENT_REGISTRY.json"
+            admission = exp / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"
+            state_path = root / "00_ARCHIVE_CONTROL/research_governance_v1/compounding_learning_v1/STATE.json"
+            before = self.run_health(root)[1]
+            field = "nonadmission_diagnostic_v1"
+            self.assertEqual(before.pop(field), {"status": "UNAVAILABLE"})
+            first = "FORECAST_SOURCE_ANCHOR_REJECTED"
+            other = "OUTCOME_PREREQUISITE_NOT_MET"
+            status = "QUALIFIED_FOR_FORWARD_TEST"
+            common = {"candidate_count": 2, "generated_at_utc": "2025-01-01T00:00:00Z"}
+            ids = [{"candidate_id": "EC-" + c * 20, "semantic_fingerprint": c * 64} for c in "ab"]
+            rows = [{**identity, "scientific_admission_status": status,
+                     "state": "MATURED_INCONCLUSIVE", "matured_state_reason_v1": None,
+                     "matured_outcome_count": 1, "scientific_score_eligible_outcome_count": 0,
+                     "scientific_score_nonadmission_counts_v1": {reason: 1}}
+                    for identity, reason in zip(ids, [first, other])]
+            lifecycle = {**common, "contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
+                         "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "candidates": rows,
+                         "outcome_count_contract": "EXPERIMENT_OUTCOME_COUNTS_v2"}
+            source.write_text(json.dumps(lifecycle))
+            admission.write_text(json.dumps({
+                **common, "contract": "EXPERIMENT_SCIENTIFIC_ADMISSION_REGISTRY_v1",
+                "authority": "RESEARCH_ONLY_NON_CANONICAL",
+                "candidates": [{**identity, "status": status} for identity in ids],
+            }))
+            producer = SCRIPT.parents[1] / "experiments/unified_experimental_adjudication.py"
+            subprocess.run([sys.executable, str(producer), "--lifecycle-registry", str(source),
+                            "--admission-registry", str(admission), "--output", str(weekly),
+                            "--shadow-registry", str(root / "absent"),
+                            "--shared-row-latest", str(root / "absent")], check=True, capture_output=True)
+            out = json.loads(weekly.read_text())
+            state = json.loads(state_path.read_text())
+            state["adjudication_generated_at_utc"] = out["generated_at_utc"]
+            state_path.write_text(json.dumps(state))
+            process, health = self.run_health(root)
+            self.assertEqual(process.returncode, 0)
+            report = health.pop(field)
+            self.assertEqual(report["status"], "RECONCILED")
+            self.assertEqual(report["first_refusal_outcome_counts"], {first: 1, other: 1})
+            self.assertNotIn("first_refusals_by_candidate", report)
+            for item in (health, before):
+                del item["generated_at_utc"]
+            self.assertEqual(health, before)
+
+            def stale():
+                process, result = self.run_health(root)
+                self.assertEqual(process.returncode, 0)
+                self.assertEqual(result[field], {"status": "STALE_OR_INCONSISTENT"})
+
+            # Identical totals, different per-ID reasons.
+            for row, reason in zip(rows, [other, first]):
+                row["scientific_score_nonadmission_counts_v1"] = {reason: 1}
+            original = source.read_text()
+            source.write_text(json.dumps(lifecycle))
+            stale()
+            source.write_text(original)
+            out[field]["first_refusal_outcome_counts"][first] = True
+            weekly.write_text(json.dumps(out))
+            stale()
+            out[field]["first_refusal_outcome_counts"][first] = 1
+            out["candidate_actions"].pop()
+            weekly.write_text(json.dumps(out))
+            stale()
+
     def test_fails_on_adjudication_drift(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td); self.seed(root, drift=True)

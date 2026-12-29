@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -65,6 +68,102 @@ def candidate_action(row: dict[str, Any], admission: dict[str, Any] | None) -> d
     }
 
 
+# Reporting only. Never feed counts into decisions, model summaries or the escalation queue.
+FIRST_REFUSALS = frozenset({
+    "FORECAST_SOURCE_ANCHOR_REJECTED", "SETTLEMENT_SOURCE_ANCHOR_REJECTED",
+    "BINDING_OR_OTHER_VALIDATION_REJECTED", "OUTCOME_PREREQUISITE_NOT_MET",
+})
+
+
+def _roster(rows):
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("missing roster")
+    result = {}
+    for row in rows:
+        cid = row["candidate_id"]
+        if not re.fullmatch(r"EC-[0-9a-f]{20}", cid) or cid in result:
+            raise ValueError("invalid or duplicate candidate")
+        result[cid] = row
+    return result
+
+
+def nonadmission_diagnostic(lifecycle, admissions, actions, generated_at):
+    """Explain first refusals for MATURED_INCONCLUSIVE only. Unknown is never zero."""
+    unavailable = {"status": "UNAVAILABLE"}
+    try:
+        if (lifecycle["contract"] != "EXPERIMENT_LIFECYCLE_REGISTRY_v1"
+                or lifecycle["outcome_count_contract"] != "EXPERIMENT_OUTCOME_COUNTS_v2"
+                or admissions["contract"] != "EXPERIMENT_SCIENTIFIC_ADMISSION_REGISTRY_v1"):
+            return unavailable
+        stamp = lifecycle["generated_at_utc"]
+        if (stamp != admissions["generated_at_utc"]
+                or lifecycle["authority"] != "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION"
+                or admissions["authority"] != "RESEARCH_ONLY_NON_CANONICAL"):
+            return unavailable
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        if datetime.strptime(stamp, fmt) > datetime.strptime(generated_at, fmt):
+            return unavailable
+        registry = _roster(lifecycle["candidates"])
+        admitted = _roster(admissions["candidates"])
+        weekly = _roster(actions)
+        for source in (lifecycle, admissions):
+            if type(source["candidate_count"]) is not int or source["candidate_count"] != len(registry):
+                return unavailable
+        if registry.keys() != admitted.keys() or registry.keys() != weekly.keys():
+            return unavailable
+
+        groups, refusals = Counter(), Counter()
+        by_candidate = {}
+        missing_rule = 0
+        for cid, row in registry.items():
+            action = weekly[cid]
+            status = admitted[cid]["status"]
+            if (not isinstance(status, str) or not status or not isinstance(row["state"], str)
+                    or status != row["scientific_admission_status"] or status != action["scientific_admission_status"]
+                    or not re.fullmatch(r"[a-f0-9]{64}", row["semantic_fingerprint"])
+                    or admitted[cid]["semantic_fingerprint"] != row["semantic_fingerprint"]
+                    or action["lifecycle_state"] != row["state"]):
+                return unavailable
+            for key in ("matured_outcome_count", "scientific_score_eligible_outcome_count"):
+                if type(row[key]) is not int or type(action[key]) is not int or row[key] != action[key]:
+                    return unavailable
+            mature = row["matured_outcome_count"]
+            eligible = row["scientific_score_eligible_outcome_count"]
+            if not 0 <= eligible <= mature:
+                return unavailable
+            if row["state"] != "MATURED_INCONCLUSIVE":
+                continue
+
+            counts = row["scientific_score_nonadmission_counts_v1"]
+            if (not mature or not isinstance(counts, dict) or not counts.keys() <= FIRST_REFUSALS
+                    or any(type(n) is not int or n <= 0 for n in counts.values())
+                    or sum(counts.values()) != mature - eligible):
+                return unavailable
+            # R0 is a separate candidate-level restriction, never another rejected outcome.
+            rule = row["matured_state_reason_v1"]
+            if rule != ("NO_PREREGISTERED_DECISION_RULE" if eligible else None):
+                return unavailable
+            missing_rule += int(bool(eligible))
+            group = next(iter(counts), "ALL_ELIGIBLE") if len(counts) <= 1 else "MIXED"
+            groups[group] += 1
+            refusals.update(counts)
+            by_candidate[cid] = counts.copy()
+        # Bind the full pair of inputs, even when two snapshots have identical totals.
+        inputs = json.dumps([lifecycle, admissions], sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (KeyError, TypeError, ValueError):
+        return unavailable
+
+    return {
+        "status": "RECONCILED", "scope": "MATURED_INCONCLUSIVE",
+        "registry_generated_at_utc": stamp, "adjudication_generated_at_utc": generated_at,
+        "inputs_sha256": hashlib.sha256(inputs.encode()).hexdigest(),
+        "registry_candidate_count": len(registry), "candidate_groups": dict(groups),
+        "first_refusal_outcome_counts": dict(refusals),
+        "candidates_without_decision_rule": missing_rule,
+        "first_refusals_by_candidate": by_candidate,
+    }
+
+
 def build(lifecycle: dict[str, Any], admissions: dict[str, Any], shadow: dict[str, Any], tournament: dict[str, Any], generated_at: str) -> dict[str, Any]:
     admission_map = {row.get("candidate_id"): row for row in admissions.get("candidates", []) if isinstance(row, dict)}
     actions = [candidate_action(row, admission_map.get(row.get("candidate_id"))) for row in lifecycle.get("candidates", []) if isinstance(row, dict)]
@@ -94,6 +193,7 @@ def build(lifecycle: dict[str, Any], admissions: dict[str, Any], shadow: dict[st
             "shadow_registry_available": bool(shadow and shadow.get("contract")),
             "shared_row_tournament_available": bool(tournament and tournament.get("contract")),
         },
+        "nonadmission_diagnostic_v1": nonadmission_diagnostic(lifecycle, admissions, actions, generated_at),
         "candidate_actions": actions,
         "escalation_queue": escalations,
         "shadow_registry_snapshot": {"week": shadow.get("week") if isinstance(shadow, dict) else None, "generated_at_utc": shadow.get("generated_at_utc") if isinstance(shadow, dict) else None, "expected_week": _iso_week(generated_at), "current": bool(isinstance(shadow, dict) and shadow.get("week") is not None and shadow.get("week") == _iso_week(generated_at)), "summary": shadow.get("summary") if isinstance(shadow, dict) else None},
