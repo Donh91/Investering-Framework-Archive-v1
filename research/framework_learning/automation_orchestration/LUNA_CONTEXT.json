@@ -1,7 +1,51 @@
 {
   "contract": "AUTOMATION_ORCHESTRATOR_LUNA_CONTEXT_v1",
   "instructions_context": "Triage only. Distinguish transient execution failure, likely shared dependency, missing evidence, or code-defect candidate. Do not create remediation authority.",
-  "items": [],
-  "plan_fingerprint": "788cc7c41a1c3cb122361d0735121dd3dd71c23b897d4eda32688c8560ba58cb",
-  "source_health_generated_at_utc": "2026-12-28T13:32:43.257367Z"
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": null,
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "240e6bf9334580b628e4e323eb6af35c99a4a16e",
+      "latest_run_id": 52362521999,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52362521999",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 2,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "cycle-navigator-weekly-publication.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "SCHEDULE_STALE",
+        "route": "OBSERVE",
+        "signature": "3f432458a1ef60d9eb2c",
+        "state": "OBSERVED"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "b27fdf44b1f16f0cd45a6f7604f2f35382606303",
+      "latest_run_id": 52344952337,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52344952337",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 2,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "shadow-registry-weekly.yml",
+      "write_target_class": "BRANCH_ONLY",
+      "writer_group": "framework-main-writer"
+    }
+  ],
+  "plan_fingerprint": "0b59dcd1e08978333bbf2f48cbff31c009922da021c094c30d2c2de162502def",
+  "source_health_generated_at_utc": "2026-12-29T00:43:30.936582Z"
 }
