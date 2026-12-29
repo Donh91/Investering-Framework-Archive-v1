@@ -224,3 +224,96 @@ class DirectorExposureReplay(unittest.TestCase):
             "displayed_ids_mentioned": 0, "changed_displayed_ids_mentioned": 0})
         self.assertEqual((report["shadow_deferred"], report["shadow_seen_later"]), (22, 22))
         self.assertEqual((report["shadow_outstanding"], report["shadow_unresolved"]), (0, 0))
+
+    def test_published_director_bindings_exclude_standing_retests(self):
+        """A visible proposal, a fresh candidate ID and a direct freeze are different counts."""
+        import sys
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+
+        # The binding owner adds its local experiment imports to the module search path.
+        with patch.object(sys, "path", list(sys.path)):
+            from scripts.api_agent import materialize_director_confidence_binding as owner
+
+        cases = (
+            ("9dd2af449244998b138ee4aabd7d55fed05facc4", ["EXP-FC-9434d88b0acfbe04ec51", "EXP-FC-9cfda2834b42d8ecafc1"]),
+            ("04515121e199ccf508020e8b954069a548c1d81d", ["EXP-FC-7b05e0314d3c84b23ae5", "EXP-FC-e82e9190c8e8235a7cb9"]),
+            ("487f4a8cd3ba0e3aa867468ae3ec5167200183eb", []),
+            ("de3d754d4752150557dfb9ad82a06c514ccdc708", []),
+            (TIP, []),
+        )
+        for rev, _ in cases:
+            for version in (rev, rev + "^"):
+                if subprocess.run(["git", "--no-replace-objects", "cat-file", "-e", version + "^{commit}"],
+                                  capture_output=True, timeout=15).returncode:
+                    self.skipTest("archived Director publications not installed")
+        forecasts = "research/framework_memory/forecast_memory/"
+        receipts = "research/api_agent/confidence_bindings/"
+        census = "research/experiment_lifecycle/proposal_slot_census/"
+        same_target = same_direction = 0
+
+        for rev, direct in cases:
+            with self.subTest(rev=rev), TemporaryDirectory() as folder:
+                def read(path):
+                    return replay._git("show", rev + ":" + path)
+
+                paths = replay._git("diff-tree", "-r", "--no-commit-id", "--name-only",
+                                    "--no-renames", "--diff-filter=A", rev + "^", rev, "--",
+                                    forecasts, receipts, census).decode().splitlines()
+                binding_path, = [p for p in paths if p.startswith(receipts) and "/DCB-" in p]
+                census_path, = [p for p in paths if p.startswith(census) and "/PSC-" in p]
+                binding = json.loads(read(binding_path), object_pairs_hook=replay._unique)
+                batch = json.loads(read(census_path), object_pairs_hook=replay._unique)
+                self.assertEqual(batch["batch_status"], "VALID_OBSERVED_BATCH")
+                self.assertTrue(batch["complete_for_observed_batch"])
+                source = binding["source"]
+                slots = [s for s in batch["slots"] if s["origin_family"] == "model_forecast"]
+                self.assertEqual(len(slots), 2)
+                self.assertEqual(sorted(s["candidate_id"] for s in slots), binding["emitted_candidate_ids"])
+                docs = {}
+                for key in ("output", "context", "receipt"):
+                    path = source["daily_" + key + "_path"]
+                    self.assertEqual(Path(path).parent.as_posix(), batch["source_batch_path"])
+                    payload = read(path)
+                    # Compare the byte receipt and the UTF-8 object digest to their own owners.
+                    self.assertEqual(hashlib.sha256(payload).hexdigest(), batch["binding"][key + "_sha256"])
+                    docs[key] = json.loads(payload, object_pairs_hook=replay._unique)
+                    self.assertEqual(owner.sha(docs[key]), source["daily_" + key + "_sha256"])
+
+                # An empty direct list is meaningful only with the complete original freeze set.
+                added = [p for p in paths if p.startswith(forecasts) and "/EXP-FC-" in p]
+                self.assertEqual(len(added), 5)
+                proposals = docs["output"]["forecast_candidates"]
+                self.assertEqual(len(proposals), 2)
+                captured = source["source_captured_at_utc"]
+                window = owner.lifecycle.sha({"run": source["source_run_id"], "captured": captured})[:20]
+                producer = dict(batch["binding"]["producer_source"], source_run_id=source["source_run_id"])
+                for path in added:
+                    payload = read(path)
+                    fc = json.loads(payload, object_pairs_hook=replay._unique)
+                    self.assertEqual(fc["contract"], "FROZEN_FORECAST_v1")
+                    self.assertEqual(fc["forecast_id"], Path(path).stem)
+                    self.assertEqual(fc["frozen_at_utc"], captured)
+                    self.assertEqual(fc["causal_event_window_id"], window)
+                    key = fc["source_candidate_id"]
+                    fid = owner.lifecycle.sha({"candidate_id": key, "window": window})[:20]
+                    oid = owner.lifecycle.sha({"candidate_id": key, "captured": captured, "source": producer})[:20]
+                    self.assertEqual(fc["forecast_id"], "EXP-FC-" + fid)
+                    self.assertEqual(fc["source_observation_id"], "EO-" + oid)
+                    target = Path(folder) / Path(path).name
+                    self.assertFalse(target.exists())
+                    target.write_bytes(payload)
+                    proposal, = [p for p in proposals if "market_metrics." + p["metric_path"] == fc["metric_path"]]
+                    due = datetime.fromisoformat(captured.replace("Z", "+00:00")) + timedelta(days=proposal["horizon_days"])
+                    if due == datetime.fromisoformat(fc["outcome_due_utc"].replace("Z", "+00:00")):
+                        same_target += 1
+                        same_direction += int(proposal["direction"] == fc["direction"])
+
+                result = owner.build_binding(**docs, forecast_root=Path(folder),
+                                             output_path=source["daily_output_path"],
+                                             context_path=source["daily_context_path"],
+                                             receipt_path=source["daily_receipt_path"])
+                self.assertEqual(result, binding)
+                self.assertEqual(result["emitted_forecast_ids"], direct)
+        # Both relaxed joins over-attribute. These counts describe the fixture only.
+        self.assertEqual((same_target, same_direction), (22, 9))
