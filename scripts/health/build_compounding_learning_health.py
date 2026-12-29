@@ -2,13 +2,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments"))
-from unified_experimental_adjudication import nonadmission_diagnostic  # noqa: E402
 
 EXPECTED_DAYS = [7, 14, 30, 60, 90, 120, 180, 240]
 
@@ -19,31 +15,6 @@ def load(path: Path) -> dict[str, Any] | None:
         return value if isinstance(value, dict) else None
     except Exception:
         return None
-
-
-def diagnostic_readback(root: Path, weekly: dict) -> dict:
-    """Expose only aggregates that still reconcile with the actual inputs on this checkout."""
-    reported = weekly.get("nonadmission_diagnostic_v1")
-    if not isinstance(reported, dict) or reported.get("status") != "RECONCILED":
-        return {"status": "UNAVAILABLE"}
-    summary = weekly.get("summary")
-    flags = ("canonical_effect", "portfolio_execution", "automatic_market_rule_change",
-             "automatic_threshold_change", "automatic_weight_change")
-    if (weekly.get("authority") != "RESEARCH_ONLY_NON_CANONICAL"
-            or any(weekly.get(k) is not False for k in flags)
-            or not isinstance(summary, dict) or type(summary.get("candidate_count")) is not int
-            or summary["candidate_count"] != reported.get("registry_candidate_count")):
-        return {"status": "STALE_OR_INCONSISTENT"}
-    base = root / "research/experiment_lifecycle"
-    expected = nonadmission_diagnostic(
-        load(base / "LATEST_EXPERIMENT_REGISTRY.json") or {},
-        load(base / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json") or {},
-        weekly.get("candidate_actions"), weekly.get("generated_at_utc"),
-    )
-    # JSON comparison distinguishes booleans from integers even in nested counters.
-    if json.dumps(expected, sort_keys=True) != json.dumps(reported, sort_keys=True):
-        return {"status": "STALE_OR_INCONSISTENT"}
-    return {k: v for k, v in expected.items() if k != "first_refusals_by_candidate"}
 
 
 def main() -> None:
@@ -117,7 +88,6 @@ def main() -> None:
         "generated_at_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "status": status,
         "blockers": blockers,
-        "nonadmission_diagnostic_v1": diagnostic_readback(root, adjudication) if not blockers else {"status": "UNAVAILABLE"},
         "paths": {key: str(path.relative_to(root)) for key, path in paths.items()},
         "summary": {
             "run_disposition": state.get("run_disposition") if state else None,

@@ -1,4 +1,8 @@
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -282,6 +286,111 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             self.assertFalse(result["scientific_method_change_allowed"])
             self.assertFalse(result["automatic_child_experiment_allowed"])
             self.assertTrue(result.get("checkpoint_may_not_emit_skill_verdict", True))
+
+    def test_weekly_cli_to_controller_is_diagnostic_only(self):
+        field = "nonadmission_diagnostic_v1"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = Path(__file__).resolve().parents[2]
+            for name in ("research/compounding_learning_controller.py", "research/compounding_learning_v1_core.py",
+                         "research/research_governance_common.py", "experiments/unified_experimental_adjudication.py"):
+                dest = root / "scripts" / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(repo / "scripts" / name, dest)
+            base = root / "00_ARCHIVE_CONTROL/research_governance_v1/compounding_learning_v1"
+            base.mkdir(parents=True)
+            (base / "POLICY.json").write_text(json.dumps(policy()))
+            exp = root / "research/experiment_lifecycle"
+            weekly = exp / "weekly_adjudication/LATEST.json"
+            exp.mkdir(parents=True)
+            source = exp / "LATEST_EXPERIMENT_REGISTRY.json"
+            admission = exp / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"
+            first = "FORECAST_SOURCE_ANCHOR_REJECTED"
+            other = "OUTCOME_PREREQUISITE_NOT_MET"
+            status = "QUALIFIED_FOR_FORWARD_TEST"
+            common = {"candidate_count": 2, "generated_at_utc": "2025-01-01T00:00:00Z"}
+            ids = [{"candidate_id": "EC-" + c * 20, "semantic_fingerprint": c * 64} for c in "ab"]
+            rows = [{**identity, "scientific_admission_status": status,
+                     "state": "MATURED_INCONCLUSIVE", "matured_state_reason_v1": None,
+                     "matured_outcome_count": 1, "scientific_score_eligible_outcome_count": 0,
+                     "scientific_score_nonadmission_counts_v1": {reason: 1}}
+                    for identity, reason in zip(ids, [first, other])]
+            lifecycle = {**common, "contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
+                         "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "candidates": rows,
+                         "outcome_count_contract": "EXPERIMENT_OUTCOME_COUNTS_v2"}
+            source.write_text(json.dumps(lifecycle))
+            admission.write_text(json.dumps({
+                **common, "contract": "EXPERIMENT_SCIENTIFIC_ADMISSION_REGISTRY_v1",
+                "authority": "RESEARCH_ONLY_NON_CANONICAL",
+                "candidates": [{**identity, "status": status} for identity in ids],
+            }))
+            producer = root / "scripts/experiments/unified_experimental_adjudication.py"
+            subprocess.run([sys.executable, str(producer), "--lifecycle-registry", str(source),
+                            "--admission-registry", str(admission), "--output", str(weekly),
+                            "--shadow-registry", str(root / "absent"),
+                            "--shared-row-latest", str(root / "absent")], check=True)
+            out = json.loads(weekly.read_text())
+            state_path = base / "STATE.json"
+            reader = root / "scripts/research/compounding_learning_controller.py"
+
+            def run(*extra):
+                subprocess.run([sys.executable, str(reader), *extra], check=True)
+                return json.loads(state_path.read_text())
+
+            def other_files():
+                return {p: p.read_bytes() for p in base.rglob("*.json") if p != state_path}
+
+            # A legacy weekly file produces no false zero. Add only the diagnostic,
+            # without a new checkpoint, proposal, backlog entry or event.
+            diagnostic = out.pop(field)
+            diagnostic["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-01T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            before = run()
+            self.assertNotIn(field, before)
+            original = other_files()
+            out[field] = diagnostic
+            weekly.write_text(json.dumps(out))
+            self.assertEqual(run("--dry-run"), before)
+            after = run()
+            report = after.pop(field)
+            self.assertEqual(after, before)
+            self.assertEqual(report["status"], "RECONCILED")
+            self.assertEqual(report["first_refusal_outcome_counts"], {first: 1, other: 1})
+            self.assertNotIn("first_refusals_by_candidate", report)
+            stable = state_path.read_bytes()
+            run()
+            self.assertEqual(state_path.read_bytes(), stable)
+
+            # Same totals, switched reasons. Only a fresh matched pair restores the counts.
+            for row, reason in zip(rows, [other, first]):
+                row["scientific_score_nonadmission_counts_v1"] = {reason: 1}
+            saved = source.read_text()
+            source.write_text(json.dumps(lifecycle))
+            self.assertEqual(run()[field], {"status": "STALE_OR_INCONSISTENT"})
+            source.write_text(saved)
+            out[field]["first_refusal_outcome_counts"][first] = True
+            weekly.write_text(json.dumps(out))
+            self.assertEqual(run()[field], {"status": "STALE_OR_INCONSISTENT"})
+            out[field]["first_refusal_outcome_counts"][first] = 1
+            out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-08T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            refreshed = run()
+            self.assertEqual(refreshed[field]["status"], "RECONCILED")
+            self.assertEqual(refreshed["adjudication_generated_at_utc"], out["generated_at_utc"])
+            self.assertEqual(refreshed["evidence_fingerprint"], before["evidence_fingerprint"])
+            health = root / "health.json"
+            check = [sys.executable, str(repo / "scripts/health/build_compounding_learning_health.py"),
+                     "--repo-root", str(root), "--output", str(health)]
+            subprocess.run(check, check=True)
+            self.assertEqual(json.loads(health.read_text())["status"], "PASS")
+            out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-02T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            rewind = run()
+            self.assertEqual(rewind[field], {"status": "STALE_OR_INCONSISTENT"})
+            self.assertEqual(rewind["adjudication_generated_at_utc"], refreshed["adjudication_generated_at_utc"])
+            self.assertEqual(subprocess.run(check).returncode, 1)
+            self.assertIn("COMPOUNDING_LEARNING_ADJUDICATION_DRIFT", json.loads(health.read_text())["blockers"])
+            self.assertEqual(other_files(), original)
 
     def test_policy_firewall_fails_closed(self):
         bad = policy()
