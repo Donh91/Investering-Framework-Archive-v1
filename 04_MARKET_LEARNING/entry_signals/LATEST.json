@@ -7,46 +7,46 @@
   },
   "contract": "ENTRY_SIGNAL_LATEST_v1",
   "criteria": {
-    "eth_outperforms_btc_24h": true,
+    "eth_outperforms_btc_24h": false,
     "ethbtc_above_registered_0_0300": true,
     "top100_proxy_breadth_ge_50pct": false
   },
   "data_ping_bridge": {
     "binding": false,
     "canonical_action_authority": "NONE",
-    "display_line": "LEARNING OBSERVER: NO_PATTERN | canonical_action_authority=NONE | state=WAIT | promotion=FORWARD_ONLY_NOT_PROMOTION_READY | heat=NORMAL | ETHBTC=0.03200 | abs_breadth=38% | outperforming_BTC=77%"
+    "display_line": "LEARNING OBSERVER: NO_PATTERN | canonical_action_authority=NONE | state=WAIT | promotion=FORWARD_ONLY_NOT_PROMOTION_READY | heat=NORMAL | ETHBTC=0.03196 | abs_breadth=44% | outperforming_BTC=71%"
   },
   "definition_version": "ENTRY_SIGNAL_DEFINITION_v1_2_CANONICAL_PROMOTION_GUARD",
   "execution_temperature": "NORMAL",
-  "generated_at_utc": "2026-12-29T22:23:35.122256+00:00",
+  "generated_at_utc": "2026-12-29T23:28:34.402307+00:00",
   "historical_validity_policy": "Historical signal records remain immutable. Later outcomes may calibrate definition quality but must not retroactively invalidate a signal solely because the later outcome was poor. A contemporaneous evidence-role or measurement-validity defect may be annotated prospectively without rewriting the historical event.",
   "market_snapshot": {
-    "breadth_membership_hash": "54226d1fd0849923a5e904627b3fb738d5678652776ccd505a2941d1881144dd",
-    "btc_return_24h_pct": -1.22244,
-    "btc_usdt": 48133.33,
-    "captured_at_utc": "2026-12-29T22:23:35.123813+00:00",
-    "equal_weight_mean_return_24h_pct": 2.038078,
-    "eth_return_24h_pct": -0.65935,
-    "eth_usdt": 1540.08,
-    "ethbtc": 0.032,
+    "breadth_membership_hash": "9e542135c1b3466d6bdd94247b3ef31a8fcb56d94c595e851c1f599555303ab5",
+    "btc_return_24h_pct": -1.12373,
+    "btc_usdt": 48156.03,
+    "captured_at_utc": "2026-12-29T23:28:34.404542+00:00",
+    "equal_weight_mean_return_24h_pct": 1.867687,
+    "eth_return_24h_pct": -1.27706,
+    "eth_usdt": 1538.78,
+    "ethbtc": 0.03196,
     "ethbtc_evidence_semantics": {
       "availability": "AVAILABLE",
       "confirmation_level": "AVAILABLE_NOT_CONFIRMING",
       "directional_interpretation": "OWNER_CONTEXT_ONLY_NOT_USED_AS_A_NEW_THRESHOLD_BY_THIS_LEDGER",
-      "eth_leads_btc_hours": 15,
-      "ethbtc_positive_hours": 15,
+      "eth_leads_btc_hours": 14,
+      "ethbtc_positive_hours": 14,
       "latest_relative_performance": {
-        "eth_minus_btc_return_1h_pp": -0.057418359865901714,
-        "ethbtc_return_1h_pct": -0.031240237425789186,
-        "timestamp_utc": "2026-12-29T21:00:00Z"
+        "eth_minus_btc_return_1h_pp": -0.1315718675041322,
+        "ethbtc_return_1h_pct": -0.12499999999999734,
+        "timestamp_utc": "2026-12-29T22:00:00Z"
       },
       "registered_0_0300_role": "STRUCTURAL_FLOOR_CONTEXT_ONLY",
-      "source_run_id": "HOURLY_SEQUENCE_20261229T221221Z_4665aeec8677",
-      "source_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/29/221221_HOURLY_SEQUENCE_20261229T221221Z_4665aeec8677.json",
+      "source_run_id": "HOURLY_SEQUENCE_20261229T231611Z_4be7f055f9dc",
+      "source_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/29/231611_HOURLY_SEQUENCE_20261229T231611Z_4be7f055f9dc.json",
       "trailing_ethbtc_positive_run": 0
     },
-    "hourly_row_open_utc": "2026-12-29T21:00:00+00:00",
-    "hourly_sequence_run_id": "HOURLY_SEQUENCE_20261229T221221Z_4665aeec8677",
+    "hourly_row_open_utc": "2026-12-29T22:00:00+00:00",
+    "hourly_sequence_run_id": "HOURLY_SEQUENCE_20261229T231611Z_4be7f055f9dc",
     "measurement_validity": {
       "absolute_breadth_semantics": "DESCRIPTIVE_PARTICIPATION_ZERO_EXECUTION_WEIGHT",
       "breadth_entry_permission": "RETIRED_ZERO_WEIGHT",
@@ -67,26 +67,26 @@
       "independent_rotation_confirmation_reason": "PROXY_OR_CANONICAL_COMPATIBILITY_UNCONFIRMED",
       "relative_breadth": {
         "constituent_count": 100,
-        "equal_weight_mean_return_24h_pct": 2.038078,
-        "median_return_24h_pct": -0.30113,
-        "outperforming_btc_count": 77,
-        "outperforming_btc_share": 0.77,
-        "outperforming_eth_count": 62,
-        "outperforming_eth_share": 0.62
+        "equal_weight_mean_return_24h_pct": 1.867687,
+        "median_return_24h_pct": -0.191865,
+        "outperforming_btc_count": 71,
+        "outperforming_btc_share": 0.71,
+        "outperforming_eth_count": 75,
+        "outperforming_eth_share": 0.75
       },
       "rolling_window_confirmation_policy": "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by themselves, independent confirmation.",
       "sensor_relationship_owner": "01_CORE_FRAMEWORK/governance/2026-07-22__sensor-relationship-and-incremental-value-standard__canonical.md",
       "source_independence_eligible": false,
       "window_semantics": "SOURCE_REPORTED_ROLLING_24H_AT_RETRIEVAL"
     },
-    "median_return_24h_pct": -0.30113,
-    "outperforming_btc_count": 77,
-    "outperforming_eth_count": 62,
-    "price_observation_utc": "2026-12-29T22:00:00+00:00",
+    "median_return_24h_pct": -0.191865,
+    "outperforming_btc_count": 71,
+    "outperforming_eth_count": 75,
+    "price_observation_utc": "2026-12-29T23:00:00+00:00",
     "price_source": "GITHUB_HOURLY_SEQUENCE_DIRECT_CLOSES",
     "price_timestamp_semantics": "HOURLY_CLOSE_UTC_v1",
-    "top100_advance_ratio": 0.38,
-    "top100_advancer_pct": 38
+    "top100_advance_ratio": 0.44,
+    "top100_advancer_pct": 44
   },
   "measurement_validity": {
     "absolute_breadth_semantics": "DESCRIPTIVE_PARTICIPATION_ZERO_EXECUTION_WEIGHT",
@@ -108,12 +108,12 @@
     "independent_rotation_confirmation_reason": "PROXY_OR_CANONICAL_COMPATIBILITY_UNCONFIRMED",
     "relative_breadth": {
       "constituent_count": 100,
-      "equal_weight_mean_return_24h_pct": 2.038078,
-      "median_return_24h_pct": -0.30113,
-      "outperforming_btc_count": 77,
-      "outperforming_btc_share": 0.77,
-      "outperforming_eth_count": 62,
-      "outperforming_eth_share": 0.62
+      "equal_weight_mean_return_24h_pct": 1.867687,
+      "median_return_24h_pct": -0.191865,
+      "outperforming_btc_count": 71,
+      "outperforming_btc_share": 0.71,
+      "outperforming_eth_count": 75,
+      "outperforming_eth_share": 0.75
     },
     "rolling_window_confirmation_policy": "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by themselves, independent confirmation.",
     "sensor_relationship_owner": "01_CORE_FRAMEWORK/governance/2026-07-22__sensor-relationship-and-incremental-value-standard__canonical.md",
