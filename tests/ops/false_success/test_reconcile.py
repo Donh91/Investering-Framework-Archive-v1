@@ -79,3 +79,37 @@ class RejectedAttempts(unittest.TestCase):
         week[-1]["attempts"] *= 2
         with self.assertRaises(ValueError):
             capacity(week, date(2026,12,20))
+
+
+class IncompleteHistory(unittest.TestCase):
+    def test_receipt_gap_never_drops_native_evidence_or_claims_a_rate(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from scripts.ops.false_success.reconcile import reconcile, summarize
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            (folder/"producer.json").write_text(json.dumps({"row":dict(GREEN, id=1)}))
+            (folder/"schedule_1.json").write_text(json.dumps(dict(
+                start="2026-12-23T23:00:00Z", end="2026-12-27T23:00:00Z",
+                event="schedule", total_count=1, sources=["native"],
+                workflow_runs=[dict(FAIL, path="example.yml")])))
+            days = [dict(day="2026-12-26", first_receipt_commit=UNKNOWN, receipt_blob=UNKNOWN),
+                    dict(day="2026-12-27", first_receipt_commit="a"*40, receipt_blob="b"*40)]
+            with patch("subprocess.check_output", return_value="{}") as git:
+                daily, runs, exceptions = reconcile(folder, folder, days, [])
+            self.assertTrue(all(UNKNOWN not in call.args[0] for call in git.call_args_list))
+            self.assertFalse(exceptions)
+            self.assertEqual(len(daily), 2)
+            self.assertEqual(runs[0]["first"], "failure")
+            self.assertEqual(runs[0]["at_publication"], UNKNOWN)
+            for day in daily:
+                for key in ("reported", "false_100", "missing_floor", "verdict", "observed_pct"):
+                    self.assertEqual(day[key], UNKNOWN)
+            summary = summarize("a"*40, daily, exceptions)
+            self.assertEqual(summary["unknown_receipt_days"], ["2026-12-26","2026-12-27"])
+            self.assertEqual(summary["observed_first_starts"], 1)
+            self.assertEqual(summary["first_attempt_failed"], 1)
+            self.assertEqual(summary["unknown"], 1)
+            self.assertEqual(summary["reported"], UNKNOWN)

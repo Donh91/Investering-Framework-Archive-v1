@@ -168,7 +168,8 @@ def _inventory(data, segments, start, end, faults, conflicts):
             or not collected or not end <= collected <= datetime.now(UTC)):
         faults.add("INVALID_BINDING")
     for seg in segments:
-        if not isinstance(seg, dict) or not isinstance(seg.get("workflow_runs"), list):
+        if (not isinstance(seg, dict) or not isinstance(seg.get("workflow_runs"), list)
+                or type(seg.get("split", False)) is not bool):
             faults.add("INVALID_SEGMENT")
             continue
         lo, hi = _stamp(seg.get("start")), _stamp(seg.get("end"))

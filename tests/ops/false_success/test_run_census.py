@@ -234,3 +234,11 @@ class CensusTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MalformedSegment(unittest.TestCase):
+    def test_non_boolean_split_marker_cannot_hide_a_failure(self):
+        payload = collect_runs("org/repo", START, END, fetch=lambda *a, **k: page([run(outcome="failure")]))
+        for marker in (1, 0, "false", None):
+            payload["segments"][0]["split"] = marker
+            self.assertEqual(workflow_metrics(payload, START, END)["coverage"], "UNKNOWN")

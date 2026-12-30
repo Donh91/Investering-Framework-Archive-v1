@@ -63,7 +63,14 @@ def history(repo, revision, dates):
             blobs.stdin.write((oid + "\n").encode())
             blobs.stdin.flush()
             size = int(blobs.stdout.readline().split()[2])
-            yield paths.get(path), commit, oid, json.loads(blobs.stdout.read(size + 1))
+            raw = blobs.stdout.read(size + 1)
+            try:
+                data = json.loads(raw)
+            except (ValueError, UnicodeError):
+                if path == HEALTH:
+                    raise
+                data = None  # Preserve the first (unusable) version of this receipt.
+            yield paths.get(path), commit, oid, data
         blobs.stdin.close()
         if blobs.wait():
             raise ValueError("Could not read all blobs")

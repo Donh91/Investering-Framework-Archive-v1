@@ -163,15 +163,32 @@ def reconcile(repo, inputs, health_days, health_runs):
         day, commit = d["day"], d["first_receipt_commit"]
         def git(*args):
             return subprocess.check_output(["git", "-C", str(repo), *args], text=True)
-        message = git("show", "-s", "--format=%s", commit).strip()
-        rid = int(message.split()[-1]) if message.startswith("ops: daily machine throughput " + day + " ") else None
-        data = json.loads(git("cat-file", "blob", d["receipt_blob"]))
-        total, reported, failures, rate = receipt(date.fromisoformat(day), data)
-        cutoff = instant(data["generated_at_utc"])
-        source = artifacts(inputs, day, commit, rid, data)
-        original_ids = {r["id"] for r in source["workflow_runs"] if r["event"] == "schedule"} if source else set()
         group = by_day[day]
         ids = {h[1]["id"] for h in group}
+        first_failed = sum(outcome(h[1]) in FAILURES for h in group)
+        retries = sum(len(h)-1 for h in group)
+        try:
+            if UNKNOWN in (commit, d["receipt_blob"]):
+                raise ValueError("Missing receipt")
+            data = json.loads(git("cat-file", "blob", d["receipt_blob"]))
+            total, reported, failures, rate = receipt(date.fromisoformat(day), data)
+            cutoff = instant(data["generated_at_utc"])
+            message = git("show", "-s", "--format=%s", commit).strip()
+        except (ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
+            # No trustworthy cutoff. Do not project later outcomes back onto this day.
+            summary.append(dict(
+                day=day, reported_total=UNKNOWN, reported=UNKNOWN, observed_first_starts=len(ids),
+                missing_floor=UNKNOWN, reported_failures=UNKNOWN, failures_by_publication=UNKNOWN,
+                failure_ids=UNKNOWN, reported_pct=UNKNOWN, false_100=UNKNOWN, success=UNKNOWN,
+                cancelled=UNKNOWN, other_non_success=UNKNOWN, unknown=len(ids), observed_pct=UNKNOWN,
+                first_attempt_failed=first_failed, retries=retries, missing_from_original=UNKNOWN,
+                producer=UNKNOWN, artifact=UNKNOWN, first_page_total=UNKNOWN, verdict=UNKNOWN,
+                usage=UNKNOWN, receipt_commit=commit, population=UNKNOWN))
+            continue
+        suffix = message.removeprefix("ops: daily machine throughput " + day + " ")
+        rid = int(suffix) if suffix != message and suffix.isdecimal() else None
+        source = artifacts(inputs, day, commit, rid, data)
+        original_ids = {r["id"] for r in source["workflow_runs"] if r["event"] == "schedule"} if source else set()
         observed = {h[1]["id"]: outcome(at_publication(h, cutoff)) for h in group}
         for key, value in observed.items():
             details[key]["at_publication"] = value
@@ -188,14 +205,29 @@ def reconcile(repo, inputs, health_days, health_runs):
             false_100=false_rate, success=counts["success"], cancelled=counts["cancelled"],
             other_non_success=non_success - len(failed) - counts["cancelled"], unknown=counts[UNKNOWN],
             observed_pct=round(100 * counts["success"]/len(ids), 3) if ids and not counts[UNKNOWN] else UNKNOWN,
-            first_attempt_failed=sum(outcome(h[1]) in FAILURES for h in group),
-            retries=sum(len(h)-1 for h in group),
+            first_attempt_failed=first_failed, retries=retries,
             missing_from_original=" ".join(map(str, sorted(ids-original_ids))) if source else UNKNOWN,
             producer=rid, artifact=source["artifact"] if source else UNKNOWN,
             first_page_total=source["counts"][0] if source else UNKNOWN,
             verdict=verdict(producers.get(rid), day, cutoff, gap or false_rate or len(failed)>failures,
                             source), usage=UNKNOWN, receipt_commit=commit, population=UNKNOWN))
     return summary, runs, unresolved
+
+
+def summarize(revision, daily, exceptions):
+    missing = [d["day"] for d in daily if d["reported"] == UNKNOWN]
+    def total(key):
+        values = [d[key] for d in daily]
+        return UNKNOWN if UNKNOWN in values else sum(values)
+
+    return {"revision": revision, "coverage": "OBSERVED_ONLY",
+            "unmatched_health": exceptions, "days": len(daily),
+            "unknown_receipt_days": missing,
+            "underreported_days": UNKNOWN if missing else sum(d["missing_floor"] > 0 for d in daily),
+            **{key: total(key) for key in (
+                "reported", "observed_first_starts", "missing_floor", "reported_failures",
+                "failures_by_publication", "false_100", "success", "cancelled", "other_non_success",
+                "unknown", "first_attempt_failed", "retries")}}
 
 
 def main():
@@ -216,16 +248,10 @@ def main():
     for name, rows in dict(evidence, days=daily, runs=runs).items():
         if rows:
             write_csv(args.out/f"{name}.csv", rows)
-    checks = {"revision": args.revision, "coverage": "OBSERVED_ONLY",
-              "unmatched_health": exceptions, "days": len(daily),
-              "underreported_days": sum(d["missing_floor"] > 0 for d in daily),
-              **{key: sum(d[key] for d in daily) for key in (
-                  "reported", "observed_first_starts", "missing_floor", "reported_failures",
-                  "failures_by_publication", "false_100", "success", "cancelled", "other_non_success",
-                  "unknown", "first_attempt_failed", "retries")}}
+    checks = summarize(args.revision, daily, exceptions)
     (args.out/"summary.json").write_text(json.dumps(checks, indent=2)+"\n")
-    if exceptions or any(r["scope"] == UNKNOWN for r in runs):
-        raise SystemExit("UNKNOWN: unmatched evidence, do not use aggregate rates")
+    if exceptions or checks["unknown_receipt_days"] or any(r["scope"] == UNKNOWN for r in runs):
+        raise SystemExit("UNKNOWN: missing receipt or unmatched evidence, do not use aggregate rates")
 
 
 if __name__ == "__main__":

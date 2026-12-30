@@ -33,7 +33,7 @@ def capacity(envelopes, first_day):
         for previous in payload["attempts"]:
             history[previous["id"]].append(previous)
         for segment in payload["segments"]:
-            if segment.get("split"):
+            if segment.get("split") is True:
                 continue
             for r in segment["workflow_runs"]:
                 key = r["id"]
@@ -108,8 +108,7 @@ def report(repo, revision, last_day, inputs):
     link_native(data["flow"], inputs/"pr", end)
     data["capacity"] = activity
     data["use_by_chief_or_s1"] = None
-    data["next_check"] = ("RECONCILE_UNKNOWN_ATTEMPTS" if activity["totals"].get("unresolved")
-                          else "VERIFY_ONE_SOURCE_ACCEPTANCE_CLOCK" if
+    data["next_check"] = ("VERIFY_ONE_SOURCE_ACCEPTANCE_CLOCK" if
                           data["research"]["nonadmission_affected_candidates_nonexclusive"].get(
                               "FORECAST_SOURCE_ANCHOR_REJECTED") else "VERIFY_NEXT_CONSUMER_RECEIPT")
     return data
