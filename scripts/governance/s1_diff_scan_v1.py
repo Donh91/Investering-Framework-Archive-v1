@@ -140,6 +140,11 @@ def scan_pr(record: Any) -> dict[str, Any]:
     Native completeness is an INPUT CONTRACT, not a proof created by this function.
     A caller-supplied boolean, timestamp, hash or API URL never authenticates GitHub.
     """
+    return _scan_pr(record, {})
+
+
+def _scan_pr(record: Any, exact_native_fields: dict[tuple[str, str], tuple[int, str]]) -> dict[str, Any]:
+    """Internal native wrapper only. Direct API always retains original cap."""
     r = record if type(record) is dict else {}
     head = r.get("head")
     try:
@@ -225,7 +230,7 @@ def scan_pr(record: Any) -> dict[str, Any]:
             except UnicodeEncodeError:
                 uncertain(path, f"{field.upper()}_TEXT_NOT_UTF8")
                 continue
-            if size > MAX_TEXT_BYTES:
+            if size > MAX_TEXT_BYTES and exact_native_fields.get((path, field)) != (size, hashlib.sha256(value.encode("utf-8")).hexdigest()):
                 uncertain(path, f"{field.upper()}_EXCEEDS_SAFE_SIZE")
                 continue
             for reason, pattern in KNOWN_SECRET_OR_RESTRICTED_DESIGN:

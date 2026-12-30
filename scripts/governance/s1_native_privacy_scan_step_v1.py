@@ -307,8 +307,211 @@ def scan_code_blobs(git: Git, merge: str, base: str | None) -> dict[str, Any]:
     return {"files": rows, "identical_to_base_parent": same}
 
 
+# A native run may prove complete larger fields, but resource pressure or any
+# incomplete source remains UNKNOWN. This bound is per whole worker, not a
+# field exemption. Scope and scanner-code approval are separate gates.
+FULL_FIELD_TOTAL_BYTES = 96 * 1024 * 1024
+FULL_FIELD_ADDRESS_SPACE = 1024 * 1024 * 1024
+FULL_FIELD_CPU_SECONDS = 90
+FULL_FIELD_WALL_SECONDS = 120
+
+
+def _native_environment(env: dict[str, str]) -> bool:
+    prefix = scanner.REPO + "/.github/workflows/data-architecture-gate.yml@refs/pull/"
+    return (env.get("GITHUB_EVENT_NAME") == "pull_request"
+            and env.get("GITHUB_REPOSITORY") == scanner.REPO
+            and env.get("GITHUB_JOB") == "privacy-scan"
+            and bool(re.fullmatch(re.escape(prefix) + r"[0-9]+/merge", env.get("GITHUB_WORKFLOW_REF", "")))
+            and all(bool(re.fullmatch(r"[1-9][0-9]*", env.get(k, "")))
+                    for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+            and bool(SHA40.fullmatch(env.get("GITHUB_SHA", ""))))
+
+
+def _complete_large_fields(git: Git, record: dict, bindings: list[dict], base: str, head: str):
+    # Read original full diff again with external diff and textconv disabled.
+    # Independently recompute current head blob from the byte source. No record
+    # flag or arbitrary receipt can supply this map.
+    total = 0
+    expected = {}
+    entries = changed_entries(git, base, head)
+    if len(entries) != len(record["files"]) or len(bindings) != len(entries):
+        raise ValueError("census")
+    for (letter, path, previous), row, binding in zip(entries, record["files"], bindings):
+        if row.get("path") != path or row.get("status") != STATUS.get(letter):
+            raise ValueError("row identity")
+        for field in ("patch", "content"):
+            value = row.get(field)
+            if type(value) is not str:
+                continue
+            raw = value.encode("utf-8")
+            size = len(raw)
+            total += size
+            if total > FULL_FIELD_TOTAL_BYTES:
+                raise ValueError("combined fields too large")
+            if size <= scanner.MAX_TEXT_BYTES:
+                continue
+            if row.get("binary") is not False or row.get("is_symlink") is not False or row.get("head_sha") != head:
+                raise ValueError("unverified file")
+            if field == "patch":
+                if row.get("patch_complete") is not True:
+                    raise ValueError("incomplete patch")
+                spec = ["--", path] if previous is None else ["--", previous, path]
+                original = git.run("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M", base, head, *spec)
+            else:
+                original = read_head_blob(git, head, path)
+                if (original is None or row.get("content_head_sha") != head
+                        or git_blob_sha(original) != binding.get("head_blob_sha")):
+                    raise ValueError("body not bound")
+            if original is None or original != raw:
+                raise ValueError("source mismatch")
+            expected[(path, field)] = (size, hashlib.sha256(original).hexdigest())
+    # Budget includes the existing conversation fields. They retain their old
+    # individual limit; this path never changes conversation admission.
+    for field in ("title", "body"):
+        text = record.get(field)
+        if type(text) is str:
+            total += len(text.encode("utf-8"))
+    if total > FULL_FIELD_TOTAL_BYTES:
+        raise ValueError("combined fields too large")
+    return expected
+
+
+def _nominal_worker_binding(out: dict, env: dict) -> bool:
+    """Validate an admissible success envelope, not a new source of authority."""
+    def hex_digest(value, width):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{%d}" % width, value) is not None
+
+    if not _native_environment(env) or out.get("result") not in ("NO_RESTRICTED_CONTENT", "HIGH_IMPACT_PATH_ONLY"):
+        return False
+    scan, run, code = (out.get(k) for k in ("scanner_result", "run", "scan_code"))
+    if not all(type(v) is dict for v in (scan, run, code)):
+        return False
+    pr = out.get("pr_number")
+    if (out.get("authority") != "EVIDENCE_PRODUCER_ONLY_NOT_RELEASE_AUTHORITY"
+            or out.get("scanner_contract") != scanner.CONTRACT
+            or out.get("scanner_rules_version") != scanner.RULES_VERSION
+            or scan.get("rules_version") != scanner.RULES_VERSION
+            or out.get("merge_sha") != env.get("GITHUB_SHA")
+            or any(run.get(k) != env.get(k) for k in ("GITHUB_SHA", "GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_WORKFLOW_REF"))
+            or type(pr) is not int or pr <= 0 or not env["GITHUB_WORKFLOW_REF"].endswith(f"/{pr}/merge")
+            or not all(hex_digest(out.get(k), 40) for k in ("head_sha", "event_base_sha", "merge_base_parent_sha", "original_pr_merge_base_sha"))
+            or not all(hex_digest(out.get(k), 64) for k in ("title_sha256", "body_sha256", "files_binding_sha256"))
+            or not hex_digest(scan.get("input_sha256"), 64) or scan.get("head") != out.get("head_sha")):
+        return False
+    code_files = code.get("files")
+    if type(code_files) is not dict or set(code_files) != set(SCAN_CODE_PATHS):
+        return False
+    if any(type(v) is not dict or set(v) != {"merge_blob_sha", "base_blob_sha"}
+           or any(x is not None and not hex_digest(x, 40) for x in v.values()) for v in code_files.values()):
+        return False
+    code_same = all(row["merge_blob_sha"] is not None and row["merge_blob_sha"] == row["base_blob_sha"]
+                    for row in code_files.values())
+    if code.get("identical_to_base_parent") is not code_same:
+        return False
+    files = out.get("files")
+    if (type(files) is not list or type(out.get("files_count")) is not int
+            or not 0 < len(files) <= scanner.MAX_FILES or len(files) != out["files_count"]):
+        return False
+    paths = set()
+    for row in files:
+        if (type(row) is not dict or set(row) != {"path_sha256_16", "status", "head_blob_sha"}
+                or not hex_digest(row["path_sha256_16"], 16) or row["path_sha256_16"] in paths
+                or row["status"] not in STATUS.values()
+                or (row["head_blob_sha"] is not None if row["status"] == "removed" else not hex_digest(row["head_blob_sha"], 40))):
+            return False
+        paths.add(row["path_sha256_16"])
+    if hashlib.sha256(json.dumps(files, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest() != out["files_binding_sha256"]:
+        return False
+    reasons, findings = out.get("wrapper_reasons"), scan.get("findings")
+    if (type(reasons) is not list or any(type(r) is not str for r in reasons) or reasons != sorted(set(reasons))
+            or type(findings) is not list or type(scan.get("findings_count")) is not int
+            or len(findings) != scan["findings_count"]
+            or any(type(f) is not dict or set(f) != {"reason", "path_sha256_16"}
+                   or f["path_sha256_16"] not in paths or type(f["reason"]) is not str for f in findings)):
+        return False
+    changed_reason = "SCAN_CODE_CHANGED_BY_PR_OR_ABSENT_ON_BASE"
+    if (changed_reason in reasons) == code_same:
+        return False
+    if "full_field_scan" in out:
+        proof = out["full_field_scan"]
+        if (not code_same or out["event_base_sha"] != out["merge_base_parent_sha"]
+                or type(proof) is not dict or proof.get("contract") != "NATIVE_COMPLETE_FIELD_SCAN_v1"
+                or proof.get("input_sha256") != scan["input_sha256"]
+                or proof.get("combined_byte_limit") != FULL_FIELD_TOTAL_BYTES
+                or type(proof.get("fields")) is not list or not proof["fields"]):
+            return False
+        seen, total = set(), 0
+        for field in proof["fields"]:
+            if (type(field) is not dict or set(field) != {"path_sha256_16", "field", "bytes", "sha256"}
+                    or field["path_sha256_16"] not in paths or field["field"] not in ("patch", "content")
+                    or type(field["bytes"]) is not int or field["bytes"] <= scanner.MAX_TEXT_BYTES
+                    or not hex_digest(field["sha256"], 64)):
+                return False
+            key = (field["path_sha256_16"], field["field"])
+            if key in seen:
+                return False
+            seen.add(key)
+            total += field["bytes"]
+        if total > FULL_FIELD_TOTAL_BYTES:
+            return False
+    if out["result"] == "NO_RESTRICTED_CONTENT":
+        return code_same and not reasons and not findings and scan.get("result") == "NO_RESTRICTED_CONTENT"
+    # Retain legitimate owner-gated changed-code route, without conferring
+    # same-base lane evidence. Only existing path-class reasons may succeed.
+    return (bool(findings) and scan.get("result") == "RESTRICTED_CONTENT"
+            and all(f["reason"] in PATH_CLASS_REASONS for f in findings)
+            and set(reasons) <= PATH_ONLY_WRAPPER_REASONS
+            and classify(scan, reasons) == "HIGH_IMPACT_PATH_ONLY")
+
+
+def _strict_worker_json(payload: bytes):
+    def unique(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate worker field")
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError("non-finite worker value")
+
+    return json.loads(payload.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+def _bounded_native_worker(repo: str, env: dict) -> dict:
+    """Run the whole native read and scanner in a separate resource-bounded process."""
+    try:
+        import signal
+        process = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
+                                    "--bounded-native-worker", "--repo", repo],
+                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+        try:
+            payload, _ = process.communicate(timeout=FULL_FIELD_WALL_SECONDS)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise ValueError("timeout")
+        if process.returncode != 0 or not payload or len(payload) > 4 * 1024 * 1024:
+            raise ValueError("worker incomplete")
+        out = _strict_worker_json(payload)
+        if type(out) is not dict or out.get("contract") != CONTRACT or out.get("result") not in (
+                "UNKNOWN", "RESTRICTED_CONTENT", "HIGH_IMPACT_PATH_ONLY", "NO_RESTRICTED_CONTENT", "SKIPPED_NOT_PR"):
+            raise ValueError("invalid worker output")
+        if out.get("result") == "SKIPPED_NOT_PR":
+            raise ValueError("unexpected PR worker skip")
+        if out.get("result") in ("NO_RESTRICTED_CONTENT", "HIGH_IMPACT_PATH_ONLY") and not _nominal_worker_binding(out, env):
+            raise ValueError("incomplete worker binding")
+        return out
+    except (ValueError, OSError, UnicodeError, TypeError, AttributeError):
+        return {"contract": CONTRACT, "result": "UNKNOWN",
+                "wrapper_reasons": ["FULL_FIELD_WORKER_UNAVAILABLE_OR_INCOMPLETE"]}
+
+
 def run_step(repo: str, env: dict[str, str],
-             reader: Callable[[Git, str, str], bytes | None] = read_head_blob) -> dict[str, Any]:
+             reader: Callable[[Git, str, str], bytes | None] = read_head_blob,
+             _bounded_native: bool = False) -> dict[str, Any]:
     out: dict[str, Any] = {
         "contract": CONTRACT, "scanner_contract": scanner.CONTRACT,
         "scanner_rules_version": scanner.RULES_VERSION,
@@ -373,7 +576,26 @@ def run_step(repo: str, env: dict[str, str],
         if rb.get("result") in ("PUBLIC_OUTPUT_CLEAN", "RESTRICTED_CONTENT"):
             record["site_public_readback"] = {"contract": rb.get("contract"), "head": rb.get("head"),
                                               "result": rb.get("result"), "manifest_sha256": rb.get("manifest_sha256")}
-    scan = scanner.scan_pr(record)
+    exact = {}
+    if (_bounded_native and _native_environment(env) and env.get("GITHUB_SHA") == merge
+            and base_event == base and type(pr.get("number")) is int
+            and env["GITHUB_WORKFLOW_REF"].endswith(f"/{pr['number']}/merge")
+            and out["scan_code"]["identical_to_base_parent"] and not reasons
+            and reader is read_head_blob):
+        try:
+            exact = _complete_large_fields(git, record, binding, pr_base, head)
+        except (ValueError, RuntimeError, OSError, UnicodeError):
+            reasons.append("FULL_FIELD_SOURCE_UNAVAILABLE_OR_INCOMPLETE")
+            exact = {}
+    scan = scanner._scan_pr(record, exact) if exact else scanner.scan_pr(record)
+    if exact:
+        out["full_field_scan"] = {
+            "contract": "NATIVE_COMPLETE_FIELD_SCAN_v1",
+            "input_sha256": scan.get("input_sha256"),
+            "fields": [{"path_sha256_16": _path_ref(path), "field": field, "bytes": size, "sha256": digest}
+                       for (path, field), (size, digest) in sorted(exact.items())],
+            "combined_byte_limit": FULL_FIELD_TOTAL_BYTES,
+        }
     out["scanner_result"] = {k: scan.get(k) for k in (
         "result", "findings_count", "findings", "input_sha256", "head", "rules_version")}
     out["files"] = binding
@@ -399,7 +621,18 @@ def main(argv: list[str] | None = None, env: dict[str, str] | None = None) -> in
     mode = env.get("S1_PRIVACY_SCAN_MODE", "enforce")
     if mode not in ("enforce", "shadow"):
         mode = "enforce"
-    out = run_step(repo, env)
+    if "--bounded-native-worker" in args:
+        if not _native_environment(env):
+            return 1
+        try:
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (FULL_FIELD_ADDRESS_SPACE, FULL_FIELD_ADDRESS_SPACE))
+            resource.setrlimit(resource.RLIMIT_CPU, (FULL_FIELD_CPU_SECONDS, FULL_FIELD_CPU_SECONDS))
+            print(json.dumps(run_step(repo, env, _bounded_native=True)))
+            return 0
+        except (OSError, ValueError, MemoryError):
+            return 1
+    out = _bounded_native_worker(repo, env) if _native_environment(env) else run_step(repo, env)
     out["mode"] = mode
     code = exit_code(out["result"], mode)
     out["exit_code"] = code
