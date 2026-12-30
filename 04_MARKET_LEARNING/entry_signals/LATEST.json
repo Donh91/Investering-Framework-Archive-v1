@@ -9,24 +9,24 @@
   "criteria": {
     "eth_outperforms_btc_24h": true,
     "ethbtc_above_registered_0_0300": true,
-    "top100_proxy_breadth_ge_50pct": false
+    "top100_proxy_breadth_ge_50pct": true
   },
   "data_ping_bridge": {
     "binding": false,
     "canonical_action_authority": "NONE",
-    "display_line": "LEARNING OBSERVER: NO_PATTERN | canonical_action_authority=NONE | state=WAIT | promotion=FORWARD_ONLY_NOT_PROMOTION_READY | heat=NORMAL | ETHBTC=0.03231 | abs_breadth=25% | outperforming_BTC=59%"
+    "display_line": "LEARNING OBSERVER: LEGACY_PATTERN_OBSERVED_FORWARD_ONLY_NOT_PROMOTION_READY | canonical_action_authority=NONE | state=WAIT | promotion=FORWARD_ONLY_NOT_PROMOTION_READY | heat=NORMAL | ETHBTC=0.03231 | abs_breadth=54% | outperforming_BTC=35%"
   },
   "definition_version": "ENTRY_SIGNAL_DEFINITION_v1_2_CANONICAL_PROMOTION_GUARD",
   "execution_temperature": "NORMAL",
-  "generated_at_utc": "2026-12-30T07:26:39.171942+00:00",
+  "generated_at_utc": "2026-12-30T08:04:57.691833+00:00",
   "historical_validity_policy": "Historical signal records remain immutable. Later outcomes may calibrate definition quality but must not retroactively invalidate a signal solely because the later outcome was poor. A contemporaneous evidence-role or measurement-validity defect may be annotated prospectively without rewriting the historical event.",
   "market_snapshot": {
-    "breadth_membership_hash": "ff45c487c8d02fb0715ca2e33884ae5924450c31391cbf9bd26e0a3997941cd9",
-    "btc_return_24h_pct": -2.86729,
+    "breadth_membership_hash": "44414691f502e9567d56a2b7917040972c162553a49de4b252a76067e63358ea",
+    "btc_return_24h_pct": 0.30633,
     "btc_usdt": 48658.67,
-    "captured_at_utc": "2026-12-30T07:26:39.173349+00:00",
-    "equal_weight_mean_return_24h_pct": 1.0015,
-    "eth_return_24h_pct": -2.81331,
+    "captured_at_utc": "2026-12-30T08:04:57.692692+00:00",
+    "equal_weight_mean_return_24h_pct": 4.540049,
+    "eth_return_24h_pct": 1.3135,
     "eth_usdt": 1571.69,
     "ethbtc": 0.03231,
     "ethbtc_evidence_semantics": {
@@ -41,12 +41,12 @@
         "timestamp_utc": "2026-12-30T06:00:00Z"
       },
       "registered_0_0300_role": "STRUCTURAL_FLOOR_CONTEXT_ONLY",
-      "source_run_id": "HOURLY_SEQUENCE_20261230T071457Z_6f0bc7a1b2b7",
-      "source_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/30/071457_HOURLY_SEQUENCE_20261230T071457Z_6f0bc7a1b2b7.json",
+      "source_run_id": "HOURLY_SEQUENCE_20261230T075511Z_6f0bc7a1b2b7",
+      "source_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/30/075511_HOURLY_SEQUENCE_20261230T075511Z_6f0bc7a1b2b7.json",
       "trailing_ethbtc_positive_run": 0
     },
     "hourly_row_open_utc": "2026-12-30T06:00:00+00:00",
-    "hourly_sequence_run_id": "HOURLY_SEQUENCE_20261230T071457Z_6f0bc7a1b2b7",
+    "hourly_sequence_run_id": "HOURLY_SEQUENCE_20261230T075511Z_6f0bc7a1b2b7",
     "measurement_validity": {
       "absolute_breadth_semantics": "DESCRIPTIVE_PARTICIPATION_ZERO_EXECUTION_WEIGHT",
       "breadth_entry_permission": "RETIRED_ZERO_WEIGHT",
@@ -67,26 +67,26 @@
       "independent_rotation_confirmation_reason": "PROXY_OR_CANONICAL_COMPATIBILITY_UNCONFIRMED",
       "relative_breadth": {
         "constituent_count": 100,
-        "equal_weight_mean_return_24h_pct": 1.0015,
-        "median_return_24h_pct": -2.11985,
-        "outperforming_btc_count": 59,
-        "outperforming_btc_share": 0.59,
-        "outperforming_eth_count": 55,
-        "outperforming_eth_share": 0.55
+        "equal_weight_mean_return_24h_pct": 4.540049,
+        "median_return_24h_pct": 0.018405,
+        "outperforming_btc_count": 35,
+        "outperforming_btc_share": 0.35,
+        "outperforming_eth_count": 21,
+        "outperforming_eth_share": 0.21
       },
       "rolling_window_confirmation_policy": "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by themselves, independent confirmation.",
       "sensor_relationship_owner": "01_CORE_FRAMEWORK/governance/2026-07-22__sensor-relationship-and-incremental-value-standard__canonical.md",
       "source_independence_eligible": false,
       "window_semantics": "SOURCE_REPORTED_ROLLING_24H_AT_RETRIEVAL"
     },
-    "median_return_24h_pct": -2.11985,
-    "outperforming_btc_count": 59,
-    "outperforming_eth_count": 55,
+    "median_return_24h_pct": 0.018405,
+    "outperforming_btc_count": 35,
+    "outperforming_eth_count": 21,
     "price_observation_utc": "2026-12-30T07:00:00+00:00",
     "price_source": "GITHUB_HOURLY_SEQUENCE_DIRECT_CLOSES",
     "price_timestamp_semantics": "HOURLY_CLOSE_UTC_v1",
-    "top100_advance_ratio": 0.25,
-    "top100_advancer_pct": 25
+    "top100_advance_ratio": 0.54,
+    "top100_advancer_pct": 54
   },
   "measurement_validity": {
     "absolute_breadth_semantics": "DESCRIPTIVE_PARTICIPATION_ZERO_EXECUTION_WEIGHT",
@@ -108,19 +108,19 @@
     "independent_rotation_confirmation_reason": "PROXY_OR_CANONICAL_COMPATIBILITY_UNCONFIRMED",
     "relative_breadth": {
       "constituent_count": 100,
-      "equal_weight_mean_return_24h_pct": 1.0015,
-      "median_return_24h_pct": -2.11985,
-      "outperforming_btc_count": 59,
-      "outperforming_btc_share": 0.59,
-      "outperforming_eth_count": 55,
-      "outperforming_eth_share": 0.55
+      "equal_weight_mean_return_24h_pct": 4.540049,
+      "median_return_24h_pct": 0.018405,
+      "outperforming_btc_count": 35,
+      "outperforming_btc_share": 0.35,
+      "outperforming_eth_count": 21,
+      "outperforming_eth_share": 0.21
     },
     "rolling_window_confirmation_policy": "Repeated observations from an overlapping rolling window are descriptive persistence only and are not, by themselves, independent confirmation.",
     "sensor_relationship_owner": "01_CORE_FRAMEWORK/governance/2026-07-22__sensor-relationship-and-incremental-value-standard__canonical.md",
     "source_independence_eligible": false,
     "window_semantics": "SOURCE_REPORTED_ROLLING_24H_AT_RETRIEVAL"
   },
-  "observer_state": "NO_PATTERN",
+  "observer_state": "LEGACY_PATTERN_OBSERVED_FORWARD_ONLY_NOT_PROMOTION_READY",
   "previous_state": "WAIT",
   "promotion_authority": {
     "permits_active_state": false,
