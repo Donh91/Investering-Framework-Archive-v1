@@ -23,7 +23,8 @@ _REPO_ROOT = str(Path(__file__).resolve().parents[2])
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from scripts.cycle_navigator.validate_internal_precision import (
-    authorized_w46_reissue_preserving_original_claims,
+    authorized_w46_reissue_preserving_original_claims, completed_pointer_identity,
+    MISSED_W53, verified_w53_gap,
 )
 
 AUTHORITY = "INTERNAL_ACCOUNTABILITY_ONLY_NO_PORTFOLIO_AUTHORITY"
@@ -172,13 +173,30 @@ def bounded_w37_migration(completed_week: int, issue_scored: int, expected: list
     ]
 
 
-def score_rows_from_public(machine: dict[str, Any], scorecard: dict[str, Any], prior_freeze: dict[str, Any], completed_week: int) -> tuple[list[dict[str, Any]], str]:
+def score_rows_from_public(machine: dict[str, Any], scorecard: dict[str, Any], prior_freeze: dict[str, Any], completed_week: int, *, completed_year: int, legacy_raw_inputs: tuple[bytes, bytes, bytes] | None = None) -> tuple[list[dict[str, Any]], str]:
+    completed = (completed_year, completed_week)
+    # The original 2026-W37 migration has no scorecard year; bind the exact
+    # published machine, scorecard and prior freeze, not merely a week/issue.
+    legacy = (completed == (2026, 37)
+              and legacy_raw_inputs == (canonical_bytes(machine), canonical_bytes(scorecard), canonical_bytes(prior_freeze))
+              and hashlib.sha256(legacy_raw_inputs[0]).hexdigest() == "f2b8611be2d60534a6002888f079c9899dbb81407a1b56b8f42afd163678f25c"
+              and hashlib.sha256(legacy_raw_inputs[1]).hexdigest() == "208a48375bff772362d9a9fcb33cb3277fcc9d352a8709a86ea11654e5881d27"
+              and hashlib.sha256(legacy_raw_inputs[2]).hexdigest() == "51d4616a157d7b8e106635b04590ca181c21cb01f847133cf61e4c0332ac0138")
+    if not legacy and (scorecard.get("completed_iso_year"), scorecard.get("completed_iso_week")) != completed:
+        raise SystemExit("INTERNAL_PRECISION_PUBLIC_SCORE_WEEK_IDENTITY_MISMATCH")
     expected = expected_parameter_ids(prior_freeze)
     evaluation = machine.get("evaluation") if isinstance(machine.get("evaluation"), dict) else scorecard
+    # The current machine evaluation has no year/week fields. The public scorecard
+    # wraps that exact evaluation with its completed week identity; never mix rows.
+    for field, value in zip(("completed_iso_year", "completed_iso_week"), completed):
+        if field in evaluation and evaluation[field] != value:
+            raise SystemExit("INTERNAL_PRECISION_MACHINE_WEEK_IDENTITY_MISMATCH")
     raw = evaluation.get("parameter_scores") if isinstance(evaluation, dict) else None
+    if raw != scorecard.get("parameter_scores"):
+        raise SystemExit("INTERNAL_PRECISION_PUBLIC_MACHINE_SCORE_ROWS_MISMATCH")
     source = "PUBLIC_PARAMETER_SCORES"
     if not isinstance(raw, list) or not raw:
-        raw = bounded_w37_migration(completed_week, int(scorecard.get("issue_scored", 0) or 0), expected)
+        raw = bounded_w37_migration(completed_week, int(scorecard.get("issue_scored", 0) or 0), expected) if legacy else None
         source = "BOUNDED_W37_MIGRATION_FROM_EXISTING_FROZEN_CLAIMS"
     if raw is None:
         raise SystemExit("INTERNAL_PRECISION_BLOCKED_PARAMETER_SCORES_MISSING")
@@ -951,7 +969,9 @@ def build_box(scorecard: dict[str, Any], current_freeze: dict[str, Any], generic
     generic_scored = generic.get("scientific_scored_count", 0) if generic.get("status") != "UNAVAILABLE" else 0
     critique = str(scorecard.get("self_critique") or "None recorded.").replace("\n", " ").strip()
     lines = [
-        f"┌─ INTERN PRECISION — CN #{scorecard['issue_scored']} → W{scorecard['completed_iso_week']:02d} ─",
+        ("┌─ INTERN PRECISION - 2026-W53 unavailable, no weekly edition"
+         if scorecard.get("parameter_score_source") == MISSED_W53 else
+         f"┌─ INTERN PRECISION — CN #{scorecard['issue_scored']} → W{scorecard['completed_iso_week']:02d} ─"),
         # "Accounted" counts NOT_EVALUABLE rows; "Scored" is the real coverage (CN repair item 6).
         f"Weekly structural {compact_score(scorecard.get('public_weekly_structural_score'))} | Intraday {compact_score(intraday)} | Accounted {scorecard['accounted_parameter_count']}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('mature_coverage_pct'))}) | Scored {scorecard.get('scored_parameter_count')}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('scored_coverage_pct'))})",
         f"Regime {compact_score(fam.get('regime'))} | ETH/BTC {compact_score(fam.get('ethbtc'))} | Breadth {compact_score(fam.get('breadth'))} | Leadership {compact_score(fam.get('leadership'))}",
@@ -972,34 +992,48 @@ def main() -> None:
     args = ap.parse_args()
     repo = args.repo_root.resolve()
     ptr_path = repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
-    ptr = read_json(ptr_path)
+    pointer_raw = ptr_path.read_bytes()
+    ptr = json.loads(pointer_raw)
     target_year, target_week = int(ptr["iso_year"]), int(ptr["iso_week"])
-    completed_week = int(ptr["completed_source_week"])
-    prior_monday = date.fromisocalendar(target_year, target_week, 1) - timedelta(weeks=1)
-    prior_iso = prior_monday.isocalendar()
-    completed_year = int(prior_iso.year)
-    if int(prior_iso.week) != completed_week:
-        raise SystemExit("INTERNAL_PRECISION_WEEK_IDENTITY_MISMATCH")
+    completed_year, completed_week = completed_pointer_identity(ptr, pointer_raw=pointer_raw)
     root = repo / str(ptr["week_dir"])
     machine_path = root / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
     public_freeze_path = root / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
     scorecard_path = root / "CYCLE_NAVIGATOR_SCORECARD.json"
-    machine, public_freeze, public_scorecard = read_json(machine_path), read_json(public_freeze_path), read_json(scorecard_path)
+    legacy_raw_inputs = None
+    if (completed_year, completed_week) == (2026, 37):
+        machine_raw, score_raw = machine_path.read_bytes(), scorecard_path.read_bytes()
+        machine, public_scorecard = json.loads(machine_raw), json.loads(score_raw)
+        public_freeze = read_json(public_freeze_path)
+    else:
+        machine, public_freeze, public_scorecard = read_json(machine_path), read_json(public_freeze_path), read_json(scorecard_path)
     issue = int(ptr["issue_number"])
     issue_scored = int(public_scorecard.get("issue_scored") or machine.get("previous_issue_number") or 0)
     prior_dir = repo / "05_CYCLE_NAVIGATOR/weekly" / str(completed_year) / f"W{completed_week:02d}"
     prior_freeze_path = prior_dir / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
-    if not prior_freeze_path.exists():
-        raise SystemExit("INTERNAL_PRECISION_PRIOR_PUBLIC_FREEZE_MISSING")
-    prior_freeze = read_json(prior_freeze_path)
-    rows, score_source = score_rows_from_public(machine, public_scorecard, prior_freeze, completed_week)
-    expected = expected_parameter_ids(prior_freeze)
+    gap = not prior_freeze_path.exists()
+    if not gap and (completed_year, completed_week) == (2026, 53) and public_scorecard.get("issue_scored") is None:
+        raise SystemExit("INTERNAL_PRECISION_W53_CONFLICTING_ISSUANCE")
+    if gap:
+        if not verified_w53_gap(repo, root, ptr):
+            raise SystemExit("INTERNAL_PRECISION_PRIOR_PUBLIC_FREEZE_MISSING")
+        issue_scored, rows, expected, score_source = None, [], [], MISSED_W53
+    else:
+        if (completed_year, completed_week) == (2026, 37):
+            prior_raw = prior_freeze_path.read_bytes()
+            prior_freeze = json.loads(prior_raw)
+            legacy_raw_inputs = (machine_raw, score_raw, prior_raw)
+        else:
+            prior_freeze = read_json(prior_freeze_path)
+        rows, score_source = score_rows_from_public(machine, public_scorecard, prior_freeze, completed_week,
+                                                    completed_year=completed_year, legacy_raw_inputs=legacy_raw_inputs)
+        expected = expected_parameter_ids(prior_freeze)
     if len(rows) != len(expected):
         raise SystemExit("INTERNAL_PRECISION_MATURE_COVERAGE_NOT_COMPLETE")
 
     mm_ptr = repo / "research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json"
     mm_sha = sha256_path(mm_ptr) if mm_ptr.exists() else None
-    prior_freeze_sha = sha256_path(prior_freeze_path)
+    prior_freeze_sha = None if gap else sha256_path(prior_freeze_path)
     public_scorecard_sha = sha256_path(scorecard_path)
     param_ledger = repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PARAMETER_LEDGER.jsonl"
     existing_ids: set[str] = set()
@@ -1027,8 +1061,9 @@ def main() -> None:
     due_long = matured_unscored_long_horizon(repo, completed_year, completed_week, existing_ids)
     long_scores: list[dict[str, Any]] = []
     oversize_pending_claim_ids: list[str] = []
-    mature_long_pending = 0
-    if due_long:
+    # Retain matured long claims as pending. Do not start a paid scorer on a missing edition.
+    mature_long_pending = len(due_long) if gap else 0
+    if due_long and not gap:
         # Previously attempted paid claims stay pending. Unlike a whole-cohort
         # abort, fresh mature claims still advance through the ordinary guard.
         try:
@@ -1110,6 +1145,9 @@ def main() -> None:
         "source_master_monday_pointer_sha256": mm_sha,
         "aggregation_note": "No synthetic overall internal accuracy is published because aliases and correlated claims are not independent. Family scores, parameter rows, horizon scores and coverage are primary.",
     }
+    if gap:
+        scorecard["score_status"] = "UNAVAILABLE"
+        scorecard["self_critique"] = "No weekly edition for 2026-W53. No weekly claims settled."
     write_json(root / "CYCLE_NAVIGATOR_INTERNAL_PRECISION_SCORECARD.json", scorecard)
     box = build_box(scorecard, current_internal, generic, mature_long_pending)
     (root / "CYCLE_NAVIGATOR_INTERNAL_PRECISION_BOX.md").write_text(box)
@@ -1130,9 +1168,10 @@ def main() -> None:
         "mature_coverage_pct": pct(len(rows), len(expected)), "self_critique": self_critique,
         "source_public_scorecard_sha256": public_scorecard_sha,
     }
-    append_jsonl_dedup(repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PRECISION_LEDGER.jsonl", summary_row, "score_key")
+    if not gap:
+        append_jsonl_dedup(repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PRECISION_LEDGER.jsonl", summary_row, "score_key")
 
-    print(json.dumps({"status": "PASS", "week_dir": str(root.relative_to(repo)), "issue_number": issue, "issue_scored": issue_scored, "mature_count": len(expected), "scored_count": scored, "current_frozen_count": len(current_internal.get("claims", [])), "long_horizon_matured_now": len(long_scores), "mature_long_horizon_awaiting_score": mature_long_pending}, sort_keys=True))
+    print(json.dumps({"status": "UNAVAILABLE" if gap else "PASS", "week_dir": str(root.relative_to(repo)), "issue_number": issue, "issue_scored": issue_scored, "mature_count": len(expected), "scored_count": scored, "current_frozen_count": len(current_internal.get("claims", [])), "long_horizon_matured_now": len(long_scores), "mature_long_horizon_awaiting_score": mature_long_pending}, sort_keys=True))
 
 
 if __name__ == "__main__":
