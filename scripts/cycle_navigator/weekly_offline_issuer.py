@@ -1023,7 +1023,7 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
         "readable_markdown":"\n".join(lines),"x_ready_markdown":"\n".join(lines),
         "uncertainties":["Daily forecasts generated without API; deterministic source-based uncalibrated hypotheses.",
                          "Raw Binance quote attestation and source/PIT admission gates still apply.",
-                         "Only selected previous-range rows scored, no invented structural outcomes.",
+                         "Only selected previous-range rows scored, no invented structural outcomes." if own_week else unscored,
                          "No automated trading or false market-cycle authority."],
         "public_translations":[
           {"en":week_text,"da":"Afsluttet kildeuge angiver en betinget kurssekvens med risiko for test og mulig rekyl. Ikke en AI-beregnet eller kalibreret prognose."},

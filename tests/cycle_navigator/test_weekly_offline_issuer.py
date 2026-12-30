@@ -168,6 +168,9 @@ class MissedEditionTest(unittest.TestCase):
                 self.assertEqual(v["forecast_freeze"]["daily_price_path"]["forecast_week"], "2027-W01")
                 self.assertEqual(len([r for r in v["evaluation"]["parameter_scores"] if r["score"] is not None]), scored)
                 self.assertEqual(v["evaluation"]["score_status"], "REPRODUCIBLE" if scored else "UNAVAILABLE")
+                if not scored:
+                    self.assertIn("Not scored against another week", " ".join(v["uncertainties"]))
+                    self.assertNotIn("previous-range rows scored", " ".join(v["uncertainties"]))
                 check_prior_range_score(p["forecast_freeze"], v["evaluation"], 2026, 53)
 
     def test_the_new_forecast_does_not_depend_on_the_prior_week(self):
