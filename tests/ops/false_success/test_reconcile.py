@@ -113,3 +113,25 @@ class IncompleteHistory(unittest.TestCase):
             self.assertEqual(summary["first_attempt_failed"], 1)
             self.assertEqual(summary["unknown"], 1)
             self.assertEqual(summary["reported"], UNKNOWN)
+
+
+class ApprovalHolds(unittest.TestCase):
+    def test_action_required_has_no_execution_credit_or_failure_charge(self):
+        from datetime import date, timedelta
+        from scripts.ops.false_success.historical_truth import REPO, ZONE
+        from scripts.ops.false_success.run_census import collect_runs
+        first = datetime(2026, 12, 20, tzinfo=ZONE)
+        held = dict(FAIL, event="pull_request", conclusion="action_required",
+                    repository={"full_name":REPO})
+        days = []
+        for i in range(7):
+            start = first + timedelta(days=i)
+            def fetch(path, **kw):
+                rows = [held] if i == 6 and not kw.get("event") else []
+                return dict(total_count=len(rows), workflow_runs=rows)
+            days.append(collect_runs(REPO, start, start + timedelta(days=1), fetch=fetch))
+        totals = capacity(days, date(2026, 12, 20))["totals"]
+        self.assertEqual(totals["action_required_attempts"], 1)
+        self.assertEqual(totals["runs"], 1)
+        self.assertEqual(totals.get("failed_attempts", 0), 0)
+        self.assertEqual(totals.get("elapsed_s", 0), 0)

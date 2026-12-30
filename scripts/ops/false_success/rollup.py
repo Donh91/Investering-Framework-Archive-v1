@@ -7,7 +7,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from .historical_truth import DAILY, ZONE, instant
-from .run_census import FAILURES
+from .run_census import PR_FAILURES
 from .weekly_completion import weekly
 
 V2 = "DAILY_MACHINE_THROUGHPUT_RECEIPT_v2"
@@ -32,7 +32,7 @@ def prior_day(data, day, *, as_of=None):
 
 def recurring_pr_failures(metrics):
     """Deduplicate revisions across dates. The number of still-blocked PRs is unknown."""
-    heads = defaultdict(set)
+    heads, pending = defaultdict(set), Counter()
     if len(metrics) != 7:
         return None
     for m in metrics:
@@ -42,20 +42,29 @@ def recurring_pr_failures(metrics):
         expected = {}
         for workflow, group in m["by_workflow_id"].items():
             n = group.get("latest_pr_failures", 0)
-            if type(n) is not int or not 0 <= n <= group["runs"]:
+            held = group.get("pr_action_required", 0)
+            if (type(n) is not int or type(held) is not int or n < 0 or held < 0
+                    or n + held > group["runs"]):
                 return None
+            if held:
+                pending[workflow] += held
             if n:
                 expected[workflow] = n
         if failed.keys() != expected.keys():
             return None
-        if expected:
+        action_count = sum(g.get("pr_action_required", 0) for g in m["by_workflow_id"].values())
+        if expected or action_count:
             events, results = m.get("by_event"), m.get("by_conclusion")
             if not isinstance(events, dict) or not isinstance(results, dict):
                 return None
+            holds = results.get("action_required", 0)
+            if type(holds) is not int or action_count > holds:
+                return None
             bounds = [events.get("pull_request", 0), m.get("failed_runs")]
-            outcomes = [results.get(k, 0) for k in FAILURES]
+            outcomes = [results.get(k, 0) for k in PR_FAILURES]
             if (any(type(n) is not int or n < 0 for n in bounds + outcomes)
-                    or sum(expected.values()) > min(*bounds, sum(outcomes))):
+                    or sum(expected.values()) + action_count > min(bounds)
+                    or sum(expected.values()) > sum(outcomes)):
                 return None
         for workflow, revisions in failed.items():
             if (not isinstance(revisions, list)
@@ -66,7 +75,8 @@ def recurring_pr_failures(metrics):
                 return None
             heads[workflow].update(revisions)
     counts = Counter({k:len(v) for k,v in heads.items()})
-    return {"by_distinct_failed_revision": counts.most_common(5), "currently_blocked_prs": None}
+    return {"by_distinct_failed_revision": counts.most_common(5),
+            "action_required_runs_by_workflow": dict(pending), "currently_blocked_prs": None}
 
 
 def summarize(week, metrics):

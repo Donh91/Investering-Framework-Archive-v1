@@ -303,3 +303,12 @@ class CommandStatus(unittest.TestCase):
                 contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit) as result:
             main()
         self.assertEqual(result.exception.code, 2)
+
+    def test_action_required_does_not_prove_a_failed_pr_job(self):
+        item = dict(run(event="pull_request", outcome="action_required"), head_sha="a"*40)
+        payload = collect_runs("org/repo", START, END,
+                               fetch=lambda *a, **k: page([] if k.get("event") else [item]))
+        result = workflow_metrics(payload, START, END)
+        self.assertEqual(result["failed_pr_heads"], {})
+        self.assertEqual(result["by_workflow_id"]["7"]["pr_action_required"], 1)
+        self.assertEqual(result["by_conclusion"]["action_required"], 1)

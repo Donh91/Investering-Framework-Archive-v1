@@ -26,6 +26,8 @@ CAP = 1000
 PAGE = 100
 CONTRACT = "ACTIONS_CREATED_CENSUS_v1"
 FAILURES = {"failure", "timed_out", "startup_failure", "action_required"}
+# Retain the owner's adverse run count. An approval hold does not prove a job ran.
+PR_FAILURES = FAILURES - {"action_required"}
 TERMINAL = FAILURES | {"success", "skipped", "neutral", "cancelled", "stale"}
 FIELDS = ("id", "workflow_id", "head_sha", "path", "event", "run_attempt", "status", "conclusion",
           "created_at", "run_started_at", "updated_at")
@@ -286,7 +288,9 @@ def workflow_metrics(payload, start, end, *, repo=None):
         failed = bool(results & FAILURES)
         # A failed PR revision can have several failing jobs and repeat on later dates.
         # Only the last observed attempt is a failure signal for that run.
-        if event == "pull_request" and _outcome(row) in FAILURES and _positive(row.get("workflow_id")):
+        if event == "pull_request" and _outcome(row) == "action_required":
+            group["pr_action_required"] += 1
+        if event == "pull_request" and _outcome(row) in PR_FAILURES and _positive(row.get("workflow_id")):
             group["latest_pr_failures"] += 1
             sha = row.get("head_sha")
             if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) and int(sha, 16):
@@ -315,8 +319,8 @@ def workflow_metrics(payload, start, end, *, repo=None):
             if (began and updated and collected and preceding <= began <= updated <= collected
                     and _outcome(attempt) != "UNKNOWN"):
                 preceding = began
-                if _outcome(attempt) == "skipped":
-                    group["skipped_attempts"] += 1
+                if _outcome(attempt) in {"skipped", "action_required"}:
+                    group[_outcome(attempt) + "_attempts"] += 1
                     continue
                 group["elapsed_samples"] += 1
                 group["elapsed_seconds"] += (updated - began).total_seconds()

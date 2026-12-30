@@ -48,7 +48,10 @@ def capacity(envelopes, first_day):
                 elif r["event"] == "pull_request" and r.get("head_sha"):
                     repeat[(path, r["head_sha"])] += 1
                 for a in history[key] + [r]:
-                    if not a["run_started_at"] or a["conclusion"] == "skipped":
+                    if a["conclusion"] == "action_required":
+                        g["action_required_attempts"] += 1
+                        continue
+                    if not a.get("run_started_at") or a["conclusion"] == "skipped":
                         continue
                     seconds = int((instant(a["updated_at"])-instant(a["run_started_at"])).total_seconds())
                     g["elapsed_s"] += seconds
@@ -59,7 +62,7 @@ def capacity(envelopes, first_day):
                         g["failed_s"] += seconds
     for g in groups.values():
         totals.update(g)
-    return dict(days=daily, totals=dict(totals), unit="non-skipped workflow span, not CPU or cost",
+    return dict(days=daily, totals=dict(totals), unit="workflow span excluding skipped and action-required attempts, not CPU or cost",
                 extra_pr_runs_same_path_and_head=sum(n-1 for n in repeat.values()),
                 avoidable_seconds=None, consumed_outputs=None,
                 workflows=dict(sorted(groups.items(), key=lambda t: -t[1]["elapsed_s"])))

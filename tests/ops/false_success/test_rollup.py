@@ -73,3 +73,15 @@ class FailureSignals(unittest.TestCase):
                        {"failed_pr_heads":{}}, {"failed_runs":True}, {"by_conclusion":{}},
                        {"by_workflow_id":{"7":{"runs":1, "latest_pr_failures":2}}}):
             self.assertIsNone(recurring_pr_failures([day]*6 + [dict(day, **change)]))
+
+    def test_holds_are_reported_separately_and_cannot_explain_failures(self):
+        from scripts.ops.false_success.rollup import recurring_pr_failures
+        held = {"by_workflow_id":{"7":{"runs":1,"pr_action_required":1}},
+                "failed_pr_heads":{}, "failed_runs":1, "by_event":{"pull_request":1},
+                "by_conclusion":{"action_required":1}}
+        result = recurring_pr_failures([held]*7)
+        self.assertEqual(result["by_distinct_failed_revision"], [])
+        self.assertEqual(result["action_required_runs_by_workflow"], {"7":7})
+        fake = dict(held, by_workflow_id={"7":{"runs":1,"latest_pr_failures":1}},
+                    failed_pr_heads={"7":["b"*40]})
+        self.assertIsNone(recurring_pr_failures([held]*6 + [fake]))
