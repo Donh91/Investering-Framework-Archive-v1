@@ -41,9 +41,35 @@ class RollupTests(unittest.TestCase):
 class FailureSignals(unittest.TestCase):
     def test_duplicates_across_days_are_one_revision_and_missing_is_unknown(self):
         from scripts.ops.false_success.rollup import recurring_pr_failures
-        m = {"by_workflow_id":{"7":{"runs":2}}, "failed_pr_heads":{"7":["a"*40, "b"*40]}}
+        m = {"by_workflow_id":{"7":{"runs":2,"latest_pr_failures":2}},
+             "by_event":{"pull_request":2},"failed_runs":2,"by_conclusion":{"failure":2},
+             "failed_pr_heads":{"7":["a"*40, "b"*40]}}
         tally = recurring_pr_failures([m]*7)
         self.assertEqual(tally["by_distinct_failed_revision"], [("7", 2)])
         self.assertIsNone(tally["currently_blocked_prs"])
         for bad in (None, {"7":["a"*40, "a"*40]}, {"8":["b"*40]}, {"7":[""]}):
             self.assertIsNone(recurring_pr_failures([m]*6+[dict(m, failed_pr_heads=bad)]))
+
+    def test_schedule_only_success_cannot_turn_into_pr_failure_advice(self):
+        day = {"coverage":"COMPLETE","outcome_coverage":"COMPLETE","faults":[],
+               "runs_created":2,"failed_runs":0,"by_event":{"schedule":2},
+               "by_conclusion":{"success":2},"by_workflow_id":{"7":{"runs":2}},
+               "failed_pr_heads":{}}
+        forged = dict(day, failed_pr_heads={"7":["a"*40, "b"*40]})
+        from collections import defaultdict
+        week = defaultdict(lambda: defaultdict(int))
+        week["research"] = {"nonadmission_affected_candidates_nonexclusive":{}}
+        actual = summarize(week, [forged]+[day]*6)
+        self.assertEqual(actual["coverage"], "UNKNOWN")
+        self.assertNotIn("next_check", actual)
+
+    def test_require_matching_workflow_event_and_latest_outcome_counts(self):
+        from scripts.ops.false_success.rollup import recurring_pr_failures
+        day = {"by_workflow_id":{"7":{"runs":2, "latest_pr_failures":2}},
+               "failed_pr_heads":{"7":["a"*40]}, "failed_runs":2,
+               "by_event":{"pull_request":2}, "by_conclusion":{"failure":2}}
+        self.assertEqual(recurring_pr_failures([day]*7)["by_distinct_failed_revision"], [("7",1)])
+        for change in ({"by_event":{"schedule":2}}, {"failed_runs":1}, {"by_conclusion":{"success":2}},
+                       {"failed_pr_heads":{}}, {"failed_runs":True}, {"by_conclusion":{}},
+                       {"by_workflow_id":{"7":{"runs":1, "latest_pr_failures":2}}}):
+            self.assertIsNone(recurring_pr_failures([day]*6 + [dict(day, **change)]))

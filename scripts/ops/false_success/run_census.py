@@ -287,6 +287,7 @@ def workflow_metrics(payload, start, end, *, repo=None):
         # A failed PR revision can have several failing jobs and repeat on later dates.
         # Only the last observed attempt is a failure signal for that run.
         if event == "pull_request" and _outcome(row) in FAILURES and _positive(row.get("workflow_id")):
+            group["latest_pr_failures"] += 1
             sha = row.get("head_sha")
             if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) and int(sha, 16):
                 failed_heads[str(row["workflow_id"])].add(sha)
@@ -409,9 +410,12 @@ def main():
         return 0
     if not (args.repo or args.input) or not args.start or not args.end:
         parser.error("Supply --start, --end and --repo or --input")
-    start, end = _window(args.start, args.end)
-    payload = (json.loads(args.input.read_text(encoding="utf-8")) if args.input
-               else collect_runs(args.repo, start, end))
+    try:
+        start, end = _window(args.start, args.end)
+        payload = (json.loads(args.input.read_text(encoding="utf-8")) if args.input
+                   else collect_runs(args.repo, start, end))
+    except (ValueError, OSError):
+        parser.error("Cannot read the inventory or validate the requested window")
     metrics = workflow_metrics(payload, start, end, repo=args.repo)
     print(json.dumps(metrics if args.metrics else payload, sort_keys=True))
     if metrics["coverage"] != "COMPLETE":

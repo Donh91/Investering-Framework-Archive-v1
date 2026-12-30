@@ -292,3 +292,14 @@ class CommandStatus(unittest.TestCase):
                 self.assertEqual(metrics["unresolved_run_ids"], [1])
             payload["scheduled_segments"] = []
             self.assertEqual(execute(payload), (2, payload))
+
+    def test_malformed_json_is_an_input_error(self):
+        import contextlib
+        from io import StringIO
+        from unittest.mock import patch
+        from scripts.ops.false_success.run_census import main
+        argv = ["run_census", "--input", "bad.json", "--start", START.isoformat(), "--end", END.isoformat()]
+        with patch("sys.argv", argv), patch("pathlib.Path.read_text", return_value="{"), \
+                contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit) as result:
+            main()
+        self.assertEqual(result.exception.code, 2)

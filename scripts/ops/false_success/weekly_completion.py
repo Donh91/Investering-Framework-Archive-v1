@@ -428,5 +428,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path("."))
     parser.add_argument("--revision", required=True)
-    parser.add_argument("--end", type=utc, required=True)
+    from .historical_truth import ZONE
+    parser.add_argument("--end", type=lambda value: utc(value).astimezone(ZONE), required=True,
+                        help="Aware end instant, seven calendar days in Europe/Copenhagen")
     print(json.dumps(weekly(**vars(parser.parse_args())), indent=2))

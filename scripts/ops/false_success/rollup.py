@@ -7,6 +7,7 @@ import re
 from datetime import datetime, time, timedelta
 
 from .historical_truth import DAILY, ZONE, instant
+from .run_census import FAILURES
 from .weekly_completion import weekly
 
 V2 = "DAILY_MACHINE_THROUGHPUT_RECEIPT_v2"
@@ -38,9 +39,27 @@ def recurring_pr_failures(metrics):
         failed = m.get("failed_pr_heads")
         if not isinstance(failed, dict):
             return None
+        expected = {}
+        for workflow, group in m["by_workflow_id"].items():
+            n = group.get("latest_pr_failures", 0)
+            if type(n) is not int or not 0 <= n <= group["runs"]:
+                return None
+            if n:
+                expected[workflow] = n
+        if failed.keys() != expected.keys():
+            return None
+        if expected:
+            events, results = m.get("by_event"), m.get("by_conclusion")
+            if not isinstance(events, dict) or not isinstance(results, dict):
+                return None
+            bounds = [events.get("pull_request", 0), m.get("failed_runs")]
+            outcomes = [results.get(k, 0) for k in FAILURES]
+            if (any(type(n) is not int or n < 0 for n in bounds + outcomes)
+                    or sum(expected.values()) > min(*bounds, sum(outcomes))):
+                return None
         for workflow, revisions in failed.items():
-            if (workflow not in m["by_workflow_id"] or not isinstance(revisions, list)
-                    or not revisions or len(revisions) > m["by_workflow_id"][workflow]["runs"]
+            if (not isinstance(revisions, list)
+                    or not revisions or len(revisions) > expected[workflow]
                     or not all(isinstance(s, str) and re.fullmatch(r"[a-f0-9]{40}", s)
                                and int(s, 16) for s in revisions)
                     or len(revisions) != len(set(revisions))):
@@ -60,10 +79,12 @@ def summarize(week, metrics):
             raise ValueError("Inconclusive workflow census")
         for wid, group in m["by_workflow_id"].items():
             durations[wid] += group.get("elapsed_seconds", 0)
+    failures = recurring_pr_failures(metrics)
+    if failures is None:
+        return {"coverage":"UNKNOWN", "reason":"UNVERIFIED_PR_FAILURES"}
     research, flow, learning = week["research"], week["flow"], week["learning"]
     blocked = research["nonadmission_affected_candidates_nonexclusive"]
-    failures = recurring_pr_failures(metrics)
-    common = failures and failures["by_distinct_failed_revision"]
+    common = failures["by_distinct_failed_revision"]
     return {
         "coverage": "COMPLETE", "authority": "OBSERVATION_ONLY", "revision": week["revision"],
         "start": week["start"], "end_exclusive": week["end_exclusive"],
