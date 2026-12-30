@@ -1,8 +1,8 @@
 """S1_NATIVE_PRIVACY_SCAN_STEP_V1: native, run-bound producer for S1_DIFF_SCAN_V1.
 
-One step of the existing ``gate`` job in ``.github/workflows/data-architecture-gate.yml``.
+One step of the existing ``privacy-scan`` job in ``.github/workflows/data-architecture-gate.yml``.
 It builds the scanner record from the pull_request event payload and the local git
-objects of the checked-out PR merge commit, runs the UNCHANGED ``scan_pr`` and, in mode ``enforce``, exits
+objects of the checked-out PR merge commit, streams complete fields through the same rules and, in mode ``enforce``, exits
 non-zero on a content finding or an unverifiable scan (``RESTRICTED_CONTENT`` or ``UNKNOWN``). Path-class findings
 alone (an owner-gated route such as ``00_FMOS/`` or ``.github/``, no content finding) give ``HIGH_IMPACT_PATH_ONLY``
 and exit 0. The S1 lane (ACTION_LOOP.md C3) still accepts only ``NO_RESTRICTED_CONTENT``.
@@ -179,13 +179,26 @@ def original_pr_base(git: Git, base_parent: str, head: str, merge: str) -> str |
     return ancestor
 
 
+def _metadata(git, args, cap):
+    raw = bytearray()
+    for chunk in _blocks(git, args):
+        if len(raw) + len(chunk) > cap:
+            raise scanner.StreamIncomplete
+        raw.extend(chunk)
+    return bytes(raw)
+
+
 def changed_entries(git: Git, base: str, merge: str) -> list[tuple[str, str, str | None]]:
     """(status_letter, path, previous_path) from original three-dot PR diff."""
-    raw = git.run("diff", "--name-status", "-M", "-z", base, merge) or b""
+    raw = _metadata(git, ("diff", "--name-status", "-M", "-z", base, merge), 16 * 1024 * 1024)
+    if not raw or not raw.endswith(b"\0"):
+        raise scanner.StreamIncomplete
     parts = raw.split(b"\x00")
     out: list[tuple[str, str, str | None]] = []
     i = 0
     while i < len(parts) and parts[i]:
+        if len(out) >= scanner.MAX_FILES:
+            raise scanner.StreamIncomplete
         letter = parts[i].decode("ascii", "replace")[:1]
         if letter in ("R", "C"):
             old = parts[i + 1].decode("utf-8", "surrogateescape")
@@ -195,60 +208,103 @@ def changed_entries(git: Git, base: str, merge: str) -> list[tuple[str, str, str
         else:
             out.append((letter, parts[i + 1].decode("utf-8", "surrogateescape"), None))
             i += 2
+    if i != len(parts) - 1 or len(out) > scanner.MAX_FILES:
+        raise scanner.StreamIncomplete
     return out
+
+
+def _blocks(git: Git, args):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1")
+    with subprocess.Popen(["git", "-C", git.repo, "-c", "core.quotepath=off", *args],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as proc:
+        try:
+            while chunk := proc.stdout.read(scanner.BLOCK_BYTES):
+                yield chunk
+            if proc.wait() != 0:
+                raise scanner.StreamIncomplete
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def _patch(git, args):
+    # Do not accept a prefix, even if one of the two reads terminates early without an error.
+    first = hashlib.sha256()
+    size = 0
+    for block in _blocks(git, args):
+        size += len(block)
+        first.update(block)
+        yield block
+    if not size:
+        raise scanner.StreamIncomplete
+    again = hashlib.sha256()
+    for block in _blocks(git, args):
+        size -= len(block)
+        if size < 0:
+            raise scanner.StreamIncomplete
+        again.update(block)
+    if size or again.digest() != first.digest():
+        raise scanner.StreamIncomplete
+
+
+def _image(git, ref, path):
+    data = git.run("--literal-pathspecs", "ls-tree", "-z", ref, "--", path)
+    if not data or data.count(b"\0") != 1 or not data.endswith(b"\0"):
+        raise scanner.StreamIncomplete
+    meta, sep, raw_name = data[:-1].partition(b"\t")
+    parts = meta.split()
+    if (not sep or raw_name != path.encode("utf-8") or len(parts) != 3 or
+            parts[0] not in (b"100644", b"100755") or parts[1] != b"blob"):
+        raise scanner.StreamIncomplete
+    oid = parts[2].decode("ascii")
+    if not SHA40.fullmatch(oid):
+        raise scanner.StreamIncomplete
+    n = int(git.run("cat-file", "-s", oid))
+    return scanner.NativeText(lambda: _blocks(git, ("cat-file", "blob", oid)), oid, n)
 
 
 def build_record(git: Git, event: dict[str, Any], repo_name: Any, merge: str, base: str,
                  head: str, reader: Callable[[Git, str, str], bytes | None] = read_head_blob,
-                 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
-    """Scanner record, per-file binding rows and wrapper-level fail-closed reasons."""
+                 ):
+    """Original three-dot changes. Bind the old and new images before making any clean claim."""
     pr = event.get("pull_request") if type(event.get("pull_request")) is dict else {}
     reasons: list[str] = []
     files: list[dict[str, Any]] = []
     binding: list[dict[str, Any]] = []
+    before = {}
     entries = changed_entries(git, base, merge)
+    if len(entries) > scanner.MAX_FILES:
+        raise scanner.StreamIncomplete
     for letter, path, previous in entries:
+        if not scanner._path(path) or (previous is not None and not scanner._path(previous)):
+            raise scanner.StreamIncomplete
         pathspec = ["--", path] if previous is None else ["--", previous, path]
-        # Git filename bytes may begin with :(...), which is pathspec magic.
-        # Disable pathspec interpretation so deletion patches cannot disappear.
-        numstat = git.run("--literal-pathspecs", "diff", "--numstat", "-M", base, merge, *pathspec) or b""
-        binary = numstat.startswith(b"-\t-\t")
-        patch_bytes = git.run("--literal-pathspecs", "diff", "-M", base, merge, *pathspec) or b""
-        try:
-            patch, patch_ok = patch_bytes.decode("utf-8"), True
-        except UnicodeDecodeError:
-            patch, patch_ok = "", False
-        row: dict[str, Any] = {
-            "path": path, "status": STATUS.get(letter, "unknown"), "head_sha": head,
-            "binary": binary, "is_symlink": False, "patch": patch,
-            "patch_complete": patch_ok and not binary,
-        }
+        diff = ("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M", base, merge, *pathspec)
+        numstat = _metadata(git, (*diff[:2], "--numstat", *diff[2:]), 32768)
+        if not numstat or any(line.startswith(b"-\t-\t") for line in numstat.splitlines()):
+            raise scanner.StreamIncomplete
+        row = {"path": path, "status": STATUS.get(letter, "unknown"), "head_sha": head,
+               "binary": False, "is_symlink": False, "patch_complete": True,
+               "patch": scanner.NativeText(lambda spec=diff: _patch(git, spec))}
         if previous is not None:
             row["previous_filename"] = previous
-        bind: dict[str, Any] = {"path_sha256_16": _path_ref(path), "status": row["status"],
-                                "head_blob_sha": None}
-        if letter == "D":
-            row["content"] = None
-        else:
-            tree = git.run("--literal-pathspecs", "ls-tree", "-z", head, "--", path, check=False) or b""
-            meta = tree.split(b"\t", 1)[0].split()
-            mode = meta[0].decode() if len(meta) == 3 else ""
-            native_blob = meta[2].decode() if len(meta) == 3 else None
-            row["is_symlink"] = mode == "120000"
-            data = reader(git, head, path) if mode in ("100644", "100755") else None
-            content: str | None = None
-            if data is None or native_blob is None:
-                reasons.append("HEAD_BLOB_UNAVAILABLE")
-            elif git_blob_sha(data) != native_blob:
-                reasons.append("SCANNED_TEXT_NOT_BOUND_TO_HEAD_BLOB")
+        if letter != "A":
+            before[path] = _image(git, base, previous or path)
+        bind = {"path_sha256_16": _path_ref(path), "status": row["status"], "head_blob_sha": None}
+        row["content"] = None
+        if letter != "D":
+            image = _image(git, head, path)
+            # Preserve the existing independent test hook. Never scan its bytes instead of Git's.
+            if reader is not read_head_blob:
+                data = reader(git, head, path)
+                if data is None or git_blob_sha(data) != image.blob:
+                    reasons.append("SCANNED_TEXT_NOT_BOUND_TO_HEAD_BLOB")
+                else:
+                    bind["head_blob_sha"] = image.blob
             else:
-                bind["head_blob_sha"] = native_blob
-                try:
-                    content = data.decode("utf-8")
-                except UnicodeDecodeError:
-                    content = None  # scanner reports CURRENT_BLOB_TEXT_UNVERIFIED
-            row["content"] = content
-            row["content_head_sha"] = head if content is not None else None
+                bind["head_blob_sha"] = image.blob
+            row["content"] = image
+            row["content_head_sha"] = head
         files.append(row)
         binding.append(bind)
     native_count = pr.get("changed_files")
@@ -261,7 +317,54 @@ def build_record(git: Git, event: dict[str, Any], repo_name: Any, merge: str, ba
         "body": pr.get("body") if pr.get("body") is not None else "",
         "files": files,
     }
-    return record, binding, sorted(set(reasons))
+    return record, binding, sorted(set(reasons)), before
+
+
+def _whole_diff(git, base, head, coverage):
+    """An independent command, without pathspecs, must exactly consume all measured parts."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1")
+    total, full = 0, hashlib.sha256()
+    with subprocess.Popen(["git", "-C", git.repo, "-c", "core.quotepath=off", "diff",
+                           "--no-ext-diff", "--no-textconv", "-M", base, head],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as proc:
+        try:
+            for row in coverage:
+                part = hashlib.sha256()
+                remaining = row["patch"]["bytes"]
+                while remaining:
+                    data = proc.stdout.read(min(scanner.BLOCK_BYTES, remaining))
+                    if not data:
+                        raise scanner.StreamIncomplete
+                    total += len(data)
+                    remaining -= len(data)
+                    part.update(data)
+                    full.update(data)
+                if part.hexdigest() != row["patch"]["sha256"]:
+                    raise scanner.StreamIncomplete
+            if proc.stdout.read(1) or proc.wait() or not total:
+                raise scanner.StreamIncomplete
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    return {"bytes": total, "sha256": full.hexdigest()}
+
+
+def _coverage(record, before):
+    rows = []
+    for item in record["files"]:
+        path = item["path"]
+        row = {"path_sha256_16": _path_ref(path)}
+        for name, field in (("patch", item["patch"]), ("post", item["content"]), ("pre", before.get(path))):
+            required = name == "patch" or (name == "post" and item["status"] != "removed") or (
+                name == "pre" and item["status"] != "added")
+            if required:
+                if type(field) is not scanner.NativeText or not field.receipt:
+                    raise scanner.StreamIncomplete
+                row[name] = field.receipt
+            elif field is not None:
+                raise scanner.StreamIncomplete
+        rows.append(row)
+    return rows
 
 
 def private_route(path: Any) -> bool:
@@ -356,9 +459,11 @@ def run_step(repo: str, env: dict[str, str],
             out["wrapper_reasons"] = ["ORIGINAL_PR_MERGE_BASE_UNAVAILABLE"]
             return out
         repo_name = env.get("GITHUB_REPOSITORY")
-        record, binding, reasons = build_record(git, event, repo_name, head, pr_base, head, reader)
-    except RuntimeError:
+        record, binding, reasons, before = build_record(git, event, repo_name, head, pr_base, head, reader)
+    except (RuntimeError, ValueError, OSError, IndexError):
         out["wrapper_reasons"] = ["GIT_READ_FAILED"]
+        out["scanner_result"] = scanner._result(head_event, "UNKNOWN", [
+            {"path": "(stream)", "reason": "NATIVE_STREAM_INCOMPLETE"}], None)
         return out
     if not out["scan_code"]["identical_to_base_parent"]:
         reasons.append("SCAN_CODE_CHANGED_BY_PR_OR_ABSENT_ON_BASE")
@@ -373,7 +478,18 @@ def run_step(repo: str, env: dict[str, str],
         if rb.get("result") in ("PUBLIC_OUTPUT_CLEAN", "RESTRICTED_CONTENT"):
             record["site_public_readback"] = {"contract": rb.get("contract"), "head": rb.get("head"),
                                               "result": rb.get("result"), "manifest_sha256": rb.get("manifest_sha256")}
-    scan = scanner.scan_pr(record)
+    try:
+        scan = scanner._scan(record, before)
+        coverage = _coverage(record, before)
+        out["whole_diff"] = _whole_diff(git, pr_base, head, coverage)
+    except (RuntimeError, ValueError, OSError):
+        out["wrapper_reasons"] = sorted(set(reasons + ["NATIVE_STREAM_INCOMPLETE"]))
+        out["scanner_result"] = scanner._result(head_event, "UNKNOWN", [
+            {"path": "(stream)", "reason": "NATIVE_STREAM_INCOMPLETE"}], None)
+        return out
+    out["byte_coverage"] = coverage
+    out["byte_coverage_sha256"] = hashlib.sha256(json.dumps(
+        coverage, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
     out["scanner_result"] = {k: scan.get(k) for k in (
         "result", "findings_count", "findings", "input_sha256", "head", "rules_version")}
     out["files"] = binding
