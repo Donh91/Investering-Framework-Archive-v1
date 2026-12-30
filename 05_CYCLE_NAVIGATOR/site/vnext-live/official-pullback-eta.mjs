@@ -31,6 +31,83 @@ const compactDay = (ymdValue, lang) => {
   return new Intl.DateTimeFormat(locale,{timeZone:'UTC',day:'numeric',month:'short'}).format(new Date(ymdValue+'T12:00:00Z'));
 };
 
+
+const OFFLINE_ISSUER='CN_OWNER_AUTHORIZED_API_FREE_SEVEN_DAY_v1';
+const SHA256=/^[0-9a-f]{64}$/;
+const DAY_MS=86400000;
+
+// Build-side projection only. The caller verifies the exact immutable package bytes and Official bytes.
+export function boundPublicRiskSource(official, pointer, immutablePackage, digest) {
+  const b=official?.source_bindings?.cycle_navigator;
+  const p=immutablePackage?.decision_projection;
+  const r=p?.protection;
+  const method=immutablePackage?.issuer_method;
+  // Older original issues omit renewal; a supplied declaration must attest renewal without a reason.
+  const declaresRenewal=r!=null && Object.prototype.hasOwnProperty.call(r,'renewal');
+  const coherentRenewal=!declaresRenewal || (r.renewal?.status==='RENEWED' && r.renewal.reason===null);
+  const epoch=immutablePackage?.generated_unix;
+  const week=String(pointer?.iso_year)+'-W'+String(pointer?.iso_week).padStart(2,'0');
+  if(b?.status!=='PASS' || b.decision_projection_source!=='MACHINE_PACKAGE' ||
+      !Number.isInteger(b.issue_number) || b.issue_number!==pointer?.issue_number ||
+      b.issue_number!==immutablePackage?.issue_number || b.iso_year!==pointer?.iso_year ||
+      b.iso_week!==pointer?.iso_week || !isoWeekMonday(week) ||
+      !Number.isInteger(pointer?.public_issue_number) ||
+      pointer.public_issue_number!==immutablePackage.public_issue_number ||
+      !SHA256.test(digest||'') || digest!==pointer.machine_package_sha256 ||
+      digest!==b.machine_package?.content_sha256 ||
+      immutablePackage.contract!=='CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1' ||
+      p?.contract!=='CYCLE_NAVIGATOR_DECISION_PROJECTION_v1' ||
+      !RISK_STATES.has(r?.pullback_risk_state) || r.pullback_risk_state==='UNAVAILABLE' ||
+      r.state_basis==='INHERITED_FROM_PRIOR_ISSUE' || !coherentRenewal ||
+      r.inherited_from_issue_number!=null ||
+      typeof method!=='string' || !method.trim() ||
+      ['UNSTATED','UNAVAILABLE',OFFLINE_ISSUER].includes(method) ||
+      typeof epoch!=='number' || !Number.isFinite(epoch) || epoch<=0 ||
+      !Number.isFinite(new Date(epoch*1000).valueOf())) return null;
+  return {forecast_week:week, machine_issue_number:b.issue_number,
+    public_issue_number:pointer.public_issue_number, machine_package_sha256:digest,
+    issued_at_utc:new Date(epoch*1000).toISOString(), issuer_method:method,
+    state_basis:r.state_basis||'UNSTATED', risk_state:r.pullback_risk_state};
+}
+
+// Live risk requires the bound original assessor. Price/action freshness cannot renew risk.
+export function currentOfficialPullbackRisk(compass, weekly) {
+  const f=compass?.risk_freshness;
+  const i=f?.inheritance, origin=i?.origin, since=f?.since;
+  const source=compass?.full_stack?.pullback_risk_source;
+  const evaluated=dateUtc(f?.risk_last_evaluated_at_utc);
+  const issued=dateUtc(compass?.issued_at_utc);
+  return f?.contract==='COMPASS_RISK_FRESHNESS_v1' &&
+    f.authority==='DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION' &&
+    f.displayed_pullback_risk_state===compass?.protection_tracker?.pullback_risk_state &&
+    f.status==='FRESH' && f.source_freshness_status==='FRESH' &&
+    f.renewal?.status==='RENEWED' && f.renewal.reason===null &&
+    Array.isArray(f.basis) && f.basis.includes('EVALUATED_IN_BOUND_WEEKLY_ISSUE') &&
+    !f.basis.includes('INHERITED_FROM_PRIOR_ISSUE') && !f.basis.includes('CN_FORECAST_WEEK_EXPIRED') &&
+    typeof i?.state_basis==='string' && i.state_basis!=='INHERITED_FROM_PRIOR_ISSUE' &&
+    i.declared_inherited_from_issue_number==null &&
+    typeof i.issuer_method==='string' && !!i.issuer_method.trim() &&
+    !['UNSTATED','UNAVAILABLE',OFFLINE_ISSUER].includes(i.issuer_method) &&
+    compass?.full_stack?.truth_banner?.inherited!==true &&
+    origin?.status==='RESOLVED' && origin.issues_carried===0 &&
+    typeof weekly?.forecast_week==='string' && origin.forecast_week===weekly.forecast_week &&
+    Number.isInteger(weekly?.public_issue_number) && origin.public_issue_number===weekly.public_issue_number &&
+    Number.isInteger(weekly?.machine_issue_number) && origin.issue_number===weekly.machine_issue_number &&
+    Array.isArray(origin.chain_issue_numbers) && origin.chain_issue_numbers.length===1 &&
+    origin.chain_issue_numbers[0]===origin.issue_number &&
+    source?.forecast_week===origin.forecast_week && source.public_issue_number===origin.public_issue_number &&
+    source.machine_issue_number===origin.issue_number && SHA256.test(source.machine_package_sha256||'') &&
+    source.machine_package_sha256===origin.machine_package_sha256 &&
+    source.issuer_method===i.issuer_method && source.issuer_method===origin.issuer_method &&
+    source.state_basis===i.state_basis && source.risk_state===f.displayed_pullback_risk_state &&
+    since?.kind==='RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER' &&
+    since.forecast_week===origin.forecast_week && since.public_issue_number===origin.public_issue_number &&
+    since.issue_number===origin.issue_number && since.at_utc===origin.evaluated_at_utc &&
+    origin.evaluated_at_utc===f.risk_last_evaluated_at_utc &&
+    evaluated!==null && issued!==null && evaluated<=issued &&
+    evaluated===dateUtc(source.issued_at_utc) && f.risk_age_days===Math.floor((issued-evaluated)/DAY_MS);
+}
+
 export function officialPullbackDisplay(compass, weekly, language='da') {
   const lang = language==='en'?'en':'da';
   const unknown = {
@@ -64,6 +141,7 @@ export function officialPullbackDisplay(compass, weekly, language='da') {
   const extended=r.public_explanation;
   if (extended!==null && extended!==undefined) {
     if (extended.contract!=='CN_PUBLIC_PROTECTION_COPY_v1' ||
+        extended.action_authority!==false ||
         extended.forecast_week!==forecastWeek ||
         extended.risk_state!==r.pullback_risk_state) {
       return {...base,windowKind:'SOURCE_MISMATCH',
@@ -73,7 +151,8 @@ export function officialPullbackDisplay(compass, weekly, language='da') {
     const start=extended.onset_start_utc, end=extended.onset_end_utc;
     if (start!==null && start!==undefined || end!==null && end!==undefined) {
       const a=dateUtc(start),b=dateUtc(end);
-      if (a!==null && b!==null && a<=b) {
+      if (a!==null && b!==null && a<b &&
+          a>=monday.valueOf() && b<=monday.valueOf()+7*DAY_MS) {
         const startIso=ymd(new Date(a)),endIso=ymd(new Date(b));
         return {...base,windowKind:'GOVERNED_PROSPECTIVE_WINDOW',
           windowStartUtc:start,windowEndUtc:end,exactOnset:false,

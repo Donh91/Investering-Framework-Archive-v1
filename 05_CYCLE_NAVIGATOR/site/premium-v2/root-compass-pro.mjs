@@ -1029,7 +1029,9 @@ function paint(){
  )+(lang==='en'?' (Copenhagen time)':' (dansk tid)'):'—';
  const last=feeds?.compass?.issued_at_utc;
  const sourceAgeAtIssue=originalSourceAgeLabel(feeds?.compass,{lang,valid:fresh});
- set('pro-source-status',failed?t('Indlæsning mislykkedes · ingen aktuel handling','Source fetch failed · no current action'):
+ // Until the first load has ended nothing is known about the source: keep the waiting text, never a verdict.
+ set('pro-source-status',!feeds&&!failed?t('Kontrollerer officiel kilde og gyldighed…','Checking the official source and its validity…'):
+   failed?t('Indlæsning mislykkedes · ingen aktuel handling','Source fetch failed · no current action'):
    fresh?t('Aktuel vurdering · opdateret ','Current verified outlook · updated ')+time(last)+
          t(' · gyldig til ',' · valid until ')+validUntil+weekly+sourceAgeAtIssue:
    expired?t('Ingen aktuel vurdering: Seneste Kompas-vurdering udløb ','No current outlook: last Compass issue expired ')+expiredTime+

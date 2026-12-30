@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {compassProReadback,compassProLabels} from './compass-pro-readback.mjs';
 
-const view={
+const baseView={
  compass:{state:'FRESH',permit_path_live_gates:true,compass_id:'CMP-TEST-PRO',action_now:'HOLD_WAIT'},
  weekly:{state:'DEGRADED',forecast_week:'2026-W43',public_issue_number:30,
   btc_range:{low:77000,high:86500},eth_range:{low:2150,high:2600}}
@@ -26,6 +26,30 @@ const official={
   authority:{new_sell_rule:false,portfolio_execution:false,protection_is_sell_authority:false}
  }
 };
+// Only positive synthetic fixtures supply explicit provenance to these presentation tests.
+export function bindW43Risk(view,official){
+ const state=official.protection_tracker.pullback_risk_state;
+ const forecast_week='2026-W43',public_issue_number=30,issue_number=31;
+ const issued_at_utc='2026-10-25T10:00:00Z',issuer_method='CN_WEEKLY_MODEL_FIXTURE',machine_package_sha256='a'.repeat(64);
+ const issue={forecast_week,public_issue_number,issue_number};
+ official.compass_id=view.compass.compass_id;
+ official.issued_at_utc=issued_at_utc;
+ official.weekly_context={status:'ALIGNED',forecast_week,public_issue_number};
+ official.full_stack={pullback_risk_source:{forecast_week,public_issue_number,machine_issue_number:issue_number,
+  issued_at_utc,issuer_method,machine_package_sha256,state_basis:'UNSTATED',risk_state:state}};
+ official.risk_freshness={
+  contract:'COMPASS_RISK_FRESHNESS_v1',authority:'DESCRIPTIVE_ONLY_NO_SCORE_RISK_OR_ACTION',
+  status:'FRESH',source_freshness_status:'FRESH',displayed_pullback_risk_state:state,
+  basis:['EVALUATED_IN_BOUND_WEEKLY_ISSUE'],renewal:{status:'RENEWED',reason:null},
+  risk_last_evaluated_at_utc:issued_at_utc,risk_age_days:0,
+  since:{...issue,kind:'RISK_STATE_LAST_EVALUATED_BY_WEEKLY_ISSUER',at_utc:issued_at_utc},
+  inheritance:{state_basis:'UNSTATED',issuer_method,origin:{...issue,status:'RESOLVED',issues_carried:0,
+   evaluated_at_utc:issued_at_utc,issuer_method,machine_package_sha256,chain_issue_numbers:[issue_number]}}};
+ return {...view,weekly:{state:'OK',...view.weekly,machine_issue_number:issue_number},
+  compass:{...view.compass,issued_at_utc,pullback_risk_state:state,
+   pullback_stage:{source_week:forecast_week,source_risk_state:state}}};
+}
+const view=bindW43Risk(baseView,official);
 const at='2026-10-25T12:00:00Z';
 const run=(v=view,c=official,nowUtc=at,lang='da')=>compassProReadback(v,c,{nowUtc,lang});
 const good=run();
@@ -58,12 +82,15 @@ assert.equal(run(view,official,at,'en').evidenceQuality,'Low');
 for(const lang of ['da','en']){
  const inherited=structuredClone(official);inherited.full_stack={truth_banner:{inherited:true}};
  const result=run(view,inherited,at,lang);assert.equal(result.severity,null);assert.match(result.riskLabel,/ikke fornyet|not refreshed/);assert.match(result.guidance,/Ingen handling baseret på nedarvet risiko|No action based on inherited risk/);assert.doesNotMatch(result.guidance,/trimliste|trim list/);assert.deepEqual(result.sourceWeekly,good.sourceWeekly);
- inherited.full_stack.truth_banner.inherited=false;assert.equal(run(view,inherited,at,lang).severity,3);
+ inherited.full_stack.truth_banner.inherited=false;
+ assert.equal(run(view,inherited,at,lang).severity,null,'Clearing a banner is not renewed risk evidence');
+ inherited.full_stack=structuredClone(official.full_stack);
+ assert.equal(run(view,inherited,at,lang).severity,3);
 }
 const high=structuredClone(official);
 high.protection_tracker.pullback_risk_state='HIGH';
 high.protection_tracker.public_explanation.risk_state='HIGH';
-const highResult=run(view,high);
+const highResult=run(bindW43Risk(view,high),high);
 assert.equal(highResult.severity,4);
 assert.equal(highResult.sell,'UNAVAILABLE','HIGH cannot confer SELL');
 assert.match(highResult.guidance,/automatisk SELL/);
@@ -126,7 +153,7 @@ for(const [index,state] of ['NORMAL','BUILDING','ELEVATED','HIGH','CONFIRMED'].e
  const sameWeek=structuredClone(official);
  sameWeek.protection_tracker.pullback_risk_state=state;
  sameWeek.protection_tracker.public_explanation.risk_state=state;
- const reading=run(view,sameWeek);
+ const reading=run(bindW43Risk(view,sameWeek),sameWeek);
  assert.equal(reading.severity,index+1);
  assert.equal(reading.sell,'UNAVAILABLE');
  assert.deepEqual(reading.sourceWeekly,good.sourceWeekly);
