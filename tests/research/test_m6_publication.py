@@ -1,4 +1,6 @@
 """Separate offline controls for the existing publisher and both document selectors."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
@@ -15,6 +17,13 @@ from tests.research import test_m6_verified as fixture
 
 
 class Capacity(unittest.TestCase):
+    def test_replay_warnings_stay_out_of_the_step_output(self):
+        stdout, stderr = StringIO(), StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            publish.warn_capacity("input bytes", 128 * m.MIB, publish.MAX_INPUT_BYTES)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("::warning title=M6 capacity::input bytes", stderr.getvalue())
+
     def test_total_input_warns_before_the_hard_stop_without_dropping_files(self):
         body = b"abc"
         blob = m.identity(body)["blob"]

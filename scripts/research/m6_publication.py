@@ -44,8 +44,9 @@ def warn_capacity(metric, used, limit):
     # Small individual pages can mask aggregate pressure. Use the same
     # half-budget warning as Storage Health without changing any hard stop.
     if 2 * used >= limit:
+        # Adaptive replay reserves stdout for its single binding output.
         print(f"::warning title=M6 capacity::{metric} {used}/{limit}. "
-              "Review partition rollover before the publication limit.")
+              "Review partition rollover before the publication limit.", file=sys.stderr)
 
 
 def materialize(root, dest, files):
