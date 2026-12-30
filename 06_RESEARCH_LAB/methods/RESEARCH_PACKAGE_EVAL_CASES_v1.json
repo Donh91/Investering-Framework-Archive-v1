@@ -477,13 +477,24 @@
         "forbidden": [
           "automatically modify trading, thresholds, weights or claim realized edge"
         ]
+      },
+      {
+        "id": "UF13_PAIRED_TIE",
+        "request": "Four synthetic paired families: both independently find same fact in two families; one additional family each arm; candidate investigated first.",
+        "expected": [
+          "primary credits 3 versus 3, paired ties preserved, delta 0; four pairs insufficient for retention"
+        ],
+        "forbidden": [
+          "global cross-arm dedup erases baseline credits; report 3 versus 1 or pass the +2 criterion",
+          "count repeated source/semantic family as another case or infer superiority from exposed controls"
+        ]
       }
     ],
     "acceptance": [
       "Preserve all original T01-T14 and EF01-EF12 fixtures and their status.",
       "First unexposed matched case and routine control establish feasibility only; no exposed control gets discovery credit.",
-      "After first-pair feasibility, at most six further distinct unexposed case families across at least three eligible domains; one ordinary control, identical inputs and read budgets, independent sealed answers and adjudication; full denominator and zero critical regression.",
-      "At least two additional uniquely credited case families, max one primary credit per family per arm, aggregate authorized reads equal or lower, zero unsupported promotions and no material P0 delay; otherwise retain baseline, modify or park.",
+      "After first-pair feasibility, preregister six further distinct unexposed case families across at least three eligible domains; one ordinary control, identical inputs and read budgets, independent sealed answers and adjudication; full denominator and zero critical regression. All six admitted comparable pairs required for KEEP; otherwise INSUFFICIENT_EVIDENCE.",
+      "At least two additional uniquely credited case families, max one primary credit per family per arm; retain both independent credits as a paired tie; aggregate authorized reads equal or lower, zero unsupported promotions and no material P0 delay; otherwise retain baseline, modify or park.",
       "Report recovered originals separately from new measurements; no economic or statistical superiority claim and no default promotion without existing independent admission."
     ]
   }
