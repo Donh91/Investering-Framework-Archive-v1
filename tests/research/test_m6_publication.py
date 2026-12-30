@@ -14,6 +14,35 @@ from scripts.research import m6_verified as m
 from tests.research import test_m6_verified as fixture
 
 
+class Capacity(unittest.TestCase):
+    def test_total_input_warns_before_the_hard_stop_without_dropping_files(self):
+        body = b"abc"
+        blob = m.identity(body)["blob"]
+        frame = blob.encode() + b" blob 3\n" + body + b"\n"
+        files = {"first": blob, "second": blob}
+        for limit in (13, 12, 6, 5):
+            with self.subTest(limit=limit), TemporaryDirectory() as tmp, \
+                    mock.patch.object(publish, "MAX_INPUT_BYTES", limit), \
+                    mock.patch.object(publish, "git", side_effect=[b"3\n3\n", frame * 2]) as read, \
+                    mock.patch("builtins.print") as output:
+                root = Path(tmp)
+                if limit < 6:
+                    with self.assertRaisesRegex(m.InvalidGeneration, "incomplete source"):
+                        publish.materialize(root, root, files)
+                    self.assertEqual(read.call_count, 1)
+                    self.assertEqual(list(root.iterdir()), [])
+                    continue
+                publish.materialize(root, root, files)
+                self.assertEqual({p.name: p.read_bytes() for p in root.iterdir()},
+                                 {name: body for name in files})
+                if limit > 12:
+                    output.assert_not_called()
+                else:
+                    self.assertEqual(output.call_count, 1)
+                    self.assertIn(f"::warning title=M6 capacity::input bytes 6/{limit}",
+                                  output.call_args.args[0])
+
+
 class Binding(unittest.TestCase):
     def setUp(self):
         case = fixture.Publication()
@@ -26,6 +55,20 @@ class Binding(unittest.TestCase):
         self.other = self.docs/"other.json"
         self.other.write_bytes(m.canonical({"forecast": "unit"}))
         os.utime(self.target,(1500000000,1500000000))
+
+    def test_page_pressure_preserves_the_verified_pointer_and_aggregate_guard(self):
+        source = m.Reader(self.req).source
+        pages = [p for p in self.target.parent.iterdir() if p != self.target]
+        size = sum(p.stat().st_size for p in pages)
+        with mock.patch.object(m, "MAX_FILES", 2 * len(pages)), \
+                mock.patch.object(m, "MAX_SOURCE", 2 * size), mock.patch("builtins.print") as output:
+            digest = publish.publication_digest(self.report, source)
+            self.assertEqual(digest, m.digest(self.target.read_bytes()))
+            notices = [call.args[0] for call in output.call_args_list]
+            self.assertTrue(any(f"page count {len(pages)}/{2 * len(pages)}" in x for x in notices))
+            self.assertTrue(any(f"page bytes {size}/{2 * size}" in x for x in notices))
+        with mock.patch.object(m, "MAX_SOURCE", size - 1), self.assertRaises(m.InvalidGeneration):
+            publish.publication_digest(self.report, source)
 
     def test_older_than_both_caps(self):
         for caller in (audit.docs, evidence.recent_docs):

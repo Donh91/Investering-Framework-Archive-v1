@@ -26,6 +26,8 @@ git = m.git
 rev = m.rev
 GUARD = "scripts/research/m6_publication.py"
 READER = "scripts/research/m6_verified.py"
+MAX_INPUT_BYTES = 256 * m.MIB
+MAX_INPUT_BLOB = 25 * m.MIB
 GOV_RESULT = "research/framework_memory/edge_compound_governor/LATEST.json"
 DEPENDENCIES = (
     ".github", ".agents", "00_FMOS", "AGENTS.md", "scripts", "00_ARCHIVE_CONTROL",
@@ -38,13 +40,25 @@ DEPENDENCIES = (
 )
 
 
+def warn_capacity(metric, used, limit):
+    # Small individual pages can mask aggregate pressure. Use the same
+    # half-budget warning as Storage Health without changing any hard stop.
+    if 2 * used >= limit:
+        print(f"::warning title=M6 capacity::{metric} {used}/{limit}. "
+              "Review partition rollover before the publication limit.")
+
+
 def materialize(root, dest, files):
     # Exactly the selected public source blobs of this checkout. Never read
     # from a later working copy, provider or local latest alias.
     listing = b"".join(x.encode() + b"\n" for x in files.values())
     sizes = git(root, "cat-file", "--batch-check=%(objectsize)", data=listing).splitlines()
-    require(len(sizes) == len(files) and all(x.isdigit() and 0 < int(x) <= 25*m.MIB for x in sizes)
-            and sum(map(int, sizes)) <= 256*m.MIB, "incomplete source selection")
+    require(len(sizes) == len(files) and all(x.isdigit() and 0 < int(x) <= MAX_INPUT_BLOB for x in sizes),
+            "incomplete source selection")
+    total = sum(map(int, sizes))
+    require(total <= MAX_INPUT_BYTES, "incomplete source selection")
+    warn_capacity("input bytes", total, MAX_INPUT_BYTES)
+    warn_capacity("largest input bytes", max(map(int, sizes), default=0), MAX_INPUT_BLOB)
     stream = io.BytesIO(git(root, "cat-file", "--batch", data=listing))
     for (path, key), n in zip(files.items(), sizes, strict=True):
         require(stream.readline() == key.encode() + b" blob " + n + b"\n", "source framing")
@@ -198,6 +212,23 @@ def check_successor(prior, events):
     require(expected is None, "lost original occurrence")
 
 
+def publication_digest(report, source):
+    # Account for the exact bytes that are already generated to bind the pointer.
+    members = physical = 0
+    expected = None
+    for name, data in m.generate(report, source):
+        if name == m.TARGET.name:
+            expected = m.digest(data)
+            warn_capacity("pointer bytes", len(data), m.ROOT_BYTES)
+        else:
+            members += 1
+            physical += len(data)
+    require(expected is not None, "missing publication pointer")
+    warn_capacity("page count", members, m.MAX_FILES)
+    warn_capacity("page bytes", physical, m.MAX_SOURCE)
+    return expected
+
+
 def generate(root, before, folder, execution, run, cutoff):
     m.checkout(root, before)
     require(folder.is_absolute() and folder.resolve() == folder and not folder.is_relative_to(root.resolve()),
@@ -221,6 +252,9 @@ def generate(root, before, folder, execution, run, cutoff):
         source["events"] = report["event_count"]
         m.check_source(source)
         check_successor(retained, report["events"])
+        warn_capacity("events", source["events"], m.MAX_EVENTS)
+        warn_capacity("hourly tapes", source["hourly"], m.MAX_DAYS)
+        warn_capacity("staging bytes", source["legacy"]["bytes"], m.MAX_STAGE)
         if unchanged(root, report, source, prior_pin):
             # Keep the original proof and cutoff, even on a newly checked inventory.
             require(m.committed(root, before) == previous, "prior changed during evaluation")
@@ -228,10 +262,7 @@ def generate(root, before, folder, execution, run, cutoff):
             tree = rev(root, before + ":" + m.M6_DIR)
         else:
             require(m.clock(cutoff) > m.clock(old.source["cutoff"]), "ambiguous successor")
-            expected = None
-            for name, data in m.generate(report, source):
-                if name == m.TARGET.name:
-                    expected = m.digest(data)
+            expected = publication_digest(report, source)
             proof = m.canonical(dict(source=source, manifest_sha256=expected,
                                      logical_sha256=m.digest(m.canonical(report)),
                                      order_sha256=m.digest(m.canonical([e["event_id"] for e in report["events"]]))))
