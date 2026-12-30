@@ -212,6 +212,31 @@ class RegistryRebuildTest(unittest.TestCase):
         path.write_bytes(canonical(candidate))
         self.rebuild(reject=True)
 
+    def test_same_id_source_drift_preserves_output(self):
+        rows = json.loads(self.before)["candidates"]
+        for row in rows:
+            path = next((self.root / "candidates").rglob(row["candidate_id"] + ".json"))
+            saved = path.read_bytes()
+            for field, changed in (("horizon_days", 14), ("target_direction", "DOWN"),
+                                   ("created_at_utc", "2026-08-22T20:00:00Z")):
+                with self.subTest(status=row["scientific_admission_status"], field=field):
+                    candidate = json.loads(saved)
+                    source = candidate if field == "created_at_utc" else candidate["spec"]
+                    self.assertNotEqual(source[field], changed)
+                    source[field] = changed
+                    path.write_bytes(canonical(candidate))
+                    try:
+                        self.rebuild(reject=True)
+                    finally:
+                        path.write_bytes(saved)
+
+    def test_equivalent_component_order_keeps_admission(self):
+        path = next((self.root / "candidates").rglob("*.json"))
+        candidate = json.loads(path.read_bytes())
+        candidate["spec"]["components"].reverse()
+        path.write_bytes(canonical(candidate))
+        self.assertEqual(self.rebuild()["candidates"], json.loads(self.before)["candidates"])
+
     def test_frozen_semantics_must_match_fingerprint(self):
         path = next((self.root / "admission").rglob("*.json"))
         frozen = json.loads(path.read_bytes())
