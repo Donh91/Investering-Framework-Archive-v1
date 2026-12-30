@@ -11,12 +11,15 @@ from .weekly_completion import weekly
 V2 = "DAILY_MACHINE_THROUGHPUT_RECEIPT_v2"
 
 
-def prior_day(data, day):
+def prior_day(data, day, *, as_of=None):
     body = {k:v for k,v in data.items() if k != "receipt_sha256"}
     digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
     w = data["window"]
     start = datetime.combine(day, time.min, tzinfo=ZONE)
-    if (data["contract"] != V2 or data["receipt_sha256"] != digest.hexdigest()
+    cutoff = as_of if as_of is not None else datetime.now(ZONE)
+    collected, generated = instant(data["census_collected_at"]), instant(data["generated_at_utc"])
+    if (not start + timedelta(days=1) <= collected <= generated <= cutoff
+            or data["contract"] != V2 or data["receipt_sha256"] != digest.hexdigest()
             or data["authority"] != "OPERATIONAL_OBSERVABILITY_ONLY" or data["status"] != "PASS"
             or w["closed_window"] is not True or w["timezone"] != ZONE.key
             or w["local_date"] != str(day) or instant(w["start_utc"]) != start

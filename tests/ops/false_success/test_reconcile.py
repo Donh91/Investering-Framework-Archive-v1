@@ -54,3 +54,28 @@ class ReconcileTests(unittest.TestCase):
             link_native(flow, folder, CUTOFF)
             self.assertNotIn("native", task)
             self.assertEqual(flow["native_pr_evidence"]["merge_matches"], 0)
+
+
+class RejectedAttempts(unittest.TestCase):
+    def test_skip_preserves_earlier_failure_and_duplicate_is_rejected(self):
+        from datetime import date, timedelta
+        from scripts.ops.false_success.historical_truth import REPO, ZONE
+        from scripts.ops.false_success.run_census import collect_runs
+        first = datetime(2026, 12, 26, tzinfo=ZONE)
+        r = dict(FAIL, repository={"full_name":REPO})
+        last = dict(r, run_attempt=2, conclusion="skipped", run_started_at="2026-12-26T00:00:00Z",
+                    updated_at="2026-12-26T00:01:00Z")
+        week = []
+        for i in range(7):
+            start = first + timedelta(days=i-6)
+            def fetch(path, **kw):
+                if "attempts" in path:
+                    return r
+                return dict(total_count=int(i==6), workflow_runs=[last] if i==6 else [])
+            week.append(collect_runs(REPO, start, start+timedelta(days=1), fetch=fetch))
+        result = capacity(week, date(2026,12,20))
+        self.assertEqual(result["totals"]["failed_attempts"], 1)
+        self.assertEqual(result["totals"]["failed_s"], 106)
+        week[-1]["attempts"] *= 2
+        with self.assertRaises(ValueError):
+            capacity(week, date(2026,12,20))

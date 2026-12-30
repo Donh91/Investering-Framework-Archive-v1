@@ -163,6 +163,8 @@ class CensusTests(unittest.TestCase):
         middle = dict(run(attempt=2), created_at=(START + timedelta(seconds=9)).isoformat())
         self.assertEqual(self.collect(page([run(attempt=3)]), run(), middle)["outcome_coverage"], "COMPLETE")
         for bad in (dict(middle, head_sha="different"),
+                    dict(middle, created_at="2099-01-01T00:00:00Z"),
+                    dict(middle, created_at=None),
                     dict(middle, run_started_at=(START+timedelta(seconds=7)).isoformat())):
             result = self.collect(page([run(attempt=3)]), run(), bad)
             self.assertIsNone(result["scheduled_success_rate_pct"])

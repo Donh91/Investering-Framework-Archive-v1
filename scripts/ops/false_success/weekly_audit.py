@@ -24,7 +24,7 @@ def capacity(envelopes, first_day):
         day = first_day + timedelta(days=i)
         start = datetime.combine(day, time.min, tzinfo=ZONE)
         m = workflow_metrics(payload, start, start + timedelta(days=1), repo=REPO)
-        if m["coverage"] != "COMPLETE":
+        if m["coverage"] != "COMPLETE" or m["outcome_coverage"] != "COMPLETE":
             raise ValueError(f"Unknown population {day}: {m['faults']}")
         daily.append(dict(day=str(day), **{k: m[k] for k in (
             "runs_created", "scheduled_runs", "scheduled_failed_runs", "scheduled_success_rate_pct",
@@ -43,13 +43,9 @@ def capacity(envelopes, first_day):
                 path = r.get("path") or str(r["workflow_id"])
                 g = groups[path]
                 g["runs"] += 1
-                if key in m["unresolved_run_ids"]:
-                    g["unresolved"] += 1
-                    continue
                 if r["conclusion"] == "skipped":
                     g["skipped"] += 1
-                    continue
-                if r["event"] == "pull_request" and r.get("head_sha"):
+                elif r["event"] == "pull_request" and r.get("head_sha"):
                     repeat[(path, r["head_sha"])] += 1
                 for a in history[key] + [r]:
                     if not a["run_started_at"] or a["conclusion"] == "skipped":

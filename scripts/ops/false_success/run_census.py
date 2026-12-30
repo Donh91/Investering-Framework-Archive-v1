@@ -246,7 +246,10 @@ def workflow_metrics(payload, start, end, *, repo=None):
             continue
         rid, n = row.get("id"), row.get("run_attempt")
         current = runs.get(rid) if _positive(rid) else None
-        if (not current or not _positive(n) or not _positive(current.get("run_attempt"))
+        recorded = _stamp(row.get("created_at"))
+        if (not current or not recorded or not collected
+                or not _stamp(current["created_at"]) <= recorded <= collected
+                or not _positive(n) or not _positive(current.get("run_attempt"))
                 or n >= current["run_attempt"] or n in attempts[rid]
                 or (n == 1 and row.get("created_at") != current.get("created_at"))
                 or any(row.get(k) != current.get(k) for k in ("repository_name", "workflow_id", "event", "head_sha"))):
