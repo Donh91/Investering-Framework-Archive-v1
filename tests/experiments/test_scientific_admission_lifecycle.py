@@ -113,6 +113,40 @@ def run(repo: Path, output: dict, captured: str = "2026-08-23T20:00:00Z", files:
 
 
 class RegistryProjectionTest(unittest.TestCase):
+    def test_forecast_unit_boundaries_preserve_legacy_admissions(self):
+        from rebuild_experiment_registry import check_candidate_binding, UNIT_CONTRACT_VERSION
+
+        created = "2026-08-23T20:00:00Z"
+        for unit in (None, UNIT_CONTRACT_VERSION):
+            with self.subTest(unit=unit):
+                spec = {**pair("Forecast"), "kind": "FORECAST_TEST", "components": []}
+                if unit is None:
+                    del spec["target_unit_contract_version"]
+                candidate = {"candidate_id": "EC-" + "1" * 20, "created_at_utc": created, "spec": spec}
+                record = module.admission_record(candidate, None, created, historical=True)
+                expected = "TARGET_UNIT_QUARANTINED" if unit is None else module.QUALIFIED
+                self.assertEqual(record["status"], expected)
+                check_candidate_binding(candidate, record)
+                # Unit version is not part of the stored semantic fingerprint.
+                spec["target_unit_contract_version"] = UNIT_CONTRACT_VERSION if unit is None else None
+                with self.assertRaisesRegex(ValueError, "rebuild_admission_unit_mismatch"):
+                    check_candidate_binding(candidate, record)
+
+    def test_factor_design_is_part_of_frozen_semantics(self):
+        from rebuild_experiment_registry import check_candidate_binding
+        import factor_test_admission as factor
+
+        created = "2026-09-01T00:00:00Z"
+        spec = {**pair("Factor"), "kind": factor.FACTOR_KIND, "factor_design": {"forward_horizon_hours": 24}}
+        candidate = {"created_at_utc": created, "spec": spec,
+                     "source": {"admission_extension": factor.EXTENSION_CONTRACT}}
+        record = {"candidate_created_at_utc": created, "admission_rule_reference": factor.EXTENSION_CONTRACT,
+                  "semantic_spec": json.loads(canonical(factor.semantic_spec(spec)))}
+        check_candidate_binding(candidate, record)
+        spec["factor_design"]["forward_horizon_hours"] = 48
+        with self.assertRaisesRegex(ValueError, "rebuild_admission_semantics_mismatch"):
+            check_candidate_binding(candidate, record)
+
     def test_existing_admission_corpus_matches_director_projection(self):
         # Exercise the checked-out admission versions, even when the last
         # operations run already dropped the fields in the lifecycle snapshot.
@@ -210,6 +244,11 @@ class RegistryRebuildTest(unittest.TestCase):
         candidate = json.loads(path.read_bytes())
         candidate["candidate_id"] = "EC-" + "0" * 20
         path.write_bytes(canonical(candidate))
+        self.rebuild(reject=True)
+
+    def test_ambiguous_candidate_json_preserves_output(self):
+        path = next((self.root / "candidates").rglob("*.json"))
+        path.write_bytes(b'{"spec":{},' + path.read_bytes()[1:])
         self.rebuild(reject=True)
 
     def test_same_id_source_drift_preserves_output(self):
