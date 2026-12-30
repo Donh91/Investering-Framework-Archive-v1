@@ -1,0 +1,85 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-pullback-replay-ranks-v1",
+  "submitted_at_utc": "2026-12-30T18:24:02Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "#1553 descriptive Pullback continuity, preserve suspension",
+    "source_paths": [
+      "scripts/pullback_learning/pullback_learning_ledger.py",
+      "tests/pullback_learning/test_suspension_binding.py",
+      "04_MARKET_LEARNING/pullback_learning/README.md",
+      "04_MARKET_LEARNING/pullback_learning/ELIGIBILITY_STATUS_v1.json",
+      "04_MARKET_LEARNING/pullback_learning/LATEST.json",
+      "04_MARKET_LEARNING/pullback_learning/observations/2026/10/25/20261025T210000Z.json",
+      "scripts/experiments/strategy_factor_leakage_e1_production.py"
+    ]
+  },
+  "title": "Keep the same prior sample for descriptive Pullback percentiles on duplicate refresh",
+  "objective": "On equal or older price input, re-evaluate current suspension and authority but compute the last accepted observation's ranks and readiness from its own preceding at most 180 accepted observations. Do not rank the observation against itself or shorten a full prior window. Preserve original fresh-input and fail-closed paths, including missing step handling. Descriptive only.",
+  "finding_key": "PULLBACK_DUPLICATE_REFRESH_COUNTS_SELF_V1",
+  "primary_target": "scripts/pullback_learning/pullback_learning_ledger.py",
+  "allowed_change_scope": [
+    "scripts/pullback_learning/pullback_learning_ledger.py",
+    "tests/pullback_learning/test_suspension_binding.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "3a26f550febb57ac3b78829f5139aff9750a16a0",
+      "summary": "LATEST duplicate refresh, the exact same captured observation and authority binding as in its first parent 548e2a23a760d6e2925e50b473578d3bf8f16a4b. No observation written. Ranks for drawdown, breadth and step each increase 1/180 of full scale. Original observation blob 84069a90bdc5229ce1a8105dc078e8cb7857c5fb."
+    },
+    {
+      "kind": "COMMIT",
+      "ref": "0764a05c6df753ed63ebcdbac5590549401882fb",
+      "summary": "Producer 0a80f6c891d45123784e76084839422ec545fc60 main duplicate branch classifies prev using recent including prev. Fresh classification runs before append. Review of 510 observations reproduced all 486 ready original measurements. Post-August 19 real same-observation refreshes changed 52 of 57 ranks, all upwards, with no change in regime. Last such observed refresh October 26. No inference of decision impact."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/experiments/strategy_factor_leakage_e1_production.py",
+      "summary": "pullback_stored_vs_pit uses strictly prior observations capped at TRAILING_OBS. It checks immutable observation files, not the mutable duplicate LATEST or STATE."
+    },
+    {
+      "kind": "TEST",
+      "ref": "tests/pullback_learning/test_suspension_binding.py",
+      "summary": "Existing duplicate and older tests protect suspension, immutable bytes and flags but do not assert reference-sample parity. Reuse these fixtures."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/678",
+      "summary": "Preserve both verified predecessor receipts 0905eced7be72e94f276 and 6574d30a3f1e5cbf9e4d. No change to eligibility, status, collection permissions, classification or episode suspension."
+    }
+  ],
+  "reproduction": "Read the named duplicate commit and first parent LATEST, STATE and the referenced immutable observation. Use strict prior history sorted by the existing owner. Match the original ranks, then include the last row in the comparison window as in classify(recent, prev, ...). Verify all three replay ranks against that duplicate. On current code in the existing isolated test sandbox, write 23 priors, accept one new observation, then replay unchanged. A 24th observation has 23 priors. Replay must not make it ready. Also compare nonconstant ranks with 180 prior rows, retaining the oldest eligible prior. No mutation of repository data.",
+  "acceptance_tests": {
+    "positive": [
+      "Native pytest on tests/pullback_learning/test_suspension_binding.py. For 23, 24 and 180 distinct priors plus one fresh accepted observation, refresh both duplicate and older inputs. Compare adaptive_evidence ranks, prior count and readiness with the initial publication and immutable observation. Check both LATEST and STATE. Honor current suspension, no creation or maturation, correct skip flags and unchanged history. Confirm normal subsequent fresh advance.",
+      "Reproduce the two exact Git snapshots and all 19 historical repeats in isolated read-only tests. A full reference set must include the 180th preceding observation. Preserve missing returns as missing. Existing owner and leakage regression suites plus required CI."
+    ],
+    "negative": [
+      "Mutate the repair back to self-inclusion, then separately remove the oldest prior from a full sample. Require both mutations to fail tests. Corrupt stale mutable state and verify no stale authority or copied ranks are trusted.",
+      "Missing or invalid eligibility status still blocks collection. No activation from stale Entry, T12, breadth, quality or context. No classifier, policy, rank definition, synthetic price path, or historical file changes. Confirm duplicate and older runs add zero observations or episodes."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "suspension or eligibility changes",
+    "episode creation or maturation",
+    "historical artifacts",
+    "new observation on replay",
+    "provider calls",
+    "workflow changes",
+    "trading"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "PINNED_DUPLICATE_AND_FULL_WINDOW_REGRESSION_PLUS_NATIVE_CI_AND_MAIN_READBACK_THEN_NEXT_NATURAL_DUPLICATE_RANK_PARITY_WITH_SUSPENSION_INTACT"
+}
