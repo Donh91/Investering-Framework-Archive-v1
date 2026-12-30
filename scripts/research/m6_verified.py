@@ -273,7 +273,7 @@ def unflatten(m):
 # Frozen import cohort. Neither a calendar tick nor a new manifest can seal
 # another day or replace a closed version. A future anchor needs review.
 HISTORY_SOURCE = "ec1d1c94c21c652c89159d7c0f3cecb3f0160cd5"
-IMPORT_SOURCE = "f2d91e4e2bf5f7d5194baecbfe5f95d25b4a3153"
+IMPORT_SOURCE = "e39f2948a097e3995d0863e6124faa777b0b3223"
 HISTORY_PAGES = "9283d18aa6465c0ffb30c70defbc0857b5a2d19d7de5368b716b50d4b73bfc2d"
 HISTORY_TAPE = ["tapes-2026.jsonl", 13900, "d76babea7d39946512704df14affc4502082ac1a4767e04003be4c4b0acfe3a8"]
 HISTORY_EVENTS = "4c78e43924a0fe8ed1ab51d3c6cbc8a89f335b8e350550b30cf6c172818909f1"
@@ -851,8 +851,8 @@ WORKFLOW = ".github/workflows/framework-learning-operations.yml"
 M6_DIR = TARGET.parent.as_posix()
 # Technical input pinned for the single original V1 import. No release authority.
 # Same authenticated V1 report. Only the sealed split manifest changes.
-IMPORT = "3610d04019a729718662ea41cfed68e36c81f0c42bf8b933bdfffc813d488291"
-V1_PUBLICATION = "e39f2948a097e3995d0863e6124faa777b0b3223"
+IMPORT = "688ba691ba14c71357743028a44d1b978f6712c117f8fe44aed543ee4c8e3394"
+V1_PUBLICATION = "139a1ce358338cdfce43a6ae388c1ecc6b614fbc"
 # Exactly one reviewed boundary. No environment, manifest or runtime override.
 # A future compact predecessor requires a separate review of the actual squash.
 IMPORT_BOUNDARY = V1_PUBLICATION
