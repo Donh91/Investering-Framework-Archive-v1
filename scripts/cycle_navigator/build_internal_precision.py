@@ -24,6 +24,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 from scripts.cycle_navigator.validate_internal_precision import (
     authorized_w46_reissue_preserving_original_claims, completed_pointer_identity,
+    MISSED_W53, verified_w53_gap,
 )
 
 AUTHORITY = "INTERNAL_ACCOUNTABILITY_ONLY_NO_PORTFOLIO_AUTHORITY"
@@ -968,7 +969,9 @@ def build_box(scorecard: dict[str, Any], current_freeze: dict[str, Any], generic
     generic_scored = generic.get("scientific_scored_count", 0) if generic.get("status") != "UNAVAILABLE" else 0
     critique = str(scorecard.get("self_critique") or "None recorded.").replace("\n", " ").strip()
     lines = [
-        f"┌─ INTERN PRECISION — CN #{scorecard['issue_scored']} → W{scorecard['completed_iso_week']:02d} ─",
+        ("┌─ INTERN PRECISION - 2026-W53 unavailable, no weekly edition"
+         if scorecard.get("parameter_score_source") == MISSED_W53 else
+         f"┌─ INTERN PRECISION — CN #{scorecard['issue_scored']} → W{scorecard['completed_iso_week']:02d} ─"),
         # "Accounted" counts NOT_EVALUABLE rows; "Scored" is the real coverage (CN repair item 6).
         f"Weekly structural {compact_score(scorecard.get('public_weekly_structural_score'))} | Intraday {compact_score(intraday)} | Accounted {scorecard['accounted_parameter_count']}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('mature_coverage_pct'))}) | Scored {scorecard.get('scored_parameter_count')}/{scorecard['mature_parameter_count']} ({compact_score(scorecard.get('scored_coverage_pct'))})",
         f"Regime {compact_score(fam.get('regime'))} | ETH/BTC {compact_score(fam.get('ethbtc'))} | Breadth {compact_score(fam.get('breadth'))} | Leadership {compact_score(fam.get('leadership'))}",
@@ -1008,23 +1011,29 @@ def main() -> None:
     issue_scored = int(public_scorecard.get("issue_scored") or machine.get("previous_issue_number") or 0)
     prior_dir = repo / "05_CYCLE_NAVIGATOR/weekly" / str(completed_year) / f"W{completed_week:02d}"
     prior_freeze_path = prior_dir / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
-    if not prior_freeze_path.exists():
-        raise SystemExit("INTERNAL_PRECISION_PRIOR_PUBLIC_FREEZE_MISSING")
-    if (completed_year, completed_week) == (2026, 37):
-        prior_raw = prior_freeze_path.read_bytes()
-        prior_freeze = json.loads(prior_raw)
-        legacy_raw_inputs = (machine_raw, score_raw, prior_raw)
+    gap = not prior_freeze_path.exists()
+    if not gap and (completed_year, completed_week) == (2026, 53) and public_scorecard.get("issue_scored") is None:
+        raise SystemExit("INTERNAL_PRECISION_W53_CONFLICTING_ISSUANCE")
+    if gap:
+        if not verified_w53_gap(repo, root, ptr):
+            raise SystemExit("INTERNAL_PRECISION_PRIOR_PUBLIC_FREEZE_MISSING")
+        issue_scored, rows, expected, score_source = None, [], [], MISSED_W53
     else:
-        prior_freeze = read_json(prior_freeze_path)
-    rows, score_source = score_rows_from_public(machine, public_scorecard, prior_freeze, completed_week,
-                                                completed_year=completed_year, legacy_raw_inputs=legacy_raw_inputs)
-    expected = expected_parameter_ids(prior_freeze)
+        if (completed_year, completed_week) == (2026, 37):
+            prior_raw = prior_freeze_path.read_bytes()
+            prior_freeze = json.loads(prior_raw)
+            legacy_raw_inputs = (machine_raw, score_raw, prior_raw)
+        else:
+            prior_freeze = read_json(prior_freeze_path)
+        rows, score_source = score_rows_from_public(machine, public_scorecard, prior_freeze, completed_week,
+                                                    completed_year=completed_year, legacy_raw_inputs=legacy_raw_inputs)
+        expected = expected_parameter_ids(prior_freeze)
     if len(rows) != len(expected):
         raise SystemExit("INTERNAL_PRECISION_MATURE_COVERAGE_NOT_COMPLETE")
 
     mm_ptr = repo / "research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json"
     mm_sha = sha256_path(mm_ptr) if mm_ptr.exists() else None
-    prior_freeze_sha = sha256_path(prior_freeze_path)
+    prior_freeze_sha = None if gap else sha256_path(prior_freeze_path)
     public_scorecard_sha = sha256_path(scorecard_path)
     param_ledger = repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PARAMETER_LEDGER.jsonl"
     existing_ids: set[str] = set()
@@ -1052,8 +1061,9 @@ def main() -> None:
     due_long = matured_unscored_long_horizon(repo, completed_year, completed_week, existing_ids)
     long_scores: list[dict[str, Any]] = []
     oversize_pending_claim_ids: list[str] = []
-    mature_long_pending = 0
-    if due_long:
+    # Retain matured long claims as pending. Do not start a paid scorer on a missing edition.
+    mature_long_pending = len(due_long) if gap else 0
+    if due_long and not gap:
         # Previously attempted paid claims stay pending. Unlike a whole-cohort
         # abort, fresh mature claims still advance through the ordinary guard.
         try:
@@ -1135,6 +1145,9 @@ def main() -> None:
         "source_master_monday_pointer_sha256": mm_sha,
         "aggregation_note": "No synthetic overall internal accuracy is published because aliases and correlated claims are not independent. Family scores, parameter rows, horizon scores and coverage are primary.",
     }
+    if gap:
+        scorecard["score_status"] = "UNAVAILABLE"
+        scorecard["self_critique"] = "No weekly edition for 2026-W53. No weekly claims settled."
     write_json(root / "CYCLE_NAVIGATOR_INTERNAL_PRECISION_SCORECARD.json", scorecard)
     box = build_box(scorecard, current_internal, generic, mature_long_pending)
     (root / "CYCLE_NAVIGATOR_INTERNAL_PRECISION_BOX.md").write_text(box)
@@ -1155,9 +1168,10 @@ def main() -> None:
         "mature_coverage_pct": pct(len(rows), len(expected)), "self_critique": self_critique,
         "source_public_scorecard_sha256": public_scorecard_sha,
     }
-    append_jsonl_dedup(repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PRECISION_LEDGER.jsonl", summary_row, "score_key")
+    if not gap:
+        append_jsonl_dedup(repo / "05_CYCLE_NAVIGATOR/track_record/CN_INTERNAL_PRECISION_LEDGER.jsonl", summary_row, "score_key")
 
-    print(json.dumps({"status": "PASS", "week_dir": str(root.relative_to(repo)), "issue_number": issue, "issue_scored": issue_scored, "mature_count": len(expected), "scored_count": scored, "current_frozen_count": len(current_internal.get("claims", [])), "long_horizon_matured_now": len(long_scores), "mature_long_horizon_awaiting_score": mature_long_pending}, sort_keys=True))
+    print(json.dumps({"status": "UNAVAILABLE" if gap else "PASS", "week_dir": str(root.relative_to(repo)), "issue_number": issue, "issue_scored": issue_scored, "mature_count": len(expected), "scored_count": scored, "current_frozen_count": len(current_internal.get("claims", [])), "long_horizon_matured_now": len(long_scores), "mature_long_horizon_awaiting_score": mature_long_pending}, sort_keys=True))
 
 
 if __name__ == "__main__":

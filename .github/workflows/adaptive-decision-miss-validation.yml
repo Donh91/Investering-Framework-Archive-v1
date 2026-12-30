@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        id: m6_checkout
         with:
           ref: main
           fetch-depth: 0
@@ -62,6 +63,14 @@ jobs:
           echo "Decision Miss lane: ${{ steps.budget.outputs.decision_eligible }} (hold=${{ steps.budget.outputs.decision_hold_reason }})" >> "$GITHUB_STEP_SUMMARY"
           echo "Evidence Gap Validation lane: ${{ steps.budget.outputs.validation_eligible }} (hold=${{ steps.budget.outputs.validation_hold_reason }})" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Reproduce the checked-out M6 generation before either eligible audit
+        id: m6_read
+        if: steps.budget.outputs.decision_eligible == 'true' || steps.budget.outputs.validation_eligible == 'true'
+        shell: bash
+        run: |
+          python -I -B scripts/research/m6_publication.py reproduce \
+            --checkout "${{ steps.m6_checkout.outputs.commit }}" >> "$GITHUB_OUTPUT"
+
       - name: Audit matured evidence for decision and timing misses
         if: steps.budget.outputs.decision_eligible == 'true'
         env:
@@ -80,7 +89,9 @@ jobs:
             --analysis-root 03_WEEKLY_OPERATIONS \
             --gap-registry research/evidence_gap/ADAPTIVE_EVIDENCE_GAP_REGISTRY_v1.json \
             --output-dir runtime/adaptive-miss \
-            --max-documents 28
+            --max-documents 28 \
+            --m6-checkout "${{ steps.m6_checkout.outputs.commit }}" \
+            --m6-binding "${{ steps.m6_read.outputs.binding }}"
 
       - name: Persist decision miss memory
         if: steps.budget.outputs.decision_eligible == 'true'
@@ -90,6 +101,7 @@ jobs:
             --registry research/evidence_gap/ADAPTIVE_DECISION_MISS_REGISTRY_v1.json
 
       - name: Route miss-derived evidence gaps through existing closure engine
+        id: routed
         if: steps.budget.outputs.decision_eligible == 'true'
         run: |
           python scripts/api_agent/evidence_gap_registry.py \
@@ -97,6 +109,8 @@ jobs:
             --registry research/evidence_gap/ADAPTIVE_EVIDENCE_GAP_REGISTRY_v1.json \
             --capabilities research/evidence_gap/EVIDENCE_SOURCE_CAPABILITY_REGISTRY_v1.json \
             --queue research/evidence_gap/ADAPTIVE_EVIDENCE_GAP_QUEUE_v1.json
+          registry=$(sha256sum research/evidence_gap/ADAPTIVE_EVIDENCE_GAP_REGISTRY_v1.json)
+          echo "sha256=${registry%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Validate gap value on non-discovery evidence
         if: steps.budget.outputs.validation_eligible == 'true'
@@ -117,7 +131,10 @@ jobs:
             --evidence-root 03_DAILY_CAPTURE_LOGS/stablecoin_liquidity \
             --evidence-root 03_DAILY_CAPTURE_LOGS/pullback_forensics \
             --output-dir runtime/gap-validation \
-            --max-documents 70
+            --max-documents 70 \
+            --routed-registry "${{ steps.routed.outputs.sha256 }}" \
+            --m6-checkout "${{ steps.m6_checkout.outputs.commit }}" \
+            --m6-binding "${{ steps.m6_read.outputs.binding }}"
           python scripts/api_agent/apply_evidence_gap_validation.py \
             --registry research/evidence_gap/ADAPTIVE_EVIDENCE_GAP_REGISTRY_v1.json \
             --audit runtime/gap-validation/VALIDATION_AUDIT.json \
@@ -153,14 +170,20 @@ jobs:
           git add research/evidence_gap research/api_agent/outputs/decision_miss research/api_agent/outputs/evidence_gap_validation
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "learning: update decision miss and gap validation ${GITHUB_RUN_ID}"
-          pushed=false
+          original=$(git rev-parse HEAD)
+          guard=(--checkout "${{ steps.m6_checkout.outputs.commit }}" --binding "${{ steps.m6_read.outputs.binding }}" --original "$original")
           for attempt in 1 2 3; do
-            git rebase --abort 2>/dev/null || true
-            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+            git fetch origin main
+            tip=$(git rev-parse FETCH_HEAD)
+            if git merge-base --is-ancestor HEAD "$tip"; then break; fi
+            python -I -B scripts/research/m6_publication.py audit-advance "${guard[@]}" --tip "$tip"
+            git rebase "$tip"
+            python -I -B scripts/research/m6_publication.py audit-ready "${guard[@]}" --tip "$tip"
+            if git push origin HEAD:main; then break; fi
             sleep $((attempt * 5))
           done
-          [ "$pushed" = true ]
           git fetch origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Keep invalid decision-miss API output visible to health

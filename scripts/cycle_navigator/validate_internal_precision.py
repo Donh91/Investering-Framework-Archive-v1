@@ -216,6 +216,59 @@ def completed_source_identity(ptr: dict[str, Any], score: dict[str, Any], *, poi
     return completed
 
 
+MISSED_W53 = "NO_ISSUED_FORECAST_2026_W53"
+
+
+def verified_w53_gap(repo: Path, root: Path, ptr: dict[str, Any]) -> bool:
+    """Only W52 #40 followed directly by W01 #41. Missing files alone prove nothing."""
+    base = repo / "05_CYCLE_NAVIGATOR"
+    missing = base / "weekly/2026/W53"
+    if (root != base / "weekly/2027/W01" or missing.exists() or missing.is_symlink()
+            or (ptr.get("iso_year"), ptr.get("iso_week"), ptr.get("issue_number"),
+                ptr.get("completed_source_year"), ptr.get("completed_source_week")) != (2027, 1, 41, 2026, 53)):
+        return False
+    try:
+        old = base / "weekly/2026/W52/CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+        mp = root / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+        fp = root / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+        sp = root / "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json"
+        cp = base / "self_calibration/2026/W53.json"
+        m, s, c = read_json(mp), read_json(sp), read_json(cp)
+        ref = s["weekly_self_calibration"]
+        p = read_json(root / "CYCLE_NAVIGATOR_SCORECARD.json")
+        e = m["evaluation"]
+        rows = e["parameter_scores"]
+        return (
+            sha256_path(old) == "73dbf8ca7e670ad6e20d0c742aa4a07c4fa16f27df124475241583514ded5075"
+            and ptr["contract"] == "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1"
+            and m["contract"] == "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1"
+            and s["contract"] == "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1"
+            and ptr["machine_package_sha256"] == sha256_path(mp)
+            and (ptr["public_issue_number"], m["public_issue_number"]) == (40, 40)
+            and ptr["forecast_freeze_sha256"] == sha256_path(fp)
+            and m["forecast_freeze"] == read_json(fp)
+            and m["forecast_freeze"]["daily_price_path"]["forecast_week"] == "2027-W01"
+            and (m["issue_number"], m["previous_issue_number"]) == (41, 40)
+            and m["source_manifest_sha256"] == sha256_path(sp)
+            and (s["target_iso_year"], s["target_iso_week"], s["completed_iso_year"],
+                 s["completed_iso_week"], s["previous_issue_number"]) == (2027, 1, 2026, 53, 40)
+            and ref["path"] == cp.relative_to(repo).as_posix() and ref["sha256"] == sha256_path(cp)
+            and ref["contract"] == c["contract"] == "CN_WEEKLY_SELF_CALIBRATION_v1"
+            and ref["status"] == c["status"] == "UNAVAILABLE"
+            and c["scored_week"] == "2026-W53" and c["reason"] == "PRIOR_FREEZE_WEEK_MISMATCH"
+            and p == {**e, "contract": "CYCLE_NAVIGATOR_SCORECARD_v1", "issue_scored": None,
+                      "completed_iso_year": 2026, "completed_iso_week": 53}
+            and e["score_status"] == "UNAVAILABLE"
+            and type(e["parameter_coverage_pct"]) in (int, float) and e["parameter_coverage_pct"] == 0
+            and all(e[key] is None for key in ("public_continuity_score", "price_range_score",
+                                               "structural_score", "decision_utility_score"))
+            and [r["parameter_id"] for r in rows] == expected_parameter_ids(read_json(old))
+            and all(r["status"] == "NOT_EVALUABLE" and r["score"] is None for r in rows)
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 def parameter_rows_for_week(params: list[dict[str, Any]], year: int, week: int, issue: int) -> list[dict[str, Any]]:
     return [r for r in params if int(r.get("completed_iso_year", -1)) == year
             and int(r.get("completed_iso_week", -1)) == week
@@ -263,16 +316,32 @@ def main() -> None:
 
     completed_year, completed_week = completed_source_identity(ptr, score, pointer_raw=pointer_raw)
     prior = repo / "05_CYCLE_NAVIGATOR/weekly" / str(completed_year) / f"W{completed_week:02d}" / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
-    if not prior.exists():
-        raise SystemExit("INTERNAL_PRECISION_PRIOR_FREEZE_MISSING")
-    expected = expected_parameter_ids(read_json(prior))
+    gap = not prior.exists()
+    if gap:
+        if not verified_w53_gap(repo, root, ptr):
+            raise SystemExit("INTERNAL_PRECISION_PRIOR_FREEZE_MISSING")
+        required_gap = {
+            "score_status": "UNAVAILABLE", "parameter_score_source": MISSED_W53,
+            "issue_scored": None, "public_weekly_structural_score": None,
+            "source_prior_public_freeze_sha256": None, "parameter_scores": [], "family_scores": {},
+            "mature_coverage_pct": None, "scored_coverage_pct": None, "newly_matured_long_horizon_scores": [],
+            "mature_parameter_count": 0, "accounted_parameter_count": 0,
+            "scored_parameter_count": 0, "not_evaluable_parameter_count": 0,
+            "source_public_scorecard_sha256": sha256_path(root / "CYCLE_NAVIGATOR_SCORECARD.json"),
+            "current_frozen_claim_count": len(ids),
+        }
+        if (any(k not in score or score[k] != v for k, v in required_gap.items())
+                or current.get("source_machine_package_sha256_at_materialization") != ptr["machine_package_sha256"]
+                or (current.get("iso_year"), current.get("iso_week"), current.get("issue_number")) != (2027, 1, 41)):
+            raise SystemExit("INTERNAL_PRECISION_W53_INVALID_UNAVAILABLE")
+    expected = [] if gap else expected_parameter_ids(read_json(prior))
     rows = score.get("parameter_scores") or []
     got = [r.get("parameter_id") for r in rows]
     if got != expected:
         raise SystemExit(f"INTERNAL_PRECISION_SCORE_COVERAGE_ORDER_MISMATCH:{got}!={expected}")
     if int(score.get("mature_parameter_count", -1)) != len(expected) or int(score.get("accounted_parameter_count", -1)) != len(expected):
         raise SystemExit("INTERNAL_PRECISION_MATURE_COUNT_MISMATCH")
-    if float(score.get("mature_coverage_pct", -1)) != 100.0:
+    if not gap and float(score.get("mature_coverage_pct", -1)) != 100.0:
         raise SystemExit("INTERNAL_PRECISION_COVERAGE_NOT_100")
     for row in rows:
         if row.get("status") not in {"SUPPORTED", "MIXED", "CONTRADICTED", "NOT_EVALUABLE"}:
@@ -305,6 +374,13 @@ def main() -> None:
         raise SystemExit("INTERNAL_PRECISION_SUMMARY_LEDGER_DUPLICATE")
     if len(claim_keys) != len(set(claim_keys)):
         raise SystemExit("INTERNAL_PRECISION_PARAMETER_LEDGER_DUPLICATE")
+    if gap:
+        for record in summary + params:
+            if ((record.get("completed_iso_year"), record.get("completed_iso_week")) == (2026, 53)
+                    and record.get("source") != "MATURED_LONG_HORIZON_INTERNAL_SCORER"):
+                raise SystemExit("INTERNAL_PRECISION_W53_LEDGER_CONFLICT")
+        print(json.dumps({"status": "UNAVAILABLE", "reason": MISSED_W53, "current_claims": len(ids)}))
+        return
     current_score_key = f"Y{score['completed_iso_year']}-W{int(score['completed_iso_week']):02d}-CN{score['issue_scored']}"
     if current_score_key not in score_keys:
         raise SystemExit("INTERNAL_PRECISION_SUMMARY_ROW_MISSING")

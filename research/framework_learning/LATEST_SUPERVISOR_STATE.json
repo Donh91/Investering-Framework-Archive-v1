@@ -2,8 +2,8 @@
   "authority": "ORCHESTRATION_ONLY",
   "automation_orchestration": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 0,
-    "luna_triage_count": 0,
+    "existing_remediation_count": 2,
+    "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -14,7 +14,7 @@
   "cross_domain_shadow_weekly": {
     "authority": "ADVISORY_ONLY",
     "automatic_model_calls": false,
-    "freshness_state": "ONE_CYCLE_REVIEW_PENDING",
+    "freshness_state": "STALE_MULTI_CYCLE",
     "hold_reason": null,
     "lanes": [],
     "pointer_generated_at_utc": "2026-12-15T02:39:14.615728+00:00",
@@ -22,13 +22,13 @@
     "portfolio_execution": false,
     "reason": "WEEKLY_REVIEW_NOT_MERGED_OR_STALE",
     "status": "PENDING_REVIEWED_WEEKLY_SNAPSHOT",
-    "week": "2026-W52",
-    "weeks_behind": 1
+    "week": "2026-W53",
+    "weeks_behind": 2
   },
   "delegation_queue_count": 6,
-  "family_count": 442,
-  "generated_at_utc": "2026-12-27T20:59:29.600801Z",
-  "iso_week": 52,
+  "family_count": 468,
+  "generated_at_utc": "2026-12-30T11:13:02.145665Z",
+  "iso_week": 53,
   "iso_year": 2026,
   "master_monday_live_influence": false,
   "material_delta_count": 0,
@@ -39,7 +39,7 @@
     "automatic_promotion": false,
     "canonical_effect": false,
     "contract": "NEXT_BEST_EXPERIMENT_PROPOSAL_v1",
-    "evidence_fingerprint": "9123eca6fd6a9b6cd45427294ad1d85a205ebf9d97070ef1fde85ab54221de9a",
+    "evidence_fingerprint": "588e033987daa1184eb442e0c37643aa8c3a840df9e6d67957e325b39e6d20bf",
     "model_weight_change": false,
     "portfolio_execution": false,
     "proposal_status": "NO_NEW_SCIENTIFICALLY_ELIGIBLE_CHILD_TEST",
@@ -52,34 +52,34 @@
   "skill_calibration": {
     "action_code": "INSTRUMENT_NATIVE_SKILL_USAGE",
     "contract": "WEEKLY_SKILL_CALIBRATION_v1",
-    "evaluated_week": "2026-W51",
+    "evaluated_week": "2026-W52",
     "evidence_state": "FROZEN_COMPLETED_WEEK_ADVISORY",
     "independent_value_proven": false,
     "live_execution_allowed": false,
     "original_owner": "Framework Learning Supervisor / #1157",
-    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W51.json",
-    "source_scorecard_sha256": "9bbc11eb16f443d6899c0f3afbb87c5b3c1e8812f22da8a09ea2460a27704c5b",
+    "output_path": "research/framework_learning/skill_calibration/weeks/2026-W52.json",
+    "source_scorecard_sha256": "140fcbc97ce01b13363e1609bfa3664a9d4afaba95f6e31bf7db1eb3db807c69",
     "status": "BASELINE_ONLY_NATIVE_USAGE_UNKNOWN"
   },
   "strategist_advisory": {
     "attention_codes": [
+      "OPERATIONAL_INTEGRITY_ATTENTION",
       "UNRESOLVED_WEEKLY_RESEARCH_BLOCKERS",
-      "OPERATIONAL_WARNING_REVIEW",
       "NO_DOCUMENTED_IMPROVEMENT_ADMISSION"
     ],
     "automatic_routing": false,
     "consumption_phase": "POST_PRODUCER_SOURCE_VERIFICATION",
     "grok_review_candidate_count": 0,
     "proposal_ids": [
+      "3b1feeed0d1f54dd1c4cc29e",
       "63d77247986e26df4fae60ad",
-      "8ec45d13e62a3cc4ef4afeb2",
       "bf6d487281c1060a03a4d4ba"
     ],
     "reference": "research/framework_learning/strategist/LATEST.json",
-    "source_generated_at_utc": "2026-12-27T20:59:33.680475Z",
-    "source_sha256": "a57412ca32fdfed1d2d9885398ad3743e2ae6d776ada5c758c166685a4b8b280",
+    "source_generated_at_utc": "2026-12-30T11:13:05.982510Z",
+    "source_sha256": "f6c2f3f29431219b42a536675690dd596bad44b9777c910d44c35b72bef3bcba",
     "status": "ADVISORY_CURRENT_EVIDENCE",
-    "verified_at_utc": "2026-12-27T20:59:33.745307Z"
+    "verified_at_utc": "2026-12-30T11:13:06.043092Z"
   },
   "unconsumed_information_count": 1
 }

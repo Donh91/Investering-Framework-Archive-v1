@@ -1,7 +1,9 @@
 """Offline source-bound seven-day CN publisher regression and adversarial guards."""
 import copy
 import unittest
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, METHOD
+from pathlib import Path
+from scripts.cycle_navigator import build_weekly_cycle_navigator
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, check_prior_range_score, METHOD
 from scripts.cycle_navigator.daily_price_journey import validate_daily_path, validate_daily_range_plan, daily_product_acceptance
 from datetime import datetime, timezone
 
@@ -122,6 +124,113 @@ class IssuerMethodAndInheritedProtectionTest(unittest.TestCase):
         p["decision_projection"]["protection"].update({"state_basis": "INHERITED_FROM_PRIOR_ISSUE", "inherited_from_issue_number": 31})
         v = build_offline_value(c, b, p, 2026, 46, 34, 33)
         self.assertEqual(v["decision_projection"]["protection"]["inherited_from_issue_number"], 31)
+
+
+class MissedEditionTest(unittest.TestCase):
+    """The prior issue is scored against the completed week only when it was frozen for that week.
+    After a week without an edition the newest prior issue forecasts an earlier week."""
+
+    @staticmethod
+    def frozen_for(week):
+        c, b, p = fixtures()
+        if week:
+            p["forecast_freeze"]["daily_price_path"] = {"forecast_week": week}
+        return build_offline_value(c, b, p, 2026, 46, 34, 33)
+
+    def test_the_completed_week_is_scored(self):
+        e = self.frozen_for("2026-W45")["evaluation"]
+        got = {r["parameter_id"]: r["status"] for r in e["parameter_scores"] if r["score"] is not None}
+        self.assertEqual(got, {"btc_range": "SUPPORTED", "eth_range": "SUPPORTED"})
+        self.assertEqual((e["price_range_score"], e["parameter_coverage_pct"]), (100.0, 16.666667))
+
+    def test_another_or_unnamed_week_is_never_scored(self):
+        for week in ("2026-W44", "2025-W45", None):
+            with self.subTest(week=week):
+                e = self.frozen_for(week)["evaluation"]
+                self.assertEqual(len(e["parameter_scores"]), 12)
+                self.assertEqual({(r["status"], r["score"]) for r in e["parameter_scores"]}, {("NOT_EVALUABLE", None)})
+                self.assertEqual((e["price_range_score"], e["public_continuity_score"], e["parameter_coverage_pct"]), (None, None, 0))
+                said = {r["parameter_id"]: r["evidence"] for r in e["parameter_scores"]}["btc_range"]
+                self.assertIn(week or "no named week", said)
+                self.assertIn("2026-W45", said)
+                self.assertNotIn("actual", said)
+                self.assertEqual(e["strengths"], [])
+
+    def test_first_edition_of_2027_after_a_missed_week_53(self):
+        for week, scored in (("2026-W52", 0), ("2026-W53", 2)):
+            with self.subTest(prior=week):
+                c, b, p = fixtures()
+                p["forecast_freeze"]["daily_price_path"] = {"forecast_week": week}
+                c["completed_week_hourly_capture"].update(iso_year=2026, iso_week=53)
+                c["master_monday_pointer"].update(iso_year=2026, iso_week=53)
+                b.update(target_iso_year=2027, target_iso_week=1)
+                v = build_offline_value(c, b, p, 2027, 1, 41, 40)
+                self.assertEqual(v["forecast_freeze"]["daily_price_path"]["forecast_week"], "2027-W01")
+                self.assertEqual(len([r for r in v["evaluation"]["parameter_scores"] if r["score"] is not None]), scored)
+                self.assertEqual(v["evaluation"]["score_status"], "REPRODUCIBLE" if scored else "UNAVAILABLE")
+                check_prior_range_score(p["forecast_freeze"], v["evaluation"], 2026, 53)
+
+    def test_the_new_forecast_does_not_depend_on_the_prior_week(self):
+        a, b = self.frozen_for("2026-W45"), self.frozen_for("2026-W44")
+        self.assertEqual(a["forecast_freeze"], b["forecast_freeze"])
+
+    def test_only_the_documented_gap_can_publish_without_a_prior_score(self):
+        import json
+        import tempfile
+        verify = build_weekly_cycle_navigator.verified_prior_for_score
+        repo = Path(__file__).resolve().parents[2]
+        prefix = Path("05_CYCLE_NAVIGATOR")
+        where = prefix / "weekly/2026/W52"
+        read = lambda name: json.loads((repo / where / name).read_bytes())
+        ptr = read("CYCLE_NAVIGATOR_DELIVERY_POINTER.json")
+        freeze = read("CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
+        cal = {"status": "UNAVAILABLE", "scored_week": "2026-W53", "reason": "PRIOR_FREEZE_WEEK_MISMATCH"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / where).mkdir(parents=True)
+            for name in ("CYCLE_NAVIGATOR_FORECAST_FREEZE.json", "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"):
+                (root / where / name).write_bytes((repo / where / name).read_bytes())
+            series = root / prefix / "public_series/CN_PUBLIC_SERIES_INDEX.json"
+            series.parent.mkdir()
+            prior = {"machine_issue_number": 40, "public_issue_number": 39, "forecast_week": "2026-W52"}
+            series.write_text(json.dumps({"current_public_projection": prior, "recent_lineage": [prior]}))
+            self.assertEqual(verify(root, ptr, freeze, 40, 2026, 52, {}), 40)
+            self.assertIsNone(verify(root, ptr, freeze, 40, 2026, 53, cal))
+            for bad_ptr, bad_freeze, bad_cal in (
+                ({**ptr, "machine_package_sha256": "0"*64}, freeze, cal),
+                (ptr, {}, cal), (ptr, freeze, {}), (ptr, freeze, {**cal, "status": "SCORED"}),
+            ):
+                with self.assertRaisesRegex(SystemExit, "unverified_missing_prior_edition"):
+                    verify(root, bad_ptr, bad_freeze, 40, 2026, 53, bad_cal)
+            (root / prefix / "weekly/2026/W53").mkdir()
+            with self.assertRaisesRegex(SystemExit, "unverified_missing_prior_edition"):
+                verify(root, ptr, freeze, 40, 2026, 53, cal)
+
+    def test_publisher_guard(self):
+        prior = {"btc_range_low": 1, "btc_range_high": 2, "daily_price_path": {"forecast_week": "2026-W45"}}
+        empty = {"price_range_score": None, "public_continuity_score": None, "structural_score": None,
+                 "decision_utility_score": None, "parameter_coverage_pct": 0}
+
+        def check(week, row=None, **fields):
+            check_prior_range_score(prior, {**empty, "score_status": "UNAVAILABLE", **fields, "parameter_scores": [
+                {"parameter_id": "btc_range", "score": row, "status": "NOT_EVALUABLE"}]}, 2026, week)
+        check(45, 100, price_range_score=100, public_continuity_score=100, parameter_coverage_pct=100)
+        check(46)
+        for fields in ({"score_status": "REPRODUCIBLE"}, {"parameter_coverage_pct": False}, {"parameter_coverage_pct": None}):
+            with self.assertRaisesRegex(ValueError, "prior_issue_scored_against_another_week"):
+                check(46, **fields)
+        with self.assertRaisesRegex(ValueError, "price_range_score_required_for_frozen_range"):
+            check(45)
+        for name in empty:
+            for value in (50.0,) if name == "parameter_coverage_pct" else (0, 0.0, 50.0):
+                with self.subTest(field=name, value=value), \
+                        self.assertRaisesRegex(ValueError, "prior_issue_scored_against_another_week"):
+                    check(46, **{name: value})
+        with self.assertRaisesRegex(ValueError, "prior_issue_scored_against_another_week"):
+            check(46, 0)
+        builder = Path(build_weekly_cycle_navigator.__file__).read_text()
+        self.assertIn("check_prior_range_score(prior_freeze, evaluation, completed_year, completed_week)", builder)
+
 
 if __name__=="__main__":
     unittest.main()
