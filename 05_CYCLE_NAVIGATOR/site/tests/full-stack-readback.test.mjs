@@ -2,6 +2,7 @@ import './c5-public-readback.test.mjs';
 import {projectC5Context} from '../vnext-live/monday-public-bridge.mjs';
 import {bindNativeParticipation,bindNativeAltseason,t6ObservationPath,bindT6Observation} from '../cycle-participation.mjs';
 import assert from 'node:assert/strict';
+import {validateScoreBinding} from '../build-score-bundle.mjs';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -284,4 +285,48 @@ for(const [issueAge,packetAge,expected] of [[20,1,'STALE_RESEARCH'],[1,13,'STALE
  assert.doesNotMatch(render('STALE_RESEARCH'),/Verified fixture narrative/);
  assert.match(render('UNVERIFIED'),/<span>1–3D<\/span><strong>UNVERIFIED<\/strong>/);
  assert.doesNotMatch(render('UNVERIFIED'),/Verified fixture narrative/);
+}
+
+// A skipped forecast week has no score, even when the previous edition exists.
+{
+  const pointer = {iso_year:2027, iso_week:1, completed_source_year:2026, completed_source_week:53,
+    issue_number:41, public_issue_number:40};
+  const evaluation = {score_status:'UNAVAILABLE', parameter_coverage_pct:0, structural_score:null,
+    price_range_score:null, public_continuity_score:null, decision_utility_score:null,
+    parameter_scores:['btc_range','eth_range'].map(parameter_id=>({parameter_id, status:'NOT_EVALUABLE', score:null}))};
+  const machine = {issue_number:41, previous_issue_number:40, public_issue_number:40,
+    forecast_freeze:{daily_price_path:{forecast_week:'2027-W01'}}, evaluation};
+  const scorecard = {contract:'CYCLE_NAVIGATOR_SCORECARD_v1', issue_scored:null,
+    completed_iso_year:2026, completed_iso_week:53, ...evaluation};
+  const prior = {forecast_week:'2026-W52', machine_issue_number:40, public_issue_number:39};
+  const current = {forecast_week:'2027-W01', machine_issue_number:41, public_issue_number:40};
+  const series = {contract:'CN_PUBLIC_SERIES_INDEX_v1', recent_lineage:[prior,current]};
+  const check = ({p=pointer, m=machine, s=scorecard, r=series}={}) => validateScoreBinding(p,m,s,r);
+  check();
+  const ordinary = {contract:series.contract, recent_lineage:[{...prior,forecast_week:'2026-W53'},current]};
+  const scored = { ...evaluation, score_status:'REPRODUCIBLE', parameter_coverage_pct:100,
+    price_range_score:50, public_continuity_score:50, parameter_scores:[
+      {parameter_id:'btc_range',status:'SUPPORTED',score:100},
+      {parameter_id:'eth_range',status:'CONTRADICTED',score:0}] };
+  const regular = {m:{...machine,evaluation:scored},s:{...scorecard,...scored,issue_scored:40},r:ordinary};
+  check(regular);
+  for (const bad of [
+    {...regular,r:series}, {r:ordinary}, {s:{...scorecard,issue_scored:40}},
+    {s:{...scorecard,completed_iso_year:2027}}, {s:{...scorecard,completed_iso_week:52}},
+    {p:{...pointer,iso_week:2}}, {p:{...pointer,iso_year:2027,iso_week:53}},
+    {m:{...machine,previous_issue_number:39}},
+    {r:{...series,recent_lineage:[{...prior,public_issue_number:38},current]}},
+    {r:{...series,recent_lineage:[{forecast_week:'2026-W53'},prior,current]}},
+    {r:{...series,recent_lineage:[{...prior,forecast_week:'2026-W51'},current]}},
+    {s:{...scorecard,method_note:'machine and scorecard diverge'}}
+  ]) assert.throws(()=>check(bad),/CN score authority mismatch/);
+  for (const change of [
+    {price_range_score:0}, {public_continuity_score:0}, {structural_score:0},
+    {decision_utility_score:0}, {parameter_coverage_pct:1}, {score_status:'REPRODUCIBLE'},
+    {parameter_scores:[]}, {parameter_scores:[{parameter_id:'btc_range',status:'NOT_EVALUABLE',score:0}]},
+    {parameter_scores:[{parameter_id:'btc_range',status:'SUPPORTED',score:null}]}
+  ]) {
+    assert.throws(()=>check({m:{...machine,evaluation:{...evaluation,...change}},s:{...scorecard,...change}}),
+      /missing week cannot be scored/);
+  }
 }

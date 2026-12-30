@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import hashlib
 import json
 import math
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.cycle_navigator.materialize_public_scorecard import load_hourly_rows
 from scripts.cycle_navigator.daily_price_journey import validate_daily_path, validate_daily_range_plan, daily_product_acceptance
 
 
@@ -65,30 +65,6 @@ def interval_score(fl: float, fh: float, al: float, ah: float) -> float:
     containment = inter / actual_width if actual_width > 0 else 0.0
     jaccard = inter / union if union > 0 else 0.0
     return round(100.0 * (0.7 * containment + 0.3 * jaccard), 2)
-
-
-def load_hourly_rows(root: Path, iso_year: int, iso_week: int) -> list[dict[str, str]]:
-    rows: dict[datetime, dict[str, str]] = {}
-    hourly_root = root / "03_DAILY_CAPTURE_LOGS/hourly" / str(iso_year)
-    if not hourly_root.is_dir():
-        return []
-    for path in sorted(hourly_root.rglob("*.csv")):
-        try:
-            with path.open(newline="", encoding="utf-8") as handle:
-                for row in csv.DictReader(handle):
-                    try:
-                        stamp = parse_utc(row.get("timestamp_utc") or "")
-                    except Exception:
-                        continue
-                    year, week, _ = stamp.isocalendar()
-                    if year != iso_year or week != iso_week:
-                        continue
-                    if str(row.get("spot_status") or "").upper() not in {"PASS", "OK"}:
-                        continue
-                    rows[stamp] = row
-        except (OSError, csv.Error):
-            continue
-    return [rows[k] for k in sorted(rows)]
 
 
 def load_range_rows(root: Path, public_issue: int, forecast_week: str) -> list[dict[str, Any]]:
