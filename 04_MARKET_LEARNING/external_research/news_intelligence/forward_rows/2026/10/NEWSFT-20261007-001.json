@@ -61,7 +61,47 @@
     "B2_NEWS_EVIDENCE_CARD": "WATCH_FOR_REQUIRED_TRANSMISSION_NOT_SELL_SIGNAL"
   },
   "outcome": {
-    "T30D": "PENDING",
+    "T30D": "ABSTAINED",
+    "T30D_review": {
+      "status": "ABSTAINED",
+      "reason": "INSUFFICIENT_QUALIFIED_FULL_THESIS_EVIDENCE",
+      "horizon_due_date_utc": "2026-11-06",
+      "review_date_utc": "2026-12-09",
+      "settlement_timing": "LATE",
+      "t0_timestamp_precision": "DATE_ONLY",
+      "interpretation": "Partial crypto deterioration is observed; the frozen U.S. equity breadth, leadership, funding/credit and transmission sequence cannot be adjudicated from these proxy-only observations. Neither crash confirmation nor falsification nor baseline winner is asserted.",
+      "observations": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/10/2026-10-07/owner_snapshot.json",
+          "git_blob_sha": "d29c006f672d7c1773b593fd319f21a01cc155d8",
+          "observed_utc": "2026-10-07T11:48:04.387333Z",
+          "btc_price_usd": 83607,
+          "eth_price_usd": 2573.99,
+          "advancer_pct_rolling_24h": 10,
+          "role": "PROXY_ONLY"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/2026/11/2026-11-06/owner_snapshot.json",
+          "git_blob_sha": "ac3fa589dc6d2499c48e6a3fd5f55277a550e935",
+          "observed_utc": "2026-11-06T14:17:50.975944Z",
+          "btc_price_usd": 75503,
+          "eth_price_usd": 2225.72,
+          "advancer_pct_rolling_24h": 16,
+          "btc_source_reported_30d_pct": -9.2048,
+          "eth_source_reported_30d_pct": -13.1611,
+          "role": "PROXY_ONLY"
+        }
+      ],
+      "limitations": [
+        "Different capture clocks and changing point-in-time universe; not an exact frozen T0-to-T30D return or fixed-cohort breadth comparison.",
+        "No qualified complete equity breadth, small-cap/cyclical participation, earnings breadth, credit/funding, AI leadership and cross-asset transmission evaluation established in this review.",
+        "Original frozen baselines are categorical and no numerical scoring mapping is introduced retrospectively."
+      ],
+      "outcome_scoring_authorized": false,
+      "baseline_winner": null,
+      "incremental_edge_claim": false,
+      "canonical_effect": false
+    },
     "T90D": "PENDING",
     "T180D": "PENDING"
   },
