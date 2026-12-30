@@ -1,0 +1,90 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-kompas-c5e-equal-weight-clock-v1",
+  "submitted_at_utc": "2026-12-30T17:37:03Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "#1596 original feature clocks / #1827 breadth lineage",
+    "source_paths": [
+      "scripts/data_ping/native_handlekompas.py",
+      "tests/data_ping/test_official_daily_compass.py",
+      "scripts/data_ping/auto_market_state.py",
+      "scripts/research/task2_r1_original_causal_source_matrix_v1.py",
+      "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/16/CMP-20261216-6980f9aee322.json",
+      "04_MARKET_LEARNING/entry_signals/auto_market_state/runs/2026/12/16/062351_a3d58f9a243e.json",
+      "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/30/CMP-20261230-d8296de4309b.json"
+    ]
+  },
+  "title": "Preserve the bound C5E capture time for the equal-weight breadth feature",
+  "objective": "Forward metadata only in evidence_snapshot for breadth_equal_weight_24h. When the rich owner is C5E v1_2 and its validated capture and cutoff agree with the PASS normalization receipt, carry that owner retrieval in retrieved_at and the rolling window endpoint in observed_at. Do not infer publication time. Preserve ordinary rich checkpoints and other owners. Missing, mismatched, future or degraded evidence cannot acquire a timestamp through this repair. Preserve values, eligibility, health, strategy, direction, all action and scoring fields. Stop on any need for policy, schema or behavior changes. Serialize future code work with the existing #2524 owner.",
+  "finding_key": "NATIVE_KOMPAS_C5E_RICH_EQUAL_WEIGHT_CAPTURE_MAPPING_V1",
+  "primary_target": "scripts/data_ping/native_handlekompas.py",
+  "allowed_change_scope": [
+    "scripts/data_ping/native_handlekompas.py",
+    "tests/data_ping/test_official_daily_compass.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "7dfe55fa0232dcafdc74f4e16779b227d4b04082",
+      "summary": "Audit pin. No matching ready or execution task or active health signature. Checked all 77 open PR file sets. #2524 edits the same producer and test for immutable readback in separate functions. #1749 is OKX settlement metadata, #2142 is sentiment completeness. Preserve #1596 original clocks and #1949/#1950. No parallel runtime writer."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/data_ping/native_handlekompas.py",
+      "summary": "Blob 0e0d9eb16210830250d8fece8113a64db7047ec3. Line 622 reads only rich_breadth.retrieved_at_utc and omits the retrieved_at argument. Presence and PASS keep the value eligible even with null clocks. AUTO normalization already validates C5E retrieval_timestamp. The freshest count clock can belong to a different source."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/49734924545/job/153209686030",
+      "summary": "Freeze succeeded. Run head 338855c1948e2661beb834491c9edf303eb00f2a has the same producer blob. Published commit 6ffa95f1764bf62c29dcf89cff5ed3746a8c1d17. Use the actual bound_main_sha in each publication for the packet, never the workflow head as a substitute."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/16/CMP-20261216-6980f9aee322.json",
+      "summary": "Official blob f77a520d6785ed6c79634431b0d98d18a99805e4. Source at d1e6022ad7a51b5feaf6770c38c80fe8498ead95. Bound rich owner at 674b0bb5f8fa3818631a120575f47af9bc76ae68 blob 80d059fe0ccf7186ea0be69da1cc23db9510df2a. Both equal-weight clocks null, count source is later LIVE_ANCHOR. Reject substitution of the later dated snapshot at 6a2552d21a7c460cddb25652618cc222e2d44a30."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "04_MARKET_LEARNING/handlekompas/official/daily/2026/12/30/CMP-20261230-d8296de4309b.json",
+      "summary": "Commit 743d62bddf987fd10ce4f095370ae36221ecfe78. Reproduced on a separate publication with RICH counts. Original C5E observation cutoff and retrieval 2026-12-30T14:23:28.266029Z. Both clocks absent on the eligible mean."
+    },
+    {
+      "kind": "TEST",
+      "ref": "tests/data_ping/test_official_daily_compass.py",
+      "summary": "Blob ef2d99839cac181a5ced187950ea1cc71ff1b35a. Extend OfficialDailyCompassTest near test_evidence_snapshot_maps_derivatives_sentiment_and_source_times. Native source tests must prove both the metadata fix and all non-target invariants."
+    }
+  ],
+  "reproduction": "Read the two original official files, then the exact AUTO path at each bound main revision. Verify packet digest and the owner Git blob and response digest in source_health.breadth.provenance. Confirm the original owner is the normalized rich object. Check retrieval_timestamp, observation.retrieval_timestamp_utc, observation.cutoff_utc, freeze_timestamp and normalization.retrieved_at_utc agree before the packet and issue. Check equal-weight value identity, PASS, ELIGIBLE_PRESENT, observed_at null and retrieved_at null. In the Dec 16 case the count source is over three hours newer. The existing field is evidence metadata only. No direction defect established.",
+  "acceptance_tests": {
+    "positive": [
+      "First reproduce both original C5E shapes with a failing native test using the existing fixture. Reuse the validated owner and normalization receipt. Assert exact subsecond strings for the rolling observation endpoint and the collector clock only. Include differing and identical count sources, and ordinary RICH_BREADTH_CHECKPOINT_v1 as a byte-preserving control.",
+      "Check parity of all other features, mappings, values, statuses, authority, decisions, risk, scores and public outputs. Allow only the two targeted clocks and necessary derived content hashes or identities to change. Stop if decision identity changes propagate into behavior. Run python -m unittest tests.data_ping.test_official_daily_compass tests.data_ping.test_native_handlekompas -v and existing CI. Record actual counts and exits."
+    ],
+    "negative": [
+      "Mutate back to retrieved_at_utc-only, use current_breadth, latest dated file, Git time, generation time, or issued_at as a fallback. Each must fail. Test missing owner, absent or conflicting clock, wrong contract, degraded status, future stamp, wrong aggregate or membership at the existing source boundary. No inferred clocks or upgraded eligibility.",
+      "No edits to historical rows, T11, scoring, existing owners, acquisition or publication. No provider calls, workflow changes or new timers. Recheck exact current owner and release gates with Chief before implementation."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "historical artifacts",
+    "forecast or scoring changes",
+    "source acquisition",
+    "workflow changes",
+    "new writers",
+    "provider calls",
+    "trading"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "NEXT_NATURAL_OFFICIAL_C5E_ISSUE_BOUND_RICH_CLOCKS_MATCH_WITH_COUNT_SOURCE_SEPARATION_AND_DECISION_PARITY"
+}
