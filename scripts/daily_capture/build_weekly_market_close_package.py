@@ -162,6 +162,8 @@ def verify_raw_quartet(repo: Path, now: datetime) -> dict:
     import io
     import re
     import subprocess
+    import time
+    import urllib.error
 
     def require(ok):
         if not ok:
@@ -231,8 +233,15 @@ def verify_raw_quartet(repo: Path, now: datetime) -> dict:
     repository = "Donh91/Investering-Framework-Archive-v1"
     request = urllib.request.Request(f"https://api.github.com/repos/{repository}/actions/runs/{run_id}",
                                      headers={"User-Agent": "weekly-source-readback"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        run = json.loads(response.read())
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                run = json.loads(response.read())
+            break
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt == 2 or (isinstance(error, urllib.error.HTTPError) and error.code < 500):
+                raise
+            time.sleep(2 ** attempt)
     require(run["id"] == int(run_id) and run["workflow_id"] == 324942664 and run["path"] == source
             and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repository
             and run["run_attempt"] == 1 and run["head_branch"] == "main"

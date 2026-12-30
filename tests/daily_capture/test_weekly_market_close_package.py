@@ -497,6 +497,11 @@ class MasterMondayRawHandoff(unittest.TestCase):
                     return weekly.verify_raw_quartet(root, clock)
 
             proof = consume()
+            with patch.object(weekly.urllib.request, "urlopen", side_effect=TimeoutError) as fetch, \
+                    patch("time.sleep"):
+                with self.assertRaises(TimeoutError):
+                    weekly.verify_raw_quartet(root, now)
+                self.assertEqual(fetch.call_count, 3)
             self.assertEqual(len(proof["artifacts"]), 4)
             self.assertEqual(proof["source_commit"], git("rev-parse", "HEAD"))
             self.assertEqual(git("status", "--porcelain"), "")
