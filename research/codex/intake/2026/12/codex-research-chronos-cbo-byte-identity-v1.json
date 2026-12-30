@@ -1,0 +1,79 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-chronos-cbo-byte-identity-v1",
+  "submitted_at_utc": "2026-12-07T09:51:40Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "RESEARCH_THREAD",
+    "thread_label": "CHRONOS existing GLC-WP01B / #206",
+    "source_paths": [
+      "tools/backtest_readiness/materialize_cbo_vintages.py",
+      "tests/backtest_readiness/test_materialize_cbo_vintages.py"
+    ]
+  },
+  "title": "Verify actual pinned CBO Git blob bytes before source receipt",
+  "objective": "Existing #206 GLC-WP01B only. At common local/fetch boundary reject byte streams whose Git blob SHA-1 (with Git blob header) differs from frozen expected identity before analyze_csv_bytes. Preserve independent SHA256 receipt, existing target/schema checks and UNKNOWN publication clocks. Source integrity only.",
+  "finding_key": "CHRONOS_CBO_PINNED_BLOB_IDENTITY_878ab3c9",
+  "primary_target": "tools/backtest_readiness/materialize_cbo_vintages.py",
+  "allowed_change_scope": [
+    "tools/backtest_readiness/materialize_cbo_vintages.py",
+    "tests/backtest_readiness/test_materialize_cbo_vintages.py"
+  ],
+  "evidence": [
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/206#issuecomment-7384139989",
+      "summary": "Original owner exact byte-identity failure and bounded patch; current local native test file regression independently rerun."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "tools/backtest_readiness/materialize_cbo_vintages.py@878ab3c9cbceeaac560fcef3b0d510447b1f2ca5",
+      "summary": "Source exactly reconstructed and git hash-object verified; intake base 175789939d443297756d2cccaa16a68950600ca2."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "tests/backtest_readiness/test_materialize_cbo_vintages.py@28969cb3d7963431554f02f4040a7d7d9a2fa376",
+      "summary": "Existing native test module reconstructed and git hash-object verified; 4/4 original tests."
+    },
+    {
+      "kind": "TEST",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/206#issuecomment-7384090319",
+      "summary": "Previous repro; current exact source and tests, 7/10 original + 3 red regressions; candidate 10/10; 5/5 isolated mutations killed. Candidate source blob 472634062964c29ea6b052584e459d3f9e69eddf; test blob 49c9ef5b28fdf2f3da2956153bca3761493c8a07. Local unified diff SHA256 c58c5f5685c4ec346170e6718c063760ea3115795d1a72f1ad40cb2184429ac5. No hosted CI or reviewer asserted."
+    }
+  ],
+  "reproduction": "Re-read exact source/test blob and original #206 before work. Use existing make_payload() synthetic fixture, no network/market data. Under original VINTAGES provide fixture bytes as all three local files and mock fetch_bytes with same bytes; original returns PASS_BYTES_AND_STRUCTURE_ONLY and echoes official pins despite mismatch. Add native CboIdentityTests before code edit. Fixture pins must use hashlib.sha1(f\"blob {len(payload)}\\0\".encode(\"ascii\") + payload, usedforsecurity=False).hexdigest() and be mocked only within tests. Test original four cases plus six: wrong official pins local and mocked fetch, matching mocked pins local and mocked fetch, tampered second vintage via replace(b\",1\\n\", b\",9\\n\",1), and matching pins with missing required field. Run python -m unittest discover -s tests/backtest_readiness -p test_materialize_cbo_vintages.py. Expect 3 failing identity tests and seven passing on original. Insert immediately before results.append(analyze_csv_bytes(vintage, payload)): \n        actual_blob_sha = hashlib.sha1(\n            f\"blob {len(payload)}\\0\".encode(\"ascii\") + payload,\n            usedforsecurity=False,\n        ).hexdigest()\n        if actual_blob_sha != metadata[\"github_blob_sha\"]:\n            raise MaterializationError(f\"Git blob SHA mismatch for {vintage}\")\nExpect 10/10. In isolated copies mutate guard away, invert guard, remove Git header from hash, check first vintage only, compare expected pin with itself; require each native targeted test run nonzero. Restore exact candidate and rerun. Rollback reverts only two implementation paths. Confirm no other caller treats structural helper's expected pin as verified identity; do not broaden repair if a separate consumer is found. Original source coverage and publication clock blockers remain. No economic run, no paid calls, no claim of source acquisition.",
+  "acceptance_tests": {
+    "positive": [
+      "All four existing structural tests pass unchanged.",
+      "Matching fixture-only pins accept all three vintages in local and mocked-fetch paths; receipt has economic_execution, final_holdout_access and parameter_search false.",
+      "Exact candidate code and targeted test hashes verified; relevant existing native CI executed under authorized original owner."
+    ],
+    "negative": [
+      "Original real pins reject synthetic bytes before structural admission in local and mocked fetch.",
+      "Single-byte mutation in second vintage is rejected even after first vintage passes.",
+      "Matching pin does not bypass missing required field.",
+      "All five guard mutations fail actual targeted tests; restore and rerun green.",
+      "No alias of timing-adjusted GDP share, no invented source availability timestamp, no G20 change."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "G20 gate status",
+    "economic backtest",
+    "parameter search",
+    "holdout access",
+    "source registry or frozen official pins",
+    "new scheduler",
+    "parallel writer",
+    "paid calls"
+  ],
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Existing #206/GLC-WP01B writer qualification; no implementation until original lane/WIP clearance; exact-head native CI and independent review, owner-authorized release, main readback and matching/mismatching fixture replay; keep CBO source availability/field-contract and G20 blockers unchanged."
+}
