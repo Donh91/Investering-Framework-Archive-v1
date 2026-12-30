@@ -1,34 +1,34 @@
 # Daily Machine Throughput
 
-Date: **2026-12-28** (Europe/Copenhagen)
+Date: **2026-12-29** (Europe/Copenhagen)
 Status: **PASS**
 
 ## Throughput
 
-- Workflow runs started: **906** (92 scheduled)
-- Scheduled workflow failures: **5**
-- Live-anchor captures: **4**
+- Workflow runs started: **1000** (54 scheduled)
+- Scheduled workflow failures: **0**
+- Live-anchor captures: **11**
 - Unique hourly observation rows: **23**
-- Core observation units: **27**
-- Owner collection attempts: **24**
-- Instrumented physical source calls: **234**
-- Instrumented source response bytes: **1519442**
-- Durable evidence bytes at window close: **8831266**
-- Structural normalized values: **165553**
+- Core observation units: **34**
+- Owner collection attempts: **66**
+- Instrumented physical source calls: **243**
+- Instrumented source response bytes: **1577807**
+- Durable evidence bytes at window close: **11237997**
+- Structural normalized values: **205148**
 
 ## AI and learning
 
-- API-agent receipts: **6**
-- Actual model calls: **6**
-- Daily Director model calls: **3**
-- Input/output tokens: **181642 / 15140**
-- Recorded API cost: **$0.155217**
-- New experiment candidates: **5**
-- New experiment observations: **3024**
-- New forecast-memory artifacts: **15**
+- API-agent receipts: **13**
+- Actual model calls: **13**
+- Daily Director model calls: **5**
+- Input/output tokens: **283902 / 26224**
+- Recorded API cost: **$0.188518**
+- New experiment candidates: **10**
+- New experiment observations: **5080**
+- New forecast-memory artifacts: **25**
 
 ## Instrumentation boundary
 
-Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 234 exact recorded calls; 24 owner invocations remain outside physical-request counting. No total is inferred.
+Physical HTTP-call total: **PARTIAL_INSTRUMENTATION**. The hourly lane contributes 243 exact recorded calls; 66 owner invocations remain outside physical-request counting. No total is inferred.
 
-Receipt SHA-256: `5636df4e3e411428869bbaea6adda36a466043ccf588632a3f87c19a52161491`
+Receipt SHA-256: `73fdb714299474b30cce0d7e9090c0648c7587ce7e5c45b002d6d728a95729fa`

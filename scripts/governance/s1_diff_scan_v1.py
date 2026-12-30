@@ -7,6 +7,7 @@ effects are used by this module. Never output secret text in findings.
 """
 from __future__ import annotations
 
+import codecs
 import hashlib
 import json
 import re
@@ -134,19 +135,142 @@ def _result(head: Any, value: str, findings: list[dict[str, str]],
         "authority": "ADVISORY_ONLY", "externally_authenticated": False,
     }
 
+
+# Native Git only. The serialized scan_pr contract and its size ceiling stay unchanged.
+# None of the pinned rules consumes '}' or ';'. Both are nonword, nonspace,
+# non-newline, non-alphanumeric separators. Keep the separator on BOTH sides:
+# lookarounds and word/line anchors see their original context. A newline alone
+# is NOT safe (a phrase or assignment may contain arbitrary whitespace).
+STREAM_RULE_HASH = "f5644eb6363c02b4c7432441993e23776ec3b72b037d1f23127ce4639ab3e21f"
+BLOCK_BYTES = 64 * 1024
+FIELD_BUDGET = 64 * 1024 * 1024
+PR_BUDGET = 192 * 1024 * 1024
+
+
+class StreamIncomplete(RuntimeError):
+    """Never emit the input, the path, child output or exception text."""
+
+
+class NativeText:
+    """A one-use source of original bytes, never a caller-supplied verdict."""
+
+    def __init__(self, chunks, blob=None, size=None):
+        self.chunks = chunks
+        self.blob, self.size = blob, size
+        self.count = self.windows = self.peak = 0
+        self.hits = set()
+        self.receipt = None
+
+    def _window(self, raw):
+        if len(raw) > MAX_TEXT_BYTES:
+            raise StreamIncomplete
+        value = raw.decode("utf-8", errors="strict")
+        self.peak = max(self.peak, len(raw))
+        self.windows += 1
+        for name, rule in KNOWN_SECRET_OR_RESTRICTED_DESIGN:
+            if rule.search(value):
+                self.hits.add(name)
+
+    def consume(self, budget, output=None):
+        if self.receipt is not None:
+            raise StreamIncomplete
+        h = hashlib.sha256()
+        oid = None
+        if self.blob is not None:
+            if not _sha(self.blob) or type(self.size) is not int or not 0 <= self.size <= FIELD_BUDGET:
+                raise StreamIncomplete
+            oid = hashlib.sha1(b"blob %d\0" % self.size)
+        decoder = codecs.getincrementaldecoder("utf-8")("strict")
+        if output is not None:
+            output.update(b'"')
+        buf = bytearray()
+        for block in self.chunks():
+            if type(block) is not bytes or not 0 < len(block) <= BLOCK_BYTES or b"\0" in block:
+                raise StreamIncomplete
+            self.count += len(block)
+            budget[0] += len(block)
+            if self.count > FIELD_BUDGET or budget[0] > PR_BUDGET:
+                raise StreamIncomplete
+            h.update(block)
+            if oid is not None:
+                oid.update(block)
+            value = decoder.decode(block, final=False)
+            if output is not None:
+                output.update(json.dumps(value, ensure_ascii=True)[1:-1].encode("ascii"))
+            buf.extend(block)
+            while len(buf) > MAX_TEXT_BYTES:
+                end = max(buf.rfind(b"}", 1, MAX_TEXT_BYTES), buf.rfind(b";", 1, MAX_TEXT_BYTES))
+                if end < 1:
+                    raise StreamIncomplete
+                self._window(buf[:end + 1])
+                del buf[:end]
+        decoder.decode(b"", final=True)
+        self._window(buf)
+        if oid is not None and (self.count != self.size or oid.hexdigest() != self.blob):
+            raise StreamIncomplete
+        if output is not None:
+            output.update(b'"')
+        self.receipt = {"bytes": self.count, "sha256": h.hexdigest(), "git_blob": self.blob,
+                        "windows": self.windows, "longest_window": self.peak}
+
+
+def _native_hash(record, before):
+    rules = [(k, p.pattern, p.flags) for k, p in KNOWN_SECRET_OR_RESTRICTED_DESIGN]
+    if hashlib.sha256(json.dumps(rules, separators=(",", ":")).encode("ascii")).hexdigest() != STREAM_RULE_HASH:
+        raise StreamIncomplete
+    output, budget = hashlib.sha256(), [0]
+
+    def emit(item):
+        if type(item) is NativeText:
+            item.consume(budget, output)
+        elif type(item) is dict:
+            output.update(b"{")
+            for i, key in enumerate(sorted(item)):
+                if i:
+                    output.update(b",")
+                emit(key)
+                output.update(b":")
+                emit(item[key])
+            output.update(b"}")
+        elif type(item) is list:
+            output.update(b"[")
+            for i, entry in enumerate(item):
+                if i:
+                    output.update(b",")
+                emit(entry)
+            output.update(b"]")
+        else:
+            output.update(json.dumps(item, ensure_ascii=True, allow_nan=False).encode("ascii"))
+
+    # Also inspect the entire old file. Never substitute it for the deletion patch.
+    for field in before.values():
+        field.consume(budget)
+    emit(record)
+    return output.hexdigest()
+
+
 def scan_pr(record: Any) -> dict[str, Any]:
     """Return NO_RESTRICTED_CONTENT, RESTRICTED_CONTENT or UNKNOWN.
 
     Native completeness is an INPUT CONTRACT, not a proof created by this function.
     A caller-supplied boolean, timestamp, hash or API URL never authenticates GitHub.
     """
+    return _scan(record, None)
+
+
+def _scan(record, before):
     r = record if type(record) is dict else {}
     head = r.get("head")
     try:
-        encoded = json.dumps(r, sort_keys=True, separators=(",", ":"),
-                             ensure_ascii=True, allow_nan=False).encode("utf-8")
-        input_hash = hashlib.sha256(encoded).hexdigest()
+        if before is None:
+            encoded = json.dumps(r, sort_keys=True, separators=(",", ":"),
+                                 ensure_ascii=True, allow_nan=False).encode("utf-8")
+            input_hash = hashlib.sha256(encoded).hexdigest()
+        else:
+            input_hash = _native_hash(r, before)
     except (TypeError, ValueError, UnicodeError):
+        if before is not None:
+            raise StreamIncomplete from None
         return _result(head, "UNKNOWN", [{"path": "(input)", "reason": "INPUT_NOT_CANONICAL"}], None)
 
     findings: list[dict[str, str]] = []
@@ -207,7 +331,8 @@ def scan_pr(record: Any) -> dict[str, Any]:
         if item.get("patch_complete") is not True:
             uncertain(path, "PATCH_UNAVAILABLE_OR_TRUNCATED")
         patch = item.get("patch")
-        if type(patch) is not str or not patch:
+        text_type = str if before is None else NativeText
+        if type(patch) is not text_type or not patch:
             uncertain(path, "PATCH_MISSING")
             patch = ""
         if status in ("removed", "deleted"):
@@ -216,10 +341,19 @@ def scan_pr(record: Any) -> dict[str, Any]:
             content = ""
         else:
             content = item.get("content")
-            if type(content) is not str or item.get("content_head_sha") != head:
+            if type(content) is not text_type or item.get("content_head_sha") != head:
                 uncertain(path, "CURRENT_BLOB_TEXT_UNVERIFIED")
                 content = ""
+        if before is not None and path in before:
+            for reason in sorted(before[path].hits):
+                fail(path, reason)
         for field, value in (("patch", patch), ("content", content)):
+            if before is not None and type(value) is NativeText:
+                if value.receipt is None or (field == "patch" and value.count == 0):
+                    raise StreamIncomplete
+                for reason in sorted(value.hits):
+                    fail(path, reason)
+                continue
             try:
                 size = len(value.encode("utf-8"))
             except UnicodeEncodeError:

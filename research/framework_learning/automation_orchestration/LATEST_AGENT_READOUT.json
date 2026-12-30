@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-29T11:35:26Z",
+  "generated_at_utc": "2026-12-30T11:14:30Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,30 +15,34 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Both workflows have only a one-run failure streak; the supplied data does not establish a persistent defect.",
-      "No job or step logs, error messages, or dependency-health details are supplied, so a shared dependency failure or code defect is unconfirmed."
+      "Both workflows show a failure streak of 1; the supplied data does not establish a persistent failure.",
+      "No run logs, failed step names, error messages, or dependency status are supplied to distinguish transient execution noise from a shared dependency failure or code defect.",
+      "The workflows have different latest head SHAs and different write-target classes, so a common cause is not established."
     ],
     "evidence_for": [
-      "Both scheduled workflows have a latest run marked failed and a recent failure count of 2.",
-      "Both items name the existing writer group as framework-main-writer; their existing remediation state is OBSERVED."
+      "Both workflows have LATEST_RUN_FAILED and recent_failure_count 2.",
+      "Both items name framework-main-writer as the existing writer group, providing a common existing owner for initial inspection.",
+      "Each item already has an OBSERVED remediation state; no new remediation authority is indicated."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Batch as two failed scheduled runs for follow-up by the existing framework-main-writer owner; the available evidence is insufficient to establish a common cause.",
-      "For each workflow, classify the cause as undetermined pending run-level failure details. A transient execution issue is possible, but neither transient noise nor a persistent defect is established."
+      "cycle-navigator-weekly-publication.yml: failure class is undetermined from the supplied summary; transient execution noise is possible, but missing run-step evidence prevents ruling out a dependency issue or code defect. With failure_streak 1, persistence is not established.",
+      "shadow-registry-weekly.yml: failure class is undetermined from the supplied summary; transient execution noise is possible, but missing run-step evidence prevents ruling out a dependency issue or code defect. With failure_streak 1, persistence is not established.",
+      "The two failures can be batched for initial review by the existing framework-main-writer owner, but the available evidence does not justify treating them as one shared incident."
     ],
     "status": "DEGRADED",
-    "summary": "Two scheduled workflows failed. Triage is limited by absent job-level evidence; keep their existing OBSERVED remediation states unchanged. The existing framework-main-writer group should inspect the failed runs next.",
+    "summary": "Triage is limited by the absence of failed-step and error details. Both latest runs failed, but neither item shows a failure streak above 1. The existing framework-main-writer group should inspect the supplied run records next; preserve both remediation states as OBSERVED.",
     "uncertainties": [
-      "Failure logs, failed job and step names, and error messages are absent for both runs.",
-      "No evidence identifies a shared dependency, distinguishes transient execution noise from a code defect, or confirms whether the two failures are related."
+      "Whether either failure was caused by a transient runner or service interruption.",
+      "Whether the workflows share a failing dependency or have separate workflow-specific defects.",
+      "The failing job or step and whether the two recent failures correspond to the same underlying issue."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "e5dd2c6e4fcb03e8d5486a0c260255bc757bbc96808fd42f66d8f7d96ef8d729",
+  "plan_fingerprint": "2da4945a77379ea027d0475e9fc77a03d89cad041dcacf3d98786a6f5c5022ea",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 2,
     "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -49,5 +53,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-29T00:43:30.936582Z"
+  "source_health_generated_at_utc": "2026-12-29T22:19:33.441701Z"
 }
