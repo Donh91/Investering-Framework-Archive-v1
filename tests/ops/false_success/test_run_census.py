@@ -242,3 +242,53 @@ class MalformedSegment(unittest.TestCase):
         for marker in (1, 0, "false", None):
             payload["segments"][0]["split"] = marker
             self.assertEqual(workflow_metrics(payload, START, END)["coverage"], "UNKNOWN")
+
+
+class RevisionSignals(unittest.TestCase):
+    def test_missing_head_and_retry_recovery_do_not_manufacture_blockers(self):
+        def measured(item, previous=None):
+            def fetch(path, **kw):
+                if "attempts" in path:
+                    return previous
+                return page([] if kw.get("event") else [item])
+            return workflow_metrics(collect_runs("org/repo", START, END, fetch=fetch), START, END)
+        failed = run(event="pull_request", outcome="failure")
+        self.assertIsNone(measured(failed)["failed_pr_heads"])
+        failed["head_sha"] = "b"*40
+        self.assertEqual(measured(failed)["failed_pr_heads"], {"7":["b"*40]})
+        recovered = dict(failed, run_attempt=2, conclusion="success")
+        self.assertEqual(measured(recovered, failed)["failed_pr_heads"], {})
+        self.assertIsNone(measured(recovered)["failed_pr_heads"])
+
+
+class CommandStatus(unittest.TestCase):
+    def test_population_and_outcome_gaps_preserve_evidence_and_exit_nonzero(self):
+        import contextlib
+        from io import StringIO
+        from unittest.mock import patch
+        from scripts.ops.false_success.run_census import main
+        argv = ["run_census", "--repo", "org/repo",
+                "--start", START.isoformat(), "--end", END.isoformat()]
+
+        def execute(payload, metrics=False):
+            out = StringIO()
+            args = argv + (["--metrics"] if metrics else [])
+            with patch("sys.argv", args), contextlib.redirect_stdout(out), patch(
+                "scripts.ops.false_success.run_census.collect_runs", return_value=payload
+            ):
+                code = main()
+            return code, json.loads(out.getvalue())
+
+        for result, status, expected in (("success","completed",0), ("failure","completed",0),
+                                          (None,"in_progress",3)):
+            row = dict(run(outcome=result), status=status)
+            payload = collect_runs("org/repo", START, END, fetch=lambda *a, **k: page([row]))
+            self.assertEqual(execute(payload), (expected, payload))
+            code, metrics = execute(payload, metrics=True)
+            self.assertEqual(code, expected)
+            self.assertEqual(metrics["runs_created"], 1)
+            if expected:
+                self.assertIsNone(metrics["scheduled_success_rate_pct"])
+                self.assertEqual(metrics["unresolved_run_ids"], [1])
+            payload["scheduled_segments"] = []
+            self.assertEqual(execute(payload), (2, payload))

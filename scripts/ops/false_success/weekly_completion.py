@@ -334,13 +334,18 @@ class Archive:
                 "packet_consumption": None, "retirement_authorized": False}
 
 
-def weekly(repo, revision, end):
-    """Read the last closed seven UTC days and a trailing 90-day historical comparator."""
+def week_window(end):
+    """Use seven calendar dates in the caller's zone, including short and long weeks."""
     if end.utcoffset() is None:
         raise ValueError("Require aware end")
-    end = end.astimezone(UTC)
+    return (end - WEEK).astimezone(UTC), end.astimezone(UTC)
+
+
+def weekly(repo, revision, end):
+    """Use the caller's local week and a separate trailing 90-day UTC comparator."""
+    start, end = week_window(end)
     a = Archive(repo, revision)
-    rev, previous = a.cut(end), a.cut(end - WEEK)
+    rev, previous = a.cut(end), a.cut(start)
     window_start = end - timedelta(days=90)
     first = window_start.replace(hour=0, minute=0, second=0, microsecond=0)
     first += timedelta(days=(-first.weekday()) % 7)
@@ -414,7 +419,7 @@ def weekly(repo, revision, end):
               "dependency_weeks": sum(r["dependency_edges"] is not None for r in complete),
               "metric": "New validated research closure in 7d, no receipt is UNKNOWN for actual use",
               "decision": "NO_AUTOMATIC_REPRIORITIZATION"}
-    return {"start": (end - WEEK).isoformat(), "end_exclusive": end.isoformat(), "revision": rev,
+    return {"start": start.isoformat(), "end_exclusive": end.isoformat(), "revision": rev,
             "prior_revision": previous, "history_tip": revision, "flow": flow, "research": research, "replay": replay,
             "learning": a.learning(rev, first, end), "authority": "READ_ONLY_GIT_CLOCK_PROXY"}
 

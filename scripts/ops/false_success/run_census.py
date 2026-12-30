@@ -4,6 +4,10 @@ The API filters creation time, not start time. A run queued across midnight stay
 in its creation cohort. Rates describe the API-visible attempts at collection,
 not a historical snapshot of what was known at midnight. Keep the envelope
 with the run artifact, not in the hot receipt. No model or dispatch calls.
+
+Exit 0 certifies observation coverage only. Exit 2 indicates unusable input or
+an incomplete inventory. Exit 3 preserves a complete inventory with at least
+one unresolved outcome. Never publish a success rate for either gap.
 """
 from __future__ import annotations
 
@@ -58,10 +62,11 @@ def _valid_repo(repo):
 
 
 def _gh(path, **params):
-    cmd = ["gh", "api", "--method", "GET", path]
+    query = []
     for key, value in params.items():
-        cmd.extend(["-f", f"{key}={value}"])
-    return json.loads(subprocess.run(cmd, check=True, capture_output=True, timeout=10).stdout)
+        query.extend(["-f", f"{key}={value}"])
+    return json.loads(subprocess.run(["gh", "api", "--method", "GET", path, *query],
+                                     check=True, capture_output=True, timeout=10).stdout)
 
 
 def _project(raw):
@@ -260,6 +265,8 @@ def workflow_metrics(payload, start, end, *, repo=None):
 
     events, conclusions, counts = Counter(), Counter(), Counter()
     by_workflow = defaultdict(Counter)
+    failed_heads = defaultdict(set)
+    missing_heads = 0
     unresolved = []
     for rid, row in runs.items():
         event, n = row.get("event"), row.get("run_attempt")
@@ -277,6 +284,14 @@ def workflow_metrics(payload, start, end, *, repo=None):
             unresolved.append(rid)
         counts["attempts"] += len(history)
         failed = bool(results & FAILURES)
+        # A failed PR revision can have several failing jobs and repeat on later dates.
+        # Only the last observed attempt is a failure signal for that run.
+        if event == "pull_request" and _outcome(row) in FAILURES and _positive(row.get("workflow_id")):
+            sha = row.get("head_sha")
+            if isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{40}", sha) and int(sha, 16):
+                failed_heads[str(row["workflow_id"])].add(sha)
+            else:
+                missing_heads += 1
         counts["failed_runs"] += failed
         counts["cancelled_runs"] += "cancelled" in results
         if event == "schedule":
@@ -330,6 +345,7 @@ def workflow_metrics(payload, start, end, *, repo=None):
         "scheduled_latest_success_rate_pct": rate("latest"),
         "by_event": dict(events), "by_conclusion": dict(conclusions),
         "by_workflow_id": dict(by_workflow),
+        "failed_pr_heads": {k: sorted(v) for k,v in failed_heads.items()} if not faults and not missing_heads else None,
     }
 
 
@@ -398,7 +414,9 @@ def main():
                else collect_runs(args.repo, start, end))
     metrics = workflow_metrics(payload, start, end, repo=args.repo)
     print(json.dumps(metrics if args.metrics else payload, sort_keys=True))
-    return 0 if metrics["coverage"] == "COMPLETE" else 2
+    if metrics["coverage"] != "COMPLETE":
+        return 2
+    return 0 if metrics["outcome_coverage"] == "COMPLETE" else 3
 
 
 if __name__ == "__main__":

@@ -33,8 +33,8 @@ def _tree(root: Path, sha: str, paths: set[str]) -> dict[str, tuple[bytes, bytes
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         raise ValueError("Immutable commit required")
     found = {}
-    cmd = ["git", "ls-tree", "-r", "-t", "-z", sha, "--", *EVIDENCE_PREFIXES]
-    with subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE) as proc:
+    with subprocess.Popen(["git", "ls-tree", "-r", "-t", "-z", sha, "--", *EVIDENCE_PREFIXES],
+                          cwd=root, stdout=subprocess.PIPE) as proc:
         for record in _records(proc.stdout):
             meta, name = record.split(b"\t", 1)
             path = name.decode("utf-8", errors="surrogateescape")

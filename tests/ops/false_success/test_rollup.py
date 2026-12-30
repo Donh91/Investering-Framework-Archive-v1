@@ -36,3 +36,14 @@ class RollupTests(unittest.TestCase):
             summarize({}, [{}]*6)
         with self.assertRaises(ValueError):
             summarize({}, [{"coverage":"UNKNOWN"}]*7)
+
+
+class FailureSignals(unittest.TestCase):
+    def test_duplicates_across_days_are_one_revision_and_missing_is_unknown(self):
+        from scripts.ops.false_success.rollup import recurring_pr_failures
+        m = {"by_workflow_id":{"7":{"runs":2}}, "failed_pr_heads":{"7":["a"*40, "b"*40]}}
+        tally = recurring_pr_failures([m]*7)
+        self.assertEqual(tally["by_distinct_failed_revision"], [("7", 2)])
+        self.assertIsNone(tally["currently_blocked_prs"])
+        for bad in (None, {"7":["a"*40, "a"*40]}, {"8":["b"*40]}, {"7":[""]}):
+            self.assertIsNone(recurring_pr_failures([m]*6+[dict(m, failed_pr_heads=bad)]))

@@ -106,3 +106,14 @@ class CompletionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocalWindow(unittest.TestCase):
+    def test_calendar_week_preserves_both_clock_transitions(self):
+        from datetime import datetime
+        from scripts.ops.false_success.historical_truth import ZONE
+        from scripts.ops.false_success.weekly_completion import week_window
+        for month, day, hours in [(3, 30, 167), (10, 26, 169)]:
+            start, end = week_window(datetime(2026, month, day, tzinfo=ZONE))
+            self.assertEqual((end-start).total_seconds(), hours*3600)
+            self.assertEqual(start.astimezone(ZONE).hour, 0)
