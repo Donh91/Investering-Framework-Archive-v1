@@ -163,6 +163,41 @@ def unchanged(root, report, source, prior):
     return True
 
 
+def occurrence(event):
+    keys = ("event_id", "knowledge_timestamp", "compass_id", "source_path", "source_hash")
+    horizons = event["horizons"]
+    require(set(horizons) == m.HORIZONS, "horizon membership changed")
+    targets = {k: h["target_at_utc"] for k, h in horizons.items()}
+    settled = {k: m.digest(m.canonical(h)) for k, h in horizons.items()
+               if h["maturity_state"] == "MATURED"}
+    # A complete asset in a partial horizon must survive completion of its peer.
+    for k, h in horizons.items():
+        for symbol in ("BTC", "ETH"):
+            asset = h.get(symbol)
+            if isinstance(asset, dict) and asset.get("state") == "MATURED":
+                settled[k, symbol] = m.digest(m.canonical(asset))
+    return m.encode([[event[k] for k in keys], targets]), settled
+
+
+def check_successor(prior, events):
+    remaining = iter(prior)
+    expected = next(remaining, None)
+    seen = set()
+    for event in events:
+        key = event["event_id"]
+        require(key not in seen, "duplicate successor")
+        seen.add(key)
+        if key not in prior:
+            continue
+        require(key == expected, "changed occurrence order")
+        expected = next(remaining, None)
+        fixed, settled = prior[key]
+        updated, after = occurrence(event)
+        require(fixed == updated, "immutable occurrence changed")
+        require(all(after.get(k) == v for k, v in settled.items()), "settled horizon changed")
+    require(expected is None, "lost original occurrence")
+
+
 def generate(root, before, folder, execution, run, cutoff):
     m.checkout(root, before)
     require(folder.is_absolute() and folder.resolve() == folder and not folder.is_relative_to(root.resolve()),
@@ -171,8 +206,7 @@ def generate(root, before, folder, execution, run, cutoff):
     previous = m.committed(root, before)
     with m.sealed(root / m.TARGET, previous) as (old, _, fd, spans):
         require(m.clock(cutoff) >= m.clock(old.source["cutoff"]), "backward clock")
-        keys = ("event_id", "knowledge_timestamp", "compass_id", "source_path", "source_hash")
-        retained = {e["event_id"]:m.encode([e[k] for k in keys])
+        retained = {e["event_id"]: occurrence(e)
                     for e in m.VerifiedEvents(fd.fileno(), spans, old)}
         prior_pin = old.pin
     verify_controls(root, before)
@@ -186,11 +220,7 @@ def generate(root, before, folder, execution, run, cutoff):
         report, source["legacy"] = serialize(root, tmp, files, cutoff)
         source["events"] = report["event_count"]
         m.check_source(source)
-        for e in report["events"]:
-            if e["event_id"] in retained:
-                require(retained.pop(e["event_id"]) == m.encode([e[k] for k in keys]),
-                        "immutable occurrence changed")
-        require(not retained, "lost original occurrence")
+        check_successor(retained, report["events"])
         if unchanged(root, report, source, prior_pin):
             # Keep the original proof and cutoff, even on a newly checked inventory.
             require(m.committed(root, before) == previous, "prior changed during evaluation")
@@ -265,7 +295,27 @@ def patch_id(root, parent, head):
     return m.digest(raw)
 
 
-def validate(root, before, folder, run, execution):
+def check_governor_history(root, before, commits, saved, blob):
+    history = GOV_RESULT.rsplit("/", 1)[0] + "/history"
+    path = None
+    if saved is not None:
+        require(bool(commits) and saved["material_delta"] is True, "material receipt not committed")
+        require("prior_false_bootstrap_supersession" in saved, "unsupported governor baseline")
+        day = m.clock(saved["generated_at_utc"]).strftime("%Y/%m/%d")
+        suffix = "-bootstrap-supersession" if saved["prior_false_bootstrap_supersession"] else ""
+        path = history + "/" + day + "/" + saved["semantic_fingerprint"][:16] + suffix + ".json"
+    for commit in dict.fromkeys(commits):
+        delta = git(root, "diff", "--no-renames", "--name-status", "-z", before, commit, "--", history)
+        if path is None:
+            require(not delta, "no-op changed governor history")
+            continue
+        require(delta in (b"", b"A\0" + path.encode() + b"\0"), "governor history rewritten")
+        entry = git(root, "ls-tree", "-z", commit, "--", path)
+        require(entry == ("100644 blob " + blob + "\t" + path + "\0").encode(),
+                "missing or different governor history")
+
+
+def validate(root, before, folder, run, execution, *, committed_at=()):
     plan, req = m.transaction(root, before, folder)
     require(plan["run"] == run and plan["attempt"] == execution["attempt"]
             and plan["workflow"] == execution["workflow_commit"], "wrong job")
@@ -277,22 +327,38 @@ def validate(root, before, folder, run, execution):
     require(set(result) == {"checkout","proof","output","semantic","material","plan"}
             and result["checkout"] == before and result["proof"] == req.expected_sha256
             and result["plan"] == m.digest(m.canonical(plan))
-            and m.HEX.fullmatch(result["semantic"]) and type(result["material"]) is bool
+            and type(result["material"]) is bool
+            and (isinstance(result["semantic"], str) and m.HEX.fullmatch(result["semantic"])
+                 if result["material"] else result["semantic"] is None)
             and m.digest(data) == result["output"], "missing governor binding")
+    # A separate output can create a commit while the governor reuses LATEST.
+    # An old material receipt alone cannot establish a new material write.
+    expected = ("100644 blob " + m.identity(data)["blob"] + "\t" + GOV_RESULT + "\0").encode()
+    prior = git(root, "ls-tree", "-z", before, "--", GOV_RESULT)
+    require(not prior or prior.startswith(b"100644 blob "), "wrong prior governor mode")
+    require(result["material"] == (prior != expected), "governor material flag disagrees with Git")
+    for commit in dict.fromkeys(committed_at):
+        require(git(root, "ls-tree", "-z", commit, "--", GOV_RESULT) == expected,
+                "missing or different governor output")
     if result["material"]:
         saved = m.decode(data, canonical=False)
         require(saved["semantic_fingerprint"] == result["semantic"] and
                 saved["source_bindings"]["m6_events"]["sha256"] == m.Reader(req).pin["manifest_sha256"],
                 "unbound material governor")
     else:
-        require(m.identity(data)["blob"] == rev(root, before+":"+GOV_RESULT),
-                "no-op changed governor")
+        # Reused LATEST must still have its own byte-identical material history.
+        # This does not claim that a new receipt was materialized on a no-op.
+        check_governor_history(root, before, (before,), m.decode(data, canonical=False),
+                               m.identity(data)["blob"])
+    check_governor_history(root, before, committed_at, saved if result["material"] else None,
+                           m.identity(data)["blob"])
     return plan
 
 
 def proposal(root, before, folder, run, execution, original, tip, phase):
-    plan = validate(root, before, folder, run, execution)
     head = rev(root, "HEAD")
+    commits = (original, head, tip) if phase == "accepted" else (original, head)
+    plan = validate(root, before, folder, run, execution, committed_at=commits)
     parent = rev(root, head+"^1")
     require(rev(root, original+"^1") == before, "wrong original base")
     require(rev(root, head+":"+m.M6_DIR) == plan["tree"] == rev(root, original+":"+m.M6_DIR),

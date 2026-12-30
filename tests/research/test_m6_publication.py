@@ -232,14 +232,115 @@ class Binding(unittest.TestCase):
                     m.transaction(self.root, plan["checkout"], Path(name))
             read.assert_not_called()
 
+    def test_settled_horizons_survive_successor(self):
+        def event(key):
+            return dict(event_id=key, knowledge_timestamp="t", compass_id=key, source_path="p",
+                        source_hash="s", horizons={k: dict(target_at_utc=k, maturity_state="PENDING")
+                                                   for k in m.HORIZONS})
+        a, b = event("a"), event("b")
+        a["horizons"]["24h"].update(maturity_state="MATURED", value=1)
+        partial = a["horizons"]["14d"]
+        partial.update(maturity_state="UNKNOWN_INCOMPLETE_ASSET_PATH",
+                       BTC={"state": "MATURED", "value": 7}, ETH={"state": "UNKNOWN"})
+        prior = {e["event_id"]: publish.occurrence(e) for e in (a, b)}
+        partial.update(maturity_state="MATURED", ETH={"state": "MATURED", "value": 9})
+        b["horizons"]["72h"].update(maturity_state="MATURED", value=2)
+        b["outcome_tape_bindings"] = ["updated"]
+        publish.check_successor(prior, [a, b, event("c")])
+        for rows in ([a], [b, a], [a, b, b]):
+            with self.assertRaises(m.InvalidGeneration):
+                publish.check_successor(prior, rows)
+        for key, change in (("24h", {"value": 2}), ("24h", {"maturity_state": "PENDING"}),
+                            ("7d", {"target_at_utc": "changed"}),
+                            ("14d", {"BTC": {"state": "MATURED", "value": 8}})):
+            h = a["horizons"]
+            bad = dict(a, horizons={**h, key: {**h[key], **change}})
+            with self.assertRaises(m.InvalidGeneration):
+                publish.check_successor(prior, [bad, b])
+
+    def test_receipt_requires_actual_material_change(self):
+        target = self.root / publish.GOV_RESULT
+        features = self.root / fixture.governor.PATHS["edge_features"]
+        features.parent.mkdir(parents=True)
+        features.write_bytes(m.canonical(dict(rows=[])))
+        state = fixture.governor.build(self.root, target, target.parent / "history",
+                                       self.clock, m6_request=self.req)
+        self.assertTrue(state["material_delta"])
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", *args], cwd=self.root).decode().strip()
+        def commit():
+            git("commit", "-qm", "fixture", "--allow-empty")
+            return git("rev-parse", "HEAD")
+        git("init", "-q")
+        empty = commit()
+        git("add", "--", publish.GOV_RESULT)
+        missing = commit()
+        git("add", "--", str(target.parent / "history"))
+        exact = commit()
+        git("add", "--", "research/framework_memory/other.json")
+        unrelated = commit()
+        git("update-index", "--chmod=+x", "--", publish.GOV_RESULT)
+        executable = commit()
+        plan = dict(run=1, attempt=1, workflow="3"*40)
+        ctx = dict(attempt=1, workflow_commit=plan["workflow"])
+        def check(before, commits, material):
+            receipt = dict(checkout=before, proof=self.req.expected_sha256, material=material,
+                           semantic=state["semantic_fingerprint"] if material else None,
+                           output=m.digest(target.read_bytes()), plan=m.digest(m.canonical(plan)))
+            with TemporaryDirectory() as td, mock.patch.object(m, "transaction", return_value=(plan, self.req)):
+                publish.durable(Path(td), "consumer", receipt)
+                publish.validate(self.root, before, Path(td), 1, ctx, committed_at=commits)
+        check(empty, (exact,), True)
+        check(exact, (), False)
+        check(exact, (unrelated,), False)
+        for args in ((missing, (), False), (exact, (unrelated,), True),
+                     (exact, (executable,), False), (empty, (executable,), True),
+                     (executable, (), False)):
+            with self.subTest(case=args), self.assertRaises(m.InvalidGeneration):
+                check(*args)
+
+    def test_material_receipt_survives_every_tree(self):
+        blob = "1" * 40
+        commits = ("2"*40, "3"*40, "4"*40)
+        saved = dict(material_delta=True, generated_at_utc="2026-12-29T10:08:41Z",
+                     prior_false_bootstrap_supersession=None, semantic_fingerprint="a"*64)
+        path = b"research/framework_memory/edge_compound_governor/history/2026/12/29/aaaaaaaaaaaaaaaa.json"
+        added = b"A\0" + path + b"\0"
+        entry = b"100644 blob " + blob.encode() + b"\t" + path + b"\0"
+        def run(results, state=saved, revisions=commits):
+            with mock.patch.object(publish, "git", side_effect=results) as read:
+                publish.check_governor_history(self.root, "5"*40, revisions, state, blob)
+                self.assertEqual(read.call_count, len(results))
+        run([added, entry] * 3)
+        run([b"", entry] * 3)
+        run([b""] * 3, None)
+        for i in range(3):
+            for bad in (b"", entry.replace(b"100644", b"120000"), entry.replace(b"1111", b"2222")):
+                with self.assertRaises(m.InvalidGeneration):
+                    run([added, entry] * i + [added, bad] + [added, entry] * (2-i))
+        with self.assertRaises(m.InvalidGeneration):
+            run([added.replace(b"A", b"M", 1), entry] + [added, entry] * 2)
+        with self.assertRaises(m.InvalidGeneration):
+            run([added, b"", b""], None)
+        with self.assertRaises(m.InvalidGeneration):
+            run([], saved, ())
+
     def test_import_requires_the_reviewed_first_parent_transition(self):
         self.assertEqual(m.IMPORT_BOUNDARY, m.V1_PUBLICATION)
-        source = {"legacy":{"blob":"1"*40}}
+        source = {"source":m.IMPORT_SOURCE, "legacy":{"blob":"1"*40}}
         req = m.Request(b"unit", m.IMPORT)
         with mock.patch.object(m,"last_publication",return_value="3"*40), \
                 mock.patch.object(m,"rev",return_value="1"*40):
             with self.assertRaisesRegex(m.InvalidGeneration,"unexpected M6 predecessor"):
                 m.check_transfer(self.root, "4"*40, req, source)
+        with mock.patch.object(m,"last_publication",return_value=m.IMPORT_BOUNDARY), \
+                mock.patch.object(m,"rev",return_value="1"*40):
+            m.check_transfer(self.root, "4"*40, req, source)
+            for other in ({"legacy":source["legacy"]}, dict(source, source=m.HISTORY_SOURCE),
+                          dict(source, source="2"*40)):
+                with self.assertRaisesRegex(m.InvalidGeneration,"not original V1 transfer"):
+                    m.check_transfer(self.root, "4"*40, req, other)
 
     def test_evidence_checkout_clock_is_only_a_read_observation(self):
         for size in (4, 60000):

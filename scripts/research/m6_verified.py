@@ -273,6 +273,7 @@ def unflatten(m):
 # Frozen import cohort. Neither a calendar tick nor a new manifest can seal
 # another day or replace a closed version. A future anchor needs review.
 HISTORY_SOURCE = "ec1d1c94c21c652c89159d7c0f3cecb3f0160cd5"
+IMPORT_SOURCE = "724b79835f5bd38d67fe7f6fdbcefadbe8360b67"
 HISTORY_PAGES = "9283d18aa6465c0ffb30c70defbc0857b5a2d19d7de5368b716b50d4b73bfc2d"
 HISTORY_TAPE = ["tapes-2026.jsonl", 13900, "d76babea7d39946512704df14affc4502082ac1a4767e04003be4c4b0acfe3a8"]
 HISTORY_EVENTS = "4c78e43924a0fe8ed1ab51d3c6cbc8a89f335b8e350550b30cf6c172818909f1"
@@ -282,7 +283,7 @@ CLOSED_PAGES, CLOSED_DAYS, CLOSED_ROWS = 51, 100, 449
 def partitioned(source):
     # Standalone pre-import format remains readable. Every Git transfer
     # and every job must carry the frozen partition.
-    return "execution" in source or source["source"] == HISTORY_SOURCE
+    return "execution" in source or source["source"] in (HISTORY_SOURCE, IMPORT_SOURCE)
 
 
 def roles(roster, total):
@@ -850,8 +851,8 @@ WORKFLOW = ".github/workflows/framework-learning-operations.yml"
 M6_DIR = TARGET.parent.as_posix()
 # Technical input pinned for the single original V1 import. No release authority.
 # Same authenticated V1 report. Only the sealed split manifest changes.
-IMPORT = "61492e6f374eff3f383e1be438dbcd18d0470d4985eb881c007caed978a83a50"
-V1_PUBLICATION = "604614a6d6be725719dbaf02f962e1a17891cc95"
+IMPORT = "c6c327e75da48bf82d19a03bc48f222a2d148dde15eba5411048cdc09b4e3d4a"
+V1_PUBLICATION = "4f2b57104e421a50d5b30a482169c75cec7a345d"
 # Exactly one reviewed boundary. No environment, manifest or runtime override.
 # A future compact predecessor requires a separate review of the actual squash.
 IMPORT_BOUNDARY = V1_PUBLICATION
@@ -977,7 +978,7 @@ def last_publication(root, head):
 
 
 def check_transfer(root, parent, req, source):
-    require(req.expected_sha256 == IMPORT and
+    require(source.get("source") == IMPORT_SOURCE and req.expected_sha256 == IMPORT and
             rev(root, V1_PUBLICATION+":"+TARGET.as_posix()) == source["legacy"]["blob"],
             "not original V1 transfer")
     require(last_publication(root, parent) == IMPORT_BOUNDARY and
@@ -1116,7 +1117,8 @@ def note_governor(args, req, state):
             and state["source_bindings"]["m6_events"]["sha256"] == Reader(req).pin["manifest_sha256"],
             "governor consumed wrong generation")
     receipt = canonical(dict(checkout=args.m6_checkout, proof=req.expected_sha256,
-                             output=digest(target.read_bytes()), semantic=state["semantic_fingerprint"],
+                             output=digest(target.read_bytes()),
+                             semantic=state["semantic_fingerprint"] if state["material_delta"] else None,
                              material=state["material_delta"], plan=digest(canonical(transaction(
                                  root, args.m6_checkout, args.m6_transaction)[0]))))
     with directory(args.m6_transaction) as fd:
