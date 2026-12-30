@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import math
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -225,7 +226,57 @@ def write_immutable(path: Path, value: dict[str, Any]) -> None:
     path.write_bytes(data)
 
 
-def operate(packet: dict[str, Any], cadence: dict[str, Any], root: Path) -> dict[str, Any]:
+def sampling_readout(previous: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    """Compare successive T6 endpoints only. No path, duration or event inference.
+
+    Called after a fresh write with the prior observation checked against LATEST
+    by operate. The AUTO packet's own delta remains the sole native comparator.
+    """
+    result = {
+        "contract": "T6_SAMPLING_DIAGNOSTIC_v1",
+        "status": "UNKNOWN",
+        "event": current["event"],
+        "from_observation_sha256": None,
+        "from_utc": None,
+        "to_observation_sha256": sha(current),
+        "to_utc": current["observed_at_utc"],
+        "first_cross_at_utc": None,
+        "enrollment_allowed": False,
+    }
+    if previous is None:
+        return result
+
+    level = current["registered_ethbtc_level_read_only"]
+    value = previous.get("current_ethbtc")
+    axes = previous.get("axes")
+    source = previous.get("source_packet_sha256")
+    if (previous.get("contract") != OBS_CONTRACT
+            or not isinstance(source, str) or len(source) != 64
+            or any(c not in "0123456789abcdef" for c in source)
+            or source == current["source_packet_sha256"]
+            or previous.get("authority") != AUTHORITY
+            or previous.get("retrospective_creation") is not False
+            or type(value) not in (int, float) or not 0 < value < math.inf
+            or not isinstance(axes, dict)
+            or axes.get("ETHBTC") != axis(value, "normalized_state.scalar_values.ethbtc")
+            or previous.get("registered_ethbtc_level_read_only") != level
+            or current["prior_ethbtc"] is None):
+        return result
+
+    result["from_observation_sha256"] = sha(previous)
+    result["from_utc"] = previous["observed_at_utc"]
+    if value < level <= current["current_ethbtc"]:
+        if current["event"] == "FIRST_CROSS_FROZEN":
+            result["status"] = "UP_AND_NATIVE_FREEZE"
+        elif current["event"] == "NO_ELIGIBLE_FIRST_CROSS":
+            result["status"] = "UP_BETWEEN_READINGS_ONLY"
+    else:
+        result["status"] = "NO_UP_AT_ENDPOINTS"
+    return result
+
+
+def operate(packet: dict[str, Any], cadence: dict[str, Any], root: Path, *,
+            sampling: dict[str, Any] | None = None) -> dict[str, Any]:
     if packet.get("contract") != "AUTO_MARKET_STATE_PACKET_v1":
         raise ValueError("auto_market_state_contract_required")
     observed_at = packet_timestamp(packet)
@@ -357,6 +408,7 @@ def operate(packet: dict[str, Any], cadence: dict[str, Any], root: Path) -> dict
     # source identity is ambiguous and must not replace a frozen observation.
     latest_path = root / "LATEST.json"
     state_path = root / "STATE.json"
+    previous_observation = None
     if latest_path.exists():
         previous_latest = read_json(latest_path)
         previous_path_value = previous_latest.get("observation_path")
@@ -458,6 +510,8 @@ def operate(packet: dict[str, Any], cadence: dict[str, Any], root: Path) -> dict
     write_immutable(observation_path, observation)
     latest = {"contract": "ROTATION_SURVIVAL_LATEST_v1", "observed_at_utc": observed_at, "observation_path": str((root / "observations" / f"{observed_at[:10]}_{obs_id}.json").as_posix()), "observation_sha256": sha(observation), "event": observation["event"], "active_sequence_id": state.get("active_sequence_id"), "authority": AUTHORITY}
     (root / "LATEST.json").write_bytes(canon(latest))
+    if sampling is not None:
+        sampling.update(sampling_readout(previous_observation, observation))
     return latest
 
 
@@ -467,7 +521,11 @@ def main() -> None:
     parser.add_argument("--cadence", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, default=Path("research/framework_memory/rotation_survival_forward_rows"))
     args = parser.parse_args()
-    print(json.dumps(operate(read_json(args.packet), read_json(args.cadence), args.output_root), sort_keys=True))
+    sampling: dict[str, Any] = {}
+    latest = operate(read_json(args.packet), read_json(args.cadence), args.output_root, sampling=sampling)
+    print(json.dumps(latest, sort_keys=True))
+    if sampling:
+        print(json.dumps(sampling, sort_keys=True), file=sys.stderr)
 
 
 if __name__ == "__main__":
