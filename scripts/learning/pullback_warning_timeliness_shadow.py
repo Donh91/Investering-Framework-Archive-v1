@@ -588,6 +588,18 @@ def evaluate(freezes: list[dict], market: dict, asof: datetime) -> dict[str, Any
         "new_warning_or_escalation_events": len(rows),
         "horizons": horizon_summary, "alerts": rows,
         "no_warning_snapshot_controls": no_warning_snapshot_controls,
+        # Legacy ordinal risk snapshots are not explicit negative warnings.
+        # Neither freeze availability nor weekly risk renewal carries an
+        # authenticated per-slot negative assertion/publication witness.
+        "strict_no_warning_readiness": {
+            "contract": "PULLBACK_STRICT_NO_WARNING_READINESS_v1",
+            "status": "BLOCKED_NO_AUTHENTICATED_AT_ISSUE_NEGATIVE_RECEIPT",
+            "legacy_descriptive_candidates_n": len(no_warning_candidates),
+            "legacy_descriptive_slots_n": len(controls),
+            "strict_negative_slots_n": 0,
+            "matched_control_credit_allowed": False,
+            "false_negative_recall": None,
+        },
         "same_issuance_price_only_context": baseline_context,
         "protect_review_action_band_shadow": protect_review_action_band(admitted, market, asof),
         "repeated_elevated_count_is_not_warning_success": True,
