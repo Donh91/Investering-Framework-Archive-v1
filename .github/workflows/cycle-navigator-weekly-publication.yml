@@ -56,8 +56,18 @@ jobs:
           import hashlib,json
           from pathlib import Path
           import os
-          from scripts.cycle_navigator.publication_slot import MM_POINTER, verify
-          verify(Path.cwd(), MM_POINTER, os.environ['CN_PUBLICATION_SLOT_CREATED_AT'])
+          from scripts.cycle_navigator.publication_slot import MM_POINTER, verify, verify_late_scheduled_noop
+          created_at=os.environ['CN_PUBLICATION_SLOT_CREATED_AT']
+          late=verify_late_scheduled_noop(Path.cwd(), MM_POINTER, created_at,
+              event_name=os.environ['GITHUB_EVENT_NAME'], run_attempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          if late:
+              print("skip=true")
+              print("late_completed_noop=true")
+              print(f"mm_sha256={hashlib.sha256(MM_POINTER.read_bytes()).hexdigest()}")
+              print("CN_LATE_SCHEDULE_CURRENT_WEEK_READBACK_ONLY_ORIGINAL_SLOT_UNBOUND")
+              raise SystemExit(0)
+          verify(Path.cwd(), MM_POINTER, created_at)
+          print("late_completed_noop=false")
           mm=Path('research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json')
           if not mm.exists(): raise SystemExit('LATEST_MASTER_MONDAY_DELIVERY_POINTER_missing')
           value=json.loads(mm.read_text())
@@ -95,6 +105,7 @@ jobs:
           echo "CN_PUBLICATION_SLOT_CREATED_AT=$CN_PUBLICATION_SLOT_CREATED_AT" >> "$GITHUB_ENV"
           grep '^skip=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
           grep '^mm_sha256=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
+          grep '^late_completed_noop=' runtime_cn_precheck.txt >> "$GITHUB_OUTPUT"
 
       # The weekly CN publisher is an API-free deterministic issuer.
       # A paid-lane budget HOLD must never suppress this offline publication.
@@ -202,7 +213,7 @@ jobs:
           python scripts/learning/strategic_compass.py --repo-root . | tee runtime_strategic_compass.json
 
       - name: Validate publication contract
-        if: steps.precheck.outputs.skip != 'true'
+        if: steps.precheck.outputs.skip != 'true' || steps.precheck.outputs.late_completed_noop == 'true'
         run: |
           python - <<'PY'
           import hashlib,json
@@ -324,8 +335,13 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
 
       - name: Durable readback of complete Cycle Navigator package
-        if: steps.precheck.outputs.skip != 'true'
+        if: steps.precheck.outputs.skip != 'true' || steps.precheck.outputs.late_completed_noop == 'true'
         run: |
+          # Late no-op skipped the writer's fetch; verify against current remote
+          # main, without checking out or changing any committed forecast bytes.
+          if [ "${{ steps.precheck.outputs.late_completed_noop }}" = "true" ]; then
+            git fetch origin main
+          fi
           python - <<'PY'
           import hashlib,json,subprocess
           from pathlib import Path
