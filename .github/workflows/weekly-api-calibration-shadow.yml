@@ -41,14 +41,19 @@ jobs:
       - name: Verify and reuse existing final ISO-week close without source mutation
         run: python scripts/daily_capture/build_weekly_market_close_package.py --output-root 03_DAILY_CAPTURE_LOGS/weekly_close --mode final --require-existing-final
 
-      - name: Rebuild FINAL Daily Capture v2.2 weekly calibration before freeze
+      - name: Verify the original RAW handoff without regenerating the completed week
+        shell: bash
         run: |
-          python scripts/daily_capture/build_weekly_calibration.py \
-            --input-root 03_DAILY_CAPTURE_LOGS/captures \
-            --hourly-root 03_DAILY_CAPTURE_LOGS/hourly \
-            --etf-root 03_DAILY_CAPTURE_LOGS/etf \
-            --output-root 03_DAILY_CAPTURE_LOGS/weekly \
-            --previous-week
+          set -euo pipefail
+          mkdir -p runtime
+          python - <<'PY'
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from scripts.daily_capture.build_weekly_market_close_package import canonical, verify_raw_quartet
+          result = verify_raw_quartet(Path.cwd(), datetime.now(timezone.utc))
+          Path('runtime/raw-readback.json').write_bytes(canonical(result))
+          print('VERIFIED_WEEKLY_RAW', result['run_id'], result['source_commit'], result['iso_year'], result['iso_week'])
+          PY
 
       - name: Build deterministic preflight v3
         run: |
@@ -71,6 +76,10 @@ jobs:
           def canonical(v): return (json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
           f=Path('runtime/weekly-freeze/WEEKLY_EVIDENCE_FREEZE.json');p=Path('runtime/weekly-freeze/MASTER_MONDAY_GAP_FILL_PACKAGE.json')
           freeze=json.loads(f.read_text());pre=json.loads(p.read_text())
+          raw=json.loads(Path('runtime/raw-readback.json').read_bytes())
+          if (raw['iso_year'],raw['iso_week']) != (freeze['iso_year'],freeze['iso_week']):
+              raise SystemExit('MASTER_MONDAY_RAW_WEEK_MISMATCH')
+          freeze['weekly_capture_bridge']['source_readback']=raw
           freeze['freeze_sha256']=None
           freeze['master_monday_preflight']={
               'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),
@@ -117,12 +126,39 @@ jobs:
         run: |
           git config user.name framework-freeze-agent
           git config user.email framework-freeze-agent@users.noreply.github.com
-          git add 03_DAILY_CAPTURE_LOGS/weekly_close 03_DAILY_CAPTURE_LOGS/weekly research/master_monday_preflight
-          if ! git diff --cached --quiet; then git commit -m "freeze: deterministic weekly evidence ${GITHUB_RUN_ID}"; fi
+          set -euo pipefail
+          input=$(git rev-parse HEAD)
+          folder=$(cat runtime/week_dir.txt)
+          week=${folder#research/master_monday_preflight/frozen/}
+          [[ "$week" =~ ^[0-9]{4}/W[0-9]{2}$ ]]
+          # A previous freeze without publication needs recovery on its own identity.
+          if git cat-file -e "$input:$folder" 2>/dev/null; then
+            echo MASTER_MONDAY_PRIOR_FREEZE_EXISTS >&2
+            exit 1
+          fi
+          git diff --quiet "$input" -- 03_DAILY_CAPTURE_LOGS/weekly 03_DAILY_CAPTURE_LOGS/weekly_close
+          targets=("$folder" research/master_monday_preflight/LATEST_MASTER_MONDAY_FREEZE_POINTER.json
+            research/master_monday_preflight/LATEST_MASTER_MONDAY_GAP_FILL_PACKAGE.json)
+          git add -- "${targets[@]}"
+          git commit -m "freeze: deterministic weekly evidence ${GITHUB_RUN_ID}"
+          original=$(git rev-parse HEAD)
           pushed=false
           for attempt in 1 2 3; do
-            git rebase --abort 2>/dev/null || true
-            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+            git fetch origin main
+            tip=$(git rev-parse FETCH_HEAD)
+            git merge-base --is-ancestor "$input" "$tip"
+            git rebase "$tip"
+            test "$(git rev-parse HEAD^)" = "$tip"
+            git diff --quiet "$original" HEAD -- "${targets[@]}"
+            changed=$(git rev-list --full-history --max-count=1 "$input..$tip" -- "${targets[@]}" \
+              research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json \
+              "research/api_agent/outputs/weekly/$week" \
+              03_DAILY_CAPTURE_LOGS/weekly_close/LATEST_WEEKLY_MARKET_CLOSE.json \
+              "03_DAILY_CAPTURE_LOGS/weekly_close/$week" \
+              03_DAILY_CAPTURE_LOGS/weekly/LATEST_WEEKLY_CALIBRATION.json \
+              "03_DAILY_CAPTURE_LOGS/weekly/$week.json" "03_DAILY_CAPTURE_LOGS/weekly/$week")
+            if [ -n "$changed" ]; then echo MASTER_MONDAY_INPUT_CHANGED >&2; exit 1; fi
+            if git push origin HEAD:main; then pushed=true; break; fi
             sleep $((attempt*5))
           done
           [ "$pushed" = true ]
@@ -142,8 +178,14 @@ jobs:
               d/'MASTER_MONDAY_GAP_FILL_PACKAGE.json',
               d/'CUSTOM_GPT_REMAINING_GAPS_PROMPT.md',
               Path('research/master_monday_preflight/LATEST_MASTER_MONDAY_FREEZE_POINTER.json'),
-              Path('03_DAILY_CAPTURE_LOGS/weekly/LATEST_WEEKLY_CALIBRATION.json'),
+              Path('research/master_monday_preflight/LATEST_MASTER_MONDAY_GAP_FILL_PACKAGE.json'),
           ]
+          raw=json.loads(Path('runtime/raw-readback.json').read_bytes())
+          for item in raw['artifacts']:
+              p=Path(item['path'])
+              if hashlib.sha256(p.read_bytes()).hexdigest()!=item['sha256']:
+                  raise SystemExit('MASTER_MONDAY_RAW_READBACK_MISMATCH')
+              paths.append(p)
           rows=[]
           for p in paths:
               path=str(p)
@@ -164,6 +206,8 @@ jobs:
     if: needs.freeze.result == 'success' && needs.freeze.outputs.skip == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      context_sha256: ${{ steps.context.outputs.context_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -173,17 +217,23 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build frozen weekly context
+        id: context
+        env:
+          FREEZE_COMMIT: ${{ needs.freeze.outputs.freeze_commit }}
+          WEEK_DIR: ${{ needs.freeze.outputs.week_dir }}
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FREEZE_COMMIT"
           mkdir -p runtime/weekly-calibration
-          WEEK_DIR='${{ needs.freeze.outputs.week_dir }}'
           python scripts/api_agent/build_weekly_calibration_context.py \
             --weekly-pointer 03_DAILY_CAPTURE_LOGS/weekly/LATEST_WEEKLY_CALIBRATION.json \
             --daily-output-root research/api_agent/outputs/daily \
-            --freeze-file "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" \
+            --freeze-file "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" --require-preflight \
             --legacy-root 04_MARKET_LEARNING/legacy_framework_knowledge_bootstrap_v1 \
             --experiment-registry research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json \
             --experiment-outcome-root research/framework_memory/outcome_memory \
             --output runtime/weekly-calibration/context.json
+          echo "context_sha256=$(sha256sum runtime/weekly-calibration/context.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           cp "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" runtime/weekly-calibration/WEEKLY_EVIDENCE_FREEZE.json
           cp "$WEEK_DIR/MASTER_MONDAY_GAP_FILL_PACKAGE.json" runtime/weekly-calibration/MASTER_MONDAY_GAP_FILL_PACKAGE.json
           cat > runtime/weekly-calibration/prompt.txt <<'EOF'
@@ -269,13 +319,17 @@ jobs:
 
   publish:
     needs: [freeze, calibration]
-    if: always() && github.ref == 'refs/heads/main' && needs.freeze.result == 'success' && needs.freeze.outputs.skip == 'false'
+    if: github.ref == 'refs/heads/main' && needs.freeze.result == 'success' && needs.freeze.outputs.skip == 'false' && needs.calibration.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      FREEZE_COMMIT: ${{ needs.freeze.outputs.freeze_commit }}
+      WEEK_DIR: ${{ needs.freeze.outputs.week_dir }}
+      CONTEXT_SHA256: ${{ needs.calibration.outputs.context_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.freeze.outputs.freeze_commit }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -286,21 +340,49 @@ jobs:
           path: runtime/weekly-calibration
       - name: Publish analysis, translation and API-failure-safe delivery
         run: |
-          WEEK_DIR='${{ needs.freeze.outputs.week_dir }}'; STATUS=$(cat runtime/weekly-calibration/api_status.txt 2>/dev/null || echo failure)
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FREEZE_COMMIT"
+          [[ "$CONTEXT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          STATUS=$(cat runtime/weekly-calibration/api_status.txt)
           OUT="research/api_agent/outputs/weekly/${WEEK_DIR#research/master_monday_preflight/frozen/}"
-          python scripts/master_monday/publish_master_monday_outputs.py --freeze "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" --preflight "$WEEK_DIR/MASTER_MONDAY_GAP_FILL_PACKAGE.json" --context runtime/weekly-calibration/context.json --api-output runtime/weekly-calibration/output/output.json --api-receipt runtime/weekly-calibration/output/receipt.json --api-status "$STATUS" --output-dir "$OUT"
+          python scripts/master_monday/publish_master_monday_outputs.py --freeze "$WEEK_DIR/WEEKLY_EVIDENCE_FREEZE.json" --preflight "$WEEK_DIR/MASTER_MONDAY_GAP_FILL_PACKAGE.json" --context runtime/weekly-calibration/context.json --api-output runtime/weekly-calibration/output/output.json --api-receipt runtime/weekly-calibration/output/receipt.json --api-status "$STATUS" --context-sha256 "$CONTEXT_SHA256" --output-dir "$OUT"
           cp "$OUT/MASTER_MONDAY_DELIVERY_POINTER.json" research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json
           echo "$OUT" > runtime/publish_output_dir.txt
       - name: Commit publication
+        shell: bash
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FREEZE_COMMIT"
+          week=${WEEK_DIR#research/master_monday_preflight/frozen/}
+          [[ "$week" =~ ^[0-9]{4}/W[0-9]{2}$ ]]
+          out="research/api_agent/outputs/weekly/$week"
+          latest=research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json
+          test "$(cat runtime/publish_output_dir.txt)" = "$out"
+          cmp "$out/MASTER_MONDAY_DELIVERY_POINTER.json" "$latest"
           git config user.name framework-api-agent
           git config user.email framework-api-agent@users.noreply.github.com
-          git add research/api_agent/outputs/weekly
-          if ! git diff --cached --quiet; then git commit -m "ai: publish weekly calibration ${GITHUB_RUN_ID}"; fi
+          git add -- "$out" "$latest"
+          git commit -m "ai: publish weekly calibration ${GITHUB_RUN_ID}"
+          original=$(git rev-parse HEAD)
           pushed=false
           for attempt in 1 2 3; do
-            git rebase --abort 2>/dev/null || true
-            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+            git fetch origin main
+            tip=$(git rev-parse FETCH_HEAD)
+            git merge-base --is-ancestor "$FREEZE_COMMIT" "$tip"
+            git rebase "$tip"
+            test "$(git rev-parse HEAD^)" = "$tip"
+            git diff --exit-code --quiet "$original" HEAD -- "$out" "$latest"
+            # Inspect each intervening generation, even if a later commit restored its bytes.
+            changed=$(git rev-list --full-history --max-count=1 "$FREEZE_COMMIT..$tip" -- \
+              "$WEEK_DIR" "$out" "$latest" \
+              research/master_monday_preflight/LATEST_MASTER_MONDAY_FREEZE_POINTER.json \
+              research/master_monday_preflight/LATEST_MASTER_MONDAY_GAP_FILL_PACKAGE.json \
+              03_DAILY_CAPTURE_LOGS/weekly_close/LATEST_WEEKLY_MARKET_CLOSE.json \
+              "03_DAILY_CAPTURE_LOGS/weekly_close/$week" \
+              03_DAILY_CAPTURE_LOGS/weekly/LATEST_WEEKLY_CALIBRATION.json \
+              "03_DAILY_CAPTURE_LOGS/weekly/$week.json" "03_DAILY_CAPTURE_LOGS/weekly/$week")
+            if [ -n "$changed" ]; then echo "MASTER_MONDAY_GENERATION_CHANGED" >&2; exit 1; fi
+            if git push origin HEAD:main; then pushed=true; break; fi
             sleep $((attempt*5))
           done
           [ "$pushed" = true ]

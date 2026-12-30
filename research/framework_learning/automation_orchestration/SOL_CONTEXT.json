@@ -1,8 +1,25 @@
 {
-  "clusters": [],
+  "clusters": [
+    {
+      "cluster_id": "HEAD-7845cd9530a7",
+      "head_sha": "7845cd9530a7f1ae9baef5d67e7c470fc83b4477",
+      "reason": "Multiple RED workflows failed on the same repository head; test shared-cause before independent repairs.",
+      "workflow_count": 8,
+      "workflows": [
+        "hcel-o1-independent-verify.yml",
+        "research-lab-cn-reconstructed-baseline.yml",
+        "research-lab-etf-decision-value-crosswalk.yml",
+        "research-lab-etf-pit-edge-replay.yml",
+        "research-lab-m6-episode-power.yml",
+        "research-lab-m6-spar-comparator.yml",
+        "research-lab-m6-t4-7d.yml",
+        "research-lab-sol-dispatch.yml"
+      ]
+    }
+  ],
   "contract": "AUTOMATION_ORCHESTRATOR_SOL_CONTEXT_v1",
   "instructions_context": "Root-cause and deduplication only. Test shared-cause before independent repair. Existing remediation state remains authoritative.",
   "items": [],
-  "plan_fingerprint": "2da4945a77379ea027d0475e9fc77a03d89cad041dcacf3d98786a6f5c5022ea",
-  "source_health_generated_at_utc": "2026-12-29T22:19:33.441701Z"
+  "plan_fingerprint": "9c1c775288e604aacea3eaf05814f69f8cd6e43bf23f35cb5c07239a394febc6",
+  "source_health_generated_at_utc": "2026-12-30T12:20:02.201229Z"
 }

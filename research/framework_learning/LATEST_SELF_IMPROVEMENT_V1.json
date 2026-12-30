@@ -3148,10 +3148,10 @@
     "adaptive_evolution": 1157,
     "self_healing": 1156
   },
-  "generated_at_utc": "2026-12-30T11:13:05.886482Z",
+  "generated_at_utc": "2026-12-30T12:27:32.339991Z",
   "health_consistency": "OK",
   "health_live_coverage": 0.9904,
-  "incident_count": 15,
+  "incident_count": 32,
   "incident_history": [
     {
       "automatic_code_write_allowed": false,
@@ -3163,8 +3163,8 @@
       ],
       "fingerprint": "01e0eafeb3cf9d1c41ba1c8a08abd5863931db4a8e872b7a8df10c71c1a94f9b",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 40,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 41,
       "observed_keys": [
         "run:41412185323",
         "run:41806348931",
@@ -3205,9 +3205,10 @@
         "run:49682921991",
         "run:52293976036",
         "run:52416900725",
-        "run:52521239221"
+        "run:52521239221",
+        "run:52731600388"
       ],
-      "observed_run_id": 52521239221,
+      "observed_run_id": 52731600388,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -3238,6 +3239,28 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "hourly-sequence-capture.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "02c9800bd0001cdc7ae17cda5e3dae835dcc5bc3841e8d8f788edb62b0b988d2",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759752"
+      ],
+      "observed_run_id": 52748759752,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-etf-pit-edge-replay.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -4103,12 +4126,13 @@
       ],
       "fingerprint": "33c47489c243c9d47ffac722cdf30ec8493a69b10a78f4ecbd1386954918f271",
       "first_seen_at_utc": "2026-11-05T22:09:45.503461Z",
-      "last_seen_at_utc": "2026-11-05T22:09:45.503461Z",
-      "observation_count": 1,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 2,
       "observed_keys": [
-        "run:42112267128"
+        "run:42112267128",
+        "run:52748759877"
       ],
-      "observed_run_id": 42112267128,
+      "observed_run_id": 52748759877,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -4154,14 +4178,15 @@
       ],
       "fingerprint": "3566c1af1a38d77c89f42939f8faf5da3f0303ae2a81da2870ca9704b6bcf457",
       "first_seen_at_utc": "2026-11-13T22:04:09.753783Z",
-      "last_seen_at_utc": "2026-12-25T11:42:19.931062Z",
-      "observation_count": 3,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 4,
       "observed_keys": [
         "run:43502027848",
         "run:51420686250",
-        "run:51749311914"
+        "run:51749311914",
+        "run:52707308834"
       ],
-      "observed_run_id": 51749311914,
+      "observed_run_id": 52707308834,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -4387,10 +4412,9 @@
       ],
       "fingerprint": "503ff54b79b8f905e0fde682b7e7da6e6d83f64768e7a558a2a3614ab2fbbc7a",
       "first_seen_at_utc": "2026-11-18T13:15:54.806930Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 64,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 65,
       "observed_keys": [
-        "run:45633740698",
         "run:45728809282",
         "run:45828546978",
         "run:46083737051",
@@ -4439,9 +4463,10 @@
         "run:52303752783",
         "run:52416256111",
         "run:52523844211",
-        "run:52626412051"
+        "run:52626412051",
+        "run:52748850713"
       ],
-      "observed_run_id": 52626412051,
+      "observed_run_id": 52748850713,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -4657,6 +4682,28 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "66bdcf752bb33f086e690f920d1ad41da09bb94e7a5d4eac4d99ba9ea331c4a6",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759978"
+      ],
+      "observed_run_id": 52748759978,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-episode-power.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
       "counted_in_this_snapshot": false,
       "findings": [
         "RECOVERING_AFTER_RECENT_FAILURES"
@@ -4697,6 +4744,28 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "alpha-shadow04-prospective.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "69afd7f1b6a1e22c78856569c91b2c2125ff970efaaa2c0d78a2feb6e2505372",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759731"
+      ],
+      "observed_run_id": 52748759731,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-cn-reconstructed-baseline.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -4907,10 +4976,9 @@
       ],
       "fingerprint": "7492710a483511d1304553bc472425b82d2cbd94cb2e2076c99ad32a39bd71cd",
       "first_seen_at_utc": "2026-11-01T11:24:16.537042Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 51,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 52,
       "observed_keys": [
-        "run:41303712623",
         "run:41453562126",
         "run:41638822957",
         "run:41834061287",
@@ -4959,9 +5027,10 @@
         "run:51585134033",
         "run:51942621581",
         "run:52103973225",
-        "run:52313799377"
+        "run:52313799377",
+        "run:52531574604"
       ],
-      "observed_run_id": 52313799377,
+      "observed_run_id": 52531574604,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -5000,10 +5069,9 @@
       ],
       "fingerprint": "75ffc748c7e3d14d78fd8b3ceca6d23045b6597727f27b0e1a1c8e4d8ed504d2",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 57,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 58,
       "observed_keys": [
-        "run:42731532232",
         "run:42950352601",
         "run:43154196384",
         "run:43360214288",
@@ -5052,9 +5120,10 @@
         "run:50971580063",
         "run:52216399905",
         "run:52319563051",
-        "run:52423766704"
+        "run:52423766704",
+        "run:52673514174"
       ],
-      "observed_run_id": 52423766704,
+      "observed_run_id": 52673514174,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -5166,8 +5235,8 @@
       ],
       "fingerprint": "7df9ad72b95ece5fa6528a03b6c275f5a5841bcd3bd52f6b33ca6b901a4fe70a",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 41,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 42,
       "observed_keys": [
         "run:41308867799",
         "run:41469785316",
@@ -5209,14 +5278,37 @@
         "run:49698299051",
         "run:50621371286",
         "run:52111491881",
-        "run:52331410689"
+        "run:52331410689",
+        "run:52544705963"
       ],
-      "observed_run_id": 52331410689,
+      "observed_run_id": 52544705963,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "source-provenance-recovery-loop.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "80920c47d163dc620f22b179a7d16994ce68f17d77ff86c0eebf77bb052aeac1",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759867"
+      ],
+      "observed_run_id": 52748759867,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "hcel-o1-independent-verify.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -5245,6 +5337,28 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "RED",
       "workflow": "daily-director-shadow.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "NO_REBASE_ABORT"
+      ],
+      "fingerprint": "82bab25874d7d1c13dfd810351ae1e4aeefefd3b9740f25cfe8da0b7aa7025d8",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52673029955"
+      ],
+      "observed_run_id": 52673029955,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "adaptive-decision-miss-validation.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -5861,8 +5975,8 @@
       ],
       "fingerprint": "b78346263cc9522dfc41b90d11edcd83c47b25bf43d1ee6419bacb98074f5db0",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 38,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 39,
       "observed_keys": [
         "run:41311248594",
         "run:41652105700",
@@ -5901,9 +6015,10 @@
         "run:49441163297",
         "run:49700648611",
         "run:52114560672",
-        "run:52339324890"
+        "run:52339324890",
+        "run:52547527101"
       ],
-      "observed_run_id": 52339324890,
+      "observed_run_id": 52547527101,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6188,6 +6303,28 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "c4926e3f4f6a4cb5c527dc4bad4738123ebd568f7c7d454c32b7d05e6396c9ee",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759899"
+      ],
+      "observed_run_id": 52748759899,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-etf-decision-value-crosswalk.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
       "counted_in_this_snapshot": false,
       "findings": [
         "EXPECTED_BLOCK"
@@ -6310,6 +6447,29 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "automation-production-health.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "LATEST_RUN_CANCELLED",
+        "NO_REBASE_ABORT"
+      ],
+      "fingerprint": "cce19db95ef0a0f2191ec8918d5cb3ad9069666e43401c517f0393cc90011d6f",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52744533323"
+      ],
+      "observed_run_id": 52744533323,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "framework-learning-operations.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -6474,6 +6634,28 @@
       "classification": "UNKNOWN",
       "counted_in_this_snapshot": true,
       "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "d1cb8859cf38acffc47bd0264aa05615cf3f88b4bb08b0a28eb189d2fcd6b8ae",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759907"
+      ],
+      "observed_run_id": 52748759907,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-t4-7d.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
         "SCHEDULE_STALE"
       ],
       "fingerprint": "d5bcf4fe277016325734180203ba2fb4d0c592a00860781f9fe173a697a7b4ec",
@@ -6504,8 +6686,8 @@
       ],
       "fingerprint": "d6525472ab3892c2749709b708a91cc1222e4705ffb90361d0d55d6c9b2467d4",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 34,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 35,
       "observed_keys": [
         "run:41373905913",
         "run:41573427692",
@@ -6540,9 +6722,10 @@
         "run:51495322844",
         "run:51711421103",
         "run:52208360754",
-        "run:52448010236"
+        "run:52448010236",
+        "run:52666710779"
       ],
-      "observed_run_id": 52448010236,
+      "observed_run_id": 52666710779,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6658,10 +6841,9 @@
       ],
       "fingerprint": "e12ad115791d54daa5f29fd7d16e9a0f4721ca34287ec5f5533685cbc290c0e6",
       "first_seen_at_utc": "2026-11-01T11:24:16.537042Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 66,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 67,
       "observed_keys": [
-        "run:43641074344",
         "run:43708888581",
         "run:43763904317",
         "run:43875764634",
@@ -6710,9 +6892,10 @@
         "run:52005451671",
         "run:52172519629",
         "run:52310038488",
-        "run:52420238182"
+        "run:52420238182",
+        "run:52628530713"
       ],
-      "observed_run_id": 52420238182,
+      "observed_run_id": 52628530713,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -6817,6 +7000,28 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "backtest-wave1-4-prospective.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "e8cd5854e2ad9fce28f32cae76cc718aefa72fb1f2b649f7a210a01fc878f5fb",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759854"
+      ],
+      "observed_run_id": 52748759854,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-spar-comparator.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -7047,8 +7252,8 @@
       ],
       "fingerprint": "f5e79c31878877ec12c9869eeb93ebaf36d08281a8a5e717fab31aceab125143",
       "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
-      "last_seen_at_utc": "2026-12-29T12:55:34.480445Z",
-      "observation_count": 44,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 45,
       "observed_keys": [
         "run:41304330191",
         "run:41456099824",
@@ -7093,9 +7298,10 @@
         "run:49693219285",
         "run:51587785276",
         "run:52105420148",
-        "run:52318685615"
+        "run:52318685615",
+        "run:52535407899"
       ],
-      "observed_run_id": 52318685615,
+      "observed_run_id": 52535407899,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -7112,10 +7318,9 @@
       ],
       "fingerprint": "f722c0fa56b287bf4a4a63f74f577ca4cefafda681d6a02d043f46104110c144",
       "first_seen_at_utc": "2026-10-21T07:14:06.203874Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 90,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 91,
       "observed_keys": [
-        "run:45411408607",
         "run:45515803954",
         "run:45727821819",
         "run:45826853011",
@@ -7164,9 +7369,10 @@
         "run:52301967822",
         "run:52414774992",
         "run:52518298845",
-        "run:52624677857"
+        "run:52624677857",
+        "run:52747139135"
       ],
-      "observed_run_id": 52624677857,
+      "observed_run_id": 52747139135,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -7328,6 +7534,28 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "NO_REBASE_ABORT"
+      ],
+      "fingerprint": "82bab25874d7d1c13dfd810351ae1e4aeefefd3b9740f25cfe8da0b7aa7025d8",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52673029955"
+      ],
+      "observed_run_id": 52673029955,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "adaptive-decision-miss-validation.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
       "counted_in_this_snapshot": false,
       "findings": [
         "SCHEDULE_STALE",
@@ -7346,32 +7574,6 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "alpha-shadow04-prospective.yml"
-    },
-    {
-      "automatic_code_write_allowed": false,
-      "automatic_retry_allowed": false,
-      "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
-      "findings": [
-        "REPEATED_CONSECUTIVE_FAILURES"
-      ],
-      "fingerprint": "f8d62642e5ad73af00992ae996116971b0172a34494b6e560d19daca5207f05f",
-      "first_seen_at_utc": "2026-11-22T12:44:28.309709Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 5,
-      "observed_keys": [
-        "run:45021940452",
-        "run:45413819046",
-        "run:52417181821",
-        "run:52521586850",
-        "run:52625009510"
-      ],
-      "observed_run_id": 52625009510,
-      "owner_issue": 1156,
-      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
-      "route": "EXISTING_REMEDIATION_OWNER",
-      "severity": "RED",
-      "workflow": "cycle-navigator-pages.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -7400,6 +7602,190 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "01e0eafeb3cf9d1c41ba1c8a08abd5863931db4a8e872b7a8df10c71c1a94f9b",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 41,
+      "observed_keys": [
+        "run:41412185323",
+        "run:41806348931",
+        "run:42018908906",
+        "run:42186476045",
+        "run:42615783810",
+        "run:42714965195",
+        "run:42782287013",
+        "run:43190894119",
+        "run:43405771171",
+        "run:43865512941",
+        "run:43969411490",
+        "run:44094595334",
+        "run:44293847743",
+        "run:44531550235",
+        "run:44735066743",
+        "run:44904073197",
+        "run:45016814166",
+        "run:45186970679",
+        "run:45311666812",
+        "run:45413628082",
+        "run:45633944096",
+        "run:45724245487",
+        "run:45828513337",
+        "run:45909952374",
+        "run:45998384004",
+        "run:46148808653",
+        "run:46266753933",
+        "run:46437624483",
+        "run:46879486897",
+        "run:47026985753",
+        "run:47519322304",
+        "run:47648686404",
+        "run:47840413920",
+        "run:48002230279",
+        "run:48242547935",
+        "run:49544766722",
+        "run:49682921991",
+        "run:52293976036",
+        "run:52416900725",
+        "run:52521239221",
+        "run:52731600388"
+      ],
+      "observed_run_id": 52731600388,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "daily-compass.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "d6525472ab3892c2749709b708a91cc1222e4705ffb90361d0d55d6c9b2467d4",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 35,
+      "observed_keys": [
+        "run:41373905913",
+        "run:41573427692",
+        "run:41761753175",
+        "run:41956811356",
+        "run:42152226138",
+        "run:42547757774",
+        "run:42754707794",
+        "run:42943820492",
+        "run:43147042200",
+        "run:43354854719",
+        "run:43547321085",
+        "run:43665965406",
+        "run:43791508141",
+        "run:44019020341",
+        "run:44232918484",
+        "run:44453714782",
+        "run:44669245157",
+        "run:44860850806",
+        "run:44976602332",
+        "run:45103311040",
+        "run:47209593619",
+        "run:47475007130",
+        "run:47603050605",
+        "run:47744452251",
+        "run:48248332768",
+        "run:48775633865",
+        "run:49094318423",
+        "run:50707825611",
+        "run:50963214231",
+        "run:51231341546",
+        "run:51495322844",
+        "run:51711421103",
+        "run:52208360754",
+        "run:52448010236",
+        "run:52666710779"
+      ],
+      "observed_run_id": 52666710779,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "daily-director-shadow.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "f5e79c31878877ec12c9869eeb93ebaf36d08281a8a5e717fab31aceab125143",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 45,
+      "observed_keys": [
+        "run:41304330191",
+        "run:41456099824",
+        "run:41640202087",
+        "run:41836231737",
+        "run:42035937862",
+        "run:42478913769",
+        "run:42633098226",
+        "run:42827188208",
+        "run:43024527416",
+        "run:43232264943",
+        "run:43433286327",
+        "run:43594982681",
+        "run:43716343090",
+        "run:43880784115",
+        "run:44107694860",
+        "run:44324943242",
+        "run:44546121787",
+        "run:44752275391",
+        "run:44910044468",
+        "run:45028185493",
+        "run:45216389894",
+        "run:45435876982",
+        "run:45650240531",
+        "run:45851842481",
+        "run:46025727071",
+        "run:46154850987",
+        "run:46273212023",
+        "run:46472617869",
+        "run:46777461897",
+        "run:47043247015",
+        "run:47280231228",
+        "run:47531802598",
+        "run:47662149259",
+        "run:47879361231",
+        "run:48114356332",
+        "run:48385094310",
+        "run:48649622367",
+        "run:48888071287",
+        "run:49025597513",
+        "run:49418051928",
+        "run:49693219285",
+        "run:51587785276",
+        "run:52105420148",
+        "run:52318685615",
+        "run:52535407899"
+      ],
+      "observed_run_id": 52535407899,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "daily-slow-cycle-shadow.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
       "counted_in_this_snapshot": false,
       "findings": [
         "RECOVERING_AFTER_RECENT_FAILURES"
@@ -7422,16 +7808,60 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "LATEST_RUN_CANCELLED",
+        "NO_REBASE_ABORT"
+      ],
+      "fingerprint": "cce19db95ef0a0f2191ec8918d5cb3ad9069666e43401c517f0393cc90011d6f",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52744533323"
+      ],
+      "observed_run_id": 52744533323,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "framework-learning-operations.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "80920c47d163dc620f22b179a7d16994ce68f17d77ff86c0eebf77bb052aeac1",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759867"
+      ],
+      "observed_run_id": 52748759867,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "hcel-o1-independent-verify.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
       "findings": [
         "HOURLY_SCHEDULE_EVENT_CREATION_GAP_24H"
       ],
       "fingerprint": "f722c0fa56b287bf4a4a63f74f577ca4cefafda681d6a02d043f46104110c144",
       "first_seen_at_utc": "2026-10-21T07:14:06.203874Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 90,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 91,
       "observed_keys": [
-        "run:45411408607",
         "run:45515803954",
         "run:45727821819",
         "run:45826853011",
@@ -7480,14 +7910,157 @@
         "run:52301967822",
         "run:52414774992",
         "run:52518298845",
-        "run:52624677857"
+        "run:52624677857",
+        "run:52747139135"
       ],
-      "observed_run_id": 52624677857,
+      "observed_run_id": 52747139135,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "AMBER",
       "workflow": "hourly-sequence-capture.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "7492710a483511d1304553bc472425b82d2cbd94cb2e2076c99ad32a39bd71cd",
+      "first_seen_at_utc": "2026-11-01T11:24:16.537042Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 52,
+      "observed_keys": [
+        "run:41453562126",
+        "run:41638822957",
+        "run:41834061287",
+        "run:42033774360",
+        "run:42369433366",
+        "run:42477933084",
+        "run:42629682203",
+        "run:42824852978",
+        "run:43022852417",
+        "run:43230574870",
+        "run:43430969361",
+        "run:43593621262",
+        "run:43715398637",
+        "run:43877941420",
+        "run:44103014179",
+        "run:44319398578",
+        "run:44543793906",
+        "run:44749493056",
+        "run:44909050755",
+        "run:45027110181",
+        "run:45211339359",
+        "run:45430797457",
+        "run:45647186380",
+        "run:45847827629",
+        "run:46021947932",
+        "run:46153494404",
+        "run:46271920497",
+        "run:46467630487",
+        "run:46773994229",
+        "run:47039647166",
+        "run:47277721568",
+        "run:47530248598",
+        "run:47660798815",
+        "run:47873599816",
+        "run:48109677881",
+        "run:48380269605",
+        "run:48645226661",
+        "run:48884430822",
+        "run:49024083562",
+        "run:49411502507",
+        "run:49690735057",
+        "run:50615591403",
+        "run:50805990968",
+        "run:51060305141",
+        "run:51330644951",
+        "run:51585134033",
+        "run:51942621581",
+        "run:52103973225",
+        "run:52313799377",
+        "run:52531574604"
+      ],
+      "observed_run_id": 52531574604,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "monthly-ai-learning-council.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "e12ad115791d54daa5f29fd7d16e9a0f4721ca34287ec5f5533685cbc290c0e6",
+      "first_seen_at_utc": "2026-11-01T11:24:16.537042Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 67,
+      "observed_keys": [
+        "run:43708888581",
+        "run:43763904317",
+        "run:43875764634",
+        "run:44100508312",
+        "run:44202019537",
+        "run:44316617456",
+        "run:44419218531",
+        "run:44541207711",
+        "run:44637354729",
+        "run:44833103002",
+        "run:44954598586",
+        "run:45076912833",
+        "run:45163635367",
+        "run:45208892287",
+        "run:45317530149",
+        "run:45427763394",
+        "run:45524308364",
+        "run:45644407700",
+        "run:45731539163",
+        "run:45843122012",
+        "run:45919682221",
+        "run:46019380005",
+        "run:46087494033",
+        "run:46197852853",
+        "run:46320769917",
+        "run:46464747862",
+        "run:46771354575",
+        "run:46901030470",
+        "run:47037319378",
+        "run:47276490474",
+        "run:47491970842",
+        "run:47579543094",
+        "run:47713970541",
+        "run:47870285265",
+        "run:48105648354",
+        "run:48211762863",
+        "run:49838256412",
+        "run:49930309749",
+        "run:50675915730",
+        "run:50803668346",
+        "run:50925178593",
+        "run:51178592131",
+        "run:51561359311",
+        "run:51673150188",
+        "run:51853050139",
+        "run:52005451671",
+        "run:52172519629",
+        "run:52310038488",
+        "run:52420238182",
+        "run:52628530713"
+      ],
+      "observed_run_id": 52628530713,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "operations-dashboard.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -7581,39 +8154,255 @@
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
+      "counted_in_this_snapshot": true,
       "findings": [
-        "REPEATED_CONSECUTIVE_FAILURES"
+        "RECOVERING_AFTER_RECENT_FAILURES"
       ],
-      "fingerprint": "9a6e55ce428b36094b89a2cdc0ed3968232fdaf1dfd9fd4963db1dc4cdf87676",
-      "first_seen_at_utc": "2026-12-24T21:23:40.495068Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 2,
+      "fingerprint": "3566c1af1a38d77c89f42939f8faf5da3f0303ae2a81da2870ca9704b6bcf457",
+      "first_seen_at_utc": "2026-11-13T22:04:09.753783Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 4,
       "observed_keys": [
-        "run:51653608114",
-        "run:52610781601"
+        "run:43502027848",
+        "run:51420686250",
+        "run:51749311914",
+        "run:52707308834"
       ],
-      "observed_run_id": 52610781601,
+      "observed_run_id": 52707308834,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
-      "severity": "RED",
+      "severity": "AMBER",
       "workflow": "provider-budget-readback.yml"
     },
     {
       "automatic_code_write_allowed": false,
       "automatic_retry_allowed": false,
       "classification": "UNKNOWN",
-      "counted_in_this_snapshot": false,
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "69afd7f1b6a1e22c78856569c91b2c2125ff970efaaa2c0d78a2feb6e2505372",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759731"
+      ],
+      "observed_run_id": 52748759731,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-cn-reconstructed-baseline.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "c4926e3f4f6a4cb5c527dc4bad4738123ebd568f7c7d454c32b7d05e6396c9ee",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759899"
+      ],
+      "observed_run_id": 52748759899,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-etf-decision-value-crosswalk.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "02c9800bd0001cdc7ae17cda5e3dae835dcc5bc3841e8d8f788edb62b0b988d2",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759752"
+      ],
+      "observed_run_id": 52748759752,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-etf-pit-edge-replay.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "66bdcf752bb33f086e690f920d1ad41da09bb94e7a5d4eac4d99ba9ea331c4a6",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759978"
+      ],
+      "observed_run_id": 52748759978,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-episode-power.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "e8cd5854e2ad9fce28f32cae76cc718aefa72fb1f2b649f7a210a01fc878f5fb",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759854"
+      ],
+      "observed_run_id": 52748759854,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-spar-comparator.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "d1cb8859cf38acffc47bd0264aa05615cf3f88b4bb08b0a28eb189d2fcd6b8ae",
+      "first_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 1,
+      "observed_keys": [
+        "run:52748759907"
+      ],
+      "observed_run_id": 52748759907,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-m6-t4-7d.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "REPEATED_CONSECUTIVE_FAILURES"
+      ],
+      "fingerprint": "33c47489c243c9d47ffac722cdf30ec8493a69b10a78f4ecbd1386954918f271",
+      "first_seen_at_utc": "2026-11-05T22:09:45.503461Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 2,
+      "observed_keys": [
+        "run:42112267128",
+        "run:52748759877"
+      ],
+      "observed_run_id": 52748759877,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "RED",
+      "workflow": "research-lab-sol-dispatch.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "b78346263cc9522dfc41b90d11edcd83c47b25bf43d1ee6419bacb98074f5db0",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 39,
+      "observed_keys": [
+        "run:41311248594",
+        "run:41652105700",
+        "run:41848796627",
+        "run:42047226882",
+        "run:42484955278",
+        "run:42653915394",
+        "run:43038116876",
+        "run:43245980655",
+        "run:43721651829",
+        "run:43900440769",
+        "run:44120937442",
+        "run:44338349581",
+        "run:44558441323",
+        "run:44763568399",
+        "run:44915106410",
+        "run:45033699454",
+        "run:45235658681",
+        "run:45452304623",
+        "run:45662679224",
+        "run:45863118319",
+        "run:46035653337",
+        "run:46160403384",
+        "run:46279187324",
+        "run:46493154145",
+        "run:46795922249",
+        "run:47358516293",
+        "run:47537385443",
+        "run:47668372761",
+        "run:47901396479",
+        "run:48130709487",
+        "run:48404305021",
+        "run:48665785314",
+        "run:48898644519",
+        "run:49032864590",
+        "run:49441163297",
+        "run:49700648611",
+        "run:52114560672",
+        "run:52339324890",
+        "run:52547527101"
+      ],
+      "observed_run_id": 52547527101,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "research-owner-breadth-daily.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
       "findings": [
         "SCHEDULE_WITHOUT_EXPLICIT_TIMEZONE"
       ],
       "fingerprint": "503ff54b79b8f905e0fde682b7e7da6e6d83f64768e7a558a2a3614ab2fbbc7a",
       "first_seen_at_utc": "2026-11-18T13:15:54.806930Z",
-      "last_seen_at_utc": "2026-12-29T22:19:33.441701Z",
-      "observation_count": 64,
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 65,
       "observed_keys": [
-        "run:45633740698",
         "run:45728809282",
         "run:45828546978",
         "run:46083737051",
@@ -7662,9 +8451,10 @@
         "run:52303752783",
         "run:52416256111",
         "run:52523844211",
-        "run:52626412051"
+        "run:52626412051",
+        "run:52748850713"
       ],
-      "observed_run_id": 52626412051,
+      "observed_run_id": 52748850713,
       "owner_issue": 1156,
       "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
       "route": "EXISTING_REMEDIATION_OWNER",
@@ -7693,6 +8483,140 @@
       "route": "EXISTING_REMEDIATION_OWNER",
       "severity": "RED",
       "workflow": "shadow-registry-weekly.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "75ffc748c7e3d14d78fd8b3ceca6d23045b6597727f27b0e1a1c8e4d8ed504d2",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 58,
+      "observed_keys": [
+        "run:42950352601",
+        "run:43154196384",
+        "run:43360214288",
+        "run:43670914842",
+        "run:43796768149",
+        "run:43881394849",
+        "run:43992865216",
+        "run:44203899228",
+        "run:44459083149",
+        "run:44641314001",
+        "run:44865437973",
+        "run:44980927029",
+        "run:45109335995",
+        "run:45217256752",
+        "run:45319793830",
+        "run:45437609689",
+        "run:45527077860",
+        "run:45651286465",
+        "run:45733974771",
+        "run:45852833259",
+        "run:45920931704",
+        "run:46026543310",
+        "run:46089277339",
+        "run:46222646893",
+        "run:46353773026",
+        "run:46473575632",
+        "run:46602350098",
+        "run:46851346282",
+        "run:47120329032",
+        "run:47480247465",
+        "run:47607553269",
+        "run:47750882261",
+        "run:47880531382",
+        "run:47997064983",
+        "run:48115799784",
+        "run:48216833286",
+        "run:48386168487",
+        "run:48536865913",
+        "run:48715753594",
+        "run:48889026236",
+        "run:48974281969",
+        "run:49079867204",
+        "run:49420126194",
+        "run:49597390192",
+        "run:50716109974",
+        "run:50971580063",
+        "run:52216399905",
+        "run:52319563051",
+        "run:52423766704",
+        "run:52673514174"
+      ],
+      "observed_run_id": 52673514174,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "shared-row-prospective-evidence-loop.yml"
+    },
+    {
+      "automatic_code_write_allowed": false,
+      "automatic_retry_allowed": false,
+      "classification": "UNKNOWN",
+      "counted_in_this_snapshot": true,
+      "findings": [
+        "SCHEDULE_STALE"
+      ],
+      "fingerprint": "7df9ad72b95ece5fa6528a03b6c275f5a5841bcd3bd52f6b33ca6b901a4fe70a",
+      "first_seen_at_utc": "2026-11-02T12:42:35.319123Z",
+      "last_seen_at_utc": "2026-12-30T12:20:02.201229Z",
+      "observation_count": 42,
+      "observed_keys": [
+        "run:41308867799",
+        "run:41469785316",
+        "run:41648434143",
+        "run:41843896885",
+        "run:42044579667",
+        "run:42482866318",
+        "run:42647541687",
+        "run:43033040180",
+        "run:43242002018",
+        "run:43598815742",
+        "run:43720459650",
+        "run:43895029088",
+        "run:44117788111",
+        "run:44335286573",
+        "run:44555401983",
+        "run:44760238839",
+        "run:44913952390",
+        "run:45032369014",
+        "run:45230969313",
+        "run:45446950922",
+        "run:45659719531",
+        "run:45860700044",
+        "run:46033363197",
+        "run:46159039563",
+        "run:46277750241",
+        "run:46488282889",
+        "run:46789895855",
+        "run:47355131303",
+        "run:47536000124",
+        "run:47666958345",
+        "run:47895698286",
+        "run:48124132516",
+        "run:48396221323",
+        "run:48660035583",
+        "run:48894884385",
+        "run:49030823634",
+        "run:49435142947",
+        "run:49698299051",
+        "run:50621371286",
+        "run:52111491881",
+        "run:52331410689",
+        "run:52544705963"
+      ],
+      "observed_run_id": 52544705963,
+      "owner_issue": 1156,
+      "reason": "Health status alone cannot establish transient cause, reproduce a deterministic defect or authorize a repair",
+      "route": "EXISTING_REMEDIATION_OWNER",
+      "severity": "AMBER",
+      "workflow": "source-provenance-recovery-loop.yml"
     },
     {
       "automatic_code_write_allowed": false,
@@ -7794,15 +8718,15 @@
     "UNPROVEN": 348
   },
   "source_generated_at_utc": {
-    "automation_health": "2026-12-29T22:19:33.441701Z"
+    "automation_health": "2026-12-30T12:20:02.201229Z"
   },
-  "source_observation_counted": false,
+  "source_observation_counted": true,
   "source_paths": {
     "automation_health": "research/architecture_health/LATEST_AUTOMATION_HEALTH.json",
     "experiment_registry": "research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json"
   },
   "source_sha256": {
-    "automation_health": "6ff5287c7a7e8394b45c2101b649ecb8ff08032b853b34f1a900b6beec78b18e",
+    "automation_health": "e7623f8ac1ef0aac52e9609332216c195f490cf7e769e2825aa55a527ea627d3",
     "experiment_registry": "64d9931118bbc6038357894ef8fa9f8b6d8fc1c67badeae43e4dab0ea5c43ffa"
   },
   "workflow_census_count": 208

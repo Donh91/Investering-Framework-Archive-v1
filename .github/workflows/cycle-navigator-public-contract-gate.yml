@@ -101,7 +101,11 @@ jobs:
           if machine.get('evaluation') != scorecard_evaluation:
               raise SystemExit('machine_evaluation_scorecard_mismatch')
           if int(scorecard.get('issue_scored') or 0) != int(machine.get('previous_issue_number') or 0):
-              raise SystemExit('scorecard_issue_lineage_mismatch')
+              # Lineage continues through the documented W53 non-issuance. Verify
+              # source hashes and self-calibration before the independent Pages check.
+              from scripts.cycle_navigator.validate_internal_precision import verified_w53_gap
+              if not verified_w53_gap(Path.cwd(), root.resolve(), pointer):
+                  raise SystemExit('scorecard_issue_lineage_mismatch')
           if int(scorecard.get('completed_iso_week') or 0) != int(pointer.get('completed_source_week') or 0):
               raise SystemExit('scorecard_completed_week_mismatch')
 

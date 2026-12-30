@@ -270,3 +270,166 @@ def test_machine_status_compatible_with_original_budget_reader_without_fake_rece
     # No HOLD proof can be passed as a paid success receipt.
     with pytest.raises(ValueError,match='INVALID_MASTER_MONDAY_COST_RECEIPT'):
         budget_receipt({'contract':'MASTER_MONDAY_MACHINE_PACKAGE_v1','api_status':'success','api_receipt':{}})
+
+
+def test_publication_matches_actual_calibration_generation(tmp_path, monkeypatch):
+    """Run the actual publisher and consumer on a synthetic closed W53."""
+    import shutil
+    import subprocess
+    import sys
+    import pytest
+    from types import SimpleNamespace
+
+    project = Path(__file__).resolve().parents[2]
+    monkeypatch.chdir(tmp_path)
+    for name in ('scripts/master_monday/c5_context_readback.py',
+                 'scripts/orchestration/build_framework_handoff_manifest.py',
+                 'scripts/orchestration/consumer_receipt.py', str(MODULE_PATH)):
+        target = Path(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(project / name, target)
+
+    root = Path('research/master_monday_preflight')
+    folder = root / 'frozen/2026/W53'
+    folder.mkdir(parents=True)
+    artifact = Path('runtime/weekly-calibration')
+    artifact.mkdir(parents=True)
+    a = SimpleNamespace(context=artifact / 'context.json', freeze=folder / 'WEEKLY_EVIDENCE_FREEZE.json',
+                        preflight=folder / 'MASTER_MONDAY_GAP_FILL_PACKAGE.json',
+                        output_dir=Path('research/api_agent/outputs/weekly/2026/W53'),
+                        api_status='owner_model_budget_hold')
+    week = {'iso_year': 2026, 'iso_week': 53}
+    clock = {**week, 'window_start_utc': '2026-12-27T23:00:00Z', 'window_end_utc': '2027-01-03T23:00:00Z',
+             'evidence_timezone': 'Europe/Copenhagen'}
+    settled = {**week, 'window_end_utc': '2027-01-04T00:00:00Z'}
+    pre = {'root_contract': 'MASTER_MONDAY_GAP_FILL_PACKAGE_v3', 'packet': {'status': 'FULL_MASTER_MONDAY_INPUT'},
+           'generated_at_utc': '2027-01-04T01:40:00Z', 'meta': {}, 'settled_week': settled, 'weekly_calibration': week}
+    pre['package_sha256'] = module.sha(pre)
+    freeze = {**clock, 'contract': 'WEEKLY_ORCHESTRATION_FREEZE_v5', 'status': 'READY',
+              'created_at_utc': '2027-01-04T01:40:01Z', 'freeze_sha256': None,
+              'exchange_week_close_end_utc': settled['window_end_utc'],
+              'master_monday_preflight': {'sha256': module.sha(pre), 'package_sha256': pre['package_sha256'],
+                                          'status': pre['packet']['status']},
+              'weekly_capture_bridge': {'sha256': module.sha(week)}, 'final_week_close': {'package_sha256': module.sha(settled)}}
+    freeze['freeze_sha256'] = module.sha(freeze)
+    ptr = {**clock, 'contract': 'MASTER_MONDAY_FREEZE_POINTER_v2', 'week_dir': str(folder),
+           'preflight_status': pre['packet']['status'], 'freeze_sha256': freeze['freeze_sha256']}
+    pointer_path = root / 'LATEST_MASTER_MONDAY_FREEZE_POINTER.json'
+    pointer_path.write_bytes(module.canon(ptr))
+    (root / 'LATEST_MASTER_MONDAY_GAP_FILL_PACKAGE.json').write_bytes(module.canon(pre))
+    for path, obj in ((a.freeze, freeze), (a.preflight, pre)):
+        path.write_bytes(module.canon(obj))
+        (artifact / path.name).write_bytes(path.read_bytes())
+    context = {**clock, 'contract': 'WEEKLY_API_CALIBRATION_CONTEXT_v6', 'authority': 'SHADOW_ONLY',
+               'daily_director_count': 7, 'freeze_sha256': freeze['freeze_sha256'], 'weekly_capture_pointer': week,
+               'master_monday_preflight': {**pre, 'final_168h_market_close_available': True}}
+    context['context_hash'] = module.sha(context)
+    a.context.write_bytes(module.canon(context))
+    a.context_sha256 = module.sha(context)
+    cmd = [sys.executable, str(MODULE_PATH), '--freeze', str(a.freeze), '--preflight', str(a.preflight),
+           '--context', str(a.context), '--api-status', a.api_status, '--output-dir', str(a.output_dir)]
+    def refuse(extra):
+        proc = subprocess.run(cmd + extra, capture_output=True, text=True)
+        assert proc.returncode != 0 and 'MASTER_MONDAY_FROZEN_INPUT_MISMATCH' in proc.stderr, proc.stderr
+        assert not a.output_dir.exists()
+
+    seal = ['--context-sha256', a.context_sha256]
+    refuse([])
+    refuse(['--context-sha256', 'a' * 64])
+    for path in (artifact / a.freeze.name, artifact / a.preflight.name, pointer_path):
+        old = path.read_bytes()
+        path.write_bytes(b'{}')
+        refuse(seal)
+        path.write_bytes(old)
+    for edit in ({'freeze_sha256': 'c' * 64}, {'window_end_utc': settled['window_end_utc']},
+                 {'daily_director_count': 0}, {'master_monday_preflight': {**context['master_monday_preflight'],
+                                                                          'package_sha256': 'b' * 64}}):
+        other = {**context, **edit}
+        del other['context_hash']
+        other['context_hash'] = module.sha(other)
+        a.context.write_bytes(module.canon(other))
+        refuse(['--context-sha256', module.sha(other)])
+    a.context.write_bytes(module.canon(context))
+    subprocess.run(cmd + seal, check=True)
+    machine = module.load(a.output_dir / 'MASTER_MONDAY_MACHINE_PACKAGE.json')
+    assert machine['consumer_receipt']['consumption_state'] == 'VERIFIED'
+    assert machine['operational_translation']['reason'] == 'OWNER_MODEL_BUDGET_HOLD'
+    assert not machine['api_receipt']
+    expected = module.verify_frozen_publication(a, freeze, pre, context, {}, {})
+    machine['consumer_receipt']['verified_evidence']['MASTER_MONDAY_PREFLIGHT_PACKAGE']['path'] = 'another'
+    del machine['package_sha256']
+    machine['package_sha256'] = module.sha(machine)
+    with pytest.raises(ValueError, match='MASTER_MONDAY_FROZEN_CONSUMER_MISMATCH'):
+        module.verify_frozen_consumer(machine, expected, freeze, pre, context)
+
+
+def test_native_publish_rechecks_history_on_every_push(tmp_path):
+    """Run the actual Bash publisher on detached HEAD against a local bare remote."""
+    import os
+    import subprocess
+    import textwrap
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = (root / '.github/workflows/weekly-api-calibration-shadow.yml').read_text()
+    jobs = workflow.split('  calibration:\n', 1)[1]
+    assert jobs.count('ref: ${{ needs.freeze.outputs.freeze_commit }}') == 2
+    assert 'CONTEXT_SHA256: ${{ needs.calibration.outputs.context_sha256 }}' in jobs
+    assert '--context-sha256 "$CONTEXT_SHA256"' in jobs
+    script = textwrap.dedent(jobs.split('      - name: Commit publication\n', 1)[1]
+                             .split('run: |\n', 1)[1].split('      - name:', 1)[0])
+    assert script.index('git rebase "$tip"') < script.index('git rev-list') < script.index('git push origin HEAD:main')
+    week = 'research/master_monday_preflight/frozen/2026/W53'
+    pre = week + '/MASTER_MONDAY_GAP_FILL_PACKAGE.json'
+    pointer = 'research/master_monday_preflight/LATEST_MASTER_MONDAY_FREEZE_POINTER.json'
+    raw = '03_DAILY_CAPTURE_LOGS/weekly/2026/W53/WEEKLY_SEQUENCE_FACTS.json'
+    out = 'research/api_agent/outputs/weekly/2026/W53'
+    latest = 'research/api_agent/outputs/weekly/LATEST_MASTER_MONDAY_DELIVERY_POINTER.json'
+    def git(cwd, *args):
+        return subprocess.run(['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@localhost', *args],
+                              cwd=cwd, text=True, capture_output=True, check=True).stdout.strip()
+
+    def write(path, contents):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+
+    for i, (path, restore, race) in enumerate([('unrelated', False, False), (pre, False, False),
+                                               (pointer, True, False), (raw, False, False),
+                                               ('unrelated', False, True), (pre, True, True)]):
+        trial = tmp_path / str(i)
+        trial.mkdir()
+        repo, peer, bare = trial / 'repo', trial / 'peer', trial / 'remote.git'
+        git(trial, 'init', '--bare', '-b', 'main', str(bare))
+        git(trial, 'clone', str(bare), str(peer))
+        git(peer, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+        for filename in (pointer, pre, raw):
+            write(peer / filename, 'original')
+        git(peer, 'add', '.')
+        git(peer, 'commit', '-m', 'freeze')
+        git(peer, 'push', 'origin', 'main')
+        git(trial, 'clone', str(bare), str(repo))
+        git(repo, 'checkout', '--detach')
+        source = git(repo, 'rev-parse', 'HEAD')
+        write(repo / out / 'MASTER_MONDAY_DELIVERY_POINTER.json', 'issue')
+        write(repo / latest, 'issue')
+        write(repo / 'runtime/publish_output_dir.txt', out)
+        for value in (['changed', 'original'] if restore else ['changed']):
+            write(peer / path, value)
+            git(peer, 'add', '.')
+            git(peer, 'commit', '-m', value)
+        program = script
+        if race:
+            # One real competing append after the first validation. Skip only retry delay.
+            program = program.replace('if git push origin HEAD:main;', '''
+  if [ "$attempt" = 1 ]; then git -C "$PEER" push origin main; fi
+  if git push origin HEAD:main;''').replace('sleep $((attempt*5))', ':')
+        else:
+            git(peer, 'push', 'origin', 'main')
+        proc = subprocess.run(['bash', '-c', program], cwd=repo, capture_output=True, text=True,
+                              env={**os.environ, 'FREEZE_COMMIT': source, 'GITHUB_RUN_ID': '123',
+                                   'PEER': str(peer), 'WEEK_DIR': week})
+        admitted = path == 'unrelated'
+        assert (proc.returncode == 0) == admitted, proc.stderr
+        assert bool(git(bare, 'ls-tree', 'main', '--', latest)) == admitted
+        if not admitted:
+            assert 'MASTER_MONDAY_GENERATION_CHANGED' in proc.stderr
+            assert git(bare, 'rev-parse', 'main') == git(peer, 'rev-parse', 'HEAD')

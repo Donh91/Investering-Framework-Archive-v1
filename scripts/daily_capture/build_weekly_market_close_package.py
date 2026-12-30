@@ -156,6 +156,100 @@ def validate_actions_week_binding(now: datetime, mode: str, *, event_name: str, 
         raise ValueError("WEEKLY_CLOSE_SCHEDULED_WEEK_ROLLOVER_UNBOUND")
 
 
+def verify_raw_quartet(repo: Path, now: datetime) -> dict:
+    """Bind the final RAW producer to this checkout. Never rebuild a second generation."""
+    import csv
+    import io
+    import re
+    import subprocess
+
+    def require(ok):
+        if not ok:
+            raise ValueError("MASTER_MONDAY_RAW_GENERATION_UNVERIFIED")
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+    start, end, _, _ = resolve_window(now, "final")
+    year, week, _ = start.isocalendar()
+    require(now.astimezone(ZoneInfo("Europe/Copenhagen")).weekday() == 0 and end <= now)
+    label = f"{year:04d}/W{week:02d}"
+    prefix = f"weekly/{label}"
+    paths = ["weekly/LATEST_WEEKLY_CALIBRATION.json", prefix + ".json",
+             prefix + "/WEEKLY_SEQUENCE_FACTS.json", prefix + "/WEEKLY_HOURLY_ENRICHED.csv"]
+    files = ["03_DAILY_CAPTURE_LOGS/" + p for p in paths]
+    commit = git("log", "-1", "--format=%H", "--", files[1])
+    require(re.fullmatch(r"[a-f0-9]{40}", commit) is not None)
+    require(not git("rev-list", "--full-history", "--max-count=1", commit + "..HEAD", "--", *files))
+    message = git("show", "-s", "--format=%B", commit)
+    match = re.fullmatch(r"data: build final weekly sequence calibration pack\n\n"
+                         r"Raw-Run: ([1-9][0-9]*)/1\nRaw-Checkout: ([0-9a-f]{40})", message)
+    require(match is not None)
+    run_id, checkout = match.groups()
+    parent = git("rev-parse", commit + "^")
+    git("merge-base", "--is-ancestor", checkout, parent)
+    # A queue delay may move the tip. A second writer touching RAW invalidates the run.
+    source = ".github/workflows/weekly-raw-calibration-bridge.yml"
+    builder = "scripts/daily_capture/build_weekly_calibration.py"
+    require(not git("rev-list", "--full-history", "--max-count=1", checkout + ".." + parent,
+                    "--", *files, source, builder))
+    require(set(git("diff", "--name-only", parent, commit).splitlines()) <= set(files))
+    payload, bindings = [], []
+    for path in files:
+        p = repo / path
+        require(p.is_file() and not p.is_symlink())
+        raw = p.read_bytes()
+        blob = git("rev-parse", commit + ":" + path)
+        require(blob == git("hash-object", "--no-filters", "--", path))
+        payload.append(raw)
+        bindings.append({"path": path, "blob_sha": blob, "sha256": hashlib.sha256(raw).hexdigest()})
+    pointer, pack, facts = [json.loads(data) for data in payload[:3]]
+    for obj, contract in zip((pointer, pack, facts), ("LATEST_WEEKLY_CALIBRATION_POINTER_v3",
+            "WEEKLY_RAW_CALIBRATION_PACK_v3", "WEEKLY_SEQUENCE_FACTS_v1")):
+        require(obj["contract"] == contract and (obj["iso_year"], obj["iso_week"]) == (year, week))
+    require(pointer["path"] == paths[1] and pointer["readiness"] == pack["readiness"] == "READY"
+            and pointer["hourly_rows"] == 168 and pointer["missing_hour_count"] == 0
+            and pointer["capture_count"] == pack["capture_count"] > 0)
+    for obj in (pointer, pack):
+        require((obj["sequence_facts_path"], obj["enriched_hourly_path"]) == tuple(paths[2:]))
+    gaps = facts["gap_diagnostics"]
+    require(pack["hourly_gap_diagnostics"] == gaps and gaps["observed_hours"] == 168
+            and gaps["missing_hour_count"] == 0 and facts["interpolation"] is False
+            and facts["forward_fill"] is False and pack["sequence_evidence_built"] is True)
+    for field in ("generated_at_utc", "day_window_actuals", "rotation_context", "settled_etf",
+                  "hourly_ingestion_diagnostics"):
+        require(pack[field] == facts[field])
+    rows = list(csv.DictReader(io.StringIO(payload[3].decode("utf-8"))))
+    require(len(rows) == 168)
+    for hour, row in enumerate(rows):
+        stamp = start + timedelta(hours=hour)
+        require(datetime.fromisoformat(row["timestamp_utc"]) == stamp
+                and datetime.fromisoformat(row["source_window_end_utc"]) == stamp + timedelta(hours=1))
+        for key in ("btc_close", "eth_close"):
+            require(0 < float(row[key]) < math.inf)
+    # Read public metadata for the exact run recorded by the existing producer.
+    repository = "Donh91/Investering-Framework-Archive-v1"
+    request = urllib.request.Request(f"https://api.github.com/repos/{repository}/actions/runs/{run_id}",
+                                     headers={"User-Agent": "weekly-source-readback"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        run = json.loads(response.read())
+    require(run["id"] == int(run_id) and run["workflow_id"] == 324942664 and run["path"] == source
+            and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repository
+            and run["run_attempt"] == 1 and run["head_branch"] == "main"
+            and run["event"] in ("schedule", "workflow_dispatch")
+            and run["status"] == "completed" and run["conclusion"] == "success")
+    require(re.fullmatch("[0-9a-f]{40}", run["head_sha"]) is not None)
+    git("merge-base", "--is-ancestor", run["head_sha"], checkout)
+    require(not git("rev-list", "--full-history", "--max-count=1", run["head_sha"] + ".." + checkout,
+                    "--", source, builder))
+    require(end <= datetime.fromisoformat(run["created_at"]) <= datetime.fromisoformat(run["run_started_at"])
+            <= datetime.fromisoformat(pack["generated_at_utc"]) <= datetime.fromisoformat(git("show", "-s", "--format=%cI", commit))
+            <= datetime.fromisoformat(run["updated_at"]) <= now)
+    return {"contract": "MASTER_MONDAY_RAW_READBACK_v1", "iso_year": year, "iso_week": week,
+            "source_commit": commit, "source_checkout": checkout, "run_id": int(run_id), "attempt": 1,
+            "artifacts": bindings}
+
+
 def verify_existing_final(now: datetime, output_root: Path) -> dict[str, object]:
     """Consume a settled producer package without fetching or rewriting source."""
     start, end, final, mode = resolve_window(now, "final")

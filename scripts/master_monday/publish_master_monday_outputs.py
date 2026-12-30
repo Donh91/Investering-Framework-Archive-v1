@@ -458,8 +458,108 @@ def weekly_scorecard(context,freeze,api,receipt,api_status):
     return registry_fallback
 
 
+def verify_frozen_publication(a, freeze, preflight, context, api, receipt):
+    """Match the same-run calibration artifact to the immutable checkout before writing."""
+    from datetime import date, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    def require(ok):
+        if not ok:
+            raise ValueError('MASTER_MONDAY_FROZEN_INPUT_MISMATCH')
+
+    require(a.context_sha256 == hashlib.sha256(a.context.read_bytes()).hexdigest())
+    require(calibration_context_matches_freeze(context, freeze))
+    require(freeze.get('contract') == 'WEEKLY_ORCHESTRATION_FREEZE_v5'
+            and freeze.get('status') == 'READY'
+            and freeze['freeze_sha256'] == sha({**freeze, 'freeze_sha256': None}))
+    year, week = freeze['iso_year'], freeze['iso_week']
+    require(type(year) is int and type(week) is int)
+    label = f'{year:04d}/W{week:02d}'
+    root = Path('research/master_monday_preflight')
+    folder = root / 'frozen' / label
+    require(a.output_dir == Path('research/api_agent/outputs/weekly') / label)
+    require(a.freeze == folder / 'WEEKLY_EVIDENCE_FREEZE.json'
+            and a.preflight == folder / 'MASTER_MONDAY_GAP_FILL_PACKAGE.json')
+    verified = {}
+    for key, path in [('MASTER_MONDAY_EVIDENCE_FREEZE', a.freeze),
+                      ('MASTER_MONDAY_PREFLIGHT_PACKAGE', a.preflight)]:
+        raw = path.read_bytes()
+        require(raw == (a.context.parent / path.name).read_bytes())
+        verified[key] = {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
+
+    # The local evidence week and the exchange close end at different instants.
+    zone = ZoneInfo('Europe/Copenhagen')
+    start = datetime.combine(date.fromisocalendar(year, week, 1), time.min, zone)
+    end = start + timedelta(days=7)
+    exchange = datetime.combine(end.date(), time.min, timezone.utc)
+    def utc(dt):
+        return dt.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
+    require(freeze.get('exchange_week_close_end_utc') == utc(exchange))
+    created = datetime.fromisoformat(freeze['created_at_utc'])
+    generated = datetime.fromisoformat(preflight['generated_at_utc'])
+    require(exchange <= generated <= created and created.astimezone(zone).date() == end.date())
+    pointer = load(root / 'LATEST_MASTER_MONDAY_FREEZE_POINTER.json')
+    require(pointer.get('contract') == 'MASTER_MONDAY_FREEZE_POINTER_v2'
+            and pointer.get('week_dir') == str(folder)
+            and pointer.get('freeze_sha256') == freeze['freeze_sha256'])
+    for row in (pointer, freeze, context):
+        require((row.get('iso_year'), row.get('iso_week')) == (year, week)
+                and row.get('evidence_timezone') == 'Europe/Copenhagen'
+                and row.get('window_start_utc') == utc(start)
+                and row.get('window_end_utc') == utc(end))
+
+    pre_id = sha({k: v for k, v in preflight.items() if k != 'package_sha256'})
+    binding = freeze['master_monday_preflight']
+    consumed = context['master_monday_preflight']
+    require((root / 'LATEST_MASTER_MONDAY_GAP_FILL_PACKAGE.json').read_bytes() == a.preflight.read_bytes())
+    require(preflight.get('root_contract') == 'MASTER_MONDAY_GAP_FILL_PACKAGE_v3'
+            and binding['sha256'] == verified['MASTER_MONDAY_PREFLIGHT_PACKAGE']['sha256']
+            and preflight['package_sha256'] == binding['package_sha256'] == consumed['package_sha256'] == pre_id
+            and pointer['preflight_status'] == binding['status'] == preflight['packet']['status']
+            and consumed['packet'] == preflight['packet'] and consumed['meta'] == preflight['meta']
+            and consumed.get('final_168h_market_close_available') is True)
+    settled = preflight['settled_week']
+    raw_pointer = preflight['weekly_calibration']
+    require((settled['iso_year'], settled['iso_week']) == (year, week)
+            and (raw_pointer['iso_year'], raw_pointer['iso_week']) == (year, week)
+            and settled['window_end_utc'] == utc(exchange)
+            and sha(settled) == freeze['final_week_close']['package_sha256'] == sha(consumed['settled_week'])
+            and sha(raw_pointer) == freeze['weekly_capture_bridge']['sha256'] == sha(context['weekly_capture_pointer']))
+
+    # A missing/failed job cannot masquerade as a verified empty week.
+    count = context.get('daily_director_count')
+    expected = ('eligibility_unknown' if type(count) is not int or count < 0 else
+                'owner_model_budget_hold' if count else 'skipped')
+    require(a.api_status == expected)
+    if expected == 'skipped':
+        require(receipt.get('contract') == 'API_AGENT_RECEIPT_v3'
+                and receipt.get('task') == 'WEEKLY_CALIBRATION_SHADOW'
+                and receipt.get('status') == 'SKIPPED_NO_ELIGIBLE_INPUT'
+                and receipt.get('context_hash') == a.context_sha256
+                and receipt.get('output_hash') == sha(api)
+                and api.get('status') == 'BLOCKED'
+                and receipt.get('response_id') is None
+                and receipt.get('input_tokens') == receipt.get('output_tokens') == receipt.get('estimated_cost_usd') == 0)
+    return verified
+
+
+def verify_frozen_consumer(machine, expected, freeze, preflight, context):
+    receipt = machine.get('consumer_receipt') or {}
+    if not (receipt.get('contract') == 'CONSUMER_RECEIPT_v1'
+            and receipt.get('consumer') == 'MASTER_MONDAY'
+            and receipt.get('status') == 'PASS' and receipt.get('consumption_state') == 'VERIFIED'
+            and receipt.get('verified_evidence') == expected
+            and machine.get('freeze_sha256') == freeze['freeze_sha256']
+            and machine.get('preflight_sha256') == preflight['package_sha256']
+            and machine.get('context_hash') == context['context_hash']
+            and machine.get('package_sha256') == sha({k: v for k, v in machine.items() if k != 'package_sha256'})):
+        raise ValueError('MASTER_MONDAY_FROZEN_CONSUMER_MISMATCH')
+
+
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'));a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--freeze',type=Path,required=True);ap.add_argument('--preflight',type=Path,required=True);ap.add_argument('--context',type=Path,required=True);ap.add_argument('--api-output',type=Path);ap.add_argument('--api-receipt',type=Path);ap.add_argument('--api-status',required=True);ap.add_argument('--output-dir',type=Path,required=True);ap.add_argument('--learning-packet',type=Path,default=Path('research/framework_learning/LATEST_MASTER_MONDAY_LEARNING_PACKET.json'))
+    ap.add_argument('--context-sha256')
+    a=ap.parse_args()
     freeze=load(a.freeze);preflight=load(a.preflight)
     try:
         context=load(a.context)
@@ -470,6 +570,9 @@ def main():
     api=load(a.api_output) if a.api_output and a.api_output.exists() else {};receipt=load(a.api_receipt) if a.api_receipt and a.api_receipt.exists() else {}
     if a.api_status in ('owner_model_budget_hold', 'eligibility_unknown') and ((a.api_output and a.api_output.exists()) or (a.api_receipt and a.api_receipt.exists())):
         raise ValueError('NO_MODEL_CALL_WITH_API_ARTIFACT')
+    expected_evidence = None
+    if a.context_sha256 is not None or a.output_dir.resolve().is_relative_to(Path('research/api_agent/outputs/weekly').resolve()):
+        expected_evidence = verify_frozen_publication(a, freeze, preflight, context, api, receipt)
     learning=load(a.learning_packet) if a.learning_packet.exists() else None
     learning_impact=build_learning_decision_impact(context,learning,receipt,int(freeze['iso_year']),int(freeze['iso_week']),a.api_status)
     no_model_analysis = {'owner_model_budget_hold':'UNAVAILABLE_OWNER_MODEL_BUDGET_HOLD',
@@ -513,6 +616,8 @@ def main():
         '--declared','MASTER_MONDAY_PREFLIGHT_PACKAGE',
     ],check=True)
     machine=load(machine_path)
+    if expected_evidence is not None:
+        verify_frozen_consumer(machine, expected_evidence, freeze, preflight, context)
     consumer_receipt=machine.get('consumer_receipt') if isinstance(machine.get('consumer_receipt'),dict) else {}
     consumer_verified=consumer_receipt.get('consumption_state')=='VERIFIED'
     producer_status='READY' if a.api_status=='success' else 'READY_WITH_API_FAILURE'
