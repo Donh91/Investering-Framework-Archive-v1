@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-29T22:27:32Z",
+  "generated_at_utc": "2026-12-30T11:14:30Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,69 +15,39 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Each workflow has a failure streak of 1, so the supplied data does not show a continuous failure pattern.",
-      "The workflows have different write-target classes (DIRECT_MAIN and BRANCH_ONLY); a common code-path failure is not established.",
-      "No job-step errors, runner details, dependency status, or failure messages are supplied to support a shared-dependency or code-defect diagnosis."
+      "Both workflows show a failure streak of 1; the supplied data does not establish a persistent failure.",
+      "No run logs, failed step names, error messages, or dependency status are supplied to distinguish transient execution noise from a shared dependency failure or code defect.",
+      "The workflows have different latest head SHAs and different write-target classes, so a common cause is not established."
     ],
     "evidence_for": [
-      "Both scheduled workflows have a latest-run failure and each has a recent failure count of 2.",
-      "Both items name the existing writer group framework-main-writer, making it the common next inspection owner.",
-      "Both items already have OBSERVED remediation state; preserve that state and do not create duplicate remediation."
+      "Both workflows have LATEST_RUN_FAILED and recent_failure_count 2.",
+      "Both items name framework-main-writer as the existing writer group, providing a common existing owner for initial inspection.",
+      "Each item already has an OBSERVED remediation state; no new remediation authority is indicated."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Batch as two low-evidence workflow failures for inspection by the existing framework-main-writer owner; the supplied records do not establish a common cause.",
-      "For cycle-navigator-weekly-publication.yml, classify as undetermined, with transient execution noise plausible but unconfirmed; one-run failure streak argues against calling it persistent.",
-      "For shadow-registry-weekly.yml, classify as undetermined, with transient execution noise plausible but unconfirmed; one-run failure streak argues against calling it persistent.",
-      "Missing evidence for both: failed job and step names, error messages, runner/timeout or cancellation details, and relevant dependency outcomes. These are needed to distinguish transient execution noise, dependency failure, and a code-defect candidate."
+      "cycle-navigator-weekly-publication.yml: failure class is undetermined from the supplied summary; transient execution noise is possible, but missing run-step evidence prevents ruling out a dependency issue or code defect. With failure_streak 1, persistence is not established.",
+      "shadow-registry-weekly.yml: failure class is undetermined from the supplied summary; transient execution noise is possible, but missing run-step evidence prevents ruling out a dependency issue or code defect. With failure_streak 1, persistence is not established.",
+      "The two failures can be batched for initial review by the existing framework-main-writer owner, but the available evidence does not justify treating them as one shared incident."
     ],
     "status": "DEGRADED",
-    "summary": "Two scheduled workflow failures are supplied, but no run-level diagnostics. Treat them as separate, unclassified first-pass failures and batch inspection with the existing framework-main-writer owner. Both remediation records remain OBSERVED; no new remediation authority is indicated.",
+    "summary": "Triage is limited by the absence of failed-step and error details. Both latest runs failed, but neither item shows a failure streak above 1. The existing framework-main-writer group should inspect the supplied run records next; preserve both remediation states as OBSERVED.",
     "uncertainties": [
-      "The recent failure counts are 2, but the time window and details of the earlier failures are not provided.",
-      "No evidence identifies whether either run failed from transient infrastructure, a shared dependency, missing evidence, or a code defect.",
-      "The supplied records do not establish whether the two workflows share an underlying failing component."
+      "Whether either failure was caused by a transient runner or service interruption.",
+      "Whether the workflows share a failing dependency or have separate workflow-specific defects.",
+      "The failing job or step and whether the two recent failures correspond to the same underlying issue."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "b8ee75e7f65bdaf06e77d4deb3521b58c0ddd8476b142af2337f200c4eacf0b7",
+  "plan_fingerprint": "2da4945a77379ea027d0475e9fc77a03d89cad041dcacf3d98786a6f5c5022ea",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 2,
     "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 1
+    "sol_6_1_diagnosis_count": 0
   },
-  "sol_6_1_diagnosis": {
-    "evidence_against": [
-      "Cross-workflow clustering is not demonstrated: only one workflow is supplied, clusters is empty, and cluster_id is null. This does not establish that the failure is independent.",
-      "Only the latest head SHA is supplied. The earlier failures cannot yet be attributed to the same revision or error signature.",
-      "No failing-step logs, dependency relationships, concurrency outcomes, or upstream artifact states are supplied; a specific root cause cannot be established.",
-      "The writer_group value is an unevaluated expression, not proof that these runs used a shared writer group or experienced contention."
-    ],
-    "evidence_for": [
-      "provider-budget-readback.yml has a failure streak of 2 and a recent failure count of 3, supporting investigation as a recurring workflow-level incident before treating individual failures separately.",
-      "Latest run 52610781601 is associated with head 8502a84e2bf30380944d29d0fcc87d035fdfd8c5, providing an anchor for revision-based comparison.",
-      "write_target_class is DIRECT_MAIN, and the supplied writer-group expression includes a shared framework-main-writer branch. This makes concurrency and writer interactions relevant diagnostic checks, not established causes.",
-      "existing_remediation is null in the supplied snapshot; no remediation record is available here to reconcile with the recurring failures."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "H1 \u2014 The repeated failures share one recurring failure mechanism. Bounded diagnostic: inspect metadata and first-failure logs for the three reported recent failures, plus the nearest prior successful run if available. Compare head SHA, trigger, failing step, error signature, and required input availability. Matching signatures would support deduplication; distinct signatures would argue for separate incident branches.",
-      "H2 \u2014 A shared revision or upstream dependency explains this workflow's failures and potentially failures elsewhere. Bounded diagnostic: using the observed failed-run times, inspect available health records for workflows at the latest head SHA and any explicitly declared dependencies. Compare first-failure signatures and required artifact/readback states. Do not infer dependency edges from workflow names or cluster by SHA alone.",
-      "H3 \u2014 Writer coordination contributes to the failures. Bounded diagnostic: inspect the evaluated concurrency group, cancellation status, overlapping runs, and any explicit lock or write-conflict messages for the reported failures. Retain this hypothesis only if those records connect coordination events to the failing step.",
-      "Remediation reconciliation \u2014 Before proposing any additional remediation track, perform a read-only lookup of authoritative remediation records for this workflow and any matching failure signature or shared cause. A matching existing record should remain the reference; the supplied null is not evidence that no remediation exists."
-    ],
-    "status": "DEGRADED",
-    "summary": "The evidence supports investigating one recurring workflow incident, not three presumed independent failures. Neither a common root cause nor a cross-workflow cluster is established. Prioritize signature comparison, then shared-head/dependency checks, with writer coordination as a conditional hypothesis. All next steps are bounded, read-only diagnostics; no remediation authority or state change is proposed.",
-    "uncertainties": [
-      "The time window underlying recent_failure_count is unspecified, and earlier run identifiers and head SHAs are absent.",
-      "The scope and completeness of the workflow inventory are unknown; an empty cluster list may reflect missing coverage rather than independence.",
-      "The failed step, error messages, execution triggers, upstream/downstream graph, and last successful baseline are missing.",
-      "openai_enabled is false, but the execution path and failure location are unknown; this flag does not identify the cause.",
-      "Remediation status is unavailable beyond a null field in the snapshot generated at 2026-12-29T22:19:33.441701Z."
-    ]
-  },
+  "sol_6_1_diagnosis": null,
   "source_authority": {
     "codex_ready": "VALID",
     "new_diagnosis_eligible": true,

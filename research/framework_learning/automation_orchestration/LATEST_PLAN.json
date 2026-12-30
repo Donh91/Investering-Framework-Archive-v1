@@ -4,12 +4,12 @@
     "luna_required": true,
     "max_luna_calls_this_run": 1,
     "max_sol_calls_this_run": 1,
-    "sol_6_1_required": true
+    "sol_6_1_required": false
   },
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "b8ee75e7f65bdaf06e77d4deb3521b58c0ddd8476b142af2337f200c4eacf0b7",
+  "fingerprint": "2da4945a77379ea027d0475e9fc77a03d89cad041dcacf3d98786a6f5c5022ea",
   "fleet": {
     "amber_count": 11,
     "green_count": 193,
@@ -18,7 +18,7 @@
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2026-12-29T22:25:39Z",
+  "generated_at_utc": "2026-12-30T11:13:02Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -81,7 +81,12 @@
     },
     {
       "cluster_id": null,
-      "existing_remediation": null,
+      "existing_remediation": {
+        "finding": "REPEATED_CONSECUTIVE_FAILURES",
+        "route": "CODEX_PR",
+        "signature": "0a64107a923e754a6573",
+        "state": "CODEX_READY"
+      },
       "failure_streak": 2,
       "findings": [
         "REPEATED_CONSECUTIVE_FAILURES"
@@ -89,10 +94,10 @@
       "latest_head_sha": "8502a84e2bf30380944d29d0fcc87d035fdfd8c5",
       "latest_run_id": 52610781601,
       "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52610781601",
-      "model_lane": "GPT_6_1_SOL",
+      "model_lane": "NONE",
       "openai_enabled": false,
       "recent_failure_count": 3,
-      "route": "SOL_DIAGNOSIS",
+      "route": "FOLLOW_EXISTING_REMEDIATION",
       "scheduled": false,
       "workflow": "provider-budget-readback.yml",
       "write_target_class": "DIRECT_MAIN",
@@ -126,10 +131,10 @@
   "material_delta": true,
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 2,
     "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
-    "sol_6_1_diagnosis_count": 1
+    "sol_6_1_diagnosis_count": 0
   },
   "source_authority": {
     "codex_ready": "VALID",
