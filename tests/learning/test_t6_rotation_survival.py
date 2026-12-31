@@ -632,5 +632,105 @@ class T6RotationSurvivalTests(unittest.TestCase):
             self.assertEqual(latest["observed_at_utc"], "2026-09-12T01:00:00Z")
 
 
+class T6SamplingTests(unittest.TestCase):
+    def run_cli(self, root, value, level=0.03):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+        from scripts.learning.t6_rotation_survival import main
+
+        with tempfile.TemporaryDirectory() as td:
+            p, c = Path(td) / "packet.json", Path(td) / "cadence.json"
+            p.write_text(json.dumps(value))
+            c.write_text(json.dumps(cadence(level)))
+            out, log = io.StringIO(), io.StringIO()
+            args = ["t6", "--packet", str(p), "--cadence", str(c), "--output-root", str(root)]
+            with patch("sys.argv", args), redirect_stdout(out), redirect_stderr(log):
+                main()
+            self.assertEqual(json.loads(out.getvalue()), json.loads((root / "LATEST.json").read_text()))
+            return json.loads(log.getvalue()) if log.getvalue() else None
+
+    def test_interval_is_not_a_new_first_cross_and_replay_is_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            first = operate(packet(0.029, 0.0), cadence(), root)
+            now = packet(0.031, 0.0002, stamp="2026-09-10T01:00:00Z")
+            audit = self.run_cli(root, now)
+            self.assertEqual(audit["status"], "UP_BETWEEN_READINGS_ONLY")
+            self.assertEqual(audit["from_observation_sha256"], first["observation_sha256"])
+            self.assertEqual(audit["from_utc"], first["observed_at_utc"])
+            self.assertEqual(audit["to_utc"], now["generated_at_utc"])
+            self.assertIsNone(audit["first_cross_at_utc"])
+            self.assertFalse(audit["enrollment_allowed"])
+            latest = json.loads((root / "LATEST.json").read_text())
+            self.assertEqual(audit["to_observation_sha256"], latest["observation_sha256"])
+            self.assertEqual(latest["event"], "NO_ELIGIBLE_FIRST_CROSS")
+            self.assertIsNone(latest["active_sequence_id"])
+            self.assertFalse((root / "STATE.json").exists())
+            self.assertFalse((root / "sequences").exists())
+            before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            self.assertIsNone(self.run_cli(root, now))
+            self.assertEqual(before, {p: p.read_bytes() for p in root.rglob("*") if p.is_file()})
+
+    def test_sampling_is_independent_of_native_enrollment(self):
+        for start, end, delta, level, status, native in (
+            (0.029, 0.030, 0.001, 0.03, "UP_AND_NATIVE_FREEZE", True),
+            (0.029, 0.030, 0.000, 0.03, "UP_BETWEEN_READINGS_ONLY", False),
+            (0.030, 0.031, 0.000, 0.03, "NO_UP_AT_ENDPOINTS", False),
+            (0.031, 0.032, 0.003, 0.03, "NO_UP_AT_ENDPOINTS", True),
+            (0.029, 0.032, 0.000, 0.031, "UNKNOWN", False),
+            (0.029, 0.031, None, 0.03, "UNKNOWN", False),
+        ):
+            with self.subTest(start=start, end=end, delta=delta), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                self.assertEqual(self.run_cli(root, packet(start, 0.0))["status"], "UNKNOWN")
+                audit = self.run_cli(root, packet(end, delta, stamp="2026-09-10T02:00:00Z"), level)
+                self.assertEqual(audit["status"], status)
+                self.assertEqual(audit["event"] == "FIRST_CROSS_FROZEN", native)
+                self.assertFalse(audit["enrollment_allowed"])
+
+    def test_damaged_prior_pointer_still_fails_before_logging(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old = operate(packet(0.029, 0.0), cadence(), root)
+            path = Path(old["observation_path"])
+            row = json.loads(path.read_text())
+            row["current_ethbtc"] = 0.028
+            path.write_text(json.dumps(row))
+            with self.assertRaisesRegex(ValueError, "t6_fresh_latest_pointer_mismatch"):
+                self.run_cli(root, packet(0.031, 0.0001, stamp="2026-09-10T02:00:00Z"))
+            self.assertEqual(len(list((root / "observations").iterdir())), 1)
+
+    def test_original_packets_distinguish_direct_and_between_readings(self):
+        from scripts.learning.t6_rotation_survival import sha
+
+        repo = Path(__file__).resolve().parents[2]
+        runs = repo / "04_MARKET_LEARNING/entry_signals/auto_market_state/runs"
+        obs = repo / "research/framework_memory/rotation_survival_forward_rows/observations"
+        for left, right, expected in (
+            (("2026/10/13/035752_562f52cfc8b9.json", "2026-10-13_20377e619c5d90d010c8.json"),
+             ("2026/10/13/074509_fcc23e903bb3.json", "2026-10-13_891680879b4adfe824db.json"),
+             "UP_AND_NATIVE_FREEZE"),
+            (("2026/11/04/091632_e460fed6eed8.json", "2026-11-04_ee582628eb7c82fbfa03.json"),
+             ("2026/11/05/073729_2d6be4e4563b.json", "2026-11-05_7f0311d6335c49a2f352.json"),
+             "UP_BETWEEN_READINGS_ONLY"),
+            (("2026/12/03/001924_647bf56995e3.json", "2026-12-03_8f91680f0f9851c33b31.json"),
+             ("2026/12/04/001751_c34f0016d59e.json", "2026-12-04_88f3c06ec5aca6e82ead.json"),
+             "UP_BETWEEN_READINGS_ONLY"),
+            (("2026/12/09/061459_1d1f8dc6cff0.json", "2026-12-09_54d38577608631b7548f.json"),
+             ("2026/12/10/161547_7d992684d6fb.json", "2026-12-10_5d8e9bc50a15057351e2.json"),
+             "UP_BETWEEN_READINGS_ONLY"),
+        ):
+            with self.subTest(right=right), tempfile.TemporaryDirectory() as td:
+                for source, recorded in (left, right):
+                    value = json.loads((runs / source).read_text())
+                    original = json.loads((obs / recorded).read_text())
+                    self.assertEqual(sha(value), original["source_packet_sha256"])
+                    audit = self.run_cli(Path(td), value, original["registered_ethbtc_level_read_only"])
+                    self.assertEqual(audit["event"], original["event"])
+                    self.assertEqual(audit["to_observation_sha256"], sha(original))
+                self.assertEqual(audit["status"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()
