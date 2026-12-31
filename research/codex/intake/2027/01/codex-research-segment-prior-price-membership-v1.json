@@ -1,0 +1,76 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-segment-prior-price-membership-v1",
+  "submitted_at_utc": "2026-12-31T23:27:14.398Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "R04 HIST-004C / existing #1596 / original #1352",
+    "source_paths": [
+      "scripts/learning/segment_return_foundation.py",
+      "tests/learning/test_segment_return_foundation.py",
+      "research/decision_economics/LATEST_SEGMENT_RETURN_FOUNDATION.json"
+    ]
+  },
+  "title": "Preserve frozen rank member when its prior price is unavailable",
+  "objective": "Repair only the latent read-side research denominator defect: valid declared prior ID/rank must remain in the frozen rank cohort even when prior price is absent or invalid; withhold that cohort, rather than reporting a complete survivor average. Keep normalized/current raw fallback, sibling cohorts, research-only output and all existing authority unchanged. Link existing #1596/#1352 owner; no competing source writer, no current incident or claim of actual governed segment coverage.",
+  "finding_key": "segment_return_foundation_prior_price_membership_false_complete",
+  "primary_target": "scripts/learning/segment_return_foundation.py",
+  "allowed_change_scope": [
+    "scripts/learning/segment_return_foundation.py",
+    "tests/learning/test_segment_return_foundation.py"
+  ],
+  "evidence": [
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1596#issuecomment-8267524099",
+      "summary": "Exact existing owner handback and complete two-file detached patch SHA256 0e6952ca66f5504c012685fa0b3422e40c78df15397925abdb95c44054586974, 3503 bytes. Native CPython3.12.16 original five red subcases, candidate 7/7 local, independent seven adversarial controls; actual Dec28-29 same-input output and lineage byte-identical. Scope only prior-price membership; duplicate identities/ranks separate."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/1352",
+      "summary": "Original merged rank research foundation and explicit not-DEL authority."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/learning/segment_return_foundation.py",
+      "summary": "Original exact preimage 27f0d9686a15641b0252c4686f492e8b17d6c1d4; detached postimage 3b4bd55d99850996418ce3c786180398c8bdf975."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "tests/learning/test_segment_return_foundation.py",
+      "summary": "Original exact preimage aef55adb31a68d7388a63369eca46577b7baca56; detached postimage abaa428019f388372526b4b97472366441a097ec."
+    }
+  ],
+  "reproduction": "Re-read current main/preimages, existing #1596 scope, active writer and all current claims. Before any source write require actual exclusive ordinary owner acceptance or original authorized assignment. Use exact existing patch from original #1596/8267524099 in isolated local test tree only. In existing fixture, prior rank3 alpha has price10; rank4 delta has invalid/missing prior price and current price4, rank26 beta valid. Old constituent_map drops delta before membership; the old bucket incorrectly reports 1/1 COMPLETE. Candidate preserves declared prior member and returns unavailable. Run existing standard CPython3.12 unittest module tests/learning/test_segment_return_foundation.py (or native repository test command), first verify red regression and exact allowed changes. Do not repair duplicates, taxonomy, source acquisition or other behavior in this candidate.",
+  "acceptance_tests": {
+    "positive": [
+      "Existing complete point-to-point prior membership, current owner/raw fallback, re-rank, missing current price, interval and not-DEL controls pass unchanged.",
+      "Replay identical Dec28→29 owner snapshots/raw payload and confirm complete serialized rank report + lineage bit identity against original (no historical files written); native CI runs actual module and independent exact-head review."
+    ],
+    "negative": [
+      "Prior null, zero, negative, string, boolean and nonfinite numeric prices must preserve declared ID/rank, produce cohort_count2 matched_count1 and explicit missing delta, withhold raw and published rank3-25, leave sibling bucket unchanged and MICROCAPS unavailable.",
+      "Removing the prior membership preservation guard must make the new tests fail on the original code; no survivor-only average, cap-band relabel or fake prior price from current raw data. Duplicate/rank handling is a separate residual and not changed."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "source collection",
+    "governed cap taxonomy",
+    "DEL activation",
+    "historic result rewrite",
+    "workflow changes",
+    "trading",
+    "writer lease or merge gate changes"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Existing #1596/#1352 owner acceptance and exclusive writer confirmed before any code change; only exact two files on normal branch, native CI and independent admissible exact-head review, authorized release, then actual natural producer/current consumer with unchanged historical evidence and explicit research-only DEL=false. If any missing proof, retain HOLD; no automatic Codex start, no self CODEX_READY, no extra paid use."
+}
