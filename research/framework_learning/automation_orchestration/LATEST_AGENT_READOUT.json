@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-31T11:32:48Z",
+  "generated_at_utc": "2026-12-31T12:44:17Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,34 +15,34 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Both items have a failure streak of 1, so the supplied data does not show consecutive failures.",
-      "The workflows differ and have different write-target classes; the data does not establish a shared dependency or common code defect.",
-      "No job, step, exit-code, runner, or dependency details are supplied to identify a specific cause."
+      "Each workflow has a failure_streak of 1, so the supplied data does not show consecutive failures.",
+      "No step logs, error messages, exit codes, or dependency-health details are supplied to distinguish transient execution noise from a dependency failure or code defect.",
+      "The workflows have different write-target classes (DIRECT_MAIN and BRANCH_ONLY); the shared writer_group alone does not establish a common cause."
     ],
     "evidence_for": [
-      "Both scheduled workflows report LATEST_RUN_FAILED, and each has a recent_failure_count of 2.",
-      "Each item already has an OBSERVED remediation record; preserve that state and do not create duplicate remediation authority.",
-      "The supplied existing owner for both items is framework-main-writer."
+      "Both scheduled workflows have LATEST_RUN_FAILED and recent_failure_count of 2, indicating failures have recurred recently.",
+      "Both items identify the existing writer_group as framework-main-writer.",
+      "Both already have remediation records in OBSERVED state with route OBSERVE."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "cycle-navigator-weekly-publication.yml: execution failure of unknown cause. A transient failure is plausible given failure_streak=1, but recent_failure_count=2 means recurrence in the recent window cannot be ruled out. Evidence is insufficient to distinguish transient runner noise, dependency failure, or a code-defect candidate.",
-      "shadow-registry-weekly.yml: execution failure of unknown cause. A transient failure is plausible given failure_streak=1, but recent_failure_count=2 means recurrence in the recent window cannot be ruled out. Evidence is insufficient to distinguish transient runner noise, dependency failure, or a code-defect candidate.",
-      "No shared cause is established by the supplied data; the common owner alone does not demonstrate a shared dependency."
+      "cycle-navigator-weekly-publication.yml: failure class is undetermined from the supplied evidence. Recent recurrence makes a transient execution issue possible, but there is not enough evidence to rule out a dependency failure or code defect. Existing owner to inspect next: framework-main-writer.",
+      "shadow-registry-weekly.yml: failure class is undetermined from the supplied evidence. Recent recurrence makes a transient execution issue possible, but there is not enough evidence to rule out a dependency failure or code defect. Existing owner to inspect next: framework-main-writer.",
+      "Batch the two failures for initial inspection by the existing framework-main-writer owner, while treating a shared cause as unconfirmed."
     ],
     "status": "DEGRADED",
-    "summary": "First-pass triage only: both scheduled workflows failed, but supplied health metadata is insufficient to identify root cause. Keep both existing remediation records OBSERVED. Have the existing framework-main-writer owner inspect the failed run jobs and step logs for each workflow; do not infer a shared defect or dependency.",
+    "summary": "Two scheduled workflows have recent failures, but each has only a one-run failure streak and no diagnostic details were supplied. Classify both as unresolved execution failures; transient noise, shared dependency failure, and code defects remain unverified. Existing remediation is OBSERVED for both, so no new remediation authority is indicated.",
     "uncertainties": [
-      "The failed job and step, error text, exit code, runner status, and any dependency/API response are not provided.",
-      "The meaning and time window of recent_failure_count are not specified.",
-      "openai_enabled=false is supplied, but there is no evidence linking it to either failure."
+      "Failure logs, failed job or step names, exit codes, and error messages are absent.",
+      "Dependency availability and whether both failures share a cause are unknown.",
+      "The supplied data does not establish whether the recurring failures are transient or persistent."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "8162ef95f501709c05ef360738692616d06e6b07e9a3de8c6b3367b69117f2ad",
+  "plan_fingerprint": "9b393f241766c03bde4aafa325defb772930d3651b66e8078a51630dc993b4da",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
+    "existing_remediation_count": 0,
     "luna_triage_count": 2,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
@@ -53,5 +53,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-30T22:17:39.681128Z"
+  "source_health_generated_at_utc": "2026-12-31T12:35:32.878726Z"
 }
