@@ -1,0 +1,92 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-cn-table-centre-labels-v1",
+  "submitted_at_utc": "2026-12-30T16:53:42Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "#1593 / #1516 CN seven-day readable output",
+    "source_paths": [
+      "scripts/cycle_navigator/weekly_offline_issuer.py",
+      "tests/cycle_navigator/test_weekly_offline_issuer.py",
+      "05_CYCLE_NAVIGATOR/weekly/2026/W51/CYCLE_NAVIGATOR_READABLE.md",
+      "05_CYCLE_NAVIGATOR/weekly/2026/W52/CYCLE_NAVIGATOR_READABLE.md"
+    ]
+  },
+  "title": "Match the seven daily Sequence cells to each asset's already frozen centres",
+  "objective": "Limit the repair to display in the existing offline seven-day markdown table. Replace the unqualified BTC-only tag and forced first-day decline with separately named BTC and ETH changes in the displayed expected closes. Use the existing completed source close for day one and the preceding displayed centre for later days. Allow unchanged values. Label the reference explicitly. These are differences between existing scenario values only. Keep the forecast, model, prior-week narrative, projections, all machine decisions, price and scoring fields unchanged. Stop if that display requires new authority or broader contract changes. Serialize with the existing #2567 owner before any future code edit.",
+  "finding_key": "CN_WEEKLY_OFFLINE_MARKDOWN_SEQUENCE_D1_FORCED_DOWN_BTC_ONLY_V1",
+  "primary_target": "scripts/cycle_navigator/weekly_offline_issuer.py",
+  "allowed_change_scope": [
+    "scripts/cycle_navigator/weekly_offline_issuer.py",
+    "tests/cycle_navigator/test_weekly_offline_issuer.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "2dedf388f2987d122db0dcd5d7a0836f27c410e3",
+      "summary": "Audit pin. All 76 open PR file sets checked. #2567 holds separate neutral 14-day work in the same file. #2554 covers strategic proof. #2587 covers source delivery. The #1593 expected-path consumer, W44 bridge a369f29837aa0a0c3c82 and failed workflow 85d1da8fb1762b6310ab have distinct symptoms and gates. This submission changes none of those paths."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/cycle_navigator/weekly_offline_issuer.py",
+      "summary": "Blob 20bd5cd006ba0595ec3e765e3c3a2adc4bcaf183. build_offline_value constructs independent centres. Line 993 uses i as a condition, forcing DOWN/RETEST at zero. Later cells only use BTC. Both markdown outputs share this generator."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/49275687744",
+      "summary": "Successful attempt 1 from 7d2bd075a62e57a89bfac5db79c858001b10cb96. Read the W50 pack at this original parent. Its digest matches W51 range_benchmark_freeze.sources. The later W50 pack has different bytes."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "05_CYCLE_NAVIGATOR/weekly/2026/W51/CYCLE_NAVIGATOR_READABLE.md",
+      "summary": "527847b276b983bde88063f1fc0117908433662c. Blob ed27a16720bb10f4982ba4d5497173674206e1d3. Day one expected closes 47767.81 and 1475.00 exceed both completed-week closes 47601.21 and 1469.86. Sequence says DOWN/RETEST. Same text in X_READY and both embedded machine fields. External publication unknown."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/50754626506",
+      "summary": "Successful attempt 1 from 76f20a8bc59bafa9b3c19896aa35b7be8994d562. Source SHA256 c9e44b725278a565a45c0ba96cdfceac2189e2de6254a66eaf4574a03898d9e8 matches W52 manifest."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "05_CYCLE_NAVIGATOR/weekly/2026/W52/CYCLE_NAVIGATOR_READABLE.md",
+      "summary": "cbee44ec9828ab7e70e35db785f860aa7efea499. Blob 4513e63f5af8982d2913471d01b0ac54a75cd428. All seven centre steps disagree between the assets. The single tag follows BTC throughout. W49 and W50 are concordant controls. No realized prices used."
+    },
+    {
+      "kind": "TEST",
+      "ref": "tests/cycle_navigator/test_weekly_offline_issuer.py",
+      "summary": "Blob 3755cd2931018baa1d31753dcd1226ae17941dd2. OfflineIssuerTest checks points and date presence. The existing fixture has two falling assets. Include both-positive and opposing cases plus unchanged rounded values."
+    }
+  ],
+  "reproduction": "Read each first publication and its Git parent for 2026 W49 through W52. Bind the parent prior-week pack to the matching SOURCE_MANIFEST source by digest. Verify both anchor_close fields. Compare READABLE, X_READY and the machine package copies, and validate dates and both centres against the frozen daily_price_path. For each asset compare day one to its source close and each later centre to the preceding centre. Of 28 table rows one unconditionally points down against two rising centres and seven have opposing signs. A single label cannot describe both. No realized data, score or trading claim.",
+  "acceptance_tests": {
+    "positive": [
+      "Start with a failing native regression in OfflineIssuerTest using the existing fixture and opposite and joint increases. Cover W51 and W52 symptoms and both-decline controls. Test equal rounded centres as FLAT. Use the already bound close for each asset. The header must identify changes in scenario centres and the day-one reference. Show explicit asset names for all seven rows in both markdown fields.",
+      "Check equality of all non-table text including the calibration section and all other build_offline_value outputs, especially canonical forecast bytes, projected decisions, authority, translations and risk clock. Allow only the table heading and seven last cells plus ordinary downstream content digests to differ. Run python -m unittest tests.cycle_navigator.test_weekly_offline_issuer and existing CN validation and CI. Record counts and exits."
+    ],
+    "negative": [
+      "Mutate the day-one branch back to a forced decline, use BTC for ETH, use the prior week open, swap assets, use last day as day-one reference, treat equality as negative, or diverge the two outputs. Each mutation must be caught. Invalid or missing source must stay blocked. Check the original discontinuous-week, quote, timing and prior-score guards.",
+      "Reject changes to stored originals, prior-week prose, official direction, inputs, paths, bands, strategy, translations, weekly publication and scoring. No new data calls, schedules, backfills or external post. Respect #2567 writer ownership and verify fresh readiness before implementation."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "historical artifacts",
+    "forecast or scoring changes",
+    "source acquisition",
+    "workflow changes",
+    "new writers",
+    "provider calls",
+    "trading"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "NEXT_NATURAL_OFFLINE_CN_BOTH_MARKDOWN_TABLES_MATCH_BOUND_ANCHORS_AND_ALL_FROZEN_CENTRES_WITH_FORECAST_PARITY"
+}
