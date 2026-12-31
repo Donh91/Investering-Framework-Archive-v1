@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-31T12:44:17Z",
+  "generated_at_utc": "2026-12-31T22:12:27Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -13,31 +13,7 @@
     "no_market_or_portfolio_authority": true,
     "no_repository_write_authority_for_models": true
   },
-  "luna_triage": {
-    "evidence_against": [
-      "Each workflow has a failure_streak of 1, so the supplied data does not show consecutive failures.",
-      "No step logs, error messages, exit codes, or dependency-health details are supplied to distinguish transient execution noise from a dependency failure or code defect.",
-      "The workflows have different write-target classes (DIRECT_MAIN and BRANCH_ONLY); the shared writer_group alone does not establish a common cause."
-    ],
-    "evidence_for": [
-      "Both scheduled workflows have LATEST_RUN_FAILED and recent_failure_count of 2, indicating failures have recurred recently.",
-      "Both items identify the existing writer_group as framework-main-writer.",
-      "Both already have remediation records in OBSERVED state with route OBSERVE."
-    ],
-    "forecast_candidates": [],
-    "hypotheses": [
-      "cycle-navigator-weekly-publication.yml: failure class is undetermined from the supplied evidence. Recent recurrence makes a transient execution issue possible, but there is not enough evidence to rule out a dependency failure or code defect. Existing owner to inspect next: framework-main-writer.",
-      "shadow-registry-weekly.yml: failure class is undetermined from the supplied evidence. Recent recurrence makes a transient execution issue possible, but there is not enough evidence to rule out a dependency failure or code defect. Existing owner to inspect next: framework-main-writer.",
-      "Batch the two failures for initial inspection by the existing framework-main-writer owner, while treating a shared cause as unconfirmed."
-    ],
-    "status": "DEGRADED",
-    "summary": "Two scheduled workflows have recent failures, but each has only a one-run failure streak and no diagnostic details were supplied. Classify both as unresolved execution failures; transient noise, shared dependency failure, and code defects remain unverified. Existing remediation is OBSERVED for both, so no new remediation authority is indicated.",
-    "uncertainties": [
-      "Failure logs, failed job or step names, exit codes, and error messages are absent.",
-      "Dependency availability and whether both failures share a cause are unknown.",
-      "The supplied data does not establish whether the recurring failures are transient or persistent."
-    ]
-  },
+  "luna_triage": null,
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
   "plan_fingerprint": "9b393f241766c03bde4aafa325defb772930d3651b66e8078a51630dc993b4da",
   "routing_summary": {
@@ -53,5 +29,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-31T12:35:32.878726Z"
+  "source_health_generated_at_utc": "2026-12-31T22:02:21.011268Z"
 }
