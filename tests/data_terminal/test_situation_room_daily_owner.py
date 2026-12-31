@@ -394,6 +394,35 @@ class SituationRoomOwnerTests(unittest.TestCase):
         self.assertEqual(receipt["retrieval_end_utc"], "2026-11-04T15:26:53Z")
         self.assertEqual(receipt["status"], "PASS")
 
+    def test_http_error_keeps_its_status_code_in_the_failed_receipt(self):
+        # SEC has failed as HTTPError with http_status null since 2026-11-28; the
+        # code is what tells a refused client (403) from rate limiting or outage.
+        from urllib.error import HTTPError
+
+        def refuse(req, timeout=15):
+            raise HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+        with patch.object(owner, "urlopen", refuse):
+            failed = owner.fetch("https://p1.test/news")
+        receipt = failed.receipt("P1", "PRIMARY")
+        self.assertEqual(receipt["status"], "FAIL")
+        self.assertEqual(receipt["error_class"], "HTTPError")
+        self.assertEqual(receipt["http_status"], 403)
+        self.assertEqual(failed.body, b"")
+
+    def test_network_error_without_a_response_keeps_http_status_null(self):
+        from urllib.error import URLError
+
+        def unreachable(req, timeout=15):
+            raise URLError("connection refused")
+
+        with patch.object(owner, "urlopen", unreachable):
+            failed = owner.fetch("https://p1.test/news")
+        receipt = failed.receipt("P1", "PRIMARY")
+        self.assertEqual(receipt["status"], "FAIL")
+        self.assertEqual(receipt["error_class"], "URLError")
+        self.assertIsNone(receipt["http_status"])
+
 
 if __name__ == "__main__":
     unittest.main()

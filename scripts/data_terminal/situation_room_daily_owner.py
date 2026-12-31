@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 
@@ -142,7 +143,10 @@ def fetch(url: str, timeout: int = 15) -> FetchResult:
             body = response.read(2_000_000)
             return FetchResult(url, "PASS", getattr(response, "status", 200), stamp, body, None, utc_now())
     except Exception as exc:  # network/source failures are evidence states, never no-event
-        return FetchResult(url, "FAIL", None, stamp, b"", type(exc).__name__, utc_now())
+        # An HTTPError is a real response: keep its code so a refused client (403),
+        # rate limiting (429) and an outage (5xx) stay distinguishable. Still FAIL.
+        code = exc.code if isinstance(exc, HTTPError) and isinstance(exc.code, int) else None
+        return FetchResult(url, "FAIL", code, stamp, b"", type(exc).__name__, utc_now())
 
 
 def parse_page(body: bytes) -> PageParser:
