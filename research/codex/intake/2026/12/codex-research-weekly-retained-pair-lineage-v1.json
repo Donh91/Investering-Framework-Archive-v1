@@ -1,0 +1,96 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-weekly-retained-pair-lineage-v1",
+  "submitted_at_utc": "2026-12-30T16:16:36Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "Weekly evidence readback for #386 and #387",
+    "source_paths": [
+      "scripts/daily_capture/build_weekly_calibration.py",
+      "scripts/daily_capture/build_hourly_sequence.py",
+      "03_DAILY_CAPTURE_LOGS/weekly/2026/W46.json",
+      "03_DAILY_CAPTURE_LOGS/weekly/2026/W46/WEEKLY_HOURLY_ENRICHED.csv"
+    ]
+  },
+  "title": "Expose when a reported hourly change conflicts with the adjacent retained levels in weekly evidence",
+  "objective": "Close a weekly observability gap only. The existing summary counts source-reported directions even where the retained consecutive levels imply another direction. Show the difference in a passive, clearly separate weekly diagnostic in the existing evidence producer. Preserve the observed vintage and all original counts, including unavailable states. Never silently rebase, replace or invalidate either observation. Interpret neither series as a correction. Stop for owner review if any contract would require a change in gates, readiness, historical output, production source, schema authority or decisions.",
+  "finding_key": "WEEKLY_SOURCE_REPORTED_ONE_HOUR_CHANGE_VS_RETAINED_LEVELS_UNOBSERVED_V1",
+  "primary_target": "scripts/daily_capture/build_weekly_calibration.py",
+  "allowed_change_scope": [
+    "scripts/daily_capture/build_weekly_calibration.py",
+    "tests/daily_capture/test_daily_capture_pipeline.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "9172f8081a4b46fa35547f12a717801a901e3351",
+      "summary": "Source and evidence pin. 75 open PRs checked. b53fa52dc306023f3a12 and eb484eb56d9d714de993 resolved different ingestion and coverage defects. fcc1788f4f8ef1d1e330 retained existing observations. Keep f0ef21b76a5f9440135a separate, its OKX value unit work concerns another field. No active equivalent signature seen."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/daily_capture/build_weekly_calibration.py",
+      "summary": "Blob b1f5349847d4ef9e3e0446db4387baaf80a83fa8 at both W46 freeze and audit. enrich_rows keeps one-hour changes but calculates longer horizons from retained pairs. hourly_sequence_summary counts stored states. Neither gap nor ingestion diagnostics tests consistency between those two measurement bases."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/daily_capture/build_hourly_sequence.py",
+      "summary": "Read-only context. 4a3bd2d824af6eb6586b86a4b998a1d322b02e55 now and ffef9352e8e2721c6970d9ef6a21227a0ee9307a at the November example. build_rows computes in the incoming batch before merge_rows preserves the old row on equal quality. The existing derived_quality checks within a row only. A difference in vintage is possible. Its exact upstream cause is unknown."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/43273210169",
+      "summary": "Successful hourly run. Commit ea4a0bf5341ca484542c00ad7a020174ab2b990d retained the 12 Nov 12Z open from acce7bd50f1814934ce379da0b232364f4f86692 and first added 13Z at 17:49:01Z. No availability at the nominal close implied."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "03_DAILY_CAPTURE_LOGS/hourly/superseded/8d7c108c63c266fd4972526fef2f658178ee9f99c38204f6a52a291c3de86fcf.json",
+      "summary": "PASS and PASS, EQUAL_QUALITY_EXISTING_WINS at 12Z. A hash of an incoming row cannot recover its original levels or establish vendor revision."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/43832016955",
+      "summary": "Scheduled weekly freeze succeeded. 4cf848b240aadf0737248f69e09b2941e064a1ce produced W46.json blob 3d13f097ac42cf0e9aee6446a9cba4e303c50236, unchanged at the audit pin. Hourly coverage 100 percent, no ingestion errors, 45 BTC PRICE_DOWN_OI_DOWN and 53 PRICE_DOWN_OI_UP."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "03_DAILY_CAPTURE_LOGS/weekly/2026/W46/WEEKLY_HOURLY_ENRICHED.csv",
+      "summary": "ef970f22c08fa5ea6c0494f1ad1493ce7b2357a7. 2026-11-12 12Z to 13Z BTC open_interest 3616751.22 to 3617909.23 implies +0.0320179611 percent. Reported change -0.0628227818053 percent and PRICE_DOWN_OI_DOWN. Pair-implied sensitivity is 44 and 54 with the other states held fixed. No revision of those facts."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "research/framework_memory/edge001_tsunami_features/LATEST.json",
+      "summary": "Separate collection-only reader at audit pin 63df22ac6482536347241a4b0d20d01b86968592. December differences with no direction flip reached TSUF-d5c8859f298ff3c3 and TSUF-56d99eccc5b49127. Neither scored nor joined outcomes. No such row found there for the W46 sign inversion. This reader is outside scope."
+    }
+  ],
+  "reproduction": "At the pinned audit commit read W32 through W53 JSON and WEEKLY_HOURLY_ENRICHED.csv including partial ends. Reproduce the original per-asset direction and state counts first. Inside each file compare consecutive exact UTC hours only. Compare the three reported spot returns with 100*(close_now/close_prev-1) and the two reported OI changes with the corresponding open_interest levels, never open_interest_value. No bridging weeks. Using 1e-7 percentage points as a numerical audit tolerance on this snapshot, 3402 rows yield 16900 comparisons, 205 differences, 11 flat vs nonflat ETHBTC changes and one strictly opposite BTC OI sign. W52 is a clean 168-hour control. W46 is the failing observability example. Do not equate unequal source_window_end with an error or use it as publication time.",
+  "acceptance_tests": {
+    "positive": [
+      "Red first in DailyCapturePipelineTests. Use the existing offline weekly subprocess fixture and assert the emitted diagnostics identify W46 asset, timestamps, level basis, reported and pair signs without altering the observed counts. Prove a matching pair with different capture windows and a genuinely flat pair remain consistent. Cover a disagreement without direction change and flat versus moving separately. Confirm provenance and all prior readiness, count, gap, authority, history and forecast fields are unchanged. Keep existing consumers byte-compatible apart from an explicitly additive passive diagnostic where permitted.",
+      "Use the standard library only. Bind exact UTC pairs and original levels. Keep first hour and unavailable evidence separate and count compared denominators. Demonstrate a clean W52 control and W46 disagreement. Execute python -m unittest tests.daily_capture.test_daily_capture_pipeline plus python -m pytest -q tests/daily_capture/test_audit_weekly_ingestion.py and existing CI. Record actual test counts and exits."
+    ],
+    "negative": [
+      "Refuse comparison across missing, nonconsecutive, duplicate or reversed stamps and incompatible source identities. Missing, invalid, nonfinite or nonpositive levels and unavailable changes must stay unknown. Never turn UNAVAILABLE into a resolved state, replace direct ETHBTC with a ratio, use USD or base value as contract level, or infer a discarded raw observation from a change.",
+      "Mutate away the adjacency guard, swap the OI field and suppress the diagnostic independently. Show each targeted test fails against its mutant. No additional read of prior weeks, provider call, new writer, auto repair, alert, action or change to the hourly retention decision. Do not add a silent failure to any old contract or leak raw restricted values."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "history and source rewrites",
+    "hourly producer and retention policy",
+    "readiness or score changes",
+    "workflow edits",
+    "new data providers or calls",
+    "trading"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "WEEKLY_RETAINED_PAIR_DIAGNOSTIC_BOUND_TO_NEXT_NATURAL_WEEKLY_PACK_WITH_UNCHANGED_SOURCE_COUNTS_AND_AUTHORITY"
+}
