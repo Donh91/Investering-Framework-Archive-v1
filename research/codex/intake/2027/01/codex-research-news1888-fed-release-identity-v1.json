@@ -1,0 +1,90 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-news1888-fed-release-identity-v1",
+  "submitted_at_utc": "2027-01-01T22:52:33.281Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "News Intelligence NI-G0/G1/G2, original #1888 and #1563",
+    "source_paths": [
+      "scripts/data_terminal/situation_room_daily_owner.py",
+      "tests/data_terminal/test_situation_room_daily_owner.py",
+      "scripts/data_terminal/situation_room_static_daily_adapter.py",
+      ".github/workflows/situation-room-daily-static.yml"
+    ]
+  },
+  "title": "Recognize and distinguish dated Federal Reserve policy releases in the existing news owner",
+  "finding_key": "NEWS1888_FED_MINUTES_MISSING_AND_IDENTICAL_STATEMENT_FAMILIES",
+  "primary_target": "scripts/data_terminal/situation_room_daily_owner.py",
+  "objective": "Repair the existing FEDERAL_RESERVE extraction path only. Permit bounded discovery of actual release links via the same official general and FOMC year indexes. Never treat a listing as event evidence. Check explicit Fed release metadata and distinguish successive identical-title statements while retaining document-level and simultaneous-release grouping. Incomplete evidence must remain unknown. Serialize with #2494 and #2501 on shared files. Recheck base after either moves. No additional feed, scheduler, access entitlement or authority.",
+  "allowed_change_scope": [
+    "scripts/data_terminal/situation_room_daily_owner.py",
+    "tests/data_terminal/test_situation_room_daily_owner.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "69809ee86d3cc2ad404f55622a4285e2a75c8dc1",
+      "summary": "Inspected owner blob e633b0e04677711657f5e54e2f9786e2f90842ae also present on the real 31 Dec scheduled job head."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52989031400/job/164066637080",
+      "summary": "Scheduled discovery succeeded. 30 pre-existing tests ran. The matching dated run was SRDO_771e4b3d8fad2ebb."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/69809ee86d3cc2ad404f55622a4285e2a75c8dc1/03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/2026/12/2026-12-31.json",
+      "summary": "6/6 primary fetches. Fed landing PASS after publication but no corresponding detail receipt or verified event. No historical HTML body available to attribute the miss to one cause."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1888#issuecomment-8292889635",
+      "summary": "Retrospective reference and bounded counterexamples, no retroactive admission."
+    },
+    {
+      "kind": "OTHER",
+      "ref": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261230a.htm",
+      "summary": "30 Dec release at 14:00 EST covers the earlier meeting. Distinguish publication from meeting date."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/69809ee86d3cc2ad404f55622a4285e2a75c8dc1/scripts/data_terminal/situation_room_daily_owner.py#L210-L285",
+      "summary": "Same-title family preimage and keyword selection share the FEDERAL_RESERVE detail path."
+    }
+  ],
+  "reproduction": "Use synthetic local fixtures under tests/data_terminal with HTTP mocked. Present the official minutes title from the 30 Dec detail plus its monetary20261230a.htm URL to candidate_links. No current keyword match. In a separate fixture compare family_key for the identical statement titles on monetary20261028a.htm and monetary20261209a.htm. They collide. Existing write_outputs treats a seen family as ineligible for a fresh intake. Check the two dated indexes as discovery only. Do not fetch or copy Blockscan.",
+  "acceptance_tests": {
+    "positive": [
+      "First freeze the failing fixtures, then pass the existing daily owner and static adapter tests. Only bounded relevant year links on www.federalreserve.gov may lead to detail requests. Deduplicate duplicate links across indexes, enforce request bounds and use the prior year on Jan 1 where required.",
+      "Retrospective 2026 fixture should represent 8 minutes, 8 decisions, 4 projection releases and 16 distinct release windows. Distinct decision dates survive same-title deduplication, simultaneous projections do not inflate independent sample size. Same document repeat is idempotent.",
+      "With explicit 2pm ET release header and matching official publication date, 30 Dec 2026 EST maps to 19:00Z, 7 Oct 2026 EDT to 18:00Z. Keep genuine local retrieval end and independent consumer use separate."
+    ],
+    "negative": [
+      "No extra event from an index, wrong host, redirect off host, unrelated link, empty or failed parser, future or discordant date, ambiguous timezone, stale response, duplicate or navigation loop. Do not infer publication time from URL, meeting date or midnight. Never promote prior-day date-only news.",
+      "Preserve unknown first-known, correction, withdrawal and changed same-URL material as review-only absent independent version proof. Do not mint new opportunities from old ledger families after rollout. Verify guard-removal sensitivity for host, clock and episode key.",
+      "Keep other sources, raw data authority, noncanonical role and original consumers unchanged. Headlines alone never qualify for scoring. If source authority or version semantics must change, stop for original-owner review."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "workflow schedule or trigger changes",
+    "new source or provider",
+    "historical artifact rewrite",
+    "generic owner semantics",
+    "self-merge",
+    "automated Blockscan access",
+    "paid calls",
+    "news or score promotion",
+    "rewriting previously emitted IDs"
+  ],
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Require native regression tests, independent review, next natural scheduled detailed receipt and same-version consumer readback. Track actual recall on later eligible releases independently of fetch success. Never backfill predictive evidence."
+}
