@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from scripts.cycle_navigator.daily_price_journey import CONTRACT, COPY_CONTRACT, validate_daily_path, validated_public_copy, daily_path_issue_summary, DAILY_RANGE_CONTRACT, validate_daily_range_plan, daily_range_plan_schema, daily_product_acceptance
-from scripts.cycle_navigator.build_public_live_precision import daily_observations
+from scripts.cycle_navigator.build_public_live_precision import LEDGER, daily_observations, load_range_rows
 
 
 def forecast():
@@ -208,3 +212,40 @@ def test_daily_product_rejects_mismatched_original_bounds_per_asset(asset, field
     assert fail['assets'][other]['status'] == 'COMPLETE'
     assert freeze['daily_price_path'] == original['daily_price_path']
     assert daily_product_acceptance(original, 2026, 41, issued_at)['status'] == 'COMPLETE'
+
+
+class OriginalRangeLedgerIdentityTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.path = self.root / LEDGER
+        self.path.parent.mkdir(parents=True)
+        self.rows = [
+            {"public_issue_number": 38, "forecast_week": "2026-W51",
+             "asset": asset, "window": window, "forecast_low": 10, "forecast_high": 20}
+            for asset in ("BTC", "ETH")
+            for window in ("day_1_2", "day_3_4", "day_5_7")
+        ]
+
+    def write(self, rows):
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def test_exact_or_conflicting_duplicate_issued_range_is_not_selectable(self):
+        for duplicate in (self.rows[0], {**self.rows[0], "forecast_low": 15}):
+            for rows in ([duplicate, *self.rows], [*self.rows, duplicate]):
+                with self.subTest(duplicate=duplicate, first=rows[0] == duplicate):
+                    self.write(rows)
+                    with self.assertRaisesRegex(SystemExit, "public_live_precision_range_ledger_duplicate"):
+                        load_range_rows(self.root, 38, "2026-W51")
+
+    def test_other_issue_and_weekly_records_do_not_change_exact_six_rows(self):
+        self.write([*self.rows, {**self.rows[0], "window": "weekly"},
+                    {**self.rows[0], "public_issue_number": 37},
+                    {**self.rows[0], "forecast_week": "2026-W50"}])
+        self.assertEqual(load_range_rows(self.root, 38, "2026-W51"), self.rows)
+
+    def test_missing_original_window_is_still_rejected(self):
+        self.write(self.rows[:-1])
+        with self.assertRaisesRegex(SystemExit, "public_live_precision_range_ledger_incomplete"):
+            load_range_rows(self.root, 38, "2026-W51")

@@ -529,3 +529,33 @@ SOURCE_ROW_COUNTED_AS_OUTCOME_ROW: FORBIDDEN
 LOW_LINEAR_CORRELATION_COUNTED_AS_INDEPENDENCE: FORBIDDEN
 ALIGNED_SENSOR_COUNT_COUNTED_AS_UNIQUE_CONFIRMATION: FORBIDDEN
 ```
+
+## Rolling14 daily width observation, supplemental to T14, CN and #1553
+
+```yaml
+test_id: ROLLING14_WIDTH_OBSERVATION_V1
+status: PASSIVE_DESCRIPTIVE_ONLY
+question: Does a prior daily volatility observation reduce native interval loss and boundary error without reducing path coverage?
+owner: Official Compass Rolling14 research, research/pullback_forensics/daily_shadow.py
+start_time: first immutable daily Rolling14 report on main containing this version after registration
+required_fields: [generated_at_utc, fingerprints, first_main_commit_clock, original_issued_at, verified_matured_owner_outcome]
+rows_total: 0_AT_REGISTRATION
+valid_source_rows: 0_AT_REGISTRATION
+valid_outcome_rows: 0_AT_REGISTRATION
+divergence_days: 0_AT_REGISTRATION
+benchmark: same issued centre and band, 90 percent of width, RV7h, RV30, Deribit public volatility index
+blocked_by: [NO_PRIOR_MATCHING_INPUT, SOURCE_DRIFT, UNVERIFIED_OR_IMMATURE_OWNER_OUTCOME]
+next_review: after eight closed weeks and 100 distinct paired target asset-days at earliest
+promotion_condition: none
+kill_condition: abstain on leakage, changed prior receipt or missing validation. Suspend on any authority change.
+```
+
+This is a repeated diagnostic inside daily Rolling14, never another forecast, experiment dispatch, score ledger or decision input. The T14 block and its registration binding above remain unchanged. Its retrospective interval breakdown uses only already admitted, matured T14 scores, validator and registered Challenger A scorer. No value is sent to any other decision or scoring system. CN uses the prior two completed ISO weeks, matching original weekly self-calibration input hashes only. T14 uses targets ending within 14 days. The overlapping reports must never be added together. Existing owner results, thresholds, display, portfolio and test conclusions remain unchanged.
+
+On the daily reporting clock, use the preceding whole UTC hour boundary minus one hour. Commit only fingerprints of public hourly DVOL and price controls. RV7h and RV30 use the #2550 annualized RMS of 168 hourly and 30 daily log returns. At analysis require unchanged inputs from a single-introduction main report committed strictly before issuance, with bar age at most 30 hours. No missing-value replacement. This slower daily cadence is distinct from historical hourly replay. Neither Git nor collector timestamps prove first provider availability or screen delivery.
+
+Hold the midpoint fixed. Average the original halfwidth with P0 × annual volatility × sqrt(hours from issue to target close / 8760). Use T14 snapshot P0 or the precommitted spot for CN, normalizing by T14 P0 or CN prior week close. Compare on identical rows, with a second separately paired price-only panel. Use original alpha 0.5 for T14 and 0.2 for CN. Average per asset and target date before pooling. Separate close and full path coverage, breach returning inside, width and mean absolute boundary error. Hours bins are right-closed at 12, 24, 72, 168 and 336. No winner selection, tuning, claim or automatic promotion.
+
+Radar is a separate ex-post sensitivity within the existing timebox. First source-qualified issue per UTC 12h block, greedily drop overlap per horizon before looking at outcomes. Compare the original review band to its 5 percent price control and review with decreasing consecutive 6h BTC returns (#2550, extra hour lag). On a second common sample requiring both precommitted BTC inputs, compare review restricted to DVOL above RV30 against unrestricted review and the same price control. Report missed events, false alerts and median lead. Archive and public pilot coverage are metadata only. No private, Round 3 or substitute inputs.
+
+Additional archive coverage only. Reuse Rebound Quality v0 on the latest 168 whole UTC hours, including exclusions. For each existing 6h, 12h and 24h grouping report the number of episodes and availability of 6h, 24h, 72h follow-up from the first candidate in that group. These are rolling, overlapping hindsight counts. No new event ledger, unique-episode claim, success rate or directional model. Show the existing entry ledger's activation and maturity counts separately from readiness.

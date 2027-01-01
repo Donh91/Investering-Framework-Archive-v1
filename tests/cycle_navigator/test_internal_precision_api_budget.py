@@ -764,7 +764,7 @@ class W46SameMondayInternalPrecisionAmendmentTests(unittest.TestCase):
         # explicit later missing-history gate proves the W46 import/guard ran.
         ptr = self.repo / "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json"
         ptr.write_text(json.dumps({
-            "iso_year": 2026, "iso_week": 46, "completed_source_week": 45,
+            "iso_year": 2026, "iso_week": 46, "completed_source_year": 2026, "completed_source_week": 45,
             "issue_number": 34,
             "week_dir": "05_CYCLE_NAVIGATOR/weekly/2026/W46",
         }))
@@ -785,6 +785,92 @@ class W46SameMondayInternalPrecisionAmendmentTests(unittest.TestCase):
         m["owner_scope"] = "2026-W47"
         p.write_text(json.dumps(m))
         self.assertFalse(self.allowed())
+
+
+class W53UnissuedPrecisionTest(unittest.TestCase):
+    """No weekly settlement without an issue. W01 still freezes prospective claims."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        self.base = self.repo / "05_CYCLE_NAVIGATOR"
+        self.root = self.base / "weekly/2027/W01"
+        self.root.mkdir(parents=True)
+        old = Path("05_CYCLE_NAVIGATOR/weekly/2026/W52/CYCLE_NAVIGATOR_FORECAST_FREEZE.json")
+        (self.repo / old).parent.mkdir(parents=True)
+        (self.repo / old).write_bytes((SRC.parents[2] / old).read_bytes())
+        self.ledgers = [self.base / "track_record" / f"CN_INTERNAL_{kind}_LEDGER.jsonl"
+                        for kind in ("PRECISION", "PARAMETER")]
+        self.ledgers[0].parent.mkdir()
+        for item in self.ledgers:
+            item.write_bytes(b"")
+        self.cal = self.base / "self_calibration/2026/W53.json"
+        ref = {"contract": "CN_WEEKLY_SELF_CALIBRATION_v1", "status": "UNAVAILABLE"}
+        cn.write_json(self.cal, {**ref, "scored_week": "2026-W53", "reason": "PRIOR_FREEZE_WEEK_MISMATCH"})
+        completed = {"completed_iso_year": 2026, "completed_iso_week": 53}
+        sp = self.root / "CYCLE_NAVIGATOR_SOURCE_MANIFEST.json"
+        cn.write_json(sp, {**completed, "contract": "CYCLE_NAVIGATOR_SOURCE_MANIFEST_v1",
+                           "target_iso_year": 2027, "target_iso_week": 1, "previous_issue_number": 40,
+                           "weekly_self_calibration": {**ref, "path": self.cal.relative_to(self.repo).as_posix(),
+                                                       "sha256": cn.sha256_path(self.cal)}})
+        self.fp = self.root / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+        freeze = {"btc_range_low": 1, "btc_range_high": 2, "daily_price_path": {"forecast_week": "2027-W01"}}
+        cn.write_json(self.fp, freeze)
+        audit_rows = [{"parameter_id": k, "status": "NOT_EVALUABLE", "score": None}
+                      for k in cn.expected_parameter_ids(cn.read_json(self.repo / old))]
+        ev = {"parameter_scores": audit_rows, "parameter_coverage_pct": 0, "score_status": "UNAVAILABLE",
+              "price_range_score": None, "public_continuity_score": None, "structural_score": None,
+              "decision_utility_score": None}
+        self.score = self.root / "CYCLE_NAVIGATOR_SCORECARD.json"
+        cn.write_json(self.score, {**ev, **completed, "contract": "CYCLE_NAVIGATOR_SCORECARD_v1",
+                                   "issue_scored": None})
+        mp = self.root / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+        cn.write_json(mp, {"contract": "CYCLE_NAVIGATOR_MACHINE_PACKAGE_v1", "issue_number": 41,
+                           "public_issue_number": 40, "previous_issue_number": 40, "forecast_freeze": freeze,
+                           "source_manifest_sha256": cn.sha256_path(sp), "evaluation": ev})
+        self.ptr = {"contract": "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1", "iso_year": 2027, "iso_week": 1,
+                    "completed_source_year": 2026, "completed_source_week": 53, "issue_number": 41,
+                    "public_issue_number": 40, "week_dir": self.root.relative_to(self.repo).as_posix(),
+                    "forecast_freeze_sha256": cn.sha256_path(self.fp), "machine_package_sha256": cn.sha256_path(mp)}
+        cn.write_json(self.base / "LATEST_CYCLE_NAVIGATOR_POINTER.json", self.ptr)
+
+    def test_freeze_without_grade_or_api_and_idempotent_validation(self):
+        from scripts.cycle_navigator import validate_internal_precision as validator
+        with patch.object(sys, "argv", ["test", "--repo-root", str(self.repo)]), \
+                patch.object(cn, "matured_unscored_long_horizon", return_value=[{"claim_id": "pending"}]), \
+                patch.object(cn, "_fresh_unattempted_long_claims", side_effect=AssertionError("paid lane")):
+            cn.main()
+            validator.main()
+            state = {p: p.read_bytes() for p in self.root.iterdir()}
+            cn.main()
+            validator.main()
+            self.assertEqual(state, {p: p.read_bytes() for p in self.root.iterdir()})
+            self.assertEqual([p.read_bytes() for p in self.ledgers], [b"", b""])
+            path = self.root / "CYCLE_NAVIGATOR_INTERNAL_PRECISION_SCORECARD.json"
+            out = cn.read_json(path)
+            self.assertEqual(out["score_status"], "UNAVAILABLE")
+            self.assertIsNone(out["issue_scored"])
+            self.assertIsNone(out["mature_coverage_pct"])
+            self.assertEqual(out["current_frozen_claim_count"], 1)
+            self.assertEqual(out["mature_long_horizon_awaiting_score_count"], 1)
+            cn.write_json(path, {**out, "mature_coverage_pct": 100})
+            with self.assertRaisesRegex(SystemExit, "W53_INVALID_UNAVAILABLE"):
+                validator.main()
+
+    def test_no_missing_file_shortcut(self):
+        def valid():
+            return cn.verified_w53_gap(self.repo, self.root, self.ptr)
+
+        self.assertTrue(valid())
+        for path, key, wrong in ((self.score, "issue_scored", 40), (self.score, "price_range_score", 0),
+                                 (self.cal, "reason", "UNVERIFIED"), (self.fp, "btc_range_low", 0)):
+            original = path.read_bytes()
+            cn.write_json(path, {**cn.read_json(path), key: wrong})
+            self.assertFalse(valid(), key)
+            path.write_bytes(original)
+        (self.base / "weekly/2026/W53").mkdir()
+        self.assertFalse(valid())
 
 
 if __name__ == "__main__":

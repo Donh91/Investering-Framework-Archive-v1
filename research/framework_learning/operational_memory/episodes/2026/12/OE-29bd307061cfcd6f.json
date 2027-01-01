@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/orchestration/s1_chief_handoff_v1.py",
+    "tests/orchestration/test_s1_chief_handoff_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-29bd307061cfcd6f",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* Cover lost medium blockers, competing intents and inconsistent intake * Surface S1 blocked heads, draft reads and matched research in the existing shadow handoff * Bind rotating draft checks to build inputs and verify research candidate digests and existing PR references * Retain per-PR brief gates beyond the skip cap and match UTF-8 intake hashes",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/orchestration/s1_chief_handoff_v1.py": "d7c3cb8ec7dee4782c2eb56a7b615540ea63cee4",
+    "tests/orchestration/test_s1_chief_handoff_v1.py": "3e80ece03fea04243c2be79cfd906a9eaffc4a74"
+  },
+  "source_commit_sha": "29bd307061cfcd6f038f6b09b07626a638ffb3d8",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-22T14:51:43+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "S1: retain blocked routine PRs in Chief handoff (#2547)"
+}

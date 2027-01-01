@@ -143,6 +143,28 @@ A3_LATER = (" A CLAUDE-AUTHORED PLAIN LOW head (TICK.md T4; owner decision A, 20
             "independence: DETACHED_CLAUDE_SELF_AUTHORED_REPO from a separately launched reviewer session that committed no commit of the PR (TICK.md F4 (d)).")
 
 
+# WP01 (#2497) is a later one-line required-job dependency admission, not a
+# Bridge routing change. Verify the actual current manifest and both pins before
+# reversing precisely that historical delta on the rollback copies only.
+WP01_POLICY = "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json"
+WP01_POLICY_BEFORE = "44aea7baa306a8058fed2d760f5154f5ee7f7fad"
+WP01_POLICY_AFTER = "b70237c81e57b11cf1885d22bac4cf806d4d9513"
+WP01_ADDED_LINE = '    "scripts/data_ping/truth_integrity.py",\n'
+
+
+def reverse_wp01_policy_pin(lane, current, policy_text):
+    actual = git_blob(policy_text.encode())
+    assert lane["pins"][WP01_POLICY] == actual, "WP01 lane manifest pin"
+    assert current["decisions_blobs"][WP01_POLICY] == actual, "WP01 runtime manifest pin"
+    if actual == WP01_POLICY_BEFORE:
+        return
+    assert actual == WP01_POLICY_AFTER, "WP01 unexpected manifest bytes"
+    assert policy_text.count(WP01_ADDED_LINE) == 1, "WP01 delta not unique"
+    assert git_blob(policy_text.replace(WP01_ADDED_LINE, "", 1).encode()) == WP01_POLICY_BEFORE
+    lane["pins"][WP01_POLICY] = WP01_POLICY_BEFORE
+    current["decisions_blobs"][WP01_POLICY] = WP01_POLICY_BEFORE
+
+
 def before_observer_cutover():
     """Reverse only the later WO-01/02 change, and authenticate the exact pre-cutover bytes.
     Historical Bridge migration rollback is then still exercised on the original input, not waived."""
@@ -173,6 +195,7 @@ def before_observer_cutover():
     out["AGENTS.md"] = ag.replace("\n\n" + line, "")
     lane_path, contract_path = CHAINED[0].replace("RUNTIME_CONTRACT", "REVIEWED_MERGE_LANE"), CHAINED[0]
     lane = json.loads(out[lane_path])
+    reverse_wp01_policy_pin(lane, current, text(WP01_POLICY))
     del lane["pins"]["00_FMOS/S1/OPERATING_MANIFEST.json"]
     # WO-VA1 adds a direct attester workflow blob pin after the observer cutover.
     # Undo exactly that later addition before proving the historical #173 rollback.
@@ -234,6 +257,32 @@ class BridgeContract(unittest.TestCase):
         b = contract()["bridge"]
         self.assertLess(b["previous_bridge_last_consumed_comment_id"], b["frozen_last_comment_id"])
         self.assertLess(b["previous_bridge_last_consumed_created_at"], b["frozen_last_created_at"])
+
+    def test_wp01_reverses_only_the_known_manifest_delta(self):
+        lane_path = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
+        lane, current = json.loads(text(lane_path)), contract()
+        policy = text(WP01_POLICY)
+        reverse_wp01_policy_pin(lane, current, policy)
+        self.assertEqual(lane["pins"][WP01_POLICY], WP01_POLICY_BEFORE)
+        self.assertEqual(current["decisions_blobs"][WP01_POLICY], WP01_POLICY_BEFORE)
+        self.assertEqual(git_blob(text(WP01_POLICY).encode()), git_blob(policy.encode()))
+
+    def test_wp01_refuses_bad_current_pins_or_unrelated_manifest_changes(self):
+        lane_path = "00_FMOS/S1/REVIEWED_MERGE_LANE.json"
+        policy = text(WP01_POLICY)
+        for field in ("lane", "runtime", "bytes"):
+            with self.subTest(field=field):
+                lane, current = json.loads(text(lane_path)), contract()
+                bad_policy = policy
+                if field == "lane":
+                    lane["pins"][WP01_POLICY] = "0" * 40
+                elif field == "runtime":
+                    current["decisions_blobs"][WP01_POLICY] = "0" * 40
+                else:
+                    bad_policy += " "
+                    lane["pins"][WP01_POLICY] = current["decisions_blobs"][WP01_POLICY] = git_blob(bad_policy.encode())
+                with self.assertRaises(AssertionError):
+                    reverse_wp01_policy_pin(lane, current, bad_policy)
 
     def test_bootstrap_has_no_bridge_routing(self):
         boot = text("00_FMOS/S1/BOOTSTRAP.txt")

@@ -66,6 +66,9 @@ class FakeGitHub:
         self.pull = dict(copy.deepcopy(pr.get("detail") or {}), title=pull.get("title"), labels=copy.deepcopy(pull.get("labels") or []),
                          user=copy.deepcopy(pull.get("user")), body=pull.get("body"), merged=False,
                          head=copy.deepcopy(pull.get("head")), base=copy.deepcopy(pull.get("base")))
+        if "number" in self.pull:
+            self.pull = TB.origin_pull(self.pull)
+        self.issue_app = None
         self.late = []                                             # comments that reach #1156 after the ledger read
         # this run, as GET actions/runs/555 shows it while the execute job is running (section 0.2i: the proof that a
         # ledger post of the Actions bot is the executor's own)
@@ -114,6 +117,8 @@ class FakeGitHub:
             if self.head_from_read and self.pull_reads >= self.head_from_read[0]:
                 doc["head"]["sha"] = self.head_from_read[1]
             return doc
+        if path == "issues/7":
+            return TB.origin_issue(self.pull, self.issue_app)
         if path == f"issues/{B.OWNER_ISSUE}/comments":
             return list(self.late)
         if path.startswith("commits/"):
@@ -330,6 +335,34 @@ def execute(**kw):
 def tokens(gh):
     return [("LABEL+" if method == "POST" else "LABEL-") if "/labels" in url else B.first_line_token(data["body"]) if method == "POST" else "MERGE"
             for method, url, data in gh.writes]
+
+
+class NativeOriginFinalLook(unittest.TestCase):
+    def test_issue_app_verified_again_before_merge(self):
+        run, gh, _native, body, d = setup(policy=D.RECALL_POLICY)
+        self.assertEqual(d["action"], "MERGE")
+        run.execute(body)
+        self.assertIn("MERGE", tokens(gh))
+        self.assertEqual(gh.calls.count(("GET", "issues/7")), 2)
+
+    def test_changing_origin_after_intent_stops_without_merge(self):
+        def changed(w, gh, native):
+            gh.after_intent = lambda: setattr(gh, "issue_app", {"id": 1144995, "slug": "chatgpt-codex-connector"})
+        run, gh, _native, body, d = setup(policy=D.RECALL_POLICY, live=changed)
+        self.assertEqual(d["action"], "MERGE")
+        run.execute(body)
+        self.assertIn("S1_LANE_MERGE_INTENT_v1", tokens(gh))
+        self.assertNotIn("MERGE", tokens(gh))
+
+    def test_missing_issue_origin_stops_before_intent(self):
+        def missing(w, gh, native):
+            get = gh.get
+            gh.get = lambda path, params=None: {} if path == "issues/7" else get(path, params)
+        run, gh, _native, body, d = setup(policy=D.RECALL_POLICY, live=missing)
+        self.assertEqual(d["action"], "MERGE")
+        run.execute(body)
+        self.assertNotIn("S1_LANE_MERGE_INTENT_v1", tokens(gh))
+        self.assertNotIn("MERGE", tokens(gh))
 
 
 class NativeObserverWrites(unittest.TestCase):

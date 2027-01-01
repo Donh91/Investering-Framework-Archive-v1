@@ -3,6 +3,14 @@ import argparse, hashlib, json, os, time, urllib.error, urllib.request
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from scripts.research import m6_verified as m6_io
+else:
+    from importlib.util import module_from_spec, spec_from_file_location
+    _spec=spec_from_file_location("m6_verified",Path(__file__).parents[1]/"research"/"m6_verified.py")
+    m6_io=module_from_spec(_spec)
+    _spec.loader.exec_module(m6_io)
+
 MODEL="gpt-6-luna"
 PRICE_INPUT_PER_M=0.1; PRICE_OUTPUT_PER_M=0.5
 PHASES=["PRE_BUY","BUY_TRANSITION","ALTSEASON_ROTATION","PULLBACK_DE_RISK","PULLBACK_REENTRY","DISTRIBUTION","EXIT","POST_CYCLE_LEARNING","UNKNOWN_PHASE"]
@@ -14,21 +22,22 @@ INCREMENTAL=["DIRECTLY_SUPPORTED","OVERLAP_SUSPECTED","NOT_ESTABLISHED"]
 def cb(v:Any)->bytes:return (json.dumps(v,sort_keys=True,separators=(",",":"))+"\n").encode()
 def sh(v:Any)->str:return hashlib.sha256(cb(v)).hexdigest()
 
-def docs(roots:list[Path],limit:int)->list[dict[str,Any]]:
+def docs(roots:list[Path],limit:int,*,m6_request=None)->list[dict[str,Any]]:
     paths=[]
     for r in roots:
         if r.exists():paths.extend(p for p in r.rglob("*.json") if p.is_file())
     compass_outcomes=[p for p in paths if "action_compass_outcomes" in p.parts]
     other_paths=[p for p in paths if "action_compass_outcomes" not in p.parts]
     paths=sorted(compass_outcomes,key=lambda p:str(p),reverse=True)+sorted(other_paths,key=lambda p:p.stat().st_mtime,reverse=True);out=[]
+    load=m6_io.document_loader(roots,paths,m6_request)
     for p in paths:
         if len(out)>=limit:break
-        try:v=json.loads(p.read_text())
-        except Exception:continue
+        v=load(p)
         if not isinstance(v,dict):continue
         text=json.dumps(v,sort_keys=True).lower()
         if not any(x in text for x in ("forecast","outcome","mature","actual","calibration","precision","miss","false_positive","false_negative","summary")):continue
         out.append({"path":str(p),"sha256":sh(v),"value":v})
+    load.finish()
     return out
 
 def schema()->dict[str,Any]:
@@ -106,19 +115,34 @@ def call_with_bounded_retry(key:str,ctx:dict[str,Any])->tuple[dict[str,Any]|None
     return out,responses,errors
 
 def main()->None:
-    ap=argparse.ArgumentParser();ap.add_argument("--analysis-root",action="append",type=Path,required=True);ap.add_argument("--gap-registry",type=Path,required=True);ap.add_argument("--output-dir",type=Path,required=True);ap.add_argument("--max-documents",type=int,default=24);a=ap.parse_args()
-    ds=docs(a.analysis_root,max(1,min(a.max_documents,40)))
-    try:gaps=json.loads(a.gap_registry.read_text()) if a.gap_registry.exists() else {}
-    except Exception:gaps={}
+    ap=argparse.ArgumentParser();ap.add_argument("--analysis-root",action="append",type=Path,required=True);ap.add_argument("--gap-registry",type=Path,required=True);ap.add_argument("--output-dir",type=Path,required=True);ap.add_argument("--max-documents",type=int,default=24)
+    ap.add_argument("--m6-checkout")
+    ap.add_argument("--m6-binding")
+    ap.add_argument("--m6-proof",type=Path)
+    ap.add_argument("--m6-proof-sha256")
+    a=ap.parse_args()
+    req=m6_io.caller_request(a,Path.cwd())
+    ds=docs(a.analysis_root,max(1,min(a.max_documents,40)),m6_request=req)
+    if req and req.checkout_id:
+        data=a.gap_registry.read_bytes()
+        m6_io.require(m6_io.identity(data)["blob"]==m6_io.rev(Path.cwd(),req.checkout_id+":"+str(a.gap_registry)),"registry changed")
+        gaps=json.loads(data)
+    else:
+        try:gaps=json.loads(a.gap_registry.read_text()) if a.gap_registry.exists() else {}
+        except Exception:gaps={}
     ctx={"contract":"ADAPTIVE_DECISION_MISS_AUDIT_INPUT_v1_1","documents":ds,"existing_evidence_gap_registry":gaps,"rules":["Discovery episode cannot validate its proposed metric.","Use only supplied repository evidence.","Prefer NO_SUPPORTED_MISSES over speculative hindsight.","Signal attribution is descriptive unless direct unique-contribution evidence exists.","Aligned sensor count is not proof of independence or marginal value."]}
     a.output_dir.mkdir(parents=True,exist_ok=True);ctx_hash=sh(ctx)
+    binding=m6_io.selection(req,ds,ctx["documents"],m6_io.digest(data) if req and req.checkout_id else None,ctx_hash)
     prior=list(a.output_dir.parent.rglob("MISS_AUDIT_RECEIPT.json")) if a.output_dir.parent.exists() else []
     responses=[];parse_errors=[];api_status="PASS"
     for p in prior[-100:]:
         try:
-            if json.loads(p.read_text()).get("context_sha256")==ctx_hash:
+            old=json.loads(p.read_text())
+            if old.get("context_sha256")==ctx_hash:
+                m6_io.require(all(old.get(k)==v for k,v in binding.items()),"stale receipt")
                 out={"status":"NO_SUPPORTED_MISSES","misses":[]};responses=[{"id":None,"usage":{}}]
                 break
+        except m6_io.InvalidGeneration:raise
         except Exception:continue
     else:
         key=os.environ.get("OPENAI_API_KEY")
@@ -137,6 +161,6 @@ def main()->None:
         gap_candidates.append({"metric_name":m["proposed_metric_name"],"decision_relevance":f"{m['phase']} / {m['miss_type']}: {m['decision_relevance']}","missing_history_problem":m["missing_history_problem"],"desired_history_days":m["desired_history_days"],"desired_cadence_minutes":m["desired_cadence_minutes"],"data_shape":m["data_shape"],"capability_hint":m["capability_hint"],"evidence_reference":f"DISCOVERY_ONLY::{m['decision_reference']}::{m['outcome_reference']}"})
     gap_status="BLOCKED" if api_status!="PASS" else ("READY" if gap_candidates else "NO_GAPS")
     (a.output_dir/"MISS_AUDIT.json").write_bytes(cb(out));(a.output_dir/"GAP_AUDIT_FROM_MISSES.json").write_bytes(cb({"status":gap_status,"candidates":gap_candidates}))
-    receipt={"contract":"ADAPTIVE_DECISION_MISS_RECEIPT_v1_1","task":"DECISION_MISS_AUDIT","model":MODEL,"context_sha256":ctx_hash,"response_id":responses[-1].get("id") if responses else None,"response_ids":[r.get("id") for r in responses],"attempt_count":len(responses),"input_tokens":it,"output_tokens":ot,"estimated_cost_usd":cost,"created_unix":int(time.time()),"status":api_status,"parse_errors":parse_errors,"discovery_events_are_validation":False,"signal_attribution_is_causal":False,"direct_incremental_value_requires_explicit_unique_contribution_evidence":True,"authority":{"market_rule_change":False,"canonical_state":False,"portfolio_action":False,"sensor_weight_change":False,"self_merge":False}}
+    receipt={**binding,"contract":"ADAPTIVE_DECISION_MISS_RECEIPT_v1_1","task":"DECISION_MISS_AUDIT","model":MODEL,"context_sha256":ctx_hash,"response_id":responses[-1].get("id") if responses else None,"response_ids":[r.get("id") for r in responses],"attempt_count":len(responses),"input_tokens":it,"output_tokens":ot,"estimated_cost_usd":cost,"created_unix":int(time.time()),"status":api_status,"parse_errors":parse_errors,"discovery_events_are_validation":False,"signal_attribution_is_causal":False,"direct_incremental_value_requires_explicit_unique_contribution_evidence":True,"authority":{"market_rule_change":False,"canonical_state":False,"portfolio_action":False,"sensor_weight_change":False,"self_merge":False}}
     (a.output_dir/"MISS_AUDIT_RECEIPT.json").write_bytes(cb(receipt));print(json.dumps({"status":out["status"],"miss_count":len(out.get("misses",[])),"gap_candidate_count":len(gap_candidates),"estimated_cost_usd":cost},sort_keys=True))
 if __name__=="__main__":main()

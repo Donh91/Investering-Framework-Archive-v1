@@ -87,6 +87,7 @@ jobs:
             tests.daily_capture.test_pullback_forensics_collector \
             tests.daily_capture.test_daily_capture_pipeline \
             tests.daily_capture.test_weekly_market_close_endpoint \
+            tests.daily_capture.test_weekly_market_close_package.MasterMondayRawHandoff \
             tests.daily_capture.test_master_monday_final_correction \
             tests.backtest_engine.test_blind_dual_run_v2 \
             tests.research.test_rebound_quality_shadow \
@@ -252,12 +253,25 @@ jobs:
           assert 'max_contiguous_gap_hours' in weekly_builder
           assert 'DAY1_2' in weekly_builder and 'DAY3_4' in weekly_builder and 'DAY5_7' in weekly_builder
 
-          # Weekly API freeze is self-sufficient, v2.2-aware and accepts the final close pointer contract.
+          # The existing RAW producer builds the completed week once. Master Monday must
+          # consume and verify its exact committed files before computing the freeze.
           assert "cron: '40 2 * * 1'" in weekly_api
-          assert 'build_weekly_calibration.py' in weekly_api and '--previous-week' in weekly_api
+          assert 'build_weekly_calibration.py' in weekly and '--previous-week' in weekly
+          assert 'Raw-Run: $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT' in weekly
+          assert 'Raw-Checkout: $(git rev-parse HEAD)' in weekly
+          assert 'build_weekly_calibration.py' not in weekly_api
+          assert weekly_api.index('--require-existing-final') < weekly_api.index('result = verify_raw_quartet(')
+          assert weekly_api.index('result = verify_raw_quartet(') < weekly_api.index('build_preflight_package_v3.py')
+          assert "freeze['weekly_capture_bridge']['source_readback']=raw" in weekly_api
+          assert 'def verify_raw_quartet(' in close and 'MASTER_MONDAY_RAW_GENERATION_UNVERIFIED' in close
           assert 'MASTER_MONDAY_ACTION_REGISTRY_v2.json' in weekly_api
           assert 'build_preflight_package_v3.py' in weekly_api and 'build_preflight_package_v3.py' in gaps
-          assert '03_DAILY_CAPTURE_LOGS/weekly research/master_monday_preflight' in weekly_api
+          assert 'git add 03_DAILY_CAPTURE_LOGS/weekly' in weekly
+          assert 'git add 03_DAILY_CAPTURE_LOGS' not in weekly_api
+          assert 'git diff --quiet "$input" -- 03_DAILY_CAPTURE_LOGS/weekly 03_DAILY_CAPTURE_LOGS/weekly_close' in weekly_api
+          assert 'MASTER_MONDAY_RAW_READBACK_MISMATCH' in weekly_api
+          assert 'MASTER_MONDAY_INPUT_CHANGED' in weekly_api and 'MASTER_MONDAY_GENERATION_CHANGED' in weekly_api
+          assert 'git add -- "${targets[@]}"' in weekly_api and 'research/master_monday_preflight/frozen' in weekly_api
           assert 'WEEKLY_MARKET_CLOSE_POINTER_v3' in controller
           assert 'PRE_ACTIVATION_HISTORICAL_GAP' in preflight
           assert 'CONFIDENCE_REDUCING' in preflight
@@ -342,6 +356,7 @@ jobs:
           registered={
               'BTC': [
                   ['IBIT','FBTC','BITB','ARKB','BTCO','EZBC','BRRR','HODL','BTCW','MSBT','GBTC','BTC'],
+                  ['IBIT','FBTC','BITB','TBIT','BTCO','EZBC','BRRR','HODL','BTCW','MSBT','GBTC','BTC'],
               ],
               'ETH': [
                   ['ETHA','ETHB','FETH','ETHW','TETH','ETHV','QETH','EZET','ETHE','ETH'],

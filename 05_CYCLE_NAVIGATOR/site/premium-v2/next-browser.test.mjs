@@ -37,20 +37,34 @@ const builtLatest=rootMode?JSON.parse(readFileSync(resolve(dist,'data/latest.jso
 // Isolated browser-only fixtures. These override HTTP responses in this local
 // test server, never staged dist files, immutable Official or Pages assets.
 let browserFixture=null,fixtureRequests={};
-function makeRootFixture(kind){
+// A synthetic "current" source must not inherit the age of the real forecast.
+// ISO weeks belong to the year of their Thursday, including across New Year.
+function rootFixtureWeek(now){
+ const thursday=new Date(now);
+ thursday.setUTCHours(0,0,0,0);
+ thursday.setUTCDate(thursday.getUTCDate()+4-(thursday.getUTCDay()||7));
+ const year=thursday.getUTCFullYear();
+ const week=1+Math.floor((thursday.getTime()-Date.UTC(year,0,1))/(7*86400000));
+ return {year,week};
+}
+function makeRootFixture(kind,now=Date.now()){
  const latest=structuredClone(builtLatest),compass=structuredClone(builtOfficial);
  assert.equal(latest?.schema,'CN_PUBLIC_SNAPSHOT_V2','ROOT_FIXTURE_LATEST_CONTRACT');
  assert.equal(compass?.contract,'PUBLIC_COMPASS_PROJECTION_v1','ROOT_FIXTURE_COMPASS_CONTRACT');
  const pointer=latest.pointer,pkg=latest.package;
  const projection=latest.public_series?.current_public_projection;
  assert.ok(pointer&&pkg&&projection,'ROOT_FIXTURE_MISSING_WEEKLY_INPUTS');
- const week=Number(pointer.iso_week),year=Number(pointer.iso_year);
- assert.ok(Number.isInteger(week)&&week>=1&&week<=53&&Number.isInteger(year),
+ const sourceWeek=Number(pointer.iso_week),sourceYear=Number(pointer.iso_year);
+ assert.ok(Number.isInteger(sourceWeek)&&sourceWeek>=1&&sourceWeek<=53&&Number.isInteger(sourceYear),
   'ROOT_FIXTURE_WEEK_CLOCK');
+ const {year,week}=rootFixtureWeek(now);
+ const previous=rootFixtureWeek(now-7*86400000);
+ pointer.iso_year=year;pointer.iso_week=week;
+ pointer.completed_source_year=previous.year;pointer.completed_source_week=previous.week;
  const forecastWeek=year+'-W'+String(week).padStart(2,'0');
  const issue=Number.isInteger(projection.public_issue_number)&&projection.public_issue_number>0?
    projection.public_issue_number:42;
- const now=Date.now(),utc=ms=>new Date(ms).toISOString();
+ const utc=ms=>new Date(ms).toISOString();
  latest.generated_at=utc(now);
  pointer.issue_number=issue;pointer.status='OK';
  pkg.issue_number=issue;pkg.status='OK';
@@ -99,6 +113,32 @@ function makeRootFixture(kind){
 // delivery freshness, age and clock semantics must all pass.
 const sourceAt=(nowUtc)=>inspectOfficialPublicFeeds(builtLatest,builtOfficial,{nowUtc}).compass;
 if(rootMode){
+ // Pin positive controls independently of the week shipped in dist.
+ for(const [stamp,expected] of [
+  ['2025-12-29T00:00:00Z','2026-W01'],
+  ['2026-12-30T10:35:25Z','2026-W53'],
+  ['2027-01-03T23:59:59.999Z','2026-W53'],
+  ['2027-01-04T00:00:00Z','2027-W01']
+ ]){
+  const {latest}=makeRootFixture('eligible',Date.parse(stamp));
+  assert.equal(latest.public_series.current_public_projection.forecast_week,expected,'ROOT_FIXTURE_ISO_WEEK:'+stamp);
+ }
+ // Change only the joined week. Keep every other freshness check eligible.
+ for(const [nowUtc,year,week,allowed] of [
+  ['2026-12-28T23:59:59.999Z',2026,52,true],
+  ['2026-12-29T00:00:00Z',2026,52,false],
+  ['2027-01-05T00:00:00Z',2026,53,false],
+  ['2028-01-03T00:00:00Z',2027,53,false],
+  ['2027-01-04T00:00:00Z',2027,null,false]
+ ]){
+  const {latest,compass}=makeRootFixture('eligible',Date.parse(nowUtc));
+  const label=week===null?null:year+'-W'+String(week).padStart(2,'0');
+  latest.pointer.iso_year=year;latest.pointer.iso_week=week;
+  latest.public_series.current_public_projection.forecast_week=label;
+  compass.weekly_context.forecast_week=label;
+  assert.equal(inspectOfficialPublicFeeds(latest,compass,{nowUtc}).compass.permit_path_live_gates,
+   allowed,'ROOT_FIXTURE_WEEK_GATE:'+label+'@'+nowUtc);
+ }
  const expiry=Date.parse(builtOfficial?.full_stack?.official_freshness?.valid_until_utc);
  if(Number.isFinite(expiry)){
   const expired=sourceAt(new Date(expiry+1000).toISOString());

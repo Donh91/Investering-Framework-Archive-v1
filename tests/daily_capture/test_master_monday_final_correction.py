@@ -53,15 +53,20 @@ class MasterMondayFinalCorrectionTests(unittest.TestCase):
             self.assertTrue(snapshot["unknown_cells_are_not_imputed"])
             btc_latest = next(row for row in snapshot["rows"] if row["asset"] == "BTC")
             eth_latest = next(row for row in snapshot["rows"] if row["asset"] == "ETH")
-            self.assertEqual(btc_latest["date"], "2026-08-07")
-            self.assertEqual(btc_latest["unknown_fund_cell_count"], 1)
-            self.assertIsNone(btc_latest["fund_values"][5])
-            self.assertTrue(btc_latest["unknown_cells_fully_accounted_by_reported_total"])
-            self.assertTrue(btc_latest["total_parity"])
+            # #1211 D1/D2: parity of the reported subset is not settlement.
+            self.assertEqual(btc_latest["date"], "2026-08-06")
+            self.assertTrue(btc_latest["session_final"])
+            held, = snapshot["provisional_rows"]["BTC"]
+            self.assertEqual(held["date"], "2026-08-07")
+            self.assertIs(held["session_final"], False)
+            self.assertEqual(held["unknown_fund_cell_count"], 1)
+            self.assertIsNone(held["fund_values"][5])
+            self.assertIs(held["unknown_cells_fully_accounted_by_reported_total"], False)
+            self.assertTrue(held["total_parity"])
             self.assertEqual(eth_latest["header_mode"], "SOURCE_TWO_ROW_TICKER_HEADER")
             self.assertEqual(eth_latest["fund_headers"], ["ETHA", "ETHB", "FETH", "ETHW", "TETH", "ETHV", "QETH", "EZET", "ETHE", "ETH"])
             self.assertTrue(eth_latest["total_parity"])
-            self.assertEqual(len(snapshot["history_rows"]["BTC"]), 2)
+            self.assertEqual(len(snapshot["history_rows"]["BTC"]), 1)
             self.assertEqual(len(snapshot["history_rows"]["ETH"]), 2)
 
     def test_weekly_orchestration_accepts_final_close_pointer_v3(self):

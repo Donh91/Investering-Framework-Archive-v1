@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -35,6 +35,7 @@ function sanitizeScorecard(scorecard) {
     ...pick(scorecard, [
       "contract",
       "issue_scored",
+      "completed_iso_year",
       "completed_iso_week",
       "score_status",
       "structural_score",
@@ -57,6 +58,77 @@ function requireNumberOrNull(value, field) {
   if (n < 0 || n > 100) throw new Error(`Out-of-bounds score field: ${field}`);
 }
 
+// ISO weeks are dated by their Thursday. Reject invalid week 53 and rollovers.
+function weekThursday(year, week) {
+  if (!Number.isInteger(year) || year < 2000 || year > 2099 ||
+      !Number.isInteger(week) || week < 1 || week > 53) {
+    throw new Error("CN score authority mismatch: invalid ISO week");
+  }
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const day = Date.UTC(year, 0, 8 - (jan4.getUTCDay() || 7) + 7 * (week - 1));
+  if (new Date(day).getUTCFullYear() !== year) {
+    throw new Error("CN score authority mismatch: invalid ISO week");
+  }
+  return day;
+}
+
+// A previous edition is a lineage link. It can only be scored for its own week.
+export function validateScoreBinding(pointer, machine, scorecard, series) {
+  const evaluation = Object.fromEntries(
+    Object.entries(scorecard).filter(([key]) => !["contract", "issue_scored", "completed_iso_week", "completed_iso_year"].includes(key))
+  );
+  if (!machine?.evaluation || !isDeepStrictEqual(machine.evaluation, evaluation)) {
+    throw new Error("CN score authority mismatch: machine evaluation and scorecard evaluation payload differ");
+  }
+  const completed = weekThursday(pointer.completed_source_year, pointer.completed_source_week);
+  const target = weekThursday(pointer.iso_year, pointer.iso_week);
+  const weekMs = 7 * 86400000;
+  const targetLabel = pointer.iso_year + "-W" + String(pointer.iso_week).padStart(2, "0");
+  if (scorecard.completed_iso_year !== pointer.completed_source_year ||
+      scorecard.completed_iso_week !== pointer.completed_source_week || target !== completed + weekMs) {
+    throw new Error("CN score authority mismatch: completed week does not match delivery pointer");
+  }
+
+  const rows = series?.recent_lineage;
+  const prior = rows?.at(-2);
+  const current = rows?.at(-1);
+  const match = /^(20\d\d)-W(\d\d)$/.exec(prior?.forecast_week);
+  if (!Array.isArray(rows) || !match || series.contract !== "CN_PUBLIC_SERIES_INDEX_v1" ||
+      scorecard.contract !== "CYCLE_NAVIGATOR_SCORECARD_v1" ||
+      !Number.isSafeInteger(machine.previous_issue_number) || machine.previous_issue_number < 1 ||
+      !Number.isSafeInteger(machine.public_issue_number) || machine.public_issue_number < 2 ||
+      prior.machine_issue_number !== machine.previous_issue_number ||
+      prior.public_issue_number !== machine.public_issue_number - 1 ||
+      machine.issue_number !== machine.previous_issue_number + 1 ||
+      pointer.issue_number !== machine.issue_number || pointer.public_issue_number !== machine.public_issue_number ||
+      current?.machine_issue_number !== machine.issue_number || current.public_issue_number !== machine.public_issue_number ||
+      current.forecast_week !== targetLabel || machine.forecast_freeze?.daily_price_path?.forecast_week !== targetLabel) {
+    throw new Error("CN score authority mismatch: invalid edition lineage");
+  }
+
+  const issued = weekThursday(Number(match[1]), Number(match[2]));
+  if (issued === completed) {
+    if (scorecard.issue_scored !== machine.previous_issue_number || scorecard.score_status === "UNAVAILABLE") {
+      throw new Error("CN score authority mismatch: scorecard issue_scored does not match previous issue");
+    }
+    return;
+  }
+
+  // Only a single demonstrably unissued week may carry an explicit empty score.
+  const label = pointer.completed_source_year + "-W" + String(pointer.completed_source_week).padStart(2, "0");
+  const parameters = scorecard.parameter_scores;
+  if (issued !== completed - weekMs || rows.some(row => row.forecast_week === label) ||
+      scorecard.issue_scored !== null || scorecard.score_status !== "UNAVAILABLE" ||
+      scorecard.parameter_coverage_pct !== 0 ||
+      ["structural_score", "price_range_score", "decision_utility_score", "public_continuity_score"]
+        .some(field => scorecard[field] !== null) ||
+      !Array.isArray(parameters) || parameters.length === 0 ||
+      parameters.some(row => !row?.parameter_id || row.status !== "NOT_EVALUABLE" || row.score !== null) ||
+      new Set(parameters.map(row => row.parameter_id)).size !== parameters.length) {
+    throw new Error("CN score authority mismatch: missing week cannot be scored");
+  }
+}
+
 async function main() {
   const pointer = await readJson(pointerPath);
   const weekDir = String(pointer.week_dir || "");
@@ -69,17 +141,13 @@ async function main() {
   const machine = await readJson(resolve(weekRoot, "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"));
   const snapshot = await readJson(snapshotPath);
 
-  const scorecardEvaluation = Object.fromEntries(
-    Object.entries(scorecard).filter(([key]) => !["contract", "issue_scored", "completed_iso_week", "completed_iso_year"].includes(key))
-  );
-  if (!machine?.evaluation || !isDeepStrictEqual(machine.evaluation, scorecardEvaluation)) {
-    throw new Error("CN score authority mismatch: machine evaluation and scorecard evaluation payload differ");
-  }
-  if (Number(scorecard.issue_scored || 0) !== Number(machine.previous_issue_number || 0)) {
-    throw new Error("CN score authority mismatch: scorecard issue_scored does not match previous issue");
-  }
-  if (Number(scorecard.completed_iso_week || 0) !== Number(pointer.completed_source_week || 0)) {
-    throw new Error("CN score authority mismatch: completed week does not match delivery pointer");
+  const series = await readJson(resolve(repoRoot, "05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json"));
+  validateScoreBinding(pointer, machine, scorecard, series);
+  if (scorecard.issue_scored === null) {
+    const year = resolve(repoRoot, "05_CYCLE_NAVIGATOR/weekly", String(pointer.completed_source_year));
+    if ((await readdir(year)).includes("W" + String(pointer.completed_source_week).padStart(2, "0"))) {
+      throw new Error("CN score authority mismatch: missing week already has an archive");
+    }
   }
 
   for (const field of ["structural_score", "price_range_score", "decision_utility_score", "public_continuity_score", "parameter_coverage_pct"]) {
@@ -96,7 +164,9 @@ async function main() {
   console.log(`Bound machine calibration snapshot to ${scorecard.contract || "CYCLE_NAVIGATOR_SCORECARD"} for machine issue #${scorecard.issue_scored ?? "?"}`);
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

@@ -56,7 +56,7 @@ MAX_WRITES = 8                         # heartbeat, one recall clear (receipt, l
 # fake (Harness): the final look, the merge call, the readback and the receipts take 38 calls after the intent on route
 # (a) and 47 on route (c); 80 leaves room for the paged reads of a busier PR. Writes: intent, merge, receipt or halt,
 # recall receipt, label.
-MERGE_CALL_RESERVE = 80
+MERGE_CALL_RESERVE = 81  # one more native origin read during post-intent final-look
 MERGE_WRITE_RESERVE = 5
 RECONCILES_PER_RUN = 3                 # EVIDENCE_BINDINGS op_reconciles_per_run
 MAX_ATTEMPTS_PER_HEAD = 1              # merge intents per PR head, ever: a refused merge is NOT retried, that head is the owner's
@@ -628,7 +628,8 @@ class Run:
         need(item.get("kind") != "DIRECTION", f"{n}:C5:strategist", BLOCKED)
         risk = D.risk_max(floor, facts["risk"], item.get("risk"))
         data_ok = D.data_route(pr, files, True, commits, cc, D.fallback_allowlist(self.files["switch"]))[0]   # addendum c, from THIS run's reads
-        author = B.authorship(pr, commits, cc, prc)
+        origin = B.pr_with_native_origin(self.gh, pr, n)
+        author = B.authorship(origin, commits, cc, prc)
         cx = B.codex_review(head, pr, commits, cc, prc, reviews, inline, True, now, self.files["budgets"]["codex_silent_hours"])
         if author.get("codex") and cx.get("status") == "FINAL":
             cx = {"status": "INADMISSIBLE"}
@@ -636,7 +637,7 @@ class Run:
         live = {"review": {"codex": cx}, "author": author, "lane": {"risk_floor": floor}, "item": item,
                 "thin": {"bot": (pr.get("user") or {}).get("type") != "User", "docs_only": facts["docs_only"],
                          "ai": B.ai_authored(pr, commits, cc, author), "claude": B.claude_receipt(head, prc),
-                         "claude_written": B.claude_written(pr, commits, cc), "data_route": data_ok, "fallback_candidates": len(candidates),
+                         "claude_written": B.claude_written(origin, commits, cc), "data_route": data_ok, "fallback_candidates": len(candidates),
                          "fallback_mismatch": B.fallback_mismatch(candidates), "p01_named": B.p01_named(prc, reviews, inline),
                          "risk": facts["risk"], "codex_offline": self.codex_offline(n, cx, prc, reviews, inline, now) if str(m.get("review")).startswith("FALLBACK(") else None}}
         cfg = D.thin_config(self.files["switch"])
@@ -1224,7 +1225,8 @@ class Run:
         need(cc and c1 and c2 and c3, "review_reads_unreadable")
         now = self.now_fn()
         need(now - B.head_commit_time(commits, head) >= timedelta(hours=2), "review_wait_2h", BLOCKED)
-        need(not B.authorship(row, commits, cc, prc).get("codex"), "review_self", BLOCKED)
+        origin = B.pr_with_native_origin(self.gh, row, pr)
+        need(B.authorship(origin, commits, cc, prc).get("codex") is False, "review_self", BLOCKED)
         need(B.concurrent_writer(commits, cc, prc, head, now, self.files["bindings"]["foreign_commit_quiet_minutes"]) is None,
              "review_concurrent_writer", BLOCKED)
         need(B.changes_requested(reviews) is False and B.claude_receipt(head, prc) == "NONE", "review_already_adjudicated", BLOCKED)

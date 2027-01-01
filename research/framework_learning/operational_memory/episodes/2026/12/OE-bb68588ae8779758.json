@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json",
+    "scripts/learning/kompas_pro_chat_presentation_v1.py",
+    "tests/governance/test_s1_bridge_212_migration_v1.py",
+    "tests/learning/test_kompas_pro_chat_presentation_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-bb68588ae8779758",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "kompas-1516-existing-chat-readback-committed-sources-2497",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(kompas #1516): bind the chat readback to committed sources * Kompas: render the original seven-day CN freeze in chat Verify Git bytes and the original publication receipt; preserve independent stale and unavailable lanes. No forecast, authority or workflow changes. * Kompas: compare frozen CN intervals to verified UTC closes Use complete owner spot-tape days from the same authenticated snapshot. Leave open or unverifiable days unscored and suppress USD/USDT comparisons. No producer, scorer or workflow change. * fix(kompas): fail closed on malformed nested source fields without losing ana",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "98fc4c2a9bad39d0d89ebe80f18c46d5ea5ad19a",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "8da4f7c5f240280792f0163b87b34a17472ec028",
+    "00_FMOS/S1_REQUIRED_PR_JOBS_POLICY_V1.json": "b70237c81e57b11cf1885d22bac4cf806d4d9513",
+    "scripts/learning/kompas_pro_chat_presentation_v1.py": "55491a422951e60a35e1c90d571f874c88934856",
+    "tests/governance/test_s1_bridge_212_migration_v1.py": "adb7511c2e64a3275850ffc617cef9bf006de526",
+    "tests/learning/test_kompas_pro_chat_presentation_v1.py": "6d24d77d6d0a64000eb26453d14928c4e9d7900c"
+  },
+  "source_commit_sha": "bb68588ae877975805f938e6eb1b22db9fde2b10",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-15T19:57:13+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(kompas #1516): bind the existing chat readback to committed sources (#2497)"
+}

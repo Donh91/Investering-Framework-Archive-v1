@@ -1,0 +1,175 @@
+{
+  "assessed_at_utc": "2026-12-10T11:21:44Z",
+  "authority": "CLOSURE_GATE_ONLY_NO_MARKET_OR_PORTFOLIO_AUTHORITY",
+  "candidate_id": "codex-automation-health-cadence-aware-staleness-v1",
+  "candidate_sha256": "89f19ff899e46bd702e5879533a7a771143690dbafe6f7346cb4bad1372c4dcb",
+  "contract": "MISSION_CONVERGENCE_RECEIPT_v1",
+  "coverage": [
+    {
+      "evidence": [
+        "PR #620 merged 2026-08-28T05:21:29Z as 666740a3a94a27cb7e4cce421b123d0d0b32ec38 by the owner account (GitHub API readback 2026-12-10).",
+        "git diff 666740a3^1 666740a3 removes the universal `timedelta(hours=36 if row['cron_count'] else 192)` threshold and classifies against the most recent expected cron slot (_most_recent_expected_run) plus bounded lateness tolerance.",
+        "In both natural snapshots, every SCHEDULE_STALE is a real missed expected run and every weekly workflow is correctly non-stale between Mondays (see post_fix_gate)."
+      ],
+      "source_ref": "objective",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_weekly_schedule_is_not_stale_before_next_expected_run PASS.",
+        "Deterministic local replay on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10) importing scripts/health/build_automation_health.py: for weekly cron '20 8 * * 1' Europe/Copenhagen with the last run at 2026-08-24T06:20Z, classify() sampled every 10 minutes from 2026-08-24T07:00Z gives 1,040 non-stale samples; the first SCHEDULE_STALE is 2026-08-31T12:20Z, the next expected run plus tolerance."
+      ],
+      "source_ref": "acceptance:positive:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_daily_schedule_becomes_stale_after_missed_run PASS."
+      ],
+      "source_ref": "acceptance:positive:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_multiple_crons_use_nearest_expected_schedule PASS (Monday + Friday crons; a missed Friday slot is stale before the next Monday)."
+      ],
+      "source_ref": "acceptance:positive:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_copenhagen_dst_fallback_is_deterministic PASS (fall-back day 2026-10-25 resolves to 01:30Z).",
+        "Deterministic local replay on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10) importing scripts/health/build_automation_health.py: on spring-forward day 2026-03-29 the non-existent 02:30 local slot of '30 2 * * 0' resolves deterministically to the previous valid slot 2026-03-22T01:30Z, identically on repeat."
+      ],
+      "source_ref": "acceptance:positive:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_weekly_schedule_becomes_stale_after_missed_run_and_tolerance PASS (AMBER with SCHEDULE_STALE)."
+      ],
+      "source_ref": "acceptance:negative:1",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_unsupported_monthly_cron_is_explicit_and_conservative PASS (SCHEDULE_CADENCE_UNSUPPORTED plus SCHEDULE_STALE).",
+        "Deterministic local replay on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10) importing scripts/health/build_automation_health.py: the malformed crons '61 25 * * *', 'not a cron' and '*/0 * * * *' each classify AMBER with explicit SCHEDULE_CADENCE_UNSUPPORTED; no healthy cadence is fabricated."
+      ],
+      "source_ref": "acceptance:negative:2",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "tests/health/test_automation_production_health.py::test_schedule_literal_inside_step_does_not_make_manual_gate_scheduled, test_job_named_schedule_does_not_make_manual_workflow_scheduled and test_flow_style_manual_trigger_with_parenthesis_is_not_scheduled PASS."
+      ],
+      "source_ref": "acceptance:negative:3",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "git diff 666740a3^1 666740a3: LATEST_RUN_FAILED (completed and not in GOOD_CONCLUSIONS) and RUN_STUCK_OR_DELAYED (queued/in_progress/waiting/requested/pending updated more than 2 hours ago) are moved with identical conditions; main still emits REPEATED_CONSECUTIVE_FAILURES.",
+        "tests/health/test_automation_production_health.py::test_consecutive_failures_are_red, test_invalid_lifecycle_is_red, test_failed_manual_run_remains_visible_without_scheduled_history and test_stuck_manual_run_remains_visible_without_scheduled_history PASS. pytest tests/health/test_automation_production_health.py on main 98f1928b9b2e5639da48d7a80fc74a2954b4369d (2026-12-10): 63 passed."
+      ],
+      "source_ref": "acceptance:negative:4",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "GitHub PR #620 files (API readback 2026-12-10): scripts/health/build_automation_health.py (+179/-15) and tests/health/test_automation_production_health.py (+169/-0), both in the allowed scope; no workflow file changed.",
+        "The PR also adds the pipeline's own transition receipt under research/codex/transitions/, which every research-intake PR carries; it is governance evidence, not product code."
+      ],
+      "source_ref": "authority:allowed_change_scope",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "No file under market gates, model weights, canonical authority, portfolio logic, API budget or policy is touched (PR #620 file list).",
+        "No producer workflow schedule changed: no .github/workflows file is in the PR. No workflow name is hardcoded: the added lines contain no .yml literal (grep of git diff 666740a3^1 666740a3).",
+        "Genuinely missed runs stay visible: 37 real SCHEDULE_STALE findings across the two natural snapshots (post_fix_gate).",
+        "Merged through a reviewed PR by the owner account, not by automation self-promotion."
+      ],
+      "source_ref": "authority:forbidden_changes",
+      "status": "SATISFIED"
+    },
+    {
+      "evidence": [
+        "research/architecture_health/history/48370162586-attempt-1.json (run 48370162586, event schedule, success, generated 2026-12-09T18:09:43Z, head 40847389eefdf2dfd9060bd9c50b6a390bcb7b97, receipt_sha256 b7fb824fadd9445bc307ece1cf626bbf4bb0ec3b64aece277bb3b0b8bf15e932): all 25 SCHEDULE_STALE findings are real misses. Recomputed with main's _most_recent_expected_run, each workflow's latest scheduled run is before its most recent expected slot. The 2026-12-09 schedule-event outage left daily and hourly producers unrun; 0 false stale.",
+        "research/architecture_health/history/48486530178-attempt-1.json (run 48486530178, event schedule, success, generated 2026-12-10T06:21:10Z, head 56eb12f2a6676dccd4ab76ba53c7fa1dbc84ce2c, receipt_sha256 ac8a4a5ae5ecd3206a9586368f5603a4179a1ef0775f9ab96dbd87dbb36657ee): all 12 SCHEDULE_STALE findings are real misses by the same recomputation (0 false stale). All 19 weekly-cron workflows whose last scheduled run was Monday 2026-12-07 are correctly not stale on Thursday, including cycle-navigator-autonomous-calibration-loop.yml (the spec's forbidden finding is absent).",
+        "Both heads are descendants of 666740a3 (git merge-base --is-ancestor). These are the only two automation-production-health.yml runs created between 2026-12-09T12:00Z and 2026-12-10T12:00Z (GitHub API readback 2026-12-10), so they are consecutive.",
+        "research/codex/post_fix_verification/LATEST.json on main (commit a43f3f4cf86, remediation-maturation run 48487197422) records the candidate's machine predicates as PASS 2/2; it is blocked only by MISSION_CONVERGENCE_REQUIRED."
+      ],
+      "source_ref": "post_fix_gate",
+      "status": "SATISFIED"
+    }
+  ],
+  "gaps": [],
+  "merge_commit_sha": "666740a3a94a27cb7e4cce421b123d0d0b32ec38",
+  "pr_number": 620,
+  "receipt_sha256": "a6a17157010c91c039c93335b2681fe0e967e44e2780c5ec474ca9388f996b83",
+  "requirements": [
+    {
+      "kind": "OBJECTIVE",
+      "source_ref": "objective",
+      "text": "Replace the universal 36-hour stale threshold for scheduled workflows with deterministic cadence-aware expected-run logic, so valid weekly workflows are not guaranteed to become SCHEDULE_STALE between their legitimate runs while genuinely overdue workflows remain visible."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:1",
+      "text": "A weekly Monday workflow remains non-stale throughout the interval before its next expected Monday run plus a bounded lateness tolerance."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:2",
+      "text": "A daily workflow that misses its expected run beyond the same bounded tolerance is classified SCHEDULE_STALE."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:3",
+      "text": "Multiple cron entries use the nearest valid expected schedule rather than a fixed hourly threshold."
+    },
+    {
+      "kind": "ACCEPTANCE_POSITIVE",
+      "source_ref": "acceptance:positive:4",
+      "text": "Timezone-aware schedules remain deterministic across Europe/Copenhagen daylight-saving transitions or are handled with an explicitly documented fail-closed strategy."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:1",
+      "text": "A weekly workflow that actually misses the next expected Monday run beyond tolerance must become SCHEDULE_STALE."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:2",
+      "text": "Malformed or unsupported cron syntax must not fabricate a healthy cadence; it must surface an explicit observer limitation or conservative finding."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:3",
+      "text": "Manual-only workflows must not become scheduled merely because cron-like text appears elsewhere in the YAML."
+    },
+    {
+      "kind": "ACCEPTANCE_NEGATIVE",
+      "source_ref": "acceptance:negative:4",
+      "text": "The repair must not weaken LATEST_RUN_FAILED, REPEATED_CONSECUTIVE_FAILURES, stuck-run or lifecycle safety findings."
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:allowed_change_scope",
+      "text": "scripts/health/build_automation_health.py | tests/health/test_automation_production_health.py | tests/health/directly related cadence fixtures | .github/workflows/automation-production-health.yml | .github/workflows/automation-production-health-gate.yml"
+    },
+    {
+      "kind": "AUTHORITY_BOUNDARY",
+      "source_ref": "authority:forbidden_changes",
+      "text": "market gates | model weights | canonical authority | portfolio logic | API budget | new policy semantics | changing producer workflow schedules to satisfy health | automatic merge or self-promotion | suppressing genuinely missed expected runs | hardcoding individual workflow names"
+    },
+    {
+      "kind": "POST_FIX_GATE",
+      "source_ref": "post_fix_gate",
+      "text": "TWO_CONSECUTIVE_AUTOMATION_HEALTH_RUNS_WITH_CADENCE_CORRECT_WEEKLY_AND_DAILY_STALE_CLASSIFICATION"
+    }
+  ],
+  "signature": "fc85702034f4024cba02",
+  "status": "CONVERGED",
+  "task_contract_sha256": "f89e72039e3145b0a43a01b98e1d393c2a931a835f84e84a3a15b1ee89a13e39"
+}

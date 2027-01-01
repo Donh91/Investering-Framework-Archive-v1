@@ -1,0 +1,128 @@
+{
+  "authority": "SHADOW_CALIBRATION_INPUT_ONLY",
+  "canonical_data_ping": false,
+  "contract": "DAILY_SETTLED_ETF_CALIBRATION_v2",
+  "framework_state_change": false,
+  "portfolio_action": false,
+  "retrieved_at_utc": "2026-12-15T03:31:16.476365Z",
+  "row_signature_sha256": "a1683aff94172d8fc0893f1bfc6cf115faf55101bb9e26361d8b10ea119e613b",
+  "rows": [
+    {
+      "asset": "BTC",
+      "calculated_total": -135.1,
+      "date": "2026-12-14",
+      "fund_headers": [
+        "IBIT",
+        "FBTC",
+        "BITB",
+        "ARKB",
+        "BTCO",
+        "EZBC",
+        "BRRR",
+        "HODL",
+        "BTCW",
+        "MSBT",
+        "GBTC",
+        "BTC"
+      ],
+      "fund_values": [
+        null,
+        -115.4,
+        -3.3,
+        null,
+        0.0,
+        0.0,
+        null,
+        0.0,
+        0.0,
+        -5.6,
+        -48.0,
+        37.2
+      ],
+      "reported_total": -135.1,
+      "session_final": true,
+      "total_parity": true,
+      "unknown_cells_fully_accounted_by_reported_total": true,
+      "unknown_fund_cell_count": 3,
+      "unknown_fund_cells": [
+        {
+          "fund": "IBIT",
+          "raw": "-"
+        },
+        {
+          "fund": "ARKB",
+          "raw": "-"
+        },
+        {
+          "fund": "BRRR",
+          "raw": "-"
+        }
+      ]
+    },
+    {
+      "asset": "ETH",
+      "calculated_total": -36.9,
+      "date": "2026-12-14",
+      "fund_headers": [
+        "ETHA",
+        "ETHB",
+        "FETH",
+        "ETHW",
+        "TETH",
+        "ETHV",
+        "QETH",
+        "EZET",
+        "MSSE",
+        "ETHE",
+        "ETH"
+      ],
+      "fund_values": [
+        null,
+        null,
+        -12.2,
+        0.0,
+        -0.5,
+        -1.0,
+        0.0,
+        0.0,
+        0.0,
+        -9.5,
+        -13.7
+      ],
+      "reported_total": -36.9,
+      "session_final": true,
+      "total_parity": true,
+      "unknown_cells_fully_accounted_by_reported_total": true,
+      "unknown_fund_cell_count": 2,
+      "unknown_fund_cells": [
+        {
+          "fund": "ETHA",
+          "raw": "-"
+        },
+        {
+          "fund": "ETHB",
+          "raw": "-"
+        }
+      ]
+    }
+  ],
+  "session_date": "2026-12-14",
+  "source_hashes_first": {
+    "BTC": "f70716a3823c8e0f718f091a6bc0531baa7f77e485a0c10d6881396f38e5f188",
+    "ETH": "64553b54dae33ff83b08d24ee515017179551b4ef0260cf69364d854d3153712"
+  },
+  "source_hashes_second": {
+    "BTC": "6ada28afb13be61b68e99a30632e64418fb111c560e07ce27ac107f6eee50f9c",
+    "ETH": "f3d2ef0ffd299e7a0fbd1c91d77b272fa2fbc5034671607a5c0cd294fada87fe"
+  },
+  "verification": {
+    "all_fund_cells_known": false,
+    "minimum_separation_seconds": 60,
+    "retrieval_count": 2,
+    "rows_identical_across_retrievals": true,
+    "source": "FARSIDE_CANONICAL_ALL_DATA_TABLES",
+    "total_parity_required": true,
+    "unknown_cells_fully_accounted_by_reported_total": true,
+    "unknown_cells_imputed": false
+  }
+}
