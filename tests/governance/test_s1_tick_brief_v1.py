@@ -3251,6 +3251,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
             raise failure
 
         with patch.dict(B.os.environ, env, clear=True), patch.object(B, "token_git_env"), \
+                patch.object(B, "GIT_ENV", None), \
                 patch.object(B, "collect", side_effect=fail), patch.object(B, "build_brief") as build, \
                 patch("builtins.print") as printed:
             with self.assertRaises(RuntimeError) as raised:
@@ -3292,6 +3293,7 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
 
                     brief = {"main": "a" * 40, "prs": [], "next": [], "complete": True}
                     with patch.dict(B.os.environ, env, clear=True), patch.object(B, "token_git_env"), \
+                            patch.object(B, "GIT_ENV", None), \
                             patch.object(B, "collect", side_effect=collect), patch.object(B, "Path") as path, \
                             patch.object(B, "build_brief", return_value=brief) as build, patch.object(B, "log_decision"), \
                             patch.object(B, "with_root_verdict_shadow", side_effect=lambda b, **_: b), \
