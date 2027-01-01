@@ -1,0 +1,58 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "05_CYCLE_NAVIGATOR/site/build-score-bundle.mjs",
+    "05_CYCLE_NAVIGATOR/site/tests/full-stack-readback.test.mjs",
+    "scripts/cycle_navigator/build_internal_precision.py",
+    "scripts/cycle_navigator/build_public_live_precision.py",
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py",
+    "scripts/cycle_navigator/materialize_public_scorecard.py",
+    "scripts/cycle_navigator/validate_internal_precision.py",
+    "scripts/cycle_navigator/weekly_offline_issuer.py",
+    "tests/cycle_navigator/test_cn_vdr_shadow_publication_boundary_v1.py",
+    "tests/cycle_navigator/test_internal_precision_api_budget.py",
+    "tests/cycle_navigator/test_public_score_start.py",
+    "tests/cycle_navigator/test_weekly_offline_issuer.py",
+    "tests/cycle_navigator/test_weekly_publication_resilience.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-4bef188f65959cc8",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "ARCHIVE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Separate prior publication from prior scoring, preserve the original W52 evidence and avoid inventing a W53 result. SINGLE_ACCOUNT_OWNER_AUTHORIZED_MERGE Reviewed head 57039a752cdf6354aaf4fd745469e4807a6aa06d Pre-merge safepoint backup-safepoint/2026-12-30-pr2591-f7e5228b Interactive decision https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1156#issuecomment-8222417561",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "05_CYCLE_NAVIGATOR/site/build-score-bundle.mjs": "33815d03e3702209abd06b91f3e27c115cc04abc",
+    "05_CYCLE_NAVIGATOR/site/tests/full-stack-readback.test.mjs": "e1fca8367fb91498c1533c5d77a937d8ce1b86eb",
+    "scripts/cycle_navigator/build_internal_precision.py": "c05e2d5f89a13e9a4da2d0f9e49b0c8878d72331",
+    "scripts/cycle_navigator/build_public_live_precision.py": "56ce3c4cfdf10cbb7cad65e0aafac2bcef27c0bb",
+    "scripts/cycle_navigator/build_weekly_cycle_navigator.py": "fc33090480f09083a7d2bc26e726043125fe1953",
+    "scripts/cycle_navigator/materialize_public_scorecard.py": "f828e369bf7cfde5b17d4ceec6ca8047bdeb7a66",
+    "scripts/cycle_navigator/validate_internal_precision.py": "c90f187e4a8ccf6dd104213dc3ee23a7ebb14ffa",
+    "scripts/cycle_navigator/weekly_offline_issuer.py": "20bd5cd006ba0595ec3e765e3c3a2adc4bcaf183",
+    "tests/cycle_navigator/test_cn_vdr_shadow_publication_boundary_v1.py": "5a32fc6dc708cd91b4a8eab18fbe78bf12acdb6d",
+    "tests/cycle_navigator/test_internal_precision_api_budget.py": "95e783a21e1a27efefab5f67e378c859049c67a5",
+    "tests/cycle_navigator/test_public_score_start.py": "74b5217c2c162d27ab74ae9eb6db53d8df528c90",
+    "tests/cycle_navigator/test_weekly_offline_issuer.py": "3755cd2931018baa1d31753dcd1226ae17941dd2",
+    "tests/cycle_navigator/test_weekly_publication_resilience.py": "9f1744fdd44d1cfeffde7bc8f83f802c33d48a08"
+  },
+  "source_commit_sha": "4bef188f65959cc83c696215d77b94a92cf3ea67",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-30T13:37:05Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "Cycle Navigator: preserve unissued W53 and ISO-year lineage (#2591)"
+}

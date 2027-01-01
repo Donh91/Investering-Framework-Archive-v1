@@ -18,7 +18,32 @@ def ts(v):
         d=datetime.fromisoformat(str(v or '').replace('Z','+00:00'))
         return d.astimezone(timezone.utc) if d.tzinfo else None
     except Exception:return None
-def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_details=None):
+def _shifted_horizons(event_id, indexed_details, as_of):
+    """Additional clock check AFTER immutable verification, no new admissions."""
+    hour = timedelta(hours=1)
+    shifted = set()
+    for horizon in outcome_gate.HORIZONS:
+        receipts = indexed_details.get((event_id, horizon), ())
+        if not receipts:
+            continue
+        receipt, = receipts
+        target = outcome_gate.stamp(receipt["target_timestamp_utc"])
+        boundary = target.replace(minute=0, second=0, microsecond=0)
+        if boundary < target:
+            boundary += hour
+        # The direct hourly CSV keys by bar open. Publication time is separate.
+        close = outcome_gate.stamp(receipt["selected_end_timestamp_utc"]) + hour
+        available = outcome_gate.stamp(receipt["matured_at_utc"])
+        if not close <= available <= as_of:
+            raise ValueError("unavailable outcome at cutoff")
+        if close == boundary + hour:
+            shifted.add(horizon)
+        elif close != boundary:
+            raise ValueError("unexpected settlement clock")
+    return shifted
+
+
+def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_details=None,*,as_of=None):
     """Return only active-floor rows with reconstructable immutable provenance."""
     excluded={'runtime_inactive':0,'duplicate_event_id':0,'integrity_contract':0,'pre_floor_or_timestamp':0,'source_binding':0,'immutable_provenance':0,'divergence_parent':0,'divergence_provenance':0,'divergence_decision':0,'divergence_outcome':0,'outcome_receipt':0}
     floor=ts(runtime.get('core_prospective_eligibility_start'))
@@ -37,6 +62,9 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         event_id=str(row.get('event_id') or ''); counts[event_id]=counts.get(event_id,0)+1
     verify=verify_source_bindings or evidence.verify_source_bindings
     valid={}
+    late={}
+    if as_of is None:
+        as_of = datetime.now(timezone.utc)
     for row in rows:
         event_id=str(row.get('event_id') or '')
         if not event_id or counts[event_id]!=1:
@@ -44,7 +72,7 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         if row.get('row_integrity_contract')!=ROW_INTEGRITY_CONTRACT:
             excluded['integrity_contract']+=1; continue
         observation=ts(row.get('observation_timestamp_utc')); cutoff=ts(row.get('information_cutoff_utc'))
-        if observation is None or cutoff is None or observation!=cutoff or observation<floor:
+        if observation is None or cutoff is None or observation!=cutoff or observation<floor or observation > as_of:
             excluded['pre_floor_or_timestamp']+=1; continue
         provenance=str(row.get('provenance_hash') or '')
         if not SHA256_RE.fullmatch(provenance):
@@ -63,7 +91,8 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         except Exception:
             excluded['source_binding']+=1; continue
         try:
-            outcome_gate.verify_row_outcomes(row,indexed_details)
+            outcome_gate.verify_row_outcomes(row, indexed_details)
+            late[event_id] = _shifted_horizons(event_id, indexed_details, as_of)
         except Exception:
             excluded['outcome_receipt']+=1; continue
         valid[event_id]=row
@@ -88,7 +117,27 @@ def filter_consumer_rows(rows,divs,runtime,verify_source_bindings=None,outcome_d
         if any(str(div.get(field,'')).strip()!=str(parent.get(field,'')).strip() for h in ['24h','72h','7d'] for field in [f'outcome_{h}',f'mae_{h}',f'mfe_{h}']):
             excluded['divergence_outcome']+=1; continue
         valid_divs.append(div)
-    return list(valid.values()),valid_divs,excluded
+
+    for h in outcome_gate.HORIZONS:
+        excluded[f"shifted_close_{h}"] = sum(h in late[key] for key in valid)
+
+    def project(record):
+        # Check raw copies against their parent BEFORE masking. Never change ledgers.
+        result = record.copy()
+        for h in late[record["event_id"]]:
+            for field in (f"outcome_{h}", f"mae_{h}", f"mfe_{h}", f"matured_{h}_utc"):
+                if field in result:
+                    result[field] = ""
+        # Pair maturity is a copied field. Only a verified parent receipt
+        # can establish the time a score first became available.
+        if "divergence_id" in result:
+            for h in outcome_gate.HORIZONS:
+                receipts = indexed_details.get((record["event_id"], h))
+                result[f"matured_{h}_utc"] = (receipts[0]["matured_at_utc"]
+                    if receipts and result.get(f"outcome_{h}") in ("0", "1") else "")
+        return result
+
+    return [project(r) for r in valid.values()], [project(d) for d in valid_divs], excluded
 
 def dependence_census(valid_rows, runtime):
     """Post-filter calendar-block coverage, NOT independent shock inference.

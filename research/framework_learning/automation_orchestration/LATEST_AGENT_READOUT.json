@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2026-12-16T00:50:51Z",
+  "generated_at_utc": "2027-01-01T13:12:29Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,31 +15,38 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "Only one recent failure is reported, with a failure streak of 1; there is no evidence of a persistent or recurring defect.",
-      "No job-level logs, error message, dependency status, or failing step are supplied to identify a shared dependency or code defect."
+      "No run logs, failing step names, error messages, or cancellation initiators are supplied, so there is no evidence establishing a code defect or a shared dependency failure.",
+      "Each item has failure_streak=1; the supplied data does not establish consecutive failures in the current streak."
     ],
     "evidence_for": [
-      "The latest run of cycle-navigator-weekly-publication.yml failed (run 49466894846).",
-      "The existing remediation record is OBSERVED with route OBSERVE; no further remediation state is supplied."
+      "cycle-navigator-weekly-publication.yml: latest run failed; recent_failure_count=2; existing remediation is OBSERVED with route OBSERVE.",
+      "framework-learning-operations.yml: latest run failed with NO_REBASE_ABORT; existing remediation records REPEATED_CONSECUTIVE_CANCELLATIONS and is PERSISTING.",
+      "shadow-registry-weekly.yml: latest run failed; recent_failure_count=2; existing remediation is OBSERVED with route OBSERVE.",
+      "All three entries are scheduled and name framework-main-writer as the writer group, directly or through the supplied conditional group expression."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Most likely classification: unclassified execution failure; transient noise is possible, but cannot be distinguished from missing evidence or a defect with the supplied data.",
-      "No evidence supports attributing this failure to a shared dependency or a code defect."
+      "Batch as three workflow-level run failures for first-pass review; available evidence does not justify attributing them to one common cause.",
+      "cycle-navigator-weekly-publication.yml: possibly transient execution noise, but the two recent failures warrant checking the run details before classifying.",
+      "framework-learning-operations.yml: cancellation/orchestration noise is the leading class indicated by the existing repeated-cancellations finding; current failure streak is only one, so persistence of the current incident is uncertain.",
+      "shadow-registry-weekly.yml: possibly transient execution noise, but the two recent failures warrant checking the run details before classifying.",
+      "No supplied evidence supports calling any item a code defect."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited to one failed run. Keep the existing OBSERVED/OBSERVE state; the existing framework-main-writer owner should inspect the run details next. Do not create duplicate remediation.",
+    "summary": "Triage is limited by absent run-step logs and error details. Inspect the three runs through their existing workflow owners; retain all supplied remediation states and do not create duplicate remediation.",
     "uncertainties": [
-      "The failing job and step, error output, and runner status are not provided.",
-      "Dependency health and whether the workflow succeeds on a subsequent run are unknown."
+      "Which steps failed or whether runs were cancelled, timed out, or failed from an external service.",
+      "Whether the two recent failures for cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml share a cause.",
+      "For framework-learning-operations.yml, whether the current latest failure is part of the previously recorded cancellation pattern.",
+      "Next existing owner: framework-main-writer for cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml; framework-main-writer is also the scheduled-run branch of the supplied writer-group expression for framework-learning-operations.yml."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "7bd80097358a7b6e105ea2e0fd1b5aa00d04e453d602abb8ce81639723862ac7",
+  "plan_fingerprint": "0f5de40664e9950e18df0dfce3825b8f52285de20bdcc2d35c3b8e8c9d840483",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
-    "existing_remediation_count": 1,
-    "luna_triage_count": 1,
+    "existing_remediation_count": 0,
+    "luna_triage_count": 3,
     "shared_head_cluster_count": 0,
     "sol_6_1_diagnosis_count": 0
   },
@@ -49,5 +56,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2026-12-16T00:36:24.933965Z"
+  "source_health_generated_at_utc": "2027-01-01T13:03:01.301427Z"
 }

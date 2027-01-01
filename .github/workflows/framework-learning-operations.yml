@@ -10,6 +10,10 @@ on:
   pull_request:
     paths:
       - 'scripts/learning/m6_warning_event_outcomes.py'
+      - 'scripts/research/m6_verified.py'
+      - 'scripts/research/m6_publication.py'
+      - 'tests/research/test_m6_verified.py'
+      - 'tests/research/test_m6_publication.py'
       - 'scripts/learning/edge001_tsunami_feature_ledger.py'
       - 'scripts/research/edge_compound_governor.py'
       - 'scripts/research/edge001_144_variant_pit_harness.py'
@@ -82,6 +86,7 @@ jobs:
       - name: Run EDGE-001 and M6 integrity regressions
         run: |
           python -m unittest tests.learning.test_m6_warning_event_outcomes tests.learning.test_edge001_tsunami_feature_ledger tests.research.test_edge_compound_governor -v
+          python -m unittest tests.research.test_m6_verified tests.research.test_m6_publication -v
           python scripts/research/edge001_144_variant_pit_harness.py --self-test
           python -m unittest discover -s tests/research -p 'test_task2_protection_synthetic_v1.py' -v
       - name: Validate Task 2 archive-first source-delta advisory and no authority
@@ -511,6 +516,7 @@ jobs:
     timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
+        id: m6_checkout
         with:
           ref: main
           fetch-depth: 0
@@ -652,9 +658,9 @@ jobs:
       - name: Build prospective M6 warning-event research outcomes
         run: |
           python -m unittest tests.learning.test_m6_warning_event_outcomes -q
-          python scripts/learning/m6_warning_event_outcomes.py \
-            --repo-root . \
-            --output research/framework_memory/m6_warning_events/LATEST.json
+          python -I -B scripts/research/m6_publication.py stage \
+            --checkout "${{ steps.m6_checkout.outputs.commit }}" \
+            --transaction "$RUNNER_TEMP/m6-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           python - <<'PY'
           import json
           from pathlib import Path
@@ -684,7 +690,9 @@ jobs:
           python scripts/research/edge_compound_governor.py \
             --repo-root . \
             --output research/framework_memory/edge_compound_governor/LATEST.json \
-            --history-root research/framework_memory/edge_compound_governor/history
+            --history-root research/framework_memory/edge_compound_governor/history \
+            --m6-checkout "${{ steps.m6_checkout.outputs.commit }}" \
+            --m6-transaction "$RUNNER_TEMP/m6-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           python - <<'PY'
           import json
           from pathlib import Path
@@ -801,17 +809,35 @@ jobs:
           git config user.name 'framework-operations-bot'
           git config user.email 'framework-operations-bot@users.noreply.github.com'
           git add research/data_ping_bridge research/etf_owner research/framework_memory research/experiment_lifecycle research/architecture_health research/framework_handoffs research/decision_economics 06_RESEARCH_LAB/current_relationship_compression/CURRENT_SENSOR_RELATIONSHIP_COMPRESSION.json
-          if git diff --cached --quiet; then exit 0; fi
+          source_commit="${{ steps.m6_checkout.outputs.commit }}"
+          plan="$RUNNER_TEMP/m6-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          if git diff --cached --quiet; then
+            git fetch origin main
+            python -I -B scripts/research/m6_publication.py unchanged --checkout "$source_commit" \
+              --transaction "$plan" --tip "$(git rev-parse FETCH_HEAD)"
+            exit 0
+          fi
           git -c core.hooksPath=/dev/null commit -m "ops: update integrated learning and experiment receipts ${GITHUB_RUN_ID}"
+          original=$(git rev-parse HEAD)
           pushed=false
           for attempt in 1 2 3; do
-            git rebase --abort 2>/dev/null || true
-            if git pull --rebase origin main && git push origin HEAD:main; then pushed=true; break; fi
+            git fetch origin main
+            tip=$(git rev-parse FETCH_HEAD)
+            if git merge-base --is-ancestor HEAD "$tip"; then pushed=true; break; fi
+            python -I -B scripts/research/m6_publication.py advance --checkout "$source_commit" \
+              --transaction "$plan" --original "$original" --tip "$tip"
+            git rebase "$tip"
+            python -I -B scripts/research/m6_publication.py ready --checkout "$source_commit" \
+              --transaction "$plan" --original "$original" --tip "$tip"
+            if git push origin HEAD:main; then pushed=true; break; fi
             sleep $((attempt * 5))
           done
-          [ "$pushed" = true ]
+          # An interrupted response can still mean the server accepted the commit.
           git fetch origin main
+          if [ "$pushed" != true ]; then git merge-base --is-ancestor HEAD FETCH_HEAD || exit 1; fi
           git merge-base --is-ancestor HEAD origin/main
+          python -I -B scripts/research/m6_publication.py accepted --checkout "$source_commit" \
+            --transaction "$plan" --original "$original" --tip "$(git rev-parse FETCH_HEAD)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

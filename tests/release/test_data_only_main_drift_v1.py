@@ -165,16 +165,16 @@ class Fixture(unittest.TestCase):
 
 class Revalidated(Fixture):
     def test_data_only_drift_with_bound_passing_tests_is_evidence_bound(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         ev = self.evidence(cur)
         out = self.run_tool(current=cur, evidence=ev)
         self.assertEqual(out["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND", out)
         self.assertIsNone(out["reason"])
-        self.assertEqual(out["drift_paths"], [CAP_A])
+        self.assertEqual(out["drift_paths"], [CAP_C])
         self.assertEqual(out["drift_commits"], 1)
         # the merged tree differs from the reviewed head by the drift paths and nothing else
         diff = self.repo.git("diff", "--name-only", "--no-renames", self.head, out["merge_tree_computed"]).split("\n")
-        self.assertEqual(diff, [CAP_A])
+        self.assertEqual(diff, [CAP_C])
         # ... and differs from the current main by exactly the PR's own paths: nothing of main is lost
         self.assertEqual(out["pr_paths"], [PINS, CONTRACT, "scripts/governance/gate.py"])
         back = self.repo.git("diff", "--name-only", "--no-renames", cur, out["merge_tree_computed"]).split("\n")
@@ -195,7 +195,7 @@ class Revalidated(Fixture):
 
     def test_bound_evidence_is_never_reported_as_verified_full_ci(self):
         # the tool cannot see who issued the evidence or what ran; a claim of a full CI run changes nothing
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         ev = self.evidence(cur, command="full suite, authenticated CI run", passed=9999)
         out = self.run_tool(current=cur, evidence=ev)
         self.assertEqual(out["test_evidence_status"], "BOUND_NOT_VERIFIED")
@@ -210,7 +210,7 @@ class Revalidated(Fixture):
 
     def test_without_test_evidence_the_tree_is_computed_but_not_tested(self):
         # one data file is enough: the number of files does not tell whether data changes what the tests see
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         out = self.run_tool(current=cur)
         self.assertEqual(out["status"], "MERGE_TREE_COMPUTED_UNTESTED", out)
         self.assertEqual(out["reason"], "TEST_EVIDENCE_MISSING")
@@ -230,14 +230,44 @@ class Revalidated(Fixture):
         self.assertEqual(out["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND", out["reason"])
 
     def test_small_drift_is_not_beyond_the_t3_file_cap(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         self.assertIs(self.run_tool(current=cur)["drift_beyond_t3_file_cap"], False)
 
-    def test_added_and_deleted_data_files_count_as_drift(self):
+    def test_added_and_deleted_data_files_count_as_drift_but_not_append_only(self):
         cur = self.main_commit({CAP_B: None, CAP_NEW: "{}\n"})
         out = self.run_tool(current=cur, evidence=self.evidence(cur))
-        self.assertEqual(out["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND", out)
+        self.assertStop(out, "NON_APPEND_DRIFT")
         self.assertEqual(out["drift_paths"], [CAP_B, CAP_NEW])
+        self.assertEqual(out["non_append_paths"], [CAP_B])
+
+    def test_existing_capture_mutations_and_renames_are_not_append_only(self):
+        for label, files in (("modified", {CAP_A: "{\"a\": 2}\n"}),
+                             ("deleted", {CAP_A: None}),
+                             ("renamed", {CAP_A: None, CAP_NEW: BASE_FILES[CAP_A]})):
+            with self.subTest(label=label):
+                self.repo.git("reset", "--quiet", "--hard", self.m0)
+                cur = self.main_commit(files)
+                out = self.run_tool(current=cur, evidence=self.evidence(cur))
+                self.assertStop(out, "NON_APPEND_DRIFT")
+                self.assertEqual(out["non_append_paths"], [CAP_A])
+                self.assertIsNone(out["merge_tree_computed"])
+        self.repo.git("reset", "--quiet", "--hard", self.m0)
+        cur = self.main_commit({CAP_NEW: "{}\n"})
+        out = self.run_tool(current=cur, evidence=self.evidence(cur))
+        self.assertEqual(out["status"], "DATA_ONLY_DRIFT_EVIDENCE_BOUND")
+        self.assertFalse(out["release_authorized"] or out["full_ci_verified"])
+
+    def test_unreadable_or_wrong_append_status_roster_stops(self):
+        cur = self.main_commit({CAP_NEW: "{}\n"})
+        real = D._git
+        for stdout in ("A\0", "A\0" + CAP_NEW, "A\0" + CAP_A + "\0",
+                       "A\0" + CAP_NEW + "\0A\0" + CAP_NEW + "\0", "R100\0" + CAP_NEW + "\0"):
+            def invalid(root, *args, stdout=stdout):
+                if args[:2] == ("diff", "--name-status"):
+                    return subprocess.CompletedProcess(args, 0, stdout, "")
+                return real(root, *args)
+            with self.subTest(stdout=stdout), mock.patch.object(D, "_git", side_effect=invalid):
+                self.assertStop(self.run_tool(current=cur), "DRIFT_UNREADABLE")
 
     def test_unchanged_main_is_no_drift_after_checking_the_bindings_of_the_head_tree(self):
         out = self.run_tool(current=self.m0)
@@ -250,7 +280,7 @@ class Revalidated(Fixture):
         self.assertIs(out["release_authorized"], False)
 
     def test_drift_digest_binds_the_sorted_path_list(self):
-        cur = self.main_commit({CAP_B: "{\"b\": 3}\n", CAP_A: "{\"a\": 3}\n"})
+        cur = self.main_commit({CAP_NEW: "{\"b\": 3}\n", CAP_C: "{\"a\": 3}\n"})
         out = self.run_tool(current=cur)
         want = hashlib.sha256("".join(p + "\n" for p in sorted(out["drift_paths"])).encode()).hexdigest()
         self.assertEqual(out["drift_paths_sha256"], want)
@@ -268,7 +298,7 @@ class Revalidated(Fixture):
         self.assertFalse(hasattr(D, "RELEASE_MAX_DRIFT_FILES"))
 
     def test_the_receipt_says_it_is_not_a_release_route(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         out = self.run_tool(current=cur, evidence=self.evidence(cur))
         self.assertIn("MAIN_MOVED_REVALIDATE", out["note"])
         self.assertIs(out["release_authorized"], False)
@@ -282,7 +312,7 @@ class RuntimeBindings(Fixture):
         cases = {TICK: "contract:tick_blob", ACTION_LOOP: "contract:action_loop_blob", STATES: f"contract:rubric:{STATES}",
                  DECISIONS: f"observer:decision:{DECISIONS}", LEGACY: "observer:legacy_rollback_blob",
                  OBSERVER: f"observer:pin:{OBSERVER}"}
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         for path, token in cases.items():
             with self.subTest(path=path):
                 head = self.pr_commit({path: BASE_FILES[path] + "changed\n"})
@@ -295,13 +325,13 @@ class RuntimeBindings(Fixture):
         switch = json.loads(self.repo.git("show", f"{self.head}:{PINS}"))
         switch["note"] = "same pins, other bytes"
         head = self.pr_commit({PINS: json.dumps(switch, indent=1) + "\n"})
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         out = self.run_tool(head=head, current=cur)
         self.assertStop(out, "RUNTIME_BINDING_MISMATCH")
         self.assertIn("contract:lane_switch_blob", out["runtime_mismatches"])
 
     def test_a_missing_or_unreadable_runtime_contract_stops(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         for name, files in {"deleted": {CONTRACT: None}, "not json": {CONTRACT: "not json\n"},
                             "not an object": {CONTRACT: "[]\n"}, "observer text gone": {OBSERVER: None}}.items():
             with self.subTest(case=name):
@@ -315,7 +345,7 @@ class RuntimeBindings(Fixture):
         self.assertIn("contract:tick_blob", out["runtime_mismatches"])
 
     def test_the_verdict_of_s1s_pin_check_is_used(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         with mock.patch.object(D, "pin_check", return_value={"ok": False, "mismatch": ["contract:x"], "contract_blob": None}):
             out = self.run_tool(current=cur, evidence=self.evidence(cur))
         self.assertStop(out, "RUNTIME_BINDING_MISMATCH")
@@ -331,7 +361,7 @@ class RuntimeBindings(Fixture):
         bad = json.loads(good)
         bad["pins"]["AGENTS.md"] = "1" * 40
         head = self.pr_commit({PINS: json.dumps(bad, indent=1) + "\n", "data/alt_switch.json": good})
-        for current in (self.m0, self.main_commit({CAP_A: "{\"a\": 2}\n"})):
+        for current in (self.m0, self.main_commit({CAP_C: "{\"a\": 2}\n"})):
             with self.subTest(drift=current != self.m0):
                 out = self.run_tool(head=head, current=current)
                 self.assertStop(out, "PINS_MISMATCH")
@@ -361,7 +391,7 @@ class RuntimeBindings(Fixture):
                  "decisions_blobs as a list": {"decisions_blobs": [DECISIONS]},
                  "a decision blob as null": {"decisions_blobs": {DECISIONS: None}}, "tick_path as a number": {"tick_path": 1},
                  "lane_switch_path as a list": {"lane_switch_path": []}, "no bootstrap_path": {"bootstrap_path": DROP}}
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         for name, fields in cases.items():
             with self.subTest(case=name):
                 head = self.contract_with(**fields)
@@ -512,12 +542,12 @@ class TestEvidence(Fixture):
 
     def setUp(self):
         super().setUp()
-        self.cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        self.cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         self.tree = self.run_tool(current=self.cur)["merge_tree_computed"]
 
     def test_evidence_from_an_earlier_main_stops(self):
         ev = self.evidence(self.cur)
-        newer = self.main_commit({CAP_B: "{\"b\": 2}\n"})
+        newer = self.main_commit({CAP_NEW: "{\"b\": 2}\n"})
         self.assertStop(self.run_tool(current=newer, evidence=ev), "TEST_EVIDENCE_WRONG_BASE")
 
     def test_evidence_that_names_another_reviewed_main_stops(self):
@@ -657,7 +687,7 @@ class Stops(Fixture):
 
     def test_a_merge_that_does_not_keep_all_of_main_stops(self):
         # implied by the checks before it; kept so a change in git's merge behaviour fails closed
-        cur = self.main_commit({CAP_A: "{\"a\": 12}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 12}\n"})
         real = D._names
         with mock.patch.object(D, "_names", side_effect=lambda root, a, b: real(root, a, b) + (["data/lost.json"] if a == cur else [])):
             self.assertStop(self.run_tool(current=cur), "MERGE_CHANGES_MORE_THAN_PR")
@@ -686,14 +716,14 @@ class Stops(Fixture):
     def test_a_pin_that_does_not_match_the_merged_tree_stops(self):
         bad = json.dumps({"pins": {"scripts/governance": "1" * 40, "AGENTS.md": "2" * 40}}) + "\n"
         head = self.pr_commit({PINS: bad})
-        cur = self.main_commit({CAP_A: "{\"a\": 8}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 8}\n"})
         out = self.run_tool(head=head, current=cur)
         self.assertStop(out, "PINS_MISMATCH")
         self.assertEqual(sorted(out["pin_mismatches"]), ["AGENTS.md", "scripts/governance"])
 
     def test_unreadable_pins_stop(self):
         head = self.pr_commit({PINS: "not json\n"})
-        cur = self.main_commit({CAP_A: "{\"a\": 4}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 4}\n"})
         self.assertStop(self.run_tool(head=head, current=cur), "PINS_UNREADABLE")
 
 
@@ -703,7 +733,7 @@ class Cli(Fixture):
                               capture_output=True, text=True, env=ENV)
 
     def test_evidence_bound_exits_zero_and_prints_the_receipt(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         ev = self.evidence(cur)
         p = self.cli("--head", self.head, "--reviewed-main", self.m0, "--current-main", cur, "--test-evidence", str(ev))
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -713,7 +743,7 @@ class Cli(Fixture):
         self.assertEqual((out["head"], out["reviewed_main"], out["current_main"]), (self.head, self.m0, cur))
 
     def test_computed_but_untested_exits_three(self):
-        cur = self.main_commit({CAP_A: "{\"a\": 2}\n"})
+        cur = self.main_commit({CAP_C: "{\"a\": 2}\n"})
         p = self.cli("--head", self.head, "--reviewed-main", self.m0, "--current-main", cur)
         self.assertEqual(p.returncode, 3, p.stderr)
         self.assertEqual(json.loads(p.stdout)["status"], "MERGE_TREE_COMPUTED_UNTESTED")

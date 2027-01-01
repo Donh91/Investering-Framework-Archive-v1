@@ -21,7 +21,7 @@ from scripts.cycle_navigator.daily_price_journey import daily_path_schema, publi
 from scripts.cycle_navigator.daily_path_recovery import recover_daily_path, reject_unverified_initial_daily_quotes, quarantine_late_daily_issuance
 from scripts.cycle_navigator.price_input_attestation import attest_completed_week, PriceEvidenceError, CONTRACT as ORIGINAL_PRICE_CONTRACT
 from scripts.cycle_navigator.deterministic_range_baseline import build_baseline, canonical as range_canonical, score_baseline
-from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, finalize_strategic, vdr_shadow, vdr_shadow_persist, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
+from scripts.cycle_navigator.weekly_offline_issuer import build_offline_value, check_prior_range_score, frozen_week, finalize_strategic, vdr_shadow, vdr_shadow_persist, VDR_SHADOW_FILE, METHOD as OFFLINE_ISSUER_METHOD
 from scripts.cycle_navigator.range_freeze_baselines import freeze_baselines, row_benchmarks
 
 
@@ -98,6 +98,47 @@ def maybe_json(path: Path) -> dict[str, Any] | None:
 
 def maybe_text(path: Path) -> str | None:
     return path.read_text() if path.exists() else None
+
+
+def verified_prior_for_score(repo, prior_pointer, prior_freeze, prior_issue, year, week, calibration):
+    """Issue lineage continues across a missed publication. Scores do not."""
+    if frozen_week(prior_freeze) == f"{year:04d}-W{week:02d}":
+        return prior_issue
+    # This one missed issuance is independently documented. A missing file by
+    # itself, a nameless issue or a different skipped week is not that evidence.
+    root = Path(repo) / "05_CYCLE_NAVIGATOR"
+    ptr = prior_pointer or {}
+    cal = calibration or {}
+    prior_dir = root / "weekly/2026/W52"
+    original = prior_dir / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+    package = prior_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json"
+    expected_freeze = "73dbf8ca7e670ad6e20d0c742aa4a07c4fa16f27df124475241583514ded5075"
+    expected_package = "b35d6f50e742a6d73c74b5f8dfc515d5cf0f79b1c4c326be4bd3f6f31e0964bc"
+    if not (
+        (year, week, prior_issue) == (2026, 53, 40)
+        and frozen_week(prior_freeze) == "2026-W52"
+        and (ptr.get("iso_year"), ptr.get("iso_week"), ptr.get("issue_number"), ptr.get("public_issue_number"))
+        == (2026, 52, 40, 39)
+        and ptr.get("week_dir") == "05_CYCLE_NAVIGATOR/weekly/2026/W52"
+        and ptr.get("forecast_freeze_sha256") == expected_freeze
+        and ptr.get("machine_package_sha256") == expected_package
+        and original.is_file() and sha256_bytes(original.read_bytes()) == expected_freeze
+        and read_json(original) == prior_freeze
+        and package.is_file() and sha256_bytes(package.read_bytes()) == expected_package
+        and not (root / "weekly/2026/W53").exists()
+        and (cal.get("status"), cal.get("reason"), cal.get("scored_week"))
+        == ("UNAVAILABLE", "PRIOR_FREEZE_WEEK_MISMATCH", "2026-W53")
+    ):
+        raise SystemExit("unverified_missing_prior_edition")
+    index = read_json(root / "public_series/CN_PUBLIC_SERIES_INDEX.json")
+    current = index.get("current_public_projection") or {}
+    lineage = index.get("recent_lineage") or []
+    if (not lineage or any(
+            (item.get("forecast_week"), item.get("machine_issue_number"), item.get("public_issue_number"))
+            != ("2026-W52", 40, 39) for item in (current, lineage[-1]))
+            or any(item.get("forecast_week") == "2026-W53" for item in lineage)):
+        raise SystemExit("unexpected_prior_edition_lineage")
+    return None
 
 
 def latest_previous_cn(repo: Path) -> tuple[int, str | None, dict[str, Any] | None]:
@@ -987,10 +1028,13 @@ def main() -> None:
     elif parameter_scores:
         raise SystemExit("unexpected_parameter_scores_without_prior_freeze")
 
+    issue_scored = prev_issue or None
     if prev_machine is not None:
-        if evaluation.get("score_status") != "REPRODUCIBLE":
+        prior_freeze = prev_machine.get("forecast_freeze") or {}
+        issue_scored = verified_prior_for_score(repo, prior_pointer, prior_freeze, prev_issue,
+                                                completed_year, completed_week, self_calibration)
+        if issue_scored is not None and evaluation.get("score_status") != "REPRODUCIBLE":
             raise SystemExit("machine_frozen_prior_issue_requires_reproducible_score")
-        prior_freeze=prev_machine.get("forecast_freeze") or {}
         if prior_freeze.get("structural_calls") and evaluation.get("structural_score") is None:
             # An offline issuer cannot fabricate a scientific structural
             # outcome. Null is admissible ONLY when every frozen structural
@@ -1000,9 +1044,10 @@ def main() -> None:
             if not structural_rows or any(row.get("status") != "NOT_EVALUABLE" or row.get("score") is not None
                                           for row in structural_rows):
                 raise SystemExit("structural_score_required_for_evaluable_calls")
-        prior_has_range=any(prior_freeze.get(key) is not None for key in ("btc_range_low","btc_range_high","eth_range_low","eth_range_high"))
-        if prior_has_range and evaluation.get("price_range_score") is None:
-            raise SystemExit("price_range_score_required_for_frozen_range")
+        try:
+            check_prior_range_score(prior_freeze, evaluation, completed_year, completed_week)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         for key in ("public_continuity_score","price_range_score","structural_score","decision_utility_score","parameter_coverage_pct"):
             score=evaluation.get(key)
             if score is not None and not (0.0 <= float(score) <= 100.0):
@@ -1172,7 +1217,7 @@ def main() -> None:
     if package.get("source_manifest_sha256") != manifest_binding["source_manifest_sha256"]:
         raise ValueError("CN_PACKAGE_SOURCE_MANIFEST_BINDING_MISMATCH")
     freeze = value["forecast_freeze"]
-    scorecard = {"contract": "CYCLE_NAVIGATOR_SCORECARD_v1", "issue_scored": prev_issue or None, "completed_iso_year": completed_year, "completed_iso_week": completed_week, **value["evaluation"]}
+    scorecard = {"contract": "CYCLE_NAVIGATOR_SCORECARD_v1", "issue_scored": issue_scored, "completed_iso_year": completed_year, "completed_iso_week": completed_week, **value["evaluation"]}
     pointer = {"contract": "CYCLE_NAVIGATOR_DELIVERY_POINTER_v1", "issue_number": issue, "public_issue_number": public_issue, "iso_year": target_year, "iso_week": target_week, "completed_source_year": completed_year, "completed_source_week": completed_week, "week_dir": str(target_dir.relative_to(repo)), "status": value["status"], "status_reason_codes": value["status_reason_codes"], "publication_status": package["publication_status"], "master_monday_pointer_sha256": sha256_bytes((repo / args.master_monday_pointer).read_bytes()), "machine_package_sha256": sha256_bytes(canonical_bytes(package)), "forecast_freeze_sha256": sha256_bytes(canonical_bytes(freeze))}
 
     (target_dir / "CYCLE_NAVIGATOR_MACHINE_PACKAGE.json").write_bytes(canonical_bytes(package))
@@ -1268,7 +1313,7 @@ def main() -> None:
 
     ledger = repo / "05_CYCLE_NAVIGATOR/track_record/CN_TRACK_RECORD_LEDGER.jsonl"
     ledger.parent.mkdir(parents=True, exist_ok=True)
-    row = {"issue_scored": prev_issue or None, "completed_iso_year": completed_year, "completed_iso_week": completed_week, "next_issue": issue, **value["evaluation"], "score_source": "FROZEN_PRIOR_CN_PLUS_FINAL_MASTER_MONDAY", "score_authority": "PUBLIC_CONTINUITY_NOT_SCIENTIFIC_EDGE"}
+    row = {"issue_scored": issue_scored, "completed_iso_year": completed_year, "completed_iso_week": completed_week, "next_issue": issue, **value["evaluation"], "score_source": "MISSING_PRIOR_EDITION" if issue_scored is None and prev_machine is not None else "FROZEN_PRIOR_CN_PLUS_FINAL_MASTER_MONDAY", "score_authority": "PUBLIC_CONTINUITY_NOT_SCIENTIFIC_EDGE"}
     with ledger.open("a") as f:
         f.write(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n")
 

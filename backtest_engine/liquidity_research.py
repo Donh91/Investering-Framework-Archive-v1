@@ -5,6 +5,8 @@ import math
 import random
 from typing import Iterable, Sequence
 
+from backtest_engine.statistics import moving_block_bootstrap_indices
+
 
 class ResearchContractViolation(ValueError):
     """Raised when a research contract would permit leakage or invalid inference."""
@@ -74,6 +76,86 @@ def lagged_correlation(predictor: Sequence[float], outcome: Sequence[float], lag
 def scan_lags(predictor: Sequence[float], outcome: Sequence[float], lags: Iterable[int]) -> list[LagResult]:
     results = [lagged_correlation(predictor, outcome, int(lag)) for lag in lags]
     return sorted(results, key=lambda row: row.lag)
+
+
+@dataclass(frozen=True)
+class LagBootstrapResult:
+    observed: LagResult
+    block_length: int
+    seed: int
+    resampled_correlations: tuple[float, ...]
+
+
+def _strict_lag_series(values: Sequence[float]) -> list[float]:
+    """Keep every chronological grid position. Never collapse a gap."""
+    numbers = []
+    for value in values:
+        if type(value) not in (int, float):
+            raise ResearchContractViolation("block bootstrap requires a complete finite numeric grid")
+        try:
+            number = float(value)
+        except OverflowError as exc:
+            raise ResearchContractViolation("block bootstrap requires a complete finite numeric grid") from exc
+        if not math.isfinite(number):
+            raise ResearchContractViolation("block bootstrap requires a complete finite numeric grid")
+        if number != value:
+            raise ResearchContractViolation("block bootstrap requires exactly representable numeric inputs")
+        numbers.append(number)
+    return numbers
+
+
+def _paired_bootstrap_correlation(pairs: Sequence[tuple[float, float]]) -> float:
+    x, y = zip(*pairs)
+    if min(x) == max(x) or min(y) == max(y):
+        raise ResearchContractViolation("zero-variance block bootstrap sample")
+    # Power-of-two scaling preserves represented differences; subtract an origin
+    # before computing moments so a large common offset cannot swallow the mean.
+    def centered(side: Sequence[float]) -> list[float]:
+        exponent = math.frexp(max(abs(v) for v in side))[1]
+        origin = math.ldexp(side[0], -exponent)
+        return [math.ldexp(v, -exponent) - origin for v in side]
+
+    try:
+        result = _pearson_finite_pairs(list(zip(centered(x), centered(y))))
+    except ArithmeticError as exc:
+        raise ResearchContractViolation("undefined block bootstrap correlation") from exc
+    if not math.isfinite(result) or abs(result) > 1.0 + 1e-12:
+        raise ResearchContractViolation("undefined block bootstrap correlation")
+    return result
+
+
+def lag_grid_block_bootstrap(
+    predictor: Sequence[float], outcome: Sequence[float], lags: Iterable[int],
+    *, block_length: int, replications: int, seed: int,
+) -> list[LagBootstrapResult]:
+    """Marginal paired draws for WP03 synthetic validation, not economic inference.
+
+    Supply a complete, equally spaced grid; this value-only diagnostic cannot
+    verify cadence or knowledge timestamps. Align each lag before sampling.
+    Using the same seed does not turn per-lag draws into a joint distribution.
+    This returns no confidence intervals, p-values, selection, or authority.
+    """
+    if any(type(value) is not int for value in (block_length, replications, seed)):
+        raise ResearchContractViolation("integer block length, replications and seed are required")
+    if len(predictor) != len(outcome):
+        raise ResearchContractViolation("series lengths differ")
+    grid = list(lags)
+    if not grid or any(type(lag) is not int or lag < 0 for lag in grid) or len(set(grid)) != len(grid):
+        raise ResearchContractViolation("a unique nonnegative integer lag grid is required")
+    if replications < 1 or block_length < 2 or block_length >= len(predictor) - max(grid):
+        raise ResearchContractViolation("require replications >= 1 and 2 <= block length < aligned sample size")
+    x, y = _strict_lag_series(predictor), _strict_lag_series(outcome)
+    results = []
+    for lag in sorted(grid):
+        pairs = list(zip(x, y[lag:]))
+        m = len(pairs)
+        observed = LagResult(lag, _paired_bootstrap_correlation(pairs), m)
+        draws = moving_block_bootstrap_indices(m, block_length, replications, seed)
+        # Reuse the same indices on both sides. A degenerate draw stops the grid;
+        # discarding or re-drawing it would silently select the distribution.
+        correlations = tuple(_paired_bootstrap_correlation([pairs[i] for i in draw]) for draw in draws)
+        results.append(LagBootstrapResult(observed, block_length, seed, correlations))
+    return results
 
 
 def rolling_beta(predictor: Sequence[float], outcome: Sequence[float], window: int) -> list[float | None]:

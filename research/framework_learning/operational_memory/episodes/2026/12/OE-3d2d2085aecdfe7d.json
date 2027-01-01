@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/compass-outcomes.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json",
+    "scripts/learning/rolling14_publication_guard.py",
+    "tests/learning/test_rolling14_publication_guard.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-3d2d2085aecdfe7d",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Isolate Compass validate and guarded official publication (#2574)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/compass-outcomes.yml": "4ff22e1d17145804ada569b44ea9453f4c5409a3",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "660943e6a6cbc25124134393d01154d71ef10a5f",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "2c79dd046ff6dc2dbedff41324b4a5a8645ed2f1",
+    "00_FMOS/S1_WORKFLOW_ISOLATION_V1.json": "989694cc1b703d430dcc8f4e1c3d168b029d6ea9",
+    "scripts/learning/rolling14_publication_guard.py": "1dd490500888357addd1e585c13cd8fdadd2f0c4",
+    "tests/learning/test_rolling14_publication_guard.py": "14dde22dd62ddc54cb7b9ebd450ee943eb805e5a"
+  },
+  "source_commit_sha": "3d2d2085aecdfe7d499258868838d409729ed81b",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-26T14:53:07+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "Isolate Compass validate and guarded official publication (#2574)"
+}

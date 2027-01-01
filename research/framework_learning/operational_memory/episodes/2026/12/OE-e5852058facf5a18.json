@@ -1,0 +1,40 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/cycle_navigator/build_public_live_precision.py",
+    "tests/cycle_navigator/test_daily_price_journey.py",
+    "tests/cycle_navigator/test_public_range_freeze_binding.py",
+    "tests/cycle_navigator/test_public_score_start.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "tests",
+  "episode_id": "OE-e5852058facf5a18",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "cn-original-range-identity-coverage-2543",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Owner-directed release; exact-head native CI and independent technical review verified. Source and recovery separation checked, immediate safepoint 5df4c981; no 14D activation or historical rewrite.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/cycle_navigator/build_public_live_precision.py": "f7febb930b27b486de6683a0ffc20cef20eb7c1f",
+    "tests/cycle_navigator/test_daily_price_journey.py": "142cbe10a39733bff05783d3187f4dc33477dd1f",
+    "tests/cycle_navigator/test_public_range_freeze_binding.py": "8b24a6c19f67cb7ad897b5ea88d42e5bcc5bdb77",
+    "tests/cycle_navigator/test_public_score_start.py": "bb21e4349bf316b36839e04ff73ee10895e533b4"
+  },
+  "source_commit_sha": "e5852058facf5a18ed52326cfaf20fc80a3ab228",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-26T11:55:25+01:00",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "fix(cn): preserve original range identity and archive coverage (#2543)"
+}

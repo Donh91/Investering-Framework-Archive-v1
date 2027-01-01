@@ -148,6 +148,29 @@ def _special_mode_paths(root, base, tip):
     return sorted(out)
 
 
+def _nonappend_paths(root, base, tip, drift):
+    """Complete endpoint status census; a rename is deletion plus addition, never append-only."""
+    try:
+        raw = _git(root, "diff", "--name-status", "--no-renames", "-z", base, tip)
+    except UnicodeDecodeError:
+        return None
+    if raw.returncode or (raw.stdout and not raw.stdout.endswith("\0")):
+        return None
+    fields = raw.stdout[:-1].split("\0") if raw.stdout else []
+    if len(fields) % 2:
+        return None
+    paths, nonappend = [], []
+    for status, path in zip(fields[0::2], fields[1::2]):
+        if status not in {"A", "M", "D", "T", "U", "X", "B"} or not path:
+            return None
+        paths.append(path)
+        if status != "A":
+            nonappend.append(path)
+    if len(set(paths)) != len(paths) or sorted(paths) != drift:
+        return None
+    return sorted(nonappend)
+
+
 def _is_data_path(path):
     """True only for the whole path of a documented producer's output (DATA_PRODUCERS); everything else is
     unclassified. ASCII digits only, and no prefix, suffix or trailing newline around the match."""
@@ -374,6 +397,11 @@ def revalidate(repo_root, *, head, reviewed_main, current_main, test_evidence=No
     overlap = sorted(set(drift) & set(pr_paths))
     if overlap:
         return stop("DRIFT_OVERLAPS_PR", overlap=overlap)
+    nonappend = _nonappend_paths(repo_root, reviewed_main, current_main, drift)
+    if nonappend is None:
+        return stop("DRIFT_UNREADABLE")
+    if nonappend:
+        return stop("NON_APPEND_DRIFT", non_append_paths=nonappend)
 
     merged = _git(repo_root, "merge-tree", "--write-tree", "--no-messages", head, current_main)
     tree = merged.stdout.strip().split("\n", 1)[0] if merged.stdout else ""

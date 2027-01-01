@@ -45,11 +45,18 @@ def _source_auto_state(repo: Path, forecast: Mapping[str, Any]) -> tuple[dict[st
     if not path.exists():
         return None, {"status": "UNAVAILABLE", "reason": "AUTO_STATE_FILE_MISSING", "path": path_raw}
     try:
-        value = read_json(path)
+        raw = path.read_bytes()
+        value = json.loads(raw.decode("utf-8"))
     except Exception:
         return None, {"status": "UNAVAILABLE", "reason": "AUTO_STATE_UNREADABLE", "path": path_raw}
+    if not isinstance(value, dict) or value.get("contract") != "AUTO_MARKET_STATE_PACKET_v1":
+        return None, {"status": "FAIL", "reason": "AUTO_STATE_PACKET_CONTRACT_MISMATCH", "path": path_raw}
+    if not isinstance(expected_sha, str) or len(expected_sha) != 64 or any(
+        ch not in "0123456789abcdef" for ch in expected_sha
+    ):
+        return None, {"status": "FAIL", "reason": "AUTO_STATE_BOUND_DIGEST_INVALID", "path": path_raw}
     actual_sha = value.get("packet_sha256")
-    if expected_sha and actual_sha != expected_sha:
+    if actual_sha != expected_sha:
         return None, {
             "status": "FAIL",
             "reason": "AUTO_STATE_PACKET_SHA_MISMATCH",
@@ -57,11 +64,17 @@ def _source_auto_state(repo: Path, forecast: Mapping[str, Any]) -> tuple[dict[st
             "expected_packet_sha256": expected_sha,
             "actual_packet_sha256": actual_sha,
         }
+    try:
+        calculated = hashlib.sha256(canon({k: v for k, v in value.items() if k != "packet_sha256"})).hexdigest()
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None, {"status": "FAIL", "reason": "AUTO_STATE_CANONICAL_HASH_INVALID", "path": path_raw}
+    if calculated != expected_sha:
+        return None, {"status": "FAIL", "reason": "AUTO_STATE_CONTENT_DIGEST_MISMATCH", "path": path_raw}
     return value, {
         "status": "PASS",
         "path": path_raw,
         "packet_sha256": actual_sha,
-        "content_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "content_sha256": hashlib.sha256(raw).hexdigest(),
     }
 
 
@@ -144,7 +157,10 @@ def mature_one(repo: Path, forecast_path: Path, horizon: str, now: datetime) -> 
 
 
     rows = load_hourly(repo, start_reference, target + TARGET_TOLERANCE, as_of=now)
-    endpoint = closest_target(rows, target)
+    # Apply the same strictly post-issuance target guard as Official.
+    prospective_rows = [row for row in rows
+                        if row_close_time(row) is not None and row_close_time(row) > issued]
+    endpoint = closest_target(prospective_rows, target)
     if endpoint is None:
         return {
             "status": "PENDING_TARGET_EVIDENCE",

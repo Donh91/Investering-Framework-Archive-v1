@@ -1,0 +1,44 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/daily-capture-architecture-gate.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/data_terminal/farside_etf_owner.py",
+    "tests/daily_capture/test_master_monday_final_correction.py",
+    "tests/data_terminal/test_farside_etf_owner_schema.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-553b22ce3b9d71cd",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "data-exact-farside-etf-settlement-source-contract-2542",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(data): register exact Farside BTC TBIT header revision Retain historical ARKB registry and strict order, totals, all existing settlement and unknown-cell gates. Original incident #2533. * test(ci): recognize exact TBIT row in independent Farside smoke gate Preserve all existing literal schema, reported-total, settlement and source-hash checks. Native source already PASS; old whitelist rejected TBIT. #2533.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/daily-capture-architecture-gate.yml": "4add88272bf40577cae3b73faf117b3cdcc2a888",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "507e5e2ff3981bb6e2d5b6ffc2027c122b398429",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "c06f90b6b33d29b3ec31ec8742046888f7d69cd3",
+    "scripts/data_terminal/farside_etf_owner.py": "720f57b685160fe49c04bf25cebe950ad6f1ff0c",
+    "tests/daily_capture/test_master_monday_final_correction.py": "0a588115379ca79b87a236e3424a902fbb6dea5c",
+    "tests/data_terminal/test_farside_etf_owner_schema.py": "01f841296a0b3b34b8729141af3f7d95acc40b71"
+  },
+  "source_commit_sha": "553b22ce3b9d71cd1dc0b963d853ce981311f9d3",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-22T15:26:21+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(data): restore exact Farside ETF settlement source contract (#2542)"
+}

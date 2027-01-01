@@ -1,0 +1,46 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "00_FMOS/S1_ROOT_VERDICT_SHADOW_v1.md",
+    "scripts/governance/s1_root_verdict_v1.py",
+    "scripts/governance/s1_tick_brief_v1.py",
+    "tests/governance/test_s1_root_verdict_v1.py",
+    "tests/governance/test_s1_tick_brief_v1.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "00_FMOS",
+  "episode_id": "OE-bef18305afc252be",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Integrate the independently reviewed shadow envelope with no execution authority. Preserve the active observer and rollback bytes; rebind only the governance tree and runtime lane pin. Owner-present exact head and base authorized. Safepoint: backup-safepoint/2026-12-17-pr2320-919c8331",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "2ac14ba06b1774322c59f5f5fc3b0f9563603384",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "09a2b0d50040500b9adc88995b9f4bdbdff6f442",
+    "00_FMOS/S1_ROOT_VERDICT_SHADOW_v1.md": "91565d570927a4a4cd8c25550cf408ec082b674f",
+    "scripts/governance/s1_root_verdict_v1.py": "f72875ba53929d8070e76de72049010468f306d2",
+    "scripts/governance/s1_tick_brief_v1.py": "8eb3eb375d344a0db511c925112cd8b10dace9f4",
+    "tests/governance/test_s1_root_verdict_v1.py": "4a70b73e5bb78076ad18361e622fd34bf928ae51",
+    "tests/governance/test_s1_tick_brief_v1.py": "92fda5504a2568b4562d0a1e5273d96a81494167"
+  },
+  "source_commit_sha": "bef18305afc252bebe1f7e6944bb4156c52a0d94",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-17T09:46:11+01:00",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "S1 ROOT: publish a bounded observation-only verdict (#2320)"
+}

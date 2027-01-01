@@ -45,14 +45,16 @@ def hourly_paths(start,end):
     while d<=end.date():
         yield HOURLY/f"{d:%Y/%m}/{d:%Y-%m-%d}.csv";d+=timedelta(days=1)
 
-def load_tape(root,start,end):
+def load_tape(root,start,end,*,strict=False):
     by_close={};bindings=[]
     for rel in hourly_paths(start,end):
         p=root/rel
         if not p.exists():continue
         bindings.append({"path":rel.as_posix(),"sha256":sha(p)})
         try:rows=csv.DictReader(io.StringIO(p.read_text(encoding="utf-8-sig")))
-        except Exception:continue
+        except Exception:
+            if strict:raise
+            continue
         for r in rows:
             if r.get("spot_status")!="PASS":continue
             o=parse(r.get("timestamp_utc"))
@@ -66,12 +68,14 @@ def load_tape(root,start,end):
             by_close[close]={"close":close,"btc":btc,"eth":eth,"btc_high":bh,"btc_low":bl,"eth_high":eh,"eth_low":el}
     return [by_close[k] for k in sorted(by_close)],bindings
 
-def eligible_freezes(root, asof=None):
+def eligible_freezes(root, asof=None,*,strict=False):
     rows=[];base=root/FREEZES
     if not base.exists():return rows
     for p in sorted(base.rglob("CMP-*.json")):
         try:f=json.loads(p.read_text())
-        except Exception:continue
+        except Exception:
+            if strict:raise
+            continue
         t=f.get("protection_tracker") or {};state=t.get("pullback_risk_state")
         issued=parse(f.get("issued_at_utc"));ref=f.get("market_reference") or {}
         obs=parse(ref.get("observation_open_utc"))
@@ -189,10 +193,10 @@ def asset_view(seg,start_price,label,start):
         "excluded_straddling_bar_extrema":len(seg)-len(full_rows),
         "adverse_barriers":barrier_view(start_price,sorted(lows,key=lambda observation:observation[0]),BARRIERS[label])}
 
-def build(root,now):
-    warnings=cluster(eligible_freezes(root,now));events=[]
+def build(root,now,*,strict=False):
+    warnings=cluster(eligible_freezes(root,now,strict=strict));events=[]
     for r in warnings:
-        f,t=r["freeze"],r["tracker"];ref=f["market_reference"];start=r["knowledge"];max_end=min(now,start+timedelta(days=30));tape,bindings=load_tape(root,start,max_end)
+        f,t=r["freeze"],r["tracker"];ref=f["market_reference"];start=r["knowledge"];max_end=min(now,start+timedelta(days=30));tape,bindings=load_tape(root,start,max_end,strict=strict)
         event_id="M6E-"+hashlib.sha256((str(f.get("compass_id"))+"|"+start.isoformat()).encode()).hexdigest()[:16]
         event={"contract":CONTRACT,"integrity_revision":INTEGRITY_REVISION,"event_id":event_id,"warning_state":t["pullback_risk_state"],
           "warning_timestamp":f.get("issued_at_utc"),"knowledge_timestamp":z(start),
@@ -222,8 +226,20 @@ def build(root,now):
 
 def main():
     ap=argparse.ArgumentParser();ap.add_argument("--repo-root",type=Path,default=Path.cwd());ap.add_argument("--output",type=Path,required=True);ap.add_argument("--now-utc")
+    ap.add_argument("--strict-inputs",action="store_true")
     a=ap.parse_args();now=parse(a.now_utc) if a.now_utc else datetime.now(timezone.utc).replace(microsecond=0)
     if now is None:raise ValueError("INVALID_NOW")
-    report=build(a.repo_root,now);a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,indent=2,sort_keys=True)+"\n")
+    # This legacy serializer must never overwrite a published bounded generation.
+    active=a.repo_root/"research/framework_memory/m6_warning_events"
+    if a.output.resolve().is_relative_to(active.resolve()) or a.output.absolute().is_relative_to(active.absolute()):
+        if ((a.repo_root/".git").exists() or active.is_symlink() or
+                active.exists() and any(active.iterdir())):
+            raise ValueError("M6_ACTIVE_REQUIRES_STAGING")
+    report=build(a.repo_root,now,strict=a.strict_inputs)
+    # The private strict replay preserves the original byte-for-byte V1 receipt.
+    # Ordinary standalone consumers keep the full, compact, ordered report.
+    layout={"indent":2} if a.strict_inputs else {"separators":(",",":")}
+    a.output.parent.mkdir(parents=True,exist_ok=True)
+    a.output.write_text(json.dumps(report,sort_keys=True,**layout)+"\n")
     print(json.dumps({"contract":report["contract"],"integrity_revision":report["integrity_revision"],"event_count":report["event_count"],"provisional_independent_family_count":report["provisional_independent_family_count"]}))
 if __name__=="__main__":main()

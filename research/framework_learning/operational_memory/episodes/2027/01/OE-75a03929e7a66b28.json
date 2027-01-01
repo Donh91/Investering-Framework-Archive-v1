@@ -1,0 +1,62 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    ".github/workflows/cycle-navigator-public-contract-gate.yml",
+    ".github/workflows/daily-capture-architecture-gate.yml",
+    ".github/workflows/weekly-api-calibration-shadow.yml",
+    ".github/workflows/weekly-raw-calibration-bridge.yml",
+    ".github/workflows/weekly-sol-adversarial-review.yml",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json",
+    "scripts/api_agent/build_weekly_calibration_context.py",
+    "scripts/cycle_navigator/publication_slot.py",
+    "scripts/daily_capture/build_weekly_market_close_package.py",
+    "scripts/master_monday/publish_master_monday_outputs.py",
+    "tests/api_agent/test_weekly_calibration_context_v4.py",
+    "tests/cycle_navigator/test_publication_slot.py",
+    "tests/daily_capture/test_weekly_market_close_package.py",
+    "tests/master_monday/test_learning_decision_impact.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": ".github",
+  "episode_id": "OE-75a03929e7a66b28",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* P0: hold weekly paid model lanes and qualify calibration time and score inputs (draft) * Retain original owner reissue predicate under temporary false hold; refresh exact pins",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    ".github/workflows/cycle-navigator-public-contract-gate.yml": "41b8f5215de1a73b389227c15ffbbdac4c0c4d8b",
+    ".github/workflows/daily-capture-architecture-gate.yml": "cc5a8c6e53b84d86f3fb01a8341b80eed5924eb2",
+    ".github/workflows/weekly-api-calibration-shadow.yml": "59701ca2375380217362452b46d825645ffd1a39",
+    ".github/workflows/weekly-raw-calibration-bridge.yml": "ee1fe84d8a54ca7cdc073b4721355125e6b33a60",
+    ".github/workflows/weekly-sol-adversarial-review.yml": "d15b98ab32eb2eb15ac2673e166cae05fa1c8719",
+    "00_FMOS/S1/REVIEWED_MERGE_LANE.json": "32c6b8391b57b52dd75374b84b69ec7e167ac8e5",
+    "00_FMOS/S1/RUNTIME_CONTRACT.json": "3e195762f5f26806aef2358dd6f3a57a768a4019",
+    "scripts/api_agent/build_weekly_calibration_context.py": "8f8b0ec1d453c21a2d379d9387cf3eba242534b3",
+    "scripts/cycle_navigator/publication_slot.py": "cdf035eb8230e2452000d99f9bc8e6072c0814b2",
+    "scripts/daily_capture/build_weekly_market_close_package.py": "ad407e6d1adb2a5b8cb6ce86c7b8b531735905fe",
+    "scripts/master_monday/publish_master_monday_outputs.py": "f889c8eb35e0c1b752c796b9057af25631b3a803",
+    "tests/api_agent/test_weekly_calibration_context_v4.py": "93902ceec4e20a0a52e945d58600c1de8a7d869e",
+    "tests/cycle_navigator/test_publication_slot.py": "d5adaafe6c0ce2b51b74ec3266697e7ac638ec7c",
+    "tests/daily_capture/test_weekly_market_close_package.py": "836e21201377a535e0a1b20f134ebf02ef6f439e",
+    "tests/master_monday/test_learning_decision_impact.py": "d8060c4d8eb77999a75dc6ee94cbd502b901f535"
+  },
+  "source_commit_sha": "75a03929e7a66b2865111adc254ae8969675be23",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2027-01-01T12:07:58Z",
+  "task_class": "CYCLE_NAVIGATOR",
+  "task_summary": "Master Monday | Reuse the sealed RAW week and verify it again in Cycle Navigator (#2587)"
+}

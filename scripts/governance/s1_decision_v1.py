@@ -64,7 +64,7 @@ HOLD_LABELS = ("s1-hold", "hold", "on-hold", "do-not-merge", "dnm", "owner-gated
 TITLE_HOLD = re.compile(r"(?i)^[\s\[\(]*(draft|wip|do[ _-]?not[ _-]?merge|dnm|hold)(?![A-Za-z])")   # a title that says "not yet"
 # gates that are the executor's own policy: a PR that only these hold is finished work that waits for the owner's merge
 OWNER_ROUTE_GATES = ("C2:judgment:", "C2:risk:", "C2:push_trigger:", "C2:shrinks:", "C5:strategist", "C5:bot_authored", "C5:s1_authored",
-                     "C5:codex_authored", "C5:ai_authored", "C5:review_required", "C5:codex_final_required", "C9:attempted_head",
+                     "C5:ai_authored", "C5:review_required", "C5:codex_final_required", "C9:attempted_head",
                      "C5:claude_authored", "C5:fallback_parked:")
 ORIGIN_WINDOW_MINUTES = 15                 # EVIDENCE_BINDINGS s1_origin_window_minutes: merged_at within this of the intent
 CPH = ZoneInfo("Europe/Copenhagen")
@@ -440,7 +440,7 @@ def entry_facts(pr, files, files_complete, push_filters):
             if not name.endswith(BINARY_SUFFIXES) and (f.get("additions") or 0) + (f.get("deletions") or 0) > 0:
                 diff_x.add("patch_unread")
             continue
-        changed = "\n".join(line[1:] for line in patch.splitlines() if line[:1] in ("+", "-") and not line.startswith(("+++", "---")))
+        changed = "\n".join(line[1:] for line in patch.split("\n") if line[:1] in ("+", "-"))
         forms = word_forms(changed)
         diff_x |= {code for code in HARD_LINE_LISTS if JUDGMENT[code].search(forms) or (code in BODY_PATTERNS and BODY_PATTERNS[code].search(forms))}
     for code, rx in JUDGMENT.items():
@@ -632,6 +632,8 @@ def review_route(e, policy, fallback="OFF"):
         if author.get("s1") is not False:
             return None, "C5:s1_authored"
         return ("CLAUDE", None) if thin.get("claude_written") is False else (None, "C5:claude_authored")
+    if recall and author.get("codex") is True and (cx in NO_REVIEW_STATES or cx == "REQUESTED"):
+        return None, "C5:independent_review_required"  # not a Codex request, and not an offline data candidate
     if cx == "REQUESTED":
         return None, "C5:codex_review_pending"
     if cx not in NO_REVIEW_STATES:
@@ -662,7 +664,8 @@ def review_route(e, policy, fallback="OFF"):
         return None, "C5:s1_authored"
     if author.get("codex") is not False:
         return None, "C5:codex_authored"
-    if author.get("claude_package") is not False or thin.get("ai") is not False:
+    if (author.get("claude_package") is not False or thin.get("ai") is not False
+            or thin.get("claude_written") is not False):
         return None, "C5:ai_authored"
     if thin.get("bot") is not False:
         return None, "C5:bot_authored"
@@ -965,16 +968,29 @@ def _decide(brief, now=None):
         unverified += [f"{e['n']}:{g}" for g in gates if unverified_gate(g)][:1]
     base["unverified"] = sorted(set(unverified))[:6]
     ranked.sort(key=lambda r: r[0])
-    chosen, owner_route = None, []
+    chosen, owner_route, review_handoffs = None, [], []
     for _key, e, gates in ranked:
         if gates:
             if not e.get("skip") or not str(e.get("skip")).startswith("NOT_READ"):
                 skipped.append(f"{e['n']}:{gates[0]}")
+            if (not e.get("skip") and gates in (["C5:independent_review_required"], ["C5:codex_authored"])
+                    and e.get("author", {}).get("s1") is False):
+                # Visibility only. No reviewer is dispatched and the current C5 result stays in force.
+                review_handoffs.append({"action": "BLOCKED_REVIEW", "pr": e["n"], "head": e["head"],
+                                        "how": "IN_HOUSE_DETACHED", "reason": "TRUSTED_NONAUTHOR_RECEIPT_REQUIRED"})
             if not e.get("skip") and all(g.startswith(OWNER_ROUTE_GATES) for g in gates) and isinstance(e.get("head"), str):
                 owner_route.append(f"#{e['n']} {e['head'][:8]} (owner_merge:{gates[0][:60]})")
             continue
         if chosen is None and not skipped_lane(skipped):
             chosen = e
+    if review_handoffs:
+        keys = {(x["pr"], x["head"]) for x in review_handoffs}
+        # Preserve repairs and recall advice, each with its existing cap. Suppress only conflicting review suggestions.
+        base["advice"] = [x for x in base["advice"] if (x.get("pr"), x.get("head")) not in keys
+                          or x.get("action") != "REQUEST_REVIEW" or x.get("how") == "CODEX_RECALL"] + review_handoffs[:3]
+        # The existing observer only reads D.print. Show the blocker without asking the owner to supply a review.
+        shown = ", ".join(f"#{x['pr']} {x['head'][:8]}" for x in review_handoffs[:3])
+        base["status_lines"][2] += f" ; IN_HOUSE_REVIEW_HOLD {shown}"
     if owner_route:
         # finished work the executor may not merge (its policy, not a failed gate): the owner's first line names it
         first = base["status_lines"][0]

@@ -450,5 +450,95 @@ class WeeklyCloseArchitectureTests(unittest.TestCase):
         self.assertIn('LATEST_WEEKLY_MARKET_CLOSE', Path('scripts/daily_capture/build_weekly_market_close_package.py').read_text())
 
 
+
+class MasterMondayRawHandoff(unittest.TestCase):
+    def test_only_the_committed_final_quartet_is_admitted(self):
+        import os
+        import subprocess
+        import shutil
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root,
+                    env={**os.environ, "GIT_AUTHOR_DATE": "2026-12-28T08:28:50Z",
+                         "GIT_COMMITTER_DATE": "2026-12-28T08:28:50Z"}, text=True).strip()
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Handoff test")
+            git("config", "core.autocrlf", "false")
+            git("commit", "--allow-empty", "-qm", "checkout")
+            sha = git("rev-parse", "HEAD")
+            base = Path("03_DAILY_CAPTURE_LOGS/weekly")
+            dest = root / base
+            dest.mkdir(parents=True)
+            source = Path(__file__).resolve().parents[2] / base
+            for name in ("2026/W52.json", "2026/W52/WEEKLY_HOURLY_ENRICHED.csv",
+                         "2026/W52/WEEKLY_SEQUENCE_FACTS.json"):
+                (dest / name).parent.mkdir(exist_ok=True, parents=True)
+                shutil.copyfile(source / name, dest / name)
+            pointer = dest / "LATEST_WEEKLY_CALIBRATION.json"
+            pointer.write_text(json.dumps({"capture_count":56,"contract":"LATEST_WEEKLY_CALIBRATION_POINTER_v3","enriched_hourly_path":"weekly/2026/W52/WEEKLY_HOURLY_ENRICHED.csv","hourly_rows":168,"iso_week":52,"iso_year":2026,"max_contiguous_gap_hours":0,"missing_hour_count":0,"path":"weekly/2026/W52.json","readiness":"READY","rotation_context_observed_days":7,"rotation_context_readiness":"READY","sequence_facts_path":"weekly/2026/W52/WEEKLY_SEQUENCE_FACTS.json"}, indent=2, sort_keys=True) + "\n")
+            git("add", "--", str(base))
+            git("commit", "-qm", "data: build final weekly sequence calibration pack",
+                "-m", "Raw-Run: 32/1\nRaw-Checkout: " + sha)
+            repository = {"full_name": "Donh91/Investering-Framework-Archive-v1"}
+            run = {"id": 32, "run_attempt": 1, "workflow_id": 324942664,
+                   "path": ".github/workflows/weekly-raw-calibration-bridge.yml",
+                   "repository": repository, "head_repository": repository, "event": "schedule",
+                   "head_branch": "main", "head_sha": sha, "status": "completed", "conclusion": "success",
+                   "created_at": "2026-12-28T08:26:45Z", "run_started_at": "2026-12-28T08:26:45Z",
+                   "updated_at": "2026-12-28T08:28:58Z"}
+            now = datetime.fromisoformat("2026-12-28T08:35:00+00:00")
+
+            def consume(clock=now, **changes):
+                response = SimpleNamespace(read=lambda: json.dumps({**run, **changes}).encode())
+                with patch.object(weekly.urllib.request, "urlopen", return_value=contextlib.nullcontext(response)):
+                    return weekly.verify_raw_quartet(root, clock)
+
+            proof = consume()
+            with patch.object(weekly.urllib.request, "urlopen", side_effect=TimeoutError) as fetch, \
+                    patch("time.sleep"):
+                with self.assertRaises(TimeoutError):
+                    weekly.verify_raw_quartet(root, now)
+                self.assertEqual(fetch.call_count, 3)
+            self.assertEqual(len(proof["artifacts"]), 4)
+            self.assertEqual(proof["source_commit"], git("rev-parse", "HEAD"))
+            self.assertEqual(git("status", "--porcelain"), "")
+            for changes in ({"clock": datetime.fromisoformat("2027-01-04T02:45:00+00:00")},
+                            {"clock": datetime.fromisoformat("2026-12-29T02:45:00+00:00")},
+                            {"run_attempt": 2}, {"conclusion": "failure"}, {"id": 33},
+                            {"head_branch": "topic"}, {"workflow_id": 1},
+                            {"created_at": "2026-12-20T08:26:45Z"}):
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    consume(**changes)
+            for row in proof["artifacts"]:
+                path = root / row["path"]
+                data = path.read_bytes()
+                path.write_bytes(data+b" ")
+                with self.assertRaises(ValueError):
+                    consume()
+                path.write_bytes(data)
+            data = pointer.read_bytes()
+            pointer.write_bytes(data + b" ")
+            git("commit", "-qam", "changed")
+            pointer.write_bytes(data)
+            git("commit", "-qam", "restored")
+            with self.assertRaises(ValueError):
+                consume()
+
+    def test_producer_and_freeze_are_bound_without_rebuilding_raw(self):
+        producer = Path(".github/workflows/weekly-raw-calibration-bridge.yml").read_text()
+        self.assertIn("Raw-Run: $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT", producer)
+        self.assertIn("Raw-Checkout: $(git rev-parse HEAD)", producer)
+        freeze = Path(".github/workflows/weekly-api-calibration-shadow.yml").read_text().split("  calibration:\n")[0]
+        self.assertLess(freeze.index("--require-existing-final"), freeze.index("verify_raw_quartet("))
+        self.assertNotIn("scripts/daily_capture/build_weekly_calibration.py", freeze)
+        self.assertNotIn("git add 03_DAILY_CAPTURE_LOGS", freeze)
+        self.assertIn("source_readback", freeze)
+        self.assertIn("MASTER_MONDAY_RAW_READBACK_MISMATCH", freeze)
+        self.assertLess(freeze.index("git rebase "), freeze.index("git rev-list --full-history"))
+        self.assertLess(freeze.index("git rev-list --full-history"), freeze.index("git push "))
+
 if __name__ == '__main__':
     unittest.main()

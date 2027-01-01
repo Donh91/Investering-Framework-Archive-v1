@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "research/codex/convergence/codex-automation-health-cadence-aware-staleness-v1.json",
+    "research/codex/convergence/codex-automation-health-workflow-pagination-v1.json"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "research",
+  "episode_id": "OE-dc3f0ee352eb845a",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Data only, no code change. Two MISSION_CONVERGENCE_RECEIPT_v1 files built with `scripts/remediation/mission_convergence.py build`: - codex-automation-health-workflow-pagination-v1 (PR #615, e2e990aa) - codex-automation-health-cadence-aware-staleness-v1 (PR #620, 666740a3) Root cause of the closure deficit for these two: both already passed every natural-evidence predicate (health history 2/2 PASS in post_fix_verification LATEST.json, run 48487197422). Since ACTIVATION_UTC 2026-09-13T16:00Z every new completion also needs a convergence receipt, and none existed for these August repairs, so the ",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "research/codex/convergence/codex-automation-health-cadence-aware-staleness-v1.json": "fc9dfee16255adec1559c883698c7a9b74b4d319",
+    "research/codex/convergence/codex-automation-health-workflow-pagination-v1.json": "79f3295956f27195f0db1b51531674b56263b2c5"
+  },
+  "source_commit_sha": "dc3f0ee352eb845a976f3d28c9758adf4c3d373c",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-17T12:32:21+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "remediation: converge #615 and #620 through the existing receipt path (#2499)"
+}

@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/historical_lab/free_altseason_bootstrap_resilient.py",
+    "tests/learning/test_historical_altseason_boundary.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-baf6131ade8043bc",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "historical-feature-returns-crossing-raw-continuity-boundaries-2564",
+  "operation_type": "HARDEN",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "SINGLE_ACCOUNT_OWNER_AUTHORIZED_MERGE Owner decision approved only PR #2564 at 6120ddb6720244ac8a60f90f0134a5c146783559. Research-only guard; no source, generated result, live output, rule or trade changes.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/historical_lab/free_altseason_bootstrap_resilient.py": "cce0f5ec9d0ced9954455f2ed8c0ff8bcceb25f4",
+    "tests/learning/test_historical_altseason_boundary.py": "0d28c3a483a17ac4460ab255c25c56075601404d"
+  },
+  "source_commit_sha": "baf6131ade8043bcbd12f619c5b4f6dcfd4f3e3f",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-20T22:38:51+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "research: prevent historical feature returns from crossing raw continuity boundaries (#2564)"
+}

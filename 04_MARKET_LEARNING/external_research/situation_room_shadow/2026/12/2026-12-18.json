@@ -1,0 +1,56 @@
+{
+  "authority": "SHADOW_RESEARCH_ONLY_NON_CANONICAL",
+  "authority_firewall": {
+    "canonical_effect": false,
+    "execution_authority": false,
+    "market_state_effect": false,
+    "portfolio_effect": false,
+    "topup_authority": false
+  },
+  "contract": "SITUATION_ROOM_VERIFICATION_SHADOW_BRIDGE_v1",
+  "generated_at_utc": "2026-12-18T13:56:42Z",
+  "observation_date_utc": "2026-12-18",
+  "pending_verification": [
+    {
+      "canonical_effect": false,
+      "detection_time_utc": "2026-12-18T13:54:35Z",
+      "event_time_utc": "2026-12-18T06:00:27.257000Z",
+      "market_state_effect": false,
+      "portfolio_effect": false,
+      "shadow_admission": "NOT_ADMITTED_PENDING_VERIFICATION",
+      "shadow_id": "SRSH_93dd34682ebb863d87e3",
+      "source": "SITUATION_ROOM",
+      "source_receipt": {
+        "bytes": 137871,
+        "error_class": null,
+        "fetched_at_utc": "2026-12-18T13:54:35Z",
+        "http_status": 200,
+        "retrieval_end_utc": "2026-12-18T13:54:36Z",
+        "role": "DISCOVERY_ONLY",
+        "sha256": "74e3d6399df1efd4dea6c244f752ddcda14c57b0c644f907a377c1d0ecbd50a0",
+        "source_id": "SITUATION_ROOM",
+        "status": "PASS",
+        "url": "https://situationroom.space/briefing/2026-12-18"
+      },
+      "title": "BOJ raises rate to 1.5 percent, third hike of 2026 \u2014 Situation Room",
+      "url": "https://situationroom.space/briefing/2026-12-18",
+      "verification_status": "PENDING_PRIMARY_VERIFICATION"
+    }
+  ],
+  "source_owner_contract": "SITUATION_ROOM_DAILY_OWNER_v1",
+  "source_owner_path": "03_DAILY_CAPTURE_LOGS/catalyst_overlay/situation_room/2026/12/2026-12-18.json",
+  "source_run_id": "SRDO_0cd70f1ee026a457",
+  "status": "PENDING_VERIFICATION",
+  "verification_policy": {
+    "accepted_methods": [
+      "OWNER_PRIMARY_EVENT_TITLE_OVERLAP",
+      "OWNER_PRIMARY_EVENT_FACT_ANCHORS",
+      "SITUATION_ROOM_LINKED_PRIMARY_SOURCE"
+    ],
+    "automatic_admission_requires_primary_corroboration": true,
+    "minimum_shared_tokens": 2,
+    "minimum_title_overlap": 0.45,
+    "situation_room_is_discovery_only": true
+  },
+  "verified_shadow_context": []
+}

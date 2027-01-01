@@ -546,6 +546,80 @@ def test_miss_with_available_exact_source_cannot_be_censored(tmp_path):
         validate_repository(root)
 
 
+def _late_history(tmp_path, monkeypatch, mode):
+    """Two real source editions. Observe or disturb only the deadline walk, never main admission."""
+    import subprocess
+
+    root, _, _, row = complete_ledger_fixture(tmp_path, due_published_at="2026-08-31T12:30:00Z")
+    due = datetime(2026, 8, 31, 11, tzinfo=timezone.utc)
+    original = row["production_context"]["commit_sha"]
+    source = root / owner._hourly_source_path(due)
+    source.write_text(source.read_text().replace("101.0,101.0,PASS", "222.0,222.0,PASS"))
+    late = _commit_fixture_source(root, "2026-08-31T12:45:00Z")
+    run = subprocess.run
+    walks = []
+
+    def observe(cmd, *args, **kwargs):
+        if cmd[:4] != ["git", "rev-list", "--first-parent", "--timestamp"]:
+            return run(cmd, *args, **kwargs)
+        assert cmd[-1] == late
+        opts = cmd[4:-1]
+        assert opts in ([], ["--max-count=128"])
+        walks.append("prefix" if opts else "full")
+        if mode == "timeout" and opts:
+            raise subprocess.TimeoutExpired(cmd, 60)
+        result = run(cmd, *args, **kwargs)
+        assert result.returncode == 0
+        if opts:
+            if mode in {"short", "full_error", "full_invalid"}:
+                result.stdout = result.stdout.splitlines()[0] + "\n"
+            elif mode == "empty":
+                result.stdout = ""
+            elif mode == "prefix_error":
+                result.returncode = 1  # Even a useful partial result must be rejected.
+            elif mode == "invalid_id":
+                result.stdout = "0 HEAD\n"
+            elif mode == "invalid_time":
+                result.stdout = f"missing {original}\n"
+            elif mode == "extra_field":
+                result.stdout = f"0 {original} x\n"
+        elif mode == "full_error":
+            result.returncode = 1
+        elif mode == "full_invalid":
+            result.stdout = "0 HEAD\n"
+        return result
+
+    monkeypatch.setattr(owner.subprocess, "run", observe)
+    return root, original, late, due, walks
+
+
+@pytest.mark.parametrize("mode", ["native", "empty", "short"])
+def test_deadline_history_reuses_neither_the_walk_nor_a_later_revision(tmp_path, monkeypatch, mode):
+    root, original, late, due, walks = _late_history(tmp_path, monkeypatch, mode)
+    deadline = due.replace(hour=12, minute=30)
+    for target in ("BTC", "ETH"):
+        found = owner.exact_hourly_close_at_commit(root, late, due, target, available_by=deadline)
+        assert found["source_commit_sha"] == original
+        assert found["close"] == 101.0
+    assert walks == (["prefix"] if mode == "native" else ["prefix", "full"]) * 2
+    assert not owner._can_cache_immutable_git_object(("rev-list", "--first-parent", "--timestamp", "--max-count=128", late))
+    # A deadline before the due edition only sees the earlier, incomplete source.
+    assert owner.exact_hourly_close_at_commit(root, late, due, "BTC", available_by=deadline.replace(minute=29)) is None
+    n = len(walks)
+    # No deadline search when the supplied head is already eligible.
+    assert owner.exact_hourly_close_at_commit(root, late, due, "BTC", available_by=deadline.replace(minute=45))["close"] == 222.0
+    assert len(walks) == n
+
+
+@pytest.mark.parametrize("mode", ["prefix_error", "full_error", "invalid_id", "full_invalid", "invalid_time", "extra_field", "timeout"])
+def test_deadline_history_errors_cannot_turn_into_censoring(tmp_path, monkeypatch, mode):
+    root, _, late, due, walks = _late_history(tmp_path, monkeypatch, mode)
+    code = "CENSOR_SOURCE_HISTORY_UNAVAILABLE" if mode == "timeout" else "OUTCOME_SOURCE_HISTORY_UNREADABLE"
+    with pytest.raises(RuntimeError, match=code):
+        owner.exact_hourly_close_at_commit(root, late, due, "BTC", available_by=due.replace(hour=12, minute=30))
+    assert walks == (["prefix", "full"] if mode.startswith("full_") else ["prefix"])
+
+
 def test_valid_censor_remains_bound_to_source_before_late_backfill(tmp_path):
     root, _, path, row = complete_ledger_fixture(tmp_path, due_published_at="2026-08-31T12:45:00Z")
     source = root / owner._hourly_source_path(datetime(2026, 8, 31, 11, tzinfo=timezone.utc))
@@ -773,3 +847,175 @@ def test_immutable_git_cache_only_successful_object_existence(tmp_path):
     after = owner._immutable_git_object_read.cache_info()
     assert after.hits == before.hits  # never memorize a failed object lookup
     assert after.misses == before.misses + 2
+
+
+@pytest.mark.parametrize("position", [128, 129, None])
+def test_deadline_history_keeps_git_order_and_falls_back_beyond_prefix(position):
+    from subprocess import CompletedProcess
+
+    deadline = datetime(2026, 8, 31, 12, 30, tzinfo=timezone.utc)
+    cutoff = int(deadline.timestamp())
+    history = [(cutoff + 30, f"{i:040x}") for i in range(1, 131)]
+    if position:
+        # The older parent has a later eligible timestamp. Git order wins.
+        history[position - 1] = (cutoff - 1, history[position - 1][1])
+        history[position] = (cutoff, history[position][1])
+    head = history[0][1]
+    walks = []
+
+    def git(*args):
+        assert args[-1] == head
+        if args[:3] == ("rev-list", "--first-parent", "--count"):
+            walks.append(("--count",))
+            return CompletedProcess(args, 0, f"{len(history)}\n")
+        assert args[:3] == ("rev-list", "--first-parent", "--timestamp")
+        limit = args[3:-1]
+        walks.append(limit)
+        rows = history[:128] if limit else history
+        return CompletedProcess(args, 0, "".join(f"{t} {sha}\n" for t, sha in rows))
+
+    expected = history[position - 1][1] if position else None
+    assert owner._publication_by_deadline(git, head, deadline) == expected
+    assert walks == [("--max-count=128",)] + ([("--count",)] if position == 128 else [()])
+
+
+def test_deadline_history_rejects_malformed_tail_even_after_a_match():
+    from subprocess import CompletedProcess
+
+    head = "a" * 40
+    deadline = datetime(2026, 8, 31, 12, 30, tzinfo=timezone.utc)
+
+    def git(*args):
+        return CompletedProcess(args, 0, f"1 {head}\nmalformed\n")
+
+    with pytest.raises(RuntimeError, match="OUTCOME_SOURCE_HISTORY_UNREADABLE"):
+        owner._publication_by_deadline(git, head, deadline)
+
+
+@pytest.mark.parametrize("returncode,stdout", [(128, ""), (0, "malformed\n"), (0, "0\n"), (0, "1\n"), (0, "132\n")])
+def test_deadline_prefix_refuses_unreadable_or_inconsistent_full_count(returncode, stdout):
+    from subprocess import CompletedProcess
+
+    head, parent = "a" * 40, "b" * 40
+    deadline = datetime(2099, 1, 1, tzinfo=timezone.utc)
+
+    def git(*args):
+        if args[:3] == ("rev-list", "--first-parent", "--count"):
+            return CompletedProcess(args, returncode, stdout)
+        assert args == ("rev-list", "--first-parent", "--timestamp", "--max-count=128", head)
+        return CompletedProcess(args, 0, f"2 {head}\n1 {parent}\n")
+
+    with pytest.raises(RuntimeError, match="OUTCOME_SOURCE_HISTORY_UNREADABLE"):
+        owner._publication_by_deadline(git, head, deadline)
+
+
+def test_deadline_prefix_checks_old_missing_commit_object_in_real_git(tmp_path):
+    import subprocess
+
+    def git(*args, input=None, check=False):
+        return subprocess.run(["git", *args], cwd=tmp_path, input=input,
+                              capture_output=True, text=True, check=check)
+
+    git("init", "-q", check=True)
+    tree = git("mktree", input="", check=True).stdout.strip()
+    head = None
+    commits = []
+    for i in range(132):
+        args = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "commit-tree", tree, "-m", str(i)]
+        if head:
+            args.extend(["-p", head])
+        head = git(*args, check=True).stdout.strip()
+        commits.append(head)
+    deadline = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    assert owner._publication_by_deadline(git, head, deadline) == head
+    # Delete only a disposable old loose object after the successful control.
+    first = commits[0]
+    (tmp_path / ".git" / "objects" / first[:2] / first[2:]).unlink()
+    assert git("rev-list", "--first-parent", "--timestamp", "--max-count=128", head).returncode == 0
+    assert git("rev-list", "--first-parent", "--count", head).returncode != 0
+    with pytest.raises(RuntimeError, match="OUTCOME_SOURCE_HISTORY_UNREADABLE"):
+        owner._publication_by_deadline(git, head, deadline)
+
+
+def test_deadline_prefix_accepts_only_complete_short_success():
+    from subprocess import CompletedProcess
+
+    head, parent = "a" * 40, "b" * 40
+    deadline = datetime(2099, 1, 1, tzinfo=timezone.utc)
+
+    def git(*args):
+        if args[:3] == ("rev-list", "--first-parent", "--count"):
+            return CompletedProcess(args, 0, "2\n")
+        assert args == ("rev-list", "--first-parent", "--timestamp", "--max-count=128", head)
+        return CompletedProcess(args, 0, f"2 {head}\n1 {parent}\n")
+
+    assert owner._publication_by_deadline(git, head, deadline) == head
+
+
+def _historical_cache_fixture(tmp_path, monkeypatch):
+    """Keep the original real-Git source evidence; mock only extra synthetic forecast anchors."""
+    from datetime import timedelta
+
+    root, first, outcome_path, original = complete_ledger_fixture(tmp_path)
+    base = json.loads(first.read_text())
+    extra_commit = "e" * 40
+    original_read = owner.exact_hourly_close_at_commit
+
+    def source_read(root, commit, due, target, **kwargs):
+        if commit == extra_commit:
+            return {"close": 100.0}  # synthetic forecast start only, never outcome evidence
+        return original_read(root, commit, due, target, **kwargs)
+
+    monkeypatch.setattr(owner, "exact_hourly_close_at_commit", source_read)
+    # First extra issue precedes the outcome's 11:15Z measurement; the following
+    # two have the identical eligible outcome set. Names deliberately reverse time order.
+    for name, hour in (("z-before", 11), ("b-after", 12), ("a-after", 13)):
+        row = json.loads(json.dumps(base))
+        close = datetime(2026, 8, 31, hour, tzinfo=timezone.utc)
+        row.update(
+            issued_at_utc=owner.iso(close + timedelta(minutes=10)),
+            source_candle_open_utc=owner.iso(close - timedelta(hours=1)),
+            source_price_observation_utc=owner.iso(close),
+            production_context={**base["production_context"], "commit_sha": extra_commit},
+        )
+        row["horizons"]["1H"].update(
+            source_cutoff_utc=owner.iso(close),
+            due_at_utc=owner.iso(close + timedelta(hours=1)),
+        )
+        write_json(first.with_name(name + ".json"), row)
+    return root, first, outcome_path, original
+
+
+def test_historical_calibration_cache_reuses_only_exact_known_group(tmp_path, monkeypatch):
+    root, _, _, original = _historical_cache_fixture(tmp_path, monkeypatch)
+    scorer = owner.calibration_summary_from_rows
+    calls = []
+
+    def observe(rows, cfg, issued):
+        assert all(owner.parse_utc(row["measured_at_utc"]) <= issued for row in rows)
+        calls.append(tuple(row["prediction_sha256"] for row in rows))
+        return scorer(rows, cfg, issued)
+
+    monkeypatch.setattr(owner, "calibration_summary_from_rows", observe)
+    receipt = validate_repository(root)
+    assert receipt["prediction_rows_validated"] == 4
+    assert receipt["outcome_rows_validated"] == 1
+    assert calls == [(original["prediction_sha256"],)]
+    # No cached result survives the invocation, even with identical paths and indices.
+    assert validate_repository(root) == receipt
+    assert calls == [(original["prediction_sha256"],)] * 2
+
+
+def test_historical_calibration_cache_rejects_malformed_unused_group(tmp_path, monkeypatch):
+    root, first, outcome_path, row = _historical_cache_fixture(tmp_path, monkeypatch)
+    pred = json.loads(first.read_text())
+    pred["horizons"]["1H"]["targets"]["BTC"]["votes"] = [None]
+    write_json(first, pred)
+    row["votes"] = [None]
+    row["prediction_sha256"] = owner.file_hash(first)
+    write_json(outcome_path, row)
+    # No prediction carries a numeric probability, but every historically known
+    # scored group must still be reconstructed and reject malformed input.
+    with pytest.raises(AttributeError, match="has no attribute 'get'"):
+        validate_repository(root)
