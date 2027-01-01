@@ -20,8 +20,11 @@ import hashlib
 import json
 import os
 import re
+import resource
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -2630,7 +2633,119 @@ def c1b_frontier(out, chain, base, progress, reason):
     out["open"] = None if ct == chain[-1][0] else {"from": ct, "to": chain[-1][0], "reason": reason, "unread": len(chain) - 1 - p}
 
 
-def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS, *, read_meter=None):
+# An optional saving for C1b: its root trees in one bounded git fetch. The REST read stays the authority for every other key.
+PREFETCH_ORIGIN = f"https://github.com/{REPO}"
+PREFETCH_KEYS, PREFETCH_SECONDS = 110, 15
+PREFETCH_TREE, PREFETCH_BYTES = 64 * 1024, 1024 * 1024           # one tree; every single file (hard), all files together (sampled)
+PREFETCH_ENV = ("PATH", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO")
+TREE_MODES = {b"40000": "tree", b"100644": "blob", b"100755": "blob", b"120000": "blob", b"160000": "commit"}
+
+
+class PrefetchStop(RuntimeError):
+    """The prefetch proves nothing: every key is read with REST."""
+
+
+def parse_tree(key, raw, dirs=T3_TREE_DIRS):
+    """c1b_entries of one raw tree object. The bytes must hash to `key` and parse to the last byte."""
+    if hashlib.sha1(b"tree %d\0" % len(raw) + raw).hexdigest() != key:
+        raise PrefetchStop("tree_hash")
+    rows, pos = {}, 0
+    while pos < len(raw):
+        space = raw.find(b" ", pos)
+        end = raw.find(b"\0", space + 1) if space >= 0 else -1
+        if space < 0 or end < 0 or end + 21 > len(raw):
+            raise PrefetchStop("tree_entry")
+        mode, name, oid = raw[pos:space], raw[space + 1:end], raw[end + 1:end + 21]
+        if mode not in TREE_MODES or not name or b"/" in name or name in rows or not any(oid):
+            raise PrefetchStop("tree_entry")
+        rows[name], pos = f"{TREE_MODES[mode]}:{oid.hex()}", end + 21
+    return tuple(rows.get(d.encode()) for d in dirs)
+
+
+def _prefetch_git(top, args, env, deadline, stdin=b""):
+    """One git command in its own process group; its output. Nothing starts after the deadline. The kernel caps each file
+    it writes (stdout is a file). The total of all files is a sample every 10 ms and once at the end, not a hard ceiling:
+    what is above it is never used. The whole group is killed before it is reaped."""
+    def child():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (PREFETCH_BYTES, PREFETCH_BYTES))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+    def used():
+        return sum(os.lstat(os.path.join(d, f)).st_size for d, _, files in os.walk(top) for f in files)
+    (top / "in").write_bytes(stdin)
+    if time.monotonic() >= deadline:
+        raise PrefetchStop("deadline")
+    with open(top / "in", "rb") as source, open(top / "out", "wb") as sink:
+        p = subprocess.Popen(["git", f"--git-dir={top / 'git'}", *args], stdin=source, stdout=sink, stderr=subprocess.DEVNULL,
+                             env=env, cwd=top, start_new_session=True, preexec_fn=child)
+        try:
+            while os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                if time.monotonic() >= deadline:
+                    raise PrefetchStop("deadline")
+                try:
+                    if used() > PREFETCH_BYTES:
+                        raise PrefetchStop("bytes")
+                except FileNotFoundError:                        # git renamed a file while it was counted
+                    pass
+                time.sleep(0.01)
+        finally:
+            os.killpg(p.pid, signal.SIGKILL)                     # not reaped yet, so the group id is still this command's
+            p.wait(timeout=1)
+    if p.returncode != 0 or used() > PREFETCH_BYTES or time.monotonic() >= deadline:
+        raise PrefetchStop("git")                                # also when it ended well, but after the last look
+    return (top / "out").read_bytes()
+
+
+def prefetched_trees(keys, token=""):
+    """{tree sha: c1b_entries} for these root trees, from one fetch of the fixed origin in a temporary bare repository.
+    The objects that arrived must be exactly these trees or a part of them; one other object, one malformed byte or one
+    limit reached gives {}. An absent key is read with GET /git/trees/<key> as before. Never raises, retries, resolves
+    lazily or keeps a file."""
+    try:
+        deadline = time.monotonic() + PREFETCH_SECONDS
+        keys = list(dict.fromkeys(k for k in keys if isinstance(k, str) and SHA40.fullmatch(k)))[:PREFETCH_KEYS]
+        if not keys:
+            return {}
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            top = Path(d)
+            # no surrounding git setup: not its configuration, templates, object folders, hooks, rewrites or credentials
+            local = {**{k: os.environ[k] for k in PREFETCH_ENV if k in os.environ}, "HOME": d, "LC_ALL": "C",
+                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+                     "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+            net = {**token_git_env(token, local), "GIT_ALLOW_PROTOCOL": "https"}
+            config = ("gc.auto=0", "maintenance.auto=false", "http.followRedirects=false",
+                      "remote.origin.promisor=true", f"remote.origin.url={PREFETCH_ORIGIN}")
+            _prefetch_git(top, ["init", "--quiet", "--bare", "--template="], local, deadline)
+            _prefetch_git(top, [*(x for c in config for x in ("-c", c)), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                                "--no-recurse-submodules", "--filter=tree:0", "--stdin", "origin"], net, deadline,
+                          "".join(k + "\n" for k in keys).encode())
+            census = _prefetch_git(top, ["cat-file", "--batch-check", "--batch-all-objects"], local, deadline)
+            sizes = {}
+            for line in census.decode("ascii").splitlines():
+                key, kind, size = line.split(" ")
+                if key not in keys or key in sizes or kind != "tree" or int(size) > PREFETCH_TREE:
+                    raise PrefetchStop("object_set")
+                sizes[key] = int(size)
+            heads = {k: f"{k} tree {n}\n".encode() for k, n in sizes.items()}
+            expected = sum(len(heads[k]) + n + 1 for k, n in sizes.items())
+            if not sizes or expected > PREFETCH_BYTES:
+                raise PrefetchStop("bytes")
+            raw = _prefetch_git(top, ["cat-file", "--batch"], local, deadline, "".join(k + "\n" for k in sizes).encode())
+            if len(raw) != expected:
+                raise PrefetchStop("frame")
+            found, pos = {}, 0
+            for key, size in sizes.items():
+                start = pos + len(heads[key])
+                pos = start + size + 1
+                if raw[start - len(heads[key]):start] != heads[key] or raw[pos - 1:pos] != b"\n":
+                    raise PrefetchStop("frame")
+                found[key] = parse_tree(key, raw[start:pos - 1])
+            return found
+    except Exception:                                            # noqa: BLE001  optional: the REST read stays the authority
+        return {}
+
+
+def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS, *, trees=None, read_meter=None):
     """B.c1b (S1 v3.3 W2b, D1): the TICK T3 C1b halt test, run by the producer on main's first-parent history from the
     previous brief's checked_through up to B.main, on its own share of the call budget.
 
@@ -2761,7 +2876,10 @@ def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS, *, read_meter=N
             range_reason = "C1b:carry_unknown" if carry_unknown else "C1b:range" + ("" if known else f":no_anchor:{why or 'none'}")
             add_gap(out["gaps"], c1b_gap(known[0] if known else None, base, range_reason, C1B_WINDOW, iso(now)))
             out["carry"] = None                                  # the window is read: this build's own scan is what it carries
-        cache = {}
+        base_row = next((c for c in commits if isinstance(c, dict) and c.get("sha") == base), None)
+        # `trees` may answer root trees from git in one go; a commit SHA used as a key is never given to it
+        named = [(base, c1b_tree_key(base_row, base)), *((c[0], c[3]) for c in chain)]
+        cache = trees([key for sha, key in named if key != sha]) if trees else {}
 
         def entries_of(key):
             if read_meter is not None:
@@ -2776,7 +2894,6 @@ def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS, *, read_meter=N
                 cache[key] = c1b_entries(doc)
             return cache[key]
 
-        base_row = next((c for c in commits if isinstance(c, dict) and c.get("sha") == base), None)
         unproven = []
         halt = c1b_scan(chain, base, c1b_tree_key(base_row, base), entries_of, unproven=unproven, progress=progress)
         # fix round 7 (R6-SH3, liveness): a segment capped at C1B_SEARCH_READS is resumed IN THIS BUILD from the proven
@@ -4106,7 +4223,9 @@ def collect(gh, root, head_root, now, run, *, read_meter=None):
             pass
     # D1: the C1b halt test, before the PR depth reads and on its own share of the cap (the PRs cannot starve it)
     mark("c1b")
-    snap["c1b"] = read_c1b(gh, main_sha, snap["issue_comments"] if snap["issue_comments_complete"] else None, now, read_meter=read_meter)
+    own = isinstance(gh, GitHub) and gh.repo == REPO
+    snap["c1b"] = read_c1b(gh, main_sha, snap["issue_comments"] if snap["issue_comments_complete"] else None, now,
+                           trees=(lambda keys: prefetched_trees(keys, gh.token)) if own else None, read_meter=read_meter)
     mark("git_setup")
     timing["base_s"] = round(time.monotonic() - clock)
     import s1_workflow_isolation_derive_v1 as iso_mod            # main's code only; it parses, it never executes a head
