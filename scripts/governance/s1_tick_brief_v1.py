@@ -2630,7 +2630,7 @@ def c1b_frontier(out, chain, base, progress, reason):
     out["open"] = None if ct == chain[-1][0] else {"from": ct, "to": chain[-1][0], "reason": reason, "unread": len(chain) - 1 - p}
 
 
-def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS):
+def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS, *, read_meter=None):
     """B.c1b (S1 v3.3 W2b, D1): the TICK T3 C1b halt test, run by the producer on main's first-parent history from the
     previous brief's checked_through up to B.main, on its own share of the call budget.
 
@@ -2764,6 +2764,8 @@ def read_c1b(gh, main_sha, ledger, now, max_calls=C1B_MAX_CALLS):
         cache = {}
 
         def entries_of(key):
+            if read_meter is not None:
+                read_meter.tree(key, key in cache)
             if key not in cache:
                 try:
                     doc = get(f"git/trees/{key}")
@@ -3537,6 +3539,41 @@ def rate_limited(exc):
     return "secondary rate limit" in body or "rate limit exceeded" in body
 
 
+class ReadBudgetTelemetry:
+    """Diagnostic only: local reservation deltas, never evidence or authorization."""
+
+    def __init__(self, gh):
+        self.gh = gh
+        self.phase = "setup"
+        self.last = gh.calls
+        self.start = gh.calls
+        self.counts = {}
+        self.over_cap = {}
+        self.tree_hits = self.tree_misses = self.tree_unknown = 0
+
+    def mark(self, phase):
+        current = self.gh.calls
+        self.counts[self.phase] = self.counts.get(self.phase, 0) + current - self.last
+        rejected = max(0, current - self.gh.budget) - max(0, self.last - self.gh.budget)
+        self.over_cap[self.phase] = self.over_cap.get(self.phase, 0) + rejected
+        self.last, self.phase = current, phase
+
+    def tree(self, key, hit):
+        if not isinstance(key, str) or not SHA40.fullmatch(key):
+            self.tree_unknown += 1
+        elif hit:
+            self.tree_hits += 1
+        else:
+            self.tree_misses += 1
+
+    def finish(self, collected):
+        self.mark("done")
+        return {"collect_returned": collected, "reservation_delta": self.gh.calls - self.start,
+                "phase_reservations": self.counts, "phase_over_cap": self.over_cap,
+                "c1b_tree_cache_hit_lookups": self.tree_hits, "c1b_tree_cache_miss_lookups": self.tree_misses,
+                "c1b_tree_unknown_lookups": self.tree_unknown}
+
+
 class GitHub:
     """Minimal REST reader. GET only, except graphql() (a read query sent by POST) and the two issue writes of publish."""
 
@@ -3955,7 +3992,7 @@ def read_pr(gh, pr, ctx, snap_errors, derive_isolation):
     return d
 
 
-def collect(gh, root, head_root, now, run):
+def collect(gh, root, head_root, now, run, *, read_meter=None):
     """The snapshot for build_brief(): native reads at one main SHA. `root` is the checkout of that SHA."""
     errors = []
     main_sha = git(root, "rev-parse", "HEAD")
@@ -3990,6 +4027,8 @@ def collect(gh, root, head_root, now, run):
     snap["data_writers"] = read_data_writers(root)
     clock, timing = time.monotonic(), {}
     snap["timing"] = timing
+    mark = read_meter.mark if read_meter is not None else lambda _phase: None
+    mark("identity")
     snap["repo"] = gh.get("")
     branch = gh.get("branches/main")
     snap["main_protected"] = branch.get("protected")
@@ -3999,10 +4038,12 @@ def collect(gh, root, head_root, now, run):
     # meanwhile is expected (data writers commit every few minutes) and is NOT an error: nothing below reads "current
     # main", and S1 applies the drift rule to the commits after M0 (TICK T3).
     snap["main_moved"] = (branch.get("commit") or {}).get("sha") != main_sha
+    mark("owner_ledger")
     snap["ledger_read_at"] = iso(datetime.now(timezone.utc))   # BEFORE the read: a halt posted from now on is S1's to see (TICK F5)
     snap["issue_comments"], snap["issue_comments_complete"] = gh.pages(f"issues/{OWNER_ISSUE}/comments", max_pages=120)
     # section 0.2i: the runs that Actions-bot outcome posts name (none while the ledger holds no such post; at most
     # SETTLE_RUN_READS). build_brief() repeats the same pure computation over this record.
+    mark("settlement")
     reader, merges, logs = RunReader(gh), MergeReader(gh), LogReader(gh)
     if snap["issue_comments_complete"]:
         try:
@@ -4010,6 +4051,7 @@ def collect(gh, root, head_root, now, run):
         except StopReading as exc:
             errors.append(exc.reason)
     snap["executor_runs"], snap["merge_proofs"], snap["executor_logs"] = reader.docs, merges.docs, logs.docs
+    mark("executor_watch")
     try:                                                         # the executor watchdog (fix round 4, #8): fail soft, UNREAD
         snap["executor_watch"] = read_executor_watch(gh, (snap.get("run") or {}).get("id"))
     except StopReading as exc:
@@ -4019,6 +4061,7 @@ def collect(gh, root, head_root, now, run):
         snap["executor_watch"] = None
     # Codex's own activity in the whole repository (route (c): is Codex demonstrably unavailable?). Fail soft: an
     # unreadable feed is an incomplete one, and an incomplete one is never an offline signal.
+    mark("codex_feed")
     try:
         snap["codex_feed"] = read_codex_feed(gh, stamp(snap["now"]))
     except StopReading as exc:
@@ -4027,6 +4070,7 @@ def collect(gh, root, head_root, now, run):
     except (urllib.error.HTTPError, OSError, ValueError):
         snap["codex_feed"] = {"complete": False}
     # Codex recall: the review state of the merged PRs whose recall is pending (none while the ledger holds no fallback merge)
+    mark("recalls")
     snap["recall_reads"] = {}
     if snap["issue_comments_complete"]:
         for item in recall_window(recalls(snap["issue_comments"]), stamp(snap["now"])):
@@ -4037,10 +4081,12 @@ def collect(gh, root, head_root, now, run):
                 break
             except urllib.error.HTTPError:
                 continue                                         # a receipt that names an unreadable PR: its state stays NOT_READ
+    mark("main_health")
     snap["health_runs"] = gh.pages(f"actions/workflows/{Path(snap['bindings']['main_health']['workflow_path']).name}/runs",
                                    {"event": "schedule", "branch": "main"}, key="workflow_runs", max_pages=1)
     snap["health_runs"], health_complete = snap["health_runs"]
     snap["health_runs_complete"] = health_window_ok(snap["health_runs"], health_complete)   # ROUTE 1: the newest 100 runs only (fix round 6: proven as that scope)
+    mark("rulesets")
     r1, c1 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     r2, c2 = gh.pages("rulesets", {"includes_parents": "true"}, max_pages=2)
     snap.update(rulesets_1=r1, rulesets_2=r2, rulesets_complete=c1 and c2)
@@ -4048,7 +4094,9 @@ def collect(gh, root, head_root, now, run):
     census = ruleset_census(r1, r2, c1 and c2)
     if census.get("stable") is True and census.get("active", 0) > 0 and gh.remaining() >= 24:
         snap["rulesets_effective"] = effective_main_rules(gh, branch, r1, r2, c1 and c2)
+    mark("pulls_list")
     snap["pulls"], snap["pulls_complete"] = gh.pages("pulls", {"state": "open", "sort": "created", "direction": "asc"}, max_pages=5)
+    mark("gap_native")
     if snap["issue_comments_complete"]:
         try:                                                     # fix round 7 (R6-SH4): native edit records, fail closed
             read_gap_native(gh, snap["issue_comments"])
@@ -4057,7 +4105,9 @@ def collect(gh, root, head_root, now, run):
         except (urllib.error.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
             pass
     # D1: the C1b halt test, before the PR depth reads and on its own share of the cap (the PRs cannot starve it)
-    snap["c1b"] = read_c1b(gh, main_sha, snap["issue_comments"] if snap["issue_comments_complete"] else None, now)
+    mark("c1b")
+    snap["c1b"] = read_c1b(gh, main_sha, snap["issue_comments"] if snap["issue_comments_complete"] else None, now, read_meter=read_meter)
+    mark("git_setup")
     timing["base_s"] = round(time.monotonic() - clock)
     import s1_workflow_isolation_derive_v1 as iso_mod            # main's code only; it parses, it never executes a head
     main_derivation = iso_mod.derive(Path(root))
@@ -4116,6 +4166,7 @@ def collect(gh, root, head_root, now, run):
     stopped = snap["c1b"].get("stop")                           # the cap or a rate limit hit inside C1b: no further call
     if stopped:
         errors.insert(0, stopped)
+    mark("pr_depth")
     for pr in chosen:
         if stopped is None:
             try:
@@ -4126,6 +4177,7 @@ def collect(gh, root, head_root, now, run):
                 errors.insert(0, stopped)
         snap["pr"][pr["number"]] = {"error": stopped}            # this PR and every later one: NOT_READ, never ranked
     timing["prs_s"] = round(time.monotonic() - clock)
+    mark("a01")
     # A01: optional shadow observation only after all existing required reads.
     if stopped is None and branch.get("protected") is True:
         try:
@@ -4356,7 +4408,16 @@ def main(argv):
         run = {"id": int(os.environ["GITHUB_RUN_ID"]), "attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]), "event": os.environ["GITHUB_EVENT_NAME"]}
         GIT_ENV = token_git_env(token)
         gh = GitHub(token, protection_token=protection_token)
-        snap = collect(gh, root, head_root, datetime.now(timezone.utc), run)
+        read_meter = ReadBudgetTelemetry(gh)
+        collected = False
+        try:
+            snap = collect(gh, root, head_root, datetime.now(timezone.utc), run, read_meter=read_meter)
+            collected = True
+        finally:
+            try:
+                print("S1_READ_BUDGET_TELEMETRY_V1 " + json.dumps(read_meter.finish(collected), sort_keys=True))
+            except Exception:                                   # noqa: BLE001  optional diagnostic must not mask collection
+                pass
         brief = build_brief(snap)
         brief["api_calls"] = gh.calls
         brief["generated_at"] = iso(datetime.now(timezone.utc))  # the end of the reads: the age S1 measures starts here
