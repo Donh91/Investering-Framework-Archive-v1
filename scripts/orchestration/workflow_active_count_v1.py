@@ -66,16 +66,40 @@ def check_active_page(doc: object, per_page: int, status: str | None = None) -> 
     return rows
 
 
+# Log only fixed diagnostic codes, never an exception message or API payload.
+CENSUS_REASONS = frozenset({
+    "WORKFLOW_RUNS_INVALID_SHAPE", "WORKFLOW_RUNS_INVALID_ITEM",
+    "WORKFLOW_RUNS_COUNT_CONTRADICTION", "ACTIVE_PAGE_ID_CONTRADICTION",
+    "ACTIVE_PAGE_FILTER_CONTRADICTION", "ACTIVE_CENSUS_INCOMPLETE",
+})
+
+
+class CensusUnread(ValueError):
+    def __init__(self, stage: str, reason: str, kind: str):
+        super().__init__(reason)
+        self.stage, self.reason, self.kind = stage, reason, kind
+
+
+def read_census_page(api, endpoint: str, per_page: int, status: str | None = None) -> list[dict]:
+    try:
+        doc = api(endpoint)
+        rows = check_active_page(doc, per_page, status)
+        if status is not None and doc["total_count"] > per_page:
+            raise ValueError("ACTIVE_CENSUS_INCOMPLETE")
+        return rows
+    except ValueError as exc:
+        prefix = str(exc).split(":", 1)[0]
+        reason = ("INVALID_JSON" if isinstance(exc, json.JSONDecodeError) else
+                  prefix if prefix in CENSUS_REASONS else "UNCLASSIFIED_VALUE_ERROR")
+        raise CensusUnread(status or "newest", reason, type(exc).__name__) from None
+
+
 def active_runs(workflow: str, api=gh_api) -> list[dict]:
     """Every run of `workflow` that any census read shows as not completed (one row per id)."""
     base = f"repos/{M.REPO}/actions/workflows/{workflow}/runs"
-    reads = [check_active_page(api(f"{base}?per_page={PER_PAGE}"), PER_PAGE)]
+    reads = [read_census_page(api, f"{base}?per_page={PER_PAGE}", PER_PAGE)]
     for status in ACTIVE_STATUS_FILTERS:
-        doc = api(f"{base}?status={status}&per_page={STATUS_PAGE}")
-        rows = check_active_page(doc, STATUS_PAGE, status)
-        if doc["total_count"] > STATUS_PAGE:
-            raise ValueError("ACTIVE_CENSUS_INCOMPLETE:status=%s:count=%d" % (status, doc["total_count"]))
-        reads.append(rows)
+        reads.append(read_census_page(api, f"{base}?status={status}&per_page={STATUS_PAGE}", STATUS_PAGE, status))
     active: dict[int, dict] = {}
     for rows in reads:
         for row in rows:
@@ -102,6 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         count, lines = active_count(args.workflow, dt.datetime.now(dt.timezone.utc))
+    except CensusUnread as exc:
+        print("WORKFLOW_ACTIVE_COUNT_UNREAD workflow=%s kind=%s stage=%s reason=%s" %
+              (args.workflow, exc.kind, exc.stage, exc.reason), file=sys.stderr)
+        return 2
     except Exception as exc:  # noqa: BLE001  (unread census: dispatch nothing)
         print("WORKFLOW_ACTIVE_COUNT_UNREAD workflow=%s kind=%s" % (args.workflow, type(exc).__name__), file=sys.stderr)
         return 2
