@@ -156,6 +156,32 @@ class ContinuationTests(unittest.TestCase):
     def test_valid_backward_page(self) -> None:
         validate_backward_continuation(ContinuationPage((500, 400, 300), 300), ContinuationPage((200, 100), 100))
 
+    def test_duplicates_inside_current_page_are_rejected(self) -> None:
+        for clocks in ((500, 500, 400, 300), (500, 400, 400, 300), (500, 400, 300, 300)):
+            with self.subTest(clocks=clocks), self.assertRaisesRegex(ContractViolation, "current page"):
+                validate_backward_continuation(ContinuationPage(clocks, 300), ContinuationPage((200, 100), 100))
+
+    def test_duplicates_inside_older_page_are_rejected(self) -> None:
+        for clocks in ((200, 200, 100), (200, 100, 100)):
+            with self.subTest(clocks=clocks), self.assertRaisesRegex(ContractViolation, "older page"):
+                validate_backward_continuation(ContinuationPage((500, 400, 300), 300), ContinuationPage(clocks, 100))
+
+    def test_mutable_timestamp_pages_remain_rejected(self) -> None:
+        for label, current, older in (
+            ("current", ContinuationPage([300, 200], 200), ContinuationPage((100, 0), 0)),
+            ("older", ContinuationPage((300, 200), 200), ContinuationPage([100, 0], 0)),
+        ):
+            with self.subTest(page=label), self.assertRaisesRegex(ContractViolation, label):
+                validate_backward_continuation(current, older)
+
+    def test_singleton_zero_remains_a_valid_older_page(self) -> None:
+        validate_backward_continuation(ContinuationPage((200,), 200), ContinuationPage((0,), 0))
+
+    def test_strict_order_does_not_invent_a_cadence(self) -> None:
+        current = ContinuationPage((500, 491, 479, 420), 420)
+        older = ContinuationPage((301, 292, 2), 2)
+        validate_backward_continuation(current, older)
+
     def test_overlap_is_rejected(self) -> None:
         with self.assertRaises(ContractViolation):
             validate_backward_continuation(ContinuationPage((500, 400, 300), 300), ContinuationPage((300, 200), 200))
