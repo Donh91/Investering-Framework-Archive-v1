@@ -69,6 +69,16 @@ def protected_files() -> list[Path]:
     return sorted(p for p in files if p.is_file())
 
 
+
+class _AdmitAll:
+    """Test double: admits every row, so these tests keep exercising the loader mechanics.
+    The calibration cohort gate itself is tested in tests/master_monday/test_calibration_cohort_v1.py."""
+    def week_decision(self, *args, **kwargs): return True, "ADMITTED", []
+    def compass_row(self, family, value, cutoff=None): return True, family, None, "ADMITTED", []
+    def week_open(self, *args): return True
+    def record(self, *args): pass
+    def lane_block(self, lane): return {"status": "EVALUABLE"}
+
 class ValidatorOnRepositoryTests(unittest.TestCase):
     def test_red_first_window_w46_w49_flags_five_scorers_and_all_are_labelled(self):
         out = v.audit(ROOT, 4, until=(2026, 49))
@@ -492,9 +502,11 @@ class BaselineComparisonLabelTests(unittest.TestCase):
     def test_repository_rows_since_w46_are_degenerate_identical(self):
         mod = importlib.import_module("scripts.api_agent.build_weekly_calibration_context")
         out = mod.load_deterministic_range_learning(ROOT, 2026, 48, 0)
-        status = {r["target_iso_week"]: r["cn_comparison_status"] for r in out["recent_scores"] if r["target_iso_year"] == 2026}
-        self.assertEqual([status[w] for w in (46, 47, 48)], ["DEGENERATE_IDENTICAL"] * 3)
-        self.assertEqual(status[45], "DISTINCT")
+        # The calibration cohort gate removes these weeks' rows; the comparison label stays as a week-level reason.
+        self.assertFalse([r for r in out["recent_scores"] if (r["target_iso_year"], r["target_iso_week"]) >= (2026, 45)])
+        status = {e["week"]: [r for r in e["reasons"] if r.startswith("CN_COMPARISON_")] for e in out["cohort"]["excluded_weeks"]}
+        self.assertEqual([status[f"2026-W{w}"] for w in (46, 47, 48)], [["CN_COMPARISON_DEGENERATE_IDENTICAL"]] * 3)
+        self.assertEqual(status["2026-W45"], ["CN_COMPARISON_DISTINCT"])
         self.assertTrue(any("DEGENERATE_IDENTICAL" in rule for rule in out["rules"]))
 
     def test_master_monday_strategic_rows_carry_the_abstention_label_when_present(self):
@@ -507,7 +519,8 @@ class BaselineComparisonLabelTests(unittest.TestCase):
             put(root, "04_MARKET_LEARNING/handlekompas/strategic/outcomes/2026/11/16/SC-x_7d.json",
                 {**base, "abstention_label": {"label": "ABSTAIN_BY_CONSTANT_ISSUER_RULE"}})
             put(root, "04_MARKET_LEARNING/handlekompas/strategic/outcomes/2026/11/16/SC-y_7d.json", {**base, "anchor_id": "SC-y"})
-            out = mod.load_compass_learning(root, datetime(2026, 11, 16, tzinfo=timezone.utc), datetime(2026, 11, 30, tzinfo=timezone.utc))
+            out = mod.load_compass_learning(root, datetime(2026, 11, 16, tzinfo=timezone.utc), datetime(2026, 11, 30, tzinfo=timezone.utc),
+                                            _AdmitAll())
             rows = {r["anchor_id"]: r for r in out["strategic_outcomes"]}
             self.assertEqual(rows["SC-x"]["abstention_label"]["label"], "ABSTAIN_BY_CONSTANT_ISSUER_RULE")
             self.assertNotIn("abstention_label", rows["SC-y"])

@@ -101,7 +101,7 @@ def validate_forecast_candidate(candidate: dict[str, Any]) -> None:
 
 WEEKLY_TASK = "WEEKLY_CALIBRATION_SHADOW"
 WEEKLY_FIELDS = ("scorecard", "operational_translation")
-WEEKLY_EVIDENCE = ("daily_director_rows", "daily_director_intraday_sequence", "experiment_learning", "compass_learning", "deterministic_range_baseline_learning", "legacy_research_context")
+WEEKLY_EVIDENCE = ("daily_director_rows", "daily_director_intraday_sequence", "experiment_learning", "compass_learning", "deterministic_range_baseline_learning", "legacy_research_context", "calibration_memory")
 
 def validate_weekly_section(section: dict[str, Any]) -> None:
     if not isinstance(section, dict) or set(section) != {"status", "summary", "evidence_keys"}:
