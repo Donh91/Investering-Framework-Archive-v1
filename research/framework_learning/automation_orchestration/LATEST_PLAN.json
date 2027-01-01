@@ -9,16 +9,16 @@
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "clusters": [],
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_PLAN_v1",
-  "fingerprint": "0f5de40664e9950e18df0dfce3825b8f52285de20bdcc2d35c3b8e8c9d840483",
+  "fingerprint": "3b616e919695457597d8a9ef23cbad0ccbe39e14f8bf32bf5fa3cf58feb83e5a",
   "fleet": {
-    "amber_count": 27,
-    "green_count": 178,
+    "amber_count": 12,
+    "green_count": 193,
     "red_count": 3,
     "scheduled_workflow_count": 58,
     "workflow_count": 208,
     "writer_count": 68
   },
-  "generated_at_utc": "2027-01-01T13:11:06Z",
+  "generated_at_utc": "2027-01-01T22:34:42Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -58,10 +58,10 @@
     {
       "cluster_id": null,
       "existing_remediation": {
-        "finding": "REPEATED_CONSECUTIVE_CANCELLATIONS",
-        "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
-        "signature": "1f42ba9363cea91f77f2",
-        "state": "PERSISTING"
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "de75e01cec1253a0a7a5",
+        "state": "OBSERVED"
       },
       "failure_streak": 1,
       "findings": [
@@ -118,6 +118,6 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2027-01-01T13:03:01.301427Z",
+  "source_health_generated_at_utc": "2027-01-01T22:24:24.294705Z",
   "source_health_status": "RED"
 }

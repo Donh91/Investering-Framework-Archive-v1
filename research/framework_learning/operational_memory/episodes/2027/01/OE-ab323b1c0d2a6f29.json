@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/learning/learning_input_snapshot.py",
+    "tests/learning/test_learning_input_snapshot.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-ab323b1c0d2a6f29",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Keep owner receipt, two spot readers and whole-day inputs on the same observed Git history. Reject late, mixed and restored inputs. Preserve the existing publication boundary and both writer groups.",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/learning/learning_input_snapshot.py": "c67bc20d7ef12bae3506f2fde92985ea16d2c926",
+    "tests/learning/test_learning_input_snapshot.py": "c013c3af1dd11489d5b76e814c10d9d1af8f912a"
+  },
+  "source_commit_sha": "ab323b1c0d2a6f29756835bd817f2c427e4aba5b",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2027-01-01T20:16:57Z",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "Learning: verify hourly inputs against observed Git history and receiver hashes (#2619)"
+}

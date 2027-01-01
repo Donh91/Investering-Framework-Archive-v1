@@ -1,7 +1,7 @@
 {
   "authority": "ADVISORY_ORCHESTRATION_ONLY",
   "contract": "AUTOMATION_INTELLIGENT_ORCHESTRATION_READOUT_v1",
-  "generated_at_utc": "2027-01-01T13:12:29Z",
+  "generated_at_utc": "2027-01-01T22:36:22Z",
   "guardrails": {
     "astra_periodic_use": false,
     "batch_before_model_call": true,
@@ -15,34 +15,34 @@
   },
   "luna_triage": {
     "evidence_against": [
-      "No run logs, failing step names, error messages, or cancellation initiators are supplied, so there is no evidence establishing a code defect or a shared dependency failure.",
-      "Each item has failure_streak=1; the supplied data does not establish consecutive failures in the current streak."
+      "All three items have failure_streak=1; the supplied data does not establish a persistent failure.",
+      "No run logs, failed-step details, error messages, or dependency-health evidence are supplied, so the cause cannot be distinguished reliably.",
+      "The items have different workflows and head SHAs. Their shared writer-group label alone does not establish a shared dependency or common defect.",
+      "The learning-operations item includes NO_REBASE_ABORT, but no evidence explains its cause or whether it is related to the failed run."
     ],
     "evidence_for": [
-      "cycle-navigator-weekly-publication.yml: latest run failed; recent_failure_count=2; existing remediation is OBSERVED with route OBSERVE.",
-      "framework-learning-operations.yml: latest run failed with NO_REBASE_ABORT; existing remediation records REPEATED_CONSECUTIVE_CANCELLATIONS and is PERSISTING.",
-      "shadow-registry-weekly.yml: latest run failed; recent_failure_count=2; existing remediation is OBSERVED with route OBSERVE.",
-      "All three entries are scheduled and name framework-main-writer as the writer group, directly or through the supplied conditional group expression."
+      "Each workflow's latest run is marked LATEST_RUN_FAILED, and each existing remediation is already in OBSERVED state.",
+      "cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml each show recent_failure_count=2; framework-learning-operations.yml shows recent_failure_count=1.",
+      "framework-learning-operations.yml additionally reports NO_REBASE_ABORT.",
+      "The supplied next-inspection owner fields are framework-main-writer for cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml; the learning-operations field is the supplied conditional writer-group expression."
     ],
     "forecast_candidates": [],
     "hypotheses": [
-      "Batch as three workflow-level run failures for first-pass review; available evidence does not justify attributing them to one common cause.",
-      "cycle-navigator-weekly-publication.yml: possibly transient execution noise, but the two recent failures warrant checking the run details before classifying.",
-      "framework-learning-operations.yml: cancellation/orchestration noise is the leading class indicated by the existing repeated-cancellations finding; current failure streak is only one, so persistence of the current incident is uncertain.",
-      "shadow-registry-weekly.yml: possibly transient execution noise, but the two recent failures warrant checking the run details before classifying.",
-      "No supplied evidence supports calling any item a code defect."
+      "Batch as three unresolved latest-run failures, not as a demonstrated shared incident. For each, inspect the failed run's job and step logs before assigning a cause.",
+      "cycle-navigator-weekly-publication.yml: transient execution noise is possible, but cause is unclassified; only one consecutive failure is shown despite two recent failures. Existing next owner: framework-main-writer.",
+      "framework-learning-operations.yml: unclassified latest-run failure with NO_REBASE_ABORT; this is insufficient to identify a code defect or rebase-related cause. Existing next owner: the supplied writer-group expression, `${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}`.",
+      "shadow-registry-weekly.yml: transient execution noise is possible, but cause is unclassified; only one consecutive failure is shown despite two recent failures. Existing next owner: framework-main-writer."
     ],
     "status": "DEGRADED",
-    "summary": "Triage is limited by absent run-step logs and error details. Inspect the three runs through their existing workflow owners; retain all supplied remediation states and do not create duplicate remediation.",
+    "summary": "Triage is limited by missing run-level failure evidence. The three workflows have failed latest runs, but the supplied data does not support attributing them to a shared dependency or code defect. Preserve each existing OBSERVED remediation state; route inspection to the supplied existing owner fields without creating duplicate remediation.",
     "uncertainties": [
-      "Which steps failed or whether runs were cancelled, timed out, or failed from an external service.",
-      "Whether the two recent failures for cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml share a cause.",
-      "For framework-learning-operations.yml, whether the current latest failure is part of the previously recorded cancellation pattern.",
-      "Next existing owner: framework-main-writer for cycle-navigator-weekly-publication.yml and shadow-registry-weekly.yml; framework-main-writer is also the scheduled-run branch of the supplied writer-group expression for framework-learning-operations.yml."
+      "Whether each failure was transient, caused by missing inputs/evidence, due to a dependency, or a code defect.",
+      "Which job or step failed in each run and whether the failures share a technical cause.",
+      "The effective human/team owner represented by the learning-operations conditional writer-group expression."
     ]
   },
   "note": "Agent outputs are evidence/diagnosis only. Remediation Maturation remains the sole CODEX_READY authority.",
-  "plan_fingerprint": "0f5de40664e9950e18df0dfce3825b8f52285de20bdcc2d35c3b8e8c9d840483",
+  "plan_fingerprint": "3b616e919695457597d8a9ef23cbad0ccbe39e14f8bf32bf5fa3cf58feb83e5a",
   "routing_summary": {
     "authoritative_input_unknown_count": 0,
     "existing_remediation_count": 0,
@@ -56,5 +56,5 @@
     "new_diagnosis_eligible": true,
     "remediation": "VALID"
   },
-  "source_health_generated_at_utc": "2027-01-01T13:03:01.301427Z"
+  "source_health_generated_at_utc": "2027-01-01T22:24:24.294705Z"
 }

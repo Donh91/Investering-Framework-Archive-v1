@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "backtest_engine/readiness.py",
+    "tests/backtest_engine/test_engineering_evidence_integrity.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "backtest_engine",
+  "episode_id": "OE-68f301d73e1fa6e0",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "BUILD",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* Require complete W30 replay results and withhold unproven continuation credit * fix(backtest): reject zero-row engineering evidence (#2515) Preserve original replay signatures and evidence gate. Same owner scope, no merge authority changes. --------- Co-authored-by: Morten Hector <morten_break@hotmail.com>",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "backtest_engine/readiness.py": "06f3b7c78881a36bf93ae6ae5cb11e8d4fa6099f",
+    "tests/backtest_engine/test_engineering_evidence_integrity.py": "5d5027ba8b5734bc78af8641605746d70076c7ac"
+  },
+  "source_commit_sha": "68f301d73e1fa6e04a55d63190399d5346da04fc",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2027-01-01T17:20:40Z",
+  "task_class": "RESEARCH_ARCHIVE",
+  "task_summary": "Backtest Build: require complete replay and continuation evidence for engineering PASS (#2515)"
+}
