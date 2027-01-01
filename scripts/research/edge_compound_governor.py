@@ -6,6 +6,15 @@ from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from . import m6_verified as m6_io
+else:
+    # Direct file callers, including isolated Python, load exactly the sibling module.
+    from importlib.util import module_from_spec, spec_from_file_location
+    _spec=spec_from_file_location("m6_verified",Path(__file__).with_name("m6_verified.py"))
+    m6_io=module_from_spec(_spec)
+    _spec.loader.exec_module(m6_io)
+
 CONTRACT="EDGE_COMPOUND_GOVERNOR_v1"
 AUTHORITY={"market_state_change":False,"portfolio_action":False,"sell":False,"trim":False,"threshold_change":False,"canonical_promotion":False,"automatic_external_dispatch":False}
 PATHS={
@@ -28,7 +37,14 @@ def read_json(path:Path):
 
 def load(root:Path,key:str):
     rel=PATHS[key];p=root/rel
+    if key=="m6_events" and not p.exists() and p.parent.exists():
+        with m6_io.directory(p.parent) as fd:
+            with m6_io.os.scandir(fd) as members:
+                m6_io.require(not any(m6_io.MEMBER.fullmatch(x.name) for x in members),"missing M6 pointer")
     if not p.exists():return None,{"path":rel.as_posix(),"status":"MISSING","sha256":None}
+    if key=="m6_events":
+        value,raw_sha=m6_io.inline(p)
+        return value,{"path":rel.as_posix(),"status":"PASS","sha256":raw_sha}
     value=read_json(p)
     return value,{"path":rel.as_posix(),"status":"PASS" if isinstance(value,dict) else "INVALID_JSON","sha256":file_sha(p)}
 
@@ -76,7 +92,7 @@ def matured_counts(m6:dict|None):
     unknown={h:0 for h in horizons}
     if not isinstance(m6,dict):return out,{h:0 for h in horizons},unknown
     events=m6.get("events")
-    if not isinstance(events,list):
+    if not isinstance(events,(list,m6_io.VerifiedEvents)):
         return out,{h:0 for h in horizons},unknown
     for e in events:
         if not isinstance(e,dict):continue
@@ -98,7 +114,7 @@ def m6_integrity(m6:dict|None, features:dict|None):
     """Validate chronological/typed identity and 1:N feature cohort parity, fail-closed."""
     events=(m6 or {}).get("events") if isinstance(m6,dict) else None
     rows=(features or {}).get("rows") if isinstance(features,dict) else None
-    if not isinstance(events,list) or not isinstance(rows,list):
+    if not isinstance(events,(list,m6_io.VerifiedEvents)) or not isinstance(rows,list):
         return {"status":"UNKNOWN_MISSING_OWNER","chronological":False,"family_anchor_valid":False,
                 "first_warning_weight_valid":False,"feature_cohort_parity":False,"family_lineage_fingerprint":None}
     parsed=[]
@@ -111,6 +127,9 @@ def m6_integrity(m6:dict|None, features:dict|None):
         except ValueError:
             return {"status":"INVALID_TIME","chronological":False,"family_anchor_valid":False,
                     "first_warning_weight_valid":False,"feature_cohort_parity":False,"family_lineage_fingerprint":None}
+        if isinstance(events,m6_io.VerifiedEvents):
+            # Keep only the cohort and lineage fields across the complete verified stream.
+            e={k:e.get(k) for k in ("compass_id","knowledge_timestamp","episode_family_id","independent_family_weight")}
         parsed.append((when,e))
     chronological=all(a[0]<=b[0] for a,b in zip(parsed,parsed[1:]))
     grouped={}
@@ -145,7 +164,7 @@ def matured_payload_integrity(m6:dict|None,now:datetime):
     adverse-family proof, scientific scoring, or trading permission.
     """
     events=(m6 or {}).get("events") if isinstance(m6,dict) else None
-    if not isinstance(events,list):
+    if not isinstance(events,(list,m6_io.VerifiedEvents)):
         return {"status":"UNKNOWN_MISSING_OWNER","checked":0,"invalid":0,"reasons":[]}
     checked=0;invalid=0;reasons=[]
     def mark(code:str):
@@ -277,9 +296,10 @@ def latest_sol(root:Path):
     if summary.startswith("VERDICT="):verdict=summary.split(";",1)[0].split("=",1)[1]
     return {"status":"PASS","comment_id":cid,"path":p.relative_to(root).as_posix(),"sha256":file_sha(p),"verdict":verdict}
 
-def semantic_snapshot(root:Path,now:datetime):
+def semantic_snapshot(root:Path,now:datetime,*,_sealed_m6=None):
     pointer,pb=load(root,"compass_pointer");freeze,fb=freeze_from_pointer(root,pointer)
-    m6,mb=load(root,"m6_events");features,xb=load(root,"edge_features");cal,cb=load(root,"calibration")
+    m6,mb=load(root,"m6_events") if _sealed_m6 is None else _sealed_m6
+    features,xb=load(root,"edge_features");cal,cb=load(root,"calibration")
     task15_gate,tgb=load(root,"task15_gate");task15_admission=task15_advisory(task15_gate,tgb)
     tracker=(freeze or {}).get("protection_tracker") if isinstance(freeze,dict) else {}
     tracker=tracker if isinstance(tracker,dict) else {}
@@ -366,8 +386,15 @@ def choose(prev:dict|None,s:dict,d:list[str]):
         return "COLLECT",False,False,"BUILDING remains watch/control only; continue collection without expensive external review."
     return "NOOP",False,False,"No material Edge evidence requiring action beyond existing collectors."
 
-def build(root:Path,output:Path,history_root:Path,now:datetime):
-    current,bindings=semantic_snapshot(root,now);prev=previous_state(output);d=deltas(prev,current)
+def build(root:Path,output:Path,history_root:Path,now:datetime,*,m6_request=None):
+    if m6_request is None:
+        current,bindings=semantic_snapshot(root,now)
+    else:
+        with m6_io.verified(root,PATHS["m6_events"],m6_request) as source:
+            m6_io.require(now.utcoffset() is not None and now>=m6_io.clock(source[0]["generated_at_utc"]),
+                          "future M6 publication")
+            current,bindings=semantic_snapshot(root,now,_sealed_m6=source)
+    prev=previous_state(output);d=deltas(prev,current)
     # Earlier v1 bootstrap treated a first snapshot's already-matured families as
     # new discoveries and emitted a false CONCLUSION_REVIEW. Reconcile LATEST
     # without silently mutating its immutable archived historical copy.
@@ -402,7 +429,13 @@ def build(root:Path,output:Path,history_root:Path,now:datetime):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--repo-root",type=Path,default=Path.cwd());p.add_argument("--output",type=Path,required=True);p.add_argument("--history-root",type=Path,required=True);p.add_argument("--now-utc")
+    p.add_argument("--m6-checkout")
+    p.add_argument("--m6-transaction",type=Path)
+    p.add_argument("--m6-proof",type=Path)
+    p.add_argument("--m6-proof-sha256")
     a=p.parse_args();now=datetime.fromisoformat(a.now_utc.replace("Z","+00:00")) if a.now_utc else datetime.now(timezone.utc)
-    r=build(a.repo_root,a.output,a.history_root,now)
+    req=m6_io.caller_request(a,a.repo_root)
+    r=build(a.repo_root,a.output,a.history_root,now,m6_request=req)
+    m6_io.note_governor(a,req,r)
     print(json.dumps({"contract":r["contract"],"decision":r["decision"],"material_delta":r["material_delta"],"sol_recommended":r["external_routing"]["sol_recommended"],"claude_recommended":r["external_routing"]["claude_recommended"],"fingerprint":r["semantic_fingerprint"]}))
 if __name__=="__main__":main()

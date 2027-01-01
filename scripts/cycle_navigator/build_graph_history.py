@@ -620,6 +620,7 @@ def publish(root, *, public_only=False):
         # an unissued, malformed or currency-incomparable BLUE seven-day path.
         # Immutable indexed history remains untouched and independently audited.
         public_start = "2026-W46"
+        indexed = [w["week"] for w in weeks]
         weeks = [
             w for w in weeks
             if w["week"] >= public_start and
@@ -638,10 +639,12 @@ def publish(root, *, public_only=False):
                               datetime.min.time(), UTC) + timedelta(days=7))
             for w in weeks
         ]
-        actual = [
-            p for p in actual
-            if any(start < dt(p["time"]) <= end for start, end in shown)
-        ]
+        # A week between two shown weeks may have no forecast. Its measured hours
+        # stay and the week is named, so a reader never meets an unexplained hole.
+        without = [label for label in indexed if weeks and
+                   weeks[0]["week"] < label < weeks[-1]["week"] and
+                   label not in {w["week"] for w in weeks}]
+        actual = [p for p in actual if shown and shown[0][0] < dt(p["time"]) <= shown[-1][1]]
     # The site's existing LIVE source is the only owner for current-week points.
     live_file = root / PUBLIC / "latest.json"
     if weeks and live_file.exists():
@@ -685,6 +688,8 @@ def publish(root, *, public_only=False):
                "comparison_caveat": "Forecast quote is source-declared per week or unavailable; observed native Binance spot is USDT. No automatic currency conversion or calibrated accuracy claim.",
                "weeks": weeks, "actual": actual,
                "first_honest_midweek_research": None if public_only else first_honest_midweek_history(root, weeks)}
+    if public_only:
+        payload["weeks_without_forecast"] = without
     dist = root / PUBLIC / "graph-history"
     write(dist / "timeline.json", payload)
     preview = root / "05_CYCLE_NAVIGATOR/site/graph-history/index.html"
