@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/data_terminal/top100_breadth_owner_collector.py",
+    "tests/data_terminal/test_top100_breadth_owner_collector.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-e2c869a7644c8488",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": "kompas-recover-blockchaincenter-model-after-batched-flight-imports",
+  "operation_type": "FIX",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "* fix(kompas): decode a unique BlockchainCenter Flight model after module imports Inspect structured model rows, reject duplicate keys and ambiguous or partial model records. Keep existing downstream reconciliation and source authority unchanged. Cover mixed import/model batches and conflicting payloads in the existing Top100 suite. * fix(top100): count decoded Flight keys before accepting a unique model Reject conflicting Unicode-escaped latestScores within a push and across scripts. Preserve fail-closed handling for malformed candidates without rejecting unrelated malformed rows. No changes ",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/data_terminal/top100_breadth_owner_collector.py": "87653bb0e57416acf7ab71f921c24a7a15372f24",
+    "tests/data_terminal/test_top100_breadth_owner_collector.py": "407ea0bc7905a0f38613db73cc32223fce0bdfc5"
+  },
+  "source_commit_sha": "e2c869a7644c84884685be69c1aaa22f26002bab",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-22T17:45:31+01:00",
+  "task_class": "AUTOMATION_REMEDIATION",
+  "task_summary": "fix(kompas): recover BlockchainCenter model after batched Flight imports (#2507)"
+}

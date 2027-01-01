@@ -1,0 +1,36 @@
+{
+  "authority": {
+    "automatic_promotion": false,
+    "automatic_repository_write": false,
+    "automatic_skill_activation": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "changed_paths": [
+    "scripts/intraday_execution/validate_direction_confidence.py",
+    "tests/learning/test_direction_confidence_validator.py"
+  ],
+  "contract": "OPERATIONAL_EPISODE_v1",
+  "dominant_path_prefix": "scripts",
+  "episode_id": "OE-911154a7e2a3bffa",
+  "evidence_limits": [
+    "Merged commit proves accepted repository change, not causal effectiveness by itself.",
+    "No failed approach is inferred unless separately evidenced.",
+    "No chain-of-thought or raw prompt is stored."
+  ],
+  "failed_approaches": [],
+  "failure_signature": null,
+  "operation_type": "UPDATE",
+  "outcome": "MERGED_TO_MAIN",
+  "resolution_summary": "Cache historical intraday calibration per exact invocation (#2582)",
+  "reusable_pattern": null,
+  "source_blob_shas": {
+    "scripts/intraday_execution/validate_direction_confidence.py": "bd27567fffe3960a23acfe9674659f8137303a90",
+    "tests/learning/test_direction_confidence_validator.py": "89b4fa7f413f08897efa22494cc549ab8b002bf9"
+  },
+  "source_commit_sha": "911154a7e2a3bffaaf4c6e93194401dea3a268c9",
+  "source_kind": "MERGED_MAIN_COMMIT",
+  "source_timestamp": "2026-12-26T13:21:54+01:00",
+  "task_class": "GENERAL_FRAMEWORK",
+  "task_summary": "Cache historical intraday calibration per exact invocation (#2582)"
+}

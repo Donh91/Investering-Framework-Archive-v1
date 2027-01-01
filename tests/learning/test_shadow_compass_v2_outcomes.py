@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from scripts.learning.shadow_compass_v2_outcomes import mature_one
+from scripts.learning.compass_outcomes import canon
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -19,14 +21,15 @@ class ShadowCompassV2OutcomeTests(unittest.TestCase):
     def fixture(self, root: Path, *, direction: str = "UP") -> Path:
         issued = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)
         auto_rel = Path("04_MARKET_LEARNING/entry_signals/auto_market_state/runs/test.json")
-        write_json(root / auto_rel, {
+        auto = {
             "contract": "AUTO_MARKET_STATE_PACKET_v1",
-            "packet_sha256": "auto-sha",
             "normalized_state": {
                 "live_market": {"btc_usdt": 100.0, "eth_usdt": 50.0, "ethbtc": 0.5, "observation_open_utc": "2026-08-31T23:00:00Z"},
             },
             "deltas_since_prior_auto_packet": {"btc_usdt": {"pct": 1.0}},
-        })
+        }
+        auto["packet_sha256"] = hashlib.sha256(canon(auto)).hexdigest()
+        write_json(root / auto_rel, auto)
         row = {
             "direction": direction,
             "confidence": "MEDIUM",
@@ -48,7 +51,7 @@ class ShadowCompassV2OutcomeTests(unittest.TestCase):
             "model_id": "gpt-6.1-sol",
             "reasoner_version": "test-v1",
             "source_bindings": {
-                "auto_market_state": {"packet_path": auto_rel.as_posix(), "packet_sha256": "auto-sha"},
+                "auto_market_state": {"packet_path": auto_rel.as_posix(), "packet_sha256": auto["packet_sha256"]},
             },
             "model_output": {
                 "horizons": {"12h": row, "72h": row, "168h": row},
@@ -56,12 +59,13 @@ class ShadowCompassV2OutcomeTests(unittest.TestCase):
         })
         day = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-01.csv"
         day.parent.mkdir(parents=True, exist_ok=True)
-        fields = ["timestamp_utc", "btc_close", "eth_close", "ethbtc_close"]
+        fields = ["timestamp_utc", "spot_status", "btc_close", "eth_close", "ethbtc_close"]
         rows = []
         for hour in range(15):
             t = issued + timedelta(hours=hour)
             rows.append({
                 "timestamp_utc": t.isoformat().replace("+00:00", "Z"),
+                "spot_status": "PASS",
                 "btc_close": 100.0 + hour,
                 "eth_close": 50.0 + hour / 2,
                 "ethbtc_close": 0.5,
@@ -210,6 +214,62 @@ class ShadowCompassV2OutcomeTests(unittest.TestCase):
             out = mature_one(root, forecast, "12h", datetime(2026, 9, 1, 13, tzinfo=timezone.utc))
             self.assertEqual(out["status"], "SOURCE_INTEGRITY_FAIL")
             self.assertFalse((root / "04_MARKET_LEARNING/handlekompas/shadow_v2/outcomes").exists())
+
+
+    def test_source_content_mutation_is_rejected_without_writing(self):
+        for case in ("price", "delta", "missing_digest", "invalid_digest", "contract", "list", "nan"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                forecast = self.fixture(root)
+                frozen = json.loads(forecast.read_text())
+                binding = frozen["source_bindings"]["auto_market_state"]
+                auto = root / binding["packet_path"]
+                value = json.loads(auto.read_text())
+                if case == "price":
+                    value["normalized_state"]["live_market"]["btc_usdt"] = 200.0
+                elif case == "delta":
+                    value["deltas_since_prior_auto_packet"]["btc_usdt"]["pct"] = -1.0
+                elif case == "missing_digest":
+                    del binding["packet_sha256"]
+                elif case == "invalid_digest":
+                    binding["packet_sha256"] = value["packet_sha256"] = "fake"
+                elif case == "contract":
+                    value["contract"] = "OTHER"
+                elif case == "list":
+                    value = []
+                elif case == "nan":
+                    value["normalized_state"]["live_market"]["btc_usdt"] = float("nan")
+                write_json(auto, value)
+                write_json(forecast, frozen)
+                original = forecast.read_bytes()
+                result = mature_one(root, forecast, "12h", datetime(2026, 9, 1, 13, tzinfo=timezone.utc))
+                self.assertEqual(result["status"], "SOURCE_INTEGRITY_FAIL")
+                self.assertEqual(forecast.read_bytes(), original)
+                self.assertFalse((root / "04_MARKET_LEARNING/handlekompas/shadow_v2/outcomes").exists())
+
+
+    def test_selected_shadow_target_is_strictly_after_issue(self):
+        for include_later in (False, True):
+            with self.subTest(include_later=include_later), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                forecast = self.fixture(root)
+                frozen = json.loads(forecast.read_text())
+                frozen["issued_at_utc"] = "2026-09-01T11:30:00Z"
+                write_json(forecast, frozen)
+                day = root / "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-01.csv"
+                with day.open(newline="") as handle:
+                    rows = list(csv.DictReader(handle))
+                rows = [r for r in rows if r["timestamp_utc"] in {"2026-09-01T10:00:00Z"} | ({"2026-09-01T12:00:00Z"} if include_later else set())]
+                with day.open("w", newline="") as handle:
+                    writer = csv.DictWriter(handle, fieldnames=list(rows[0].keys()))
+                    writer.writeheader(); writer.writerows(rows)
+                out = mature_one(root, forecast, "12h", datetime(2026, 9, 1, 13, tzinfo=timezone.utc))
+                if include_later:
+                    self.assertEqual(out["status"], "MATURED")
+                    self.assertEqual(json.loads((root / out["path"]).read_text())["target_observation_at_utc"], "2026-09-01T13:00:00Z")
+                else:
+                    self.assertEqual(out["status"], "PENDING_TARGET_EVIDENCE")
+                    self.assertFalse((root / "04_MARKET_LEARNING/handlekompas/shadow_v2/outcomes").exists())
 
 
 if __name__ == "__main__":

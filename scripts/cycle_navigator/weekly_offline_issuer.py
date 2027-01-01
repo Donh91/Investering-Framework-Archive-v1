@@ -784,6 +784,31 @@ def vdr_shadow_readback_main(argv: list[str] | None = None) -> int:
     return {"SHADOW_DURABLE_PASS": 0, "SHADOW_NOT_BOUND": 2}.get(receipt["status"], 1)
 
 
+def frozen_week(freeze):
+    """The week an issue was frozen for, from the field the self-calibration also reads."""
+    return ((freeze or {}).get("daily_price_path") or {}).get("forecast_week")
+
+
+def check_prior_range_score(freeze, evaluation, year, week):
+    """A frozen range must be scored for its own week and never for another one."""
+    if frozen_week(freeze) != "%04d-W%02d" % (year, week):
+        scores = [evaluation.get(key) for key in ("price_range_score", "public_continuity_score",
+                                                  "structural_score", "decision_utility_score")]
+        scores += [row.get("score") for row in evaluation.get("parameter_scores") or []]
+        coverage = evaluation.get("parameter_coverage_pct")
+        if (evaluation.get("score_status") != "UNAVAILABLE"
+                or type(coverage) not in (int, float) or coverage != 0
+                or any(key not in evaluation for key in ("price_range_score", "public_continuity_score",
+                                                        "structural_score", "decision_utility_score"))
+                or any(row.get("status") != "NOT_EVALUABLE" or "score" not in row
+                       for row in evaluation.get("parameter_scores") or [])
+                or any(score is not None for score in scores)):
+            raise ValueError("prior_issue_scored_against_another_week")
+    elif evaluation.get("price_range_score") is None and any(
+            freeze.get(key) is not None for key in ("btc_range_low", "btc_range_high", "eth_range_low", "eth_range_high")):
+        raise ValueError("price_range_score_required_for_frozen_range")
+
+
 def build_offline_value(context, baseline, previous, year, week, issue, public_issue,
                         protection_origin=None, as_of=None):
     source = context.get("completed_week_hourly_capture") or {}
@@ -905,8 +930,13 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
     if prior.get("breadth_condition"): expected.append("breadth_condition")
     expected += ["structural_call_"+str(i) for i,s in enumerate(prior.get("structural_calls") or [],1) if s]
     expected += ["intraday_"+w for w in windows if str((prior.get("intraday_map") or {}).get(w) or "").strip().upper() != "UNAVAILABLE"]
+    # After a week without an edition the prior issue forecasts an earlier week: nothing to score, not a miss.
     scored={}
-    for k in ("btc_range","eth_range"):
+    completed_id="%04d-W%02d" % (source["iso_year"], source["iso_week"])
+    own_week=frozen_week(prior)==completed_id
+    unscored=("Not independently evaluated, no invented scoring." if own_week else
+              "Frozen for %s, completed week %s. Not scored against another week."%(frozen_week(prior) or "no named week",completed_id))
+    for k in ("btc_range","eth_range") if own_week else ():
         actual=source["hourly_sequence"][k[:3]]["week_range"]
         lo,hi=prior.get(k+"_low"),prior.get(k+"_high")
         if lo is not None and hi is not None:
@@ -917,16 +947,16 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
         t=scored.get(k)
         rows.append(dict(parameter_id=k,status=("SUPPORTED" if t[0] else "CONTRADICTED") if t else "NOT_EVALUABLE",
             score=(100 if t[0] else 0) if t else None,
-            evidence=t[1] if t else "Not independently evaluated, no invented scoring."))
+            evidence=t[1] if t else unscored))
     count=sum(x["score"] is not None for x in rows)
-    eval_={"score_status":"REPRODUCIBLE",
+    eval_={"score_status":"REPRODUCIBLE" if own_week else "UNAVAILABLE",
            "public_continuity_score":sum(x["score"] for x in rows if x["score"] is not None)/count if count else None,
            "price_range_score":100*sum(t[0] for t in scored.values())/len(scored) if scored else None,
            "structural_score":None,"decision_utility_score":None,"parameter_scores":rows,
            "parameter_coverage_pct":round(100*count/len(rows),6) if rows else 0,
-           "strengths":["Prior weekly BTC/ETH ranges scored against completed 168h source."],
-           "misses":["Unadmitted structure and intraday analysis remain NOT_EVALUABLE rather than fabricated."],
-           "method_note":"REPRODUCIBLE partial-range-only completed-week test; excludes non-evaluable parameters, with explicitly limited coverage."}
+           "strengths":["Prior weekly BTC/ETH ranges scored against completed 168h source."] if own_week else [],
+           "misses":["Unadmitted structure and intraday analysis remain NOT_EVALUABLE rather than fabricated." if own_week else unscored],
+           "method_note":"REPRODUCIBLE partial-range-only completed-week test; excludes non-evaluable parameters, with explicitly limited coverage." if own_week else unscored}
     decision=deepcopy(previous["decision_projection"])
     decision["next_1_3d"]={"direction":"DOWN" if bearish else "UP","summary":week_text}
     decision["next_5_7d"]={"direction":"MIXED","summary":"Conditional late-week recovery or failure of the retest; no guaranteed turning day."}
@@ -993,7 +1023,7 @@ def build_offline_value(context, baseline, previous, year, week, issue, public_i
         "readable_markdown":"\n".join(lines),"x_ready_markdown":"\n".join(lines),
         "uncertainties":["Daily forecasts generated without API; deterministic source-based uncalibrated hypotheses.",
                          "Raw Binance quote attestation and source/PIT admission gates still apply.",
-                         "Only selected previous-range rows scored, no invented structural outcomes.",
+                         "Only selected previous-range rows scored, no invented structural outcomes." if own_week else unscored,
                          "No automated trading or false market-cycle authority."],
         "public_translations":[
           {"en":week_text,"da":"Afsluttet kildeuge angiver en betinget kurssekvens med risiko for test og mulig rekyl. Ikke en AI-beregnet eller kalibreret prognose."},

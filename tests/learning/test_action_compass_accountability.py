@@ -405,7 +405,23 @@ class OutcomeTests(AccountabilityHarness):
         module = importlib.util.module_from_spec(spec)
         self.assertIsNotNone(spec.loader)
         spec.loader.exec_module(module)
-        selected = module.docs([generic, self.repo / "research/framework_memory"], 3)
+        roots = [generic, self.repo / "research/framework_memory"]
+        # The real audit root requires M6 even when higher-ranked outcomes fill the cap.
+        # This synthetic repository initially has no M6 pointer; verify fail-closed.
+        with self.assertRaisesRegex(module.m6_io.InvalidGeneration, "missing M6 pointer"):
+            module.docs(roots, 3)
+        m6_pointer = self.repo / module.m6_io.TARGET
+        m6_pointer.parent.mkdir(parents=True)
+        m6_pointer.write_bytes(canonical({
+            "contract": "M6_WARNING_EVENT_INDEX_v1", "event_count": 1, "events": [],
+        }))
+        with self.assertRaisesRegex(module.m6_io.InvalidGeneration, "inline count"):
+            module.docs(roots, 3)
+        # A complete, intentionally empty inline generation is valid offline evidence.
+        m6_pointer.write_bytes(canonical({
+            "contract": "M6_WARNING_EVENT_INDEX_v1", "event_count": 0, "events": [],
+        }))
+        selected = module.docs(roots, 3)
         self.assertTrue(selected)
         self.assertIn("action_compass_outcomes", selected[0]["path"])
 

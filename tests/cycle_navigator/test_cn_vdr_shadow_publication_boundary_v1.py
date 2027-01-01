@@ -96,7 +96,8 @@ def run(repo, target, values=None):
                    completed_year=2026, completed_week=49, slot="2026-12-07T06:00:00Z",
                    generated_unix=GEN, source_manifest=copy.deepcopy(manifest_fixture), value=value,
                    weekly_capture={}, trusted_price_source={}, issue=value["issue_number"], public_issue=37,
-                   latest_public_issue=36, self_calibration_entry=None, prev_issue=36,
+                   latest_public_issue=36, self_calibration_entry=None,
+                   prev_issue=value["previous_issue_number"], issue_scored=value["previous_issue_number"],
                    args=SimpleNamespace(master_monday_pointer="master_pointer.json"),
                    daily_path_issue={}, daily_product={}, benchmark_snapshot={}, daily_recovery_receipt={})
     with run_environment(values):
@@ -180,6 +181,8 @@ class ExactPublicationBoundary(unittest.TestCase):
 
     def ensure_official(self, repo, target):
         self.assertEqual((target / FREEZE).read_bytes(), freeze_fixture)
+        score = "CYCLE_NAVIGATOR_SCORECARD.json"
+        self.assertEqual((target / score).read_bytes(), (FIX / score).read_bytes())
         p = json.loads((repo / LATEST).read_bytes())
         self.assertEqual(p["public_issue_number"], 37)
         self.assertEqual(p["forecast_freeze_sha256"], sha(freeze_fixture))

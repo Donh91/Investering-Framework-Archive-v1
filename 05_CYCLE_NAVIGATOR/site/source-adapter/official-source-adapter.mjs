@@ -92,9 +92,19 @@ export function readOfficialGraphB(snapshot,asset,{now_utc,publication_lineage=n
  if(!Number.isFinite(start)||!Number.isFinite(end)||end-start!==7*DAY||
     start!==isoMonday(m.forecast_week))return bad('FROZEN_WEEK_BOUNDS_INVALID');
  const keys=['day_1_2','day_3_4','day_5_7'];
- const rows=keys.map(w=>(m.rows||[]).find(x=>x.asset===asset&&x.window===w));
- if(rows.some(r=>!r||!NUM(r.forecast_low)||!NUM(r.forecast_high)||r.forecast_low>=r.forecast_high))
+ const offsets=[[0,2],[2,4],[4,7]];
+ if(keys.some((key,i)=>{
+   const w=m.window_scores?.[key],[from,to]=offsets[i];
+   return date(w?.window_start_utc)!==start+from*DAY||
+      date(w?.window_end_utc)!==start+to*DAY;
+ }))return bad('FROZEN_WEEK_BOUNDS_INVALID');
+ // Never let Array.find silently choose between conflicting original rows.
+ if(!Array.isArray(m.rows)||m.rows.some(r=>!r||typeof r!=='object'||Array.isArray(r)))
    return bad('ORIGINAL_RANGE_EVIDENCE_INVALID');
+ const rows=keys.map(w=>m.rows.filter(r=>r.asset===asset&&r.window===w));
+ if(rows.some(group=>group.length!==1||!NUM(group[0].forecast_low)||!NUM(group[0].forecast_high)||
+      group[0].forecast_low>=group[0].forecast_high))return bad('ORIGINAL_RANGE_EVIDENCE_INVALID');
+ const originalRows=rows.map(group=>group[0]);
  // Public label metadata is non-authoritative and never converts prices.
  const quotes=m?.price_quote_labels?.contract==='CN_PUBLIC_PRICE_QUOTE_LABELS_v1'
    ?m.price_quote_labels:null;
@@ -127,7 +137,7 @@ export function readOfficialGraphB(snapshot,asset,{now_utc,publication_lineage=n
    return {time:t/1000,value:p?.close,observed_at_utc:p?.observed_at_utc};
  });
  if(!valid)return bad('HOURLY_SAMPLES_UNVERIFIED');
- const lowHigh=rows.map((r,i)=>({id:keys[i],forecast_low:r.forecast_low,forecast_high:r.forecast_high,
+ const lowHigh=originalRows.map((r,i)=>({id:keys[i],forecast_low:r.forecast_low,forecast_high:r.forecast_high,
    window_start_utc:m.window_scores[keys[i]]?.window_start_utc,
    window_end_utc:m.window_scores[keys[i]]?.window_end_utc}));
  const freeze=m.daily_price_path,block=freeze?.[asset];
