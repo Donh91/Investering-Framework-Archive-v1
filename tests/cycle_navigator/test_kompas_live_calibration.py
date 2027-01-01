@@ -622,5 +622,111 @@ class PublicProjectionTests(Base):
         self.assertGreater(len(self.scores()), 0)
 
 
+class HistoricalWeekTests(Base):
+    """Issuing-week archive is a read-only projection of the native ledgers."""
+
+    def make_history(self):
+        self.remember(NOW - H + M13)  # pre-registration, remains visible but never scored
+        self.score(NOW)
+        self.remember(NOW + M13)
+        self.remember(NOW + H + M13)
+        self.score(SUN + 2 * H)
+        return self.memory(), self.scores()
+
+    def history(self, clock):
+        return C.historical_week_document(self.root, clock, 2026, 46)
+
+    def test_native_issuing_week_projection_preserves_rows_and_measured_overlay(self):
+        memory, scores = self.make_history()
+        clock = MON + 3 * H
+        files = [K.memory_path(self.root, NOW), self.score_file(), self.root / C.FLOOR_PATH]
+        before = {p: p.read_bytes() for p in files}
+        doc = self.history(clock)
+        self.assertEqual(doc["contract"], "KOMPAS_LIVE_HISTORICAL_WEEK_PROJECTION_v1")
+        self.assertEqual(doc["week"]["iso_week"], "2026-W46")
+        self.assertEqual(doc["memory"]["snapshots"], len(memory))
+        self.assertEqual(doc["memory"]["head_row_sha256"], memory[-1]["row_sha256"])
+        expected = {(r["snapshot"]["row_sha256"], r["target_end_utc"], asset): e["status"]
+                    for r in scores if C.utc(r["scored_at_utc"]) <= clock
+                    for asset, e in r["assets"].items()}
+        floor = C.utc(C.read_floor(self.root)["eligible_from_utc"])
+        self.assertGreater(sum(v == "SCORED" for v in expected.values()), 0)
+        self.assertEqual(doc["score"]["all"]["n_scored_snapshot_days"],
+                         sum(v == "SCORED" for v in expected.values()))
+        for asset in K.ASSETS:
+            snapshots = doc["assets"][asset]["snapshots"]
+            self.assertEqual([x["snapshot_id"] for x in snapshots], [r["row_sha256"] for r in memory])
+            for snap, row in zip(snapshots, memory, strict=True):
+                issued = C.utc(row["issued_at_utc"])
+                self.assertEqual(snap["issued_at_utc"], row["issued_at_utc"])
+                self.assertEqual(snap["p0"], row["assets"][asset]["p0"])
+                self.assertEqual([d[:4] for d in snap["days"]],
+                                 [[d[k] for k in ("end_utc", "centre", "lo", "hi")]
+                                  for d in row["assets"][asset]["days"]])
+                for end, _, _, _, status in snap["days"]:
+                    wanted = ("PRE_REGISTRATION_NOT_SCORED" if issued < floor else
+                              "NOT_ELIGIBLE_LATE_ISSUE" if issued >= C.utc(end) else
+                              expected.get((row["row_sha256"], end, asset),
+                                           "FUTURE" if C.utc(end) > clock else "PENDING"))
+                    self.assertEqual(status, wanted)
+        btc = doc["assets"]["BTC"]["actual"]
+        self.assertTrue(btc)
+        self.assertEqual(btc[0], [K.iso(T.WEEK), T.walk(T.WEEK, 70000.0)])
+        self.assertTrue(all(T.WEEK <= C.utc(t) <= clock for t, _ in btc))
+        self.assertTrue(all(c == T.walk(C.utc(t), 70000.0) for t, c in btc))
+        self.assertEqual(doc["score"]["scope"], "ISSUANCE_WEEK_ONLY_MAY_INCLUDE_LATER_TARGET_WEEKS")
+        self.assertEqual(doc["actual_overlay"]["status"], "EX_POST_OBSERVATION_CLOCK_ONLY")
+        for field in ("first_known_proven", "as_of_source_availability_proven"):
+            self.assertIs(doc["actual_overlay"][field], False)
+        for field in ("official_forecast", "decision_authority", "trading", "promotion", "site_synthesis"):
+            self.assertIs(doc["authority"][field], False)
+        self.assertIs(doc["score"]["claim_allowed"], False)
+        for token in ('"challenger_b_p_up"', '"brier"', '"source_commit"'):
+            self.assertNotIn(token, json.dumps(doc))
+        self.assertEqual({p: p.read_bytes() for p in files}, before)
+
+    def test_original_cutoff_hides_later_issuance_and_later_written_scores(self):
+        memory, scores = self.make_history()
+        clock = C.utc(memory[0]["issued_at_utc"])
+        early = self.history(clock)
+        self.assertEqual(early["memory"]["snapshots"], 1)
+        self.assertEqual(early["memory"]["head_row_sha256"], memory[0]["row_sha256"])
+        self.assertEqual(early["score"]["all"]["n_scored_snapshot_days"], 0)
+        self.assertEqual(set(early["target_asset_snapshot_status_counts"]),
+                         {"PRE_REGISTRATION_NOT_SCORED"})
+        self.assertTrue(all(C.utc(t) <= clock for a in early["assets"].values() for t, _ in a["actual"]))
+        before_scores = self.history(SUN + H)
+        self.assertTrue(scores)
+        self.assertEqual(before_scores["score"]["all"]["n_scored_snapshot_days"], 0)
+        self.assertGreater(before_scores["target_asset_snapshot_status_counts"].get("PENDING", 0), 0)
+        self.assertGreater(before_scores["target_asset_snapshot_status_counts"].get("FUTURE", 0), 0)
+        self.assertGreater(self.history(SUN + 3 * H)["score"]["all"]["n_scored_snapshot_days"], 0)
+
+    def test_wrong_week_and_bad_history_clock_fail_closed(self):
+        self.make_history()
+        with self.assertRaisesRegex(K.MemoryRejected, "ROW_WEEK"):
+            K.read_memory(K.memory_path(self.root, NOW), "2026-W47")
+        with self.assertRaisesRegex(C.CalibrationRejected, "HISTORY_FUTURE_WEEK"):
+            C.historical_week_document(self.root, NOW, 2026, 47)
+        for clock, year, week in ((NOW, 2026, 54), (NOW.replace(tzinfo=None), 2026, 46)):
+            with self.subTest(clock=clock, year=year, week=week):
+                with self.assertRaisesRegex(C.CalibrationRejected, "HISTORY_WEEK_OR_CLOCK"):
+                    C.historical_week_document(self.root, clock, year, week)
+
+    def test_tampered_score_or_false_settlement_refuses_archive(self):
+        _, scores = self.make_history()
+        original = self.score_file().read_bytes()
+        scores[-1]["assets"]["BTC"]["close"] = 1.0
+        write_rows(self.score_file(), scores)
+        with self.assertRaisesRegex(C.CalibrationRejected, "CHAIN_BROKEN"):
+            self.history(SUN + 3 * H)
+        self.score_file().write_bytes(original)
+        scores = self.scores()
+        settlement = C.settlement_row([], "2026-W46", scores, SUN + 2 * H)
+        write_rows(self.root / C.SETTLEMENT_PATH, [settlement])
+        with self.assertRaisesRegex(C.CalibrationRejected, "SETTLEMENT_FALSE:2026-W46"):
+            self.history(SUN + 3 * H)
+
+
 if __name__ == "__main__":
     unittest.main()
