@@ -1,0 +1,101 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-director-closed-hour-window-v1",
+  "submitted_at_utc": "2026-12-30T15:00:37Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "Daily Director hourly sequence evidence for #386 and #1157",
+    "source_paths": [
+      "scripts/api_agent/augment_director_context_v2.py",
+      ".github/workflows/daily-director-shadow.yml",
+      "scripts/api_agent/detect_api_conflict.py",
+      "06_RESEARCH_LAB/existing_system_improvement_12x/T12_TEMPORAL_ALIGNMENT.md"
+    ]
+  },
+  "title": "Separate closed-bar endpoints from window aggregates in Director research inputs",
+  "objective": "Reproduce the two clock failures under #386. In the existing Director sequence owner, distinguish exact close-to-close spot returns from H interval aggregates using only eligible, retained observations at the declared cutoff. Opening timestamps do not prove availability of closes. Keep raw source rows and existing tolerance telemetry intact. Use exact endpoints only where evidence exists, keep unknowns explicit. No invocation, routing, horizon, budget, freshness or promotion policy change. If a reader would require a new policy, extra calls or new source, stop and refer it to the existing owner.",
+  "finding_key": "DIRECTOR_CAPTURE_MINUS_H_OPEN_ANCHOR_IS_NOT_A_CLOSED_BAR_WINDOW_V1",
+  "primary_target": "scripts/api_agent/augment_director_context_v2.py",
+  "allowed_change_scope": [
+    "scripts/api_agent/augment_director_context_v2.py",
+    "tests/api_agent/test_api_intelligence_v2.py",
+    "tests/api_agent/test_temporal_coherence.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "8a3d9d66bb00a6bf30c73eedfd50add9dab9c88c",
+      "summary": "Audit snapshot. See #386. Prior #892 exposes tolerance only. It explicitly did not correct the underlying duration. No change to its historical receipt."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/api_agent/augment_director_context_v2.py",
+      "summary": "93b1f43f7f97e106fff99bcacb708885e11376d6. load_hourly_rows compares open to cutoff. build_horizon uses cutoff minus H vs latest retained open and includes the anchor bar in aggregate fields."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "research/api_agent/outputs/daily/2026/12/29/213457/context.json",
+      "summary": "Cutoff 2026-12-29T20:48:24Z. Last bar opens at 20:00 but closes at 21:00. Nominal 1h includes two flow bars."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/29/210914_HOURLY_SEQUENCE_20261229T210914Z_5c1f3df3863b.json",
+      "summary": "Retrieved 21:09:14Z. The later bar's UTC close exceeds the context cutoff, not necessarily the actual later model call."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/12/29/201618_HOURLY_SEQUENCE_20261229T201618Z_99f844b004de.json",
+      "summary": "Earlier retained CSV prefix through 20:00Z retrieved 20:16:18Z. Source receipt alone is not proof of first Git publication."
+    },
+    {
+      "kind": "WORKFLOW_RUN",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52755721703/job/163283593594",
+      "summary": "Natural publication 94aac52edf5de163793600ea54183ce4349b4636. 30 Dec 13:06 uses the 12:46:53 cutoff. All five READY point spans are one hour short."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "research/api_agent/outputs/daily/2026/12/30/130620/context.json",
+      "summary": "BTC 4h reads -0.327989 percent over 3h. Exact prior close at the same endpoint gives +0.104148 percent. The flow already covers 4 bars."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "research/api_agent/outputs/daily/2026/12/30/130620/DAILY_DIRECTOR_OUTPUT.json",
+      "summary": "The actual output uses nominal 12h and 24h ETHBTC labels for 11h and 23h returns."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "scripts/api_agent/detect_api_conflict.py",
+      "summary": "Preserve all authority and payment controls. Offline comparison only, holding the existing Director text fixed."
+    }
+  ],
+  "reproduction": "At the audit commit, enumerate all 26 retained research/api_agent/outputs/daily/2026/12/{24..30} subdirectories. Check context and output SHA256 against their own receipts. Join each READY row to the UTC daily CSV in 03_DAILY_CAPTURE_LOGS/hourly/2026/12 on anchor and latest opening timestamps. Compute close changes and inclusive aggregates. Verify latest day prefix bytes against permanent_output_receipts. Replayed 390/390 spot returns, 260/260 flow sums and 26/26 archived router results. All 130 pass the existing lag check. 90 cover H-1 hours (including 18 zero-span 1h rows), 40 use a closing time later than the declared cutoff and H+1 bars. In 4 further runs the matching receipt was retrieved after cutoff despite a closed bar. Development control only: use the latest COMPLETE hourly receipt retrieved by cutoff with end <= cutoff and matching CSV prefix, compare close(t) with close(t-H), use H flow bars in (t-H,t]. 39 strict spot sign reversals across 390, including no zero transitions in that count. No model replay, no forecast rescoring or first-publication assumption.",
+  "acceptance_tests": {
+    "positive": [
+      "Add red-first tests through the actual CSV loader, horizon builder and temporal coherence reader with a fractional capture time and with equality at the boundary. Preserve original open stamps separately. Require H+1 distinct close points on a complete hourly grid for H-hour endpoint comparisons and only H in-window bars for flow, high, low and means.",
+      "Reproduce both immutable examples above. For 30 Dec 13:06 same close, 4h BTC becomes +0.104148 with the original 4-bar flow. Check 1,4,12,24,72, UTC day rollover and genuine flat returns. Reuse the two existing test modules and the actual conflict reader offline. Show exact pre/post bytes and no extra API trigger. Preserve non-price field clocks and per-series availability."
+    ],
+    "negative": [
+      "Reject an open but unclosed bar, a close with late or missing availability proof, conflicting duplicate, reversed or missing interior hour, bad digest, invalid numeric or absent start close. Do not silently substitute a nearest point, assume release at the open, or convert unknown to zero.",
+      "Mutate the close boundary back to the open and include the anchor in the aggregate independently. Require each negative fixture to fail against its mutant. Retain the old timing readout as a separate check. No rewriting old candidate identities, prompts, outcomes or scores. No calls, dispatch or activation during tests."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "new providers or API calls",
+    "workflow and prompt edits",
+    "historical rewrites",
+    "trading",
+    "conflict router and budget logic"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "DIRECTOR_CLOSED_HOUR_INPUTS_EXACT_SPANS_AND_WINDOW_COUNTS_VERIFIED_IN_NEXT_NATURAL_RECEIPT_AND_READER"
+}
