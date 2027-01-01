@@ -1,0 +1,104 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-cn-strategic-proof-readback-v1",
+  "submitted_at_utc": "2026-12-19T23:17:09Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "Existing #1516 / #2464 ORACLE source readback",
+    "source_paths": [
+      "scripts/learning/strategic_compass.py",
+      "tests/cycle_navigator/test_oracle_strategic_native.py",
+      "scripts/cycle_navigator/weekly_offline_issuer.py",
+      "scripts/cycle_navigator/price_input_attestation.py"
+    ]
+  },
+  "title": "Reject malformed attestation summaries before accepting experimental strategic targets",
+  "objective": "In the existing bind_forward_payload consumer, validate the recorded attestation time, both digest formats and run identities on an EXPERIMENTAL source before returning numeric targets. Require the manifest copy to match the frozen summary including JSON value types. Preserve valid original emissions and abstentions. Use the existing #1516 owner only. Coordinate the shared file with #2318 before any code write. #2479 is a downstream test surface only.",
+  "finding_key": "CN_STRATEGIC_PROOF_READBACK_MISSING_VALIDATION",
+  "primary_target": "scripts/learning/strategic_compass.py",
+  "allowed_change_scope": [
+    "scripts/learning/strategic_compass.py",
+    "tests/cycle_navigator/test_oracle_strategic_native.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/b4fb845f3348443ed59d0e28a19dd52b246126ec",
+      "summary": "Public source snapshot used for the receiver and synthetic control."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/scripts/learning/strategic_compass.py#L389-L417",
+      "summary": "Receiver blob 7933394178d65a25040fdc3e80efaaa8783e82d5 checks the manifest, quote, reference week and issue clock. It omits the attestation time, digest syntax and run ID validation. Python equality also conflates manifest-only true and 1.0 with the frozen integer 1."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/scripts/cycle_navigator/weekly_offline_issuer.py#L1020-L1047",
+      "summary": "Original source admission separately checks attestation time, capture digest, OHLC digest syntax and positive run identities."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/scripts/cycle_navigator/price_input_attestation.py#L302-L309",
+      "summary": "Native UTC emitter uses ISO text ending in Z with second or microsecond precision."
+    },
+    {
+      "kind": "TEST",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/tests/cycle_navigator/test_oracle_strategic_native.py#L92",
+      "summary": "Original fixture blob 436794ea2659a7a9cd498e1bcdc80881487ece3e. Five individually inconsistent summaries were accepted after test-local regeneration of dependent hashes. This does not bypass separately pinned original digests."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/scripts/cycle_navigator/price_input_attestation.py#L42-L51",
+      "summary": "One nanosecond past issue is a separate boundary case. Both paths accept it with a manually constructed proof because the clock discards excess precision. The actual attestor does not emit sub-microsecond timestamps."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/b4fb845f3348443ed59d0e28a19dd52b246126ec/scripts/learning/strategic_compass_outcomes.py#L665-L678",
+      "summary": "Existing caller checks exact historical and current bytes first, then uses bind_forward_payload."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/8f391be7ba9ac27274cf2bbc1060d1536d343484/scripts/oracle/receipt_targets_v1.py#L66-L118",
+      "summary": "Downstream test only. Selection accounts for due identities without independently validating the source summary."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2479",
+      "summary": "Synthetic selector at 8f391be7ba9ac27274cf2bbc1060d1536d343484 with simulated history and publication. Each of six invalid summaries still yielded 12 selected due identities before validation. No scoring, live incident or outcome is asserted."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2318",
+      "summary": "Shared module in an older draft. Resolve writer assignment before editing that module. Do not edit the draft or its unrelated component."
+    }
+  ],
+  "reproduction": "From the pinned checkout run python -m unittest tests.cycle_navigator.test_oracle_strategic_native -v. Using StrategicNativeIssuerTests.setUp(), create a fresh run_finalizer(self.proof()) per case. Change just forecast_freeze[FIELD].source_proof, then invoke the fixture self.bind(result) so package, manifest and expected test digests are consistent. Try attested_at_utc one second before the completed week ends, one second after generation, 64 copies of q in either completed_capture_sha256 or weekly_ohlc_sha256, and source_run_ids=[]. The baseline returns EXPERIMENTAL in all five cases. Also test a fractional time one nanosecond past the issue to catch datetime truncation. Also replace just the manifest proof run list [1] with [true] or [1.0] in an independent copy. Recompute the manifest hash in the package first. Each of those is accepted on the baseline. Use synthetic fixtures only.",
+  "acceptance_tests": {
+    "positive": [
+      "Accept unchanged BTC and ETH, a legitimate single-asset emission and both inclusive time bounds. Preserve the existing unavailable case without granting numeric targets.",
+      "Run the original strategic native, compass and outcome tests. Verify identical identities, paths and source bytes for valid cases. Require independent review and exact-head native CI for the implementation."
+    ],
+    "negative": [
+      "Reject each of the five separately rebound summaries. Require [0-9a-f]{64} for both digests, and a non-empty JSON list of strictly positive integers for run IDs. Reject booleans and floating-point values also in manifest-only substitutions. Do not infer proof of raw provenance from a well-formed digest.",
+      "Reject a post-issue fractional timestamp even if conversion would discard excess digits. Require an ASCII UTC timestamp ending in Z with seconds and at most six fractional digits, in the inclusive completed-week-end to actual issue interval. Preserve all original attestor emissions.",
+      "Demonstrate sensitivity by removing each validation independently. Existing mismatched digest controls must still fail. No workflow, data or settlement writes."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "issuer or scoring changes",
+    "workflow and pin changes",
+    "activation or deployment",
+    "historical receipt changes"
+  ],
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "CI_PLUS_ONE_PRODUCTION_SHAPE_RUN"
+}
