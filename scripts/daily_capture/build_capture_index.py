@@ -5,7 +5,7 @@ import csv
 import hashlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +55,7 @@ def read_json(path: Path) -> Any:
         return None
 
 
-def compact_json_summary(path: Path) -> dict[str, Any]:
+def compact_json_summary(path: Path, *, allow_cfgi_metadata: bool = False) -> dict[str, Any]:
     data = read_json(path)
     wanted = {
         "status", "run_id", "snapshot_id", "retrieval_timestamp_utc",
@@ -66,7 +66,65 @@ def compact_json_summary(path: Path) -> dict[str, Any]:
         "timeframe", "symbols", "fields",
     }
     if isinstance(data, dict):
-        return {k: data[k] for k in wanted if k in data}
+        summary = {k: data[k] for k in wanted if k in data}
+        if allow_cfgi_metadata and data.get("contract") in ("CFGI_OWNER_SNAPSHOT_v3", "CFGI_OWNER_RECEIPT_v3"):
+            metadata = data.get("source_metadata")
+            if isinstance(metadata, dict) and metadata.get("contract") == "CFGI_RESPONSE_SOURCE_METADATA_v1":
+                # Explicit allowlist prevents provider values, arbitrary meta or URLs entering this summary.
+                allowed = {"contract", "authority", "raw_response_sha256", "request_started_at_utc", "response_received_at_utc", "provider_timeframe",
+                           "timeframe_matches", "provider_row_count_matches", "provider_symbol_count_matches",
+                           "symbol_coverage_matches", "status", "scientific_admission"}
+                if set(metadata) == allowed:
+                    try:
+                        clocks = []
+                        for key in ("request_started_at_utc", "response_received_at_utc"):
+                            stamp = metadata[key]
+                            clock = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                            if (type(stamp) is not str or clock.tzinfo != timezone.utc
+                                    or clock.isoformat().replace("+00:00", "Z") != stamp):
+                                raise ValueError("noncanonical_source_clock")
+                            clocks.append(clock)
+                        retrieved_stamp = data.get("retrieved_at_utc")
+                        retrieved = datetime.fromisoformat(retrieved_stamp.replace("Z", "+00:00"))
+                        clock_ok = (type(retrieved_stamp) is str and retrieved.tzinfo == timezone.utc
+                                    and retrieved.isoformat().replace("+00:00", "Z") == retrieved_stamp
+                                    and clocks[0] <= clocks[1] <= retrieved + timedelta(seconds=1))
+                    except (ValueError, TypeError, AttributeError, OverflowError):
+                        clock_ok = False
+                    flags = tuple(metadata[k] for k in ("timeframe_matches", "provider_row_count_matches",
+                                                        "provider_symbol_count_matches", "symbol_coverage_matches"))
+                    valid_flags = all(v is None or type(v) is bool for v in flags)
+                    expected_status = ("CONFLICTED" if False in flags else "UNKNOWN" if None in flags
+                                       else "MATCHED_REQUEST_METADATA")
+                    tf = metadata["provider_timeframe"]
+                    tf_ok = (tf in (None, "15m", "1h", "4h", "1d")
+                             and flags[0] is (None if tf is None else tf == data.get("timeframe")))
+                    all_unknown = all(v is None for v in flags)
+                    coverage_ok = all_unknown if flags[3] is None else True
+                    if data.get("contract") == "CFGI_OWNER_SNAPSHOT_v3" and flags[3] is not None:
+                        request_symbols = data.get("symbols")
+                        actual_rows = data.get("rows")
+                        limit = data.get("limit")
+                        if (type(request_symbols) is list and request_symbols
+                                and all(type(v) is str for v in request_symbols)
+                                and len(set(request_symbols)) == len(request_symbols)
+                                and type(actual_rows) is list and type(limit) is int and limit > 0):
+                            observed = [r.get("symbol") for r in actual_rows if type(r) is dict]
+                            actual_coverage = (len(observed) == len(actual_rows)
+                                               and all(type(v) is str and v in request_symbols for v in observed)
+                                               and all(observed.count(v) == limit for v in request_symbols))
+                            coverage_ok = flags[3] is actual_coverage
+                        else:
+                            coverage_ok = False
+                    if (metadata["authority"] == "OBSERVATION_ONLY"
+                            and metadata["scientific_admission"] is False
+                            and isinstance(metadata["raw_response_sha256"], str)
+                            and len(metadata["raw_response_sha256"]) == 64
+                            and all(ch in "0123456789abcdef" for ch in metadata["raw_response_sha256"])
+                            and clock_ok and valid_flags and tf_ok and coverage_ok
+                            and metadata["status"] == expected_status):
+                        summary["source_metadata"] = {k: metadata[k] for k in allowed}
+        return summary
     return {}
 
 
@@ -348,17 +406,93 @@ def owner_class(owner_id: str) -> str:
     return "OPTIONAL"
 
 
-def owner_record(root: Path, owner_id: str, relative_dir: str, exit_codes: dict[str, int]) -> dict[str, Any]:
+def bind_cfgi_source_metadata(root: Path, directory: Path, files: list[dict[str, Any]],
+                              capture_cutoff: datetime | None) -> None:
+    """Keep new metadata only for an exact, mutually bound original owner pair."""
+    summaries = [item["summary"] for item in files if isinstance(item.get("summary"), dict)]
+    if not any("source_metadata" in summary for summary in summaries):
+        return
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate_key")
+            result[key] = value
+        return result
+
+    def invalid(_):
+        raise ValueError("nonfinite")
+
+    def canonical_compare(left, right):
+        return json.dumps(left, sort_keys=True, separators=(",", ":"), allow_nan=False) == json.dumps(
+            right, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+    def load_bound(name):
+        path = directory / name
+        matches = [item for item in files if item["path"] == str(path.relative_to(root))]
+        if len(matches) != 1 or not isinstance(matches[0].get("summary"), dict):
+            raise ValueError("missing_owner_pair")
+        item = matches[0]
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != item["sha256"] or len(raw) != item["bytes"]:
+            raise ValueError("owner_pair_bytes_changed")
+        value = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
+        if not isinstance(value, dict):
+            raise ValueError("owner_pair_not_object")
+        if not canonical_compare(value.get("source_metadata"), item["summary"].get("source_metadata")):
+            raise ValueError("owner_pair_metadata_conflict")
+        return item, value
+
+    try:
+        snap_item, snapshot = load_bound("owner_snapshot.json")
+        receipt_item, receipt = load_bound("receipt.json")
+        metadata = snapshot.get("source_metadata")
+        # The cutoff comes from the live index builder, not from either owner artifact.
+        # Unknown cutoff (including historical callers) cannot qualify new metadata.
+        cutoff_ok = (type(capture_cutoff) is datetime and capture_cutoff.tzinfo == timezone.utc)
+        valid = (cutoff_ok
+                 and snapshot.get("contract") == "CFGI_OWNER_SNAPSHOT_v3"
+                 and snapshot.get("source") == "CFGI_V3"
+                 and receipt.get("contract") == "CFGI_OWNER_RECEIPT_v3"
+                 and isinstance(metadata, dict)
+                 and datetime.fromisoformat(metadata["response_received_at_utc"].replace("Z", "+00:00")) <= capture_cutoff
+                 and datetime.fromisoformat(snapshot["retrieved_at_utc"].replace("Z", "+00:00")) <= capture_cutoff
+                 and isinstance(snap_item["summary"].get("source_metadata"), dict)
+                 and isinstance(receipt_item["summary"].get("source_metadata"), dict)
+                 and receipt.get("sha256") == snap_item["sha256"]
+                 and canonical_compare(metadata, receipt.get("source_metadata"))
+                 and type(snapshot.get("rows")) is list
+                 and type(receipt.get("row_count")) is int
+                 and receipt["row_count"] == len(snapshot["rows"])
+                 and all(canonical_compare(snapshot.get(k), receipt.get(k))
+                         for k in ("timeframe", "fields", "retrieved_at_utc")))
+        if valid:
+            for item in files:
+                if item is not snap_item and item is not receipt_item and isinstance(item.get("summary"), dict):
+                    item["summary"].pop("source_metadata", None)
+            return
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        pass
+    for summary in summaries:
+        summary.pop("source_metadata", None)
+
+
+def owner_record(root: Path, owner_id: str, relative_dir: str, exit_codes: dict[str, int], *,
+                 capture_cutoff: datetime | None = None) -> dict[str, Any]:
     directory = root / relative_dir
+    cfgi_owner = owner_id == "cfgi_sentiment" and relative_dir == OWNER_DIRS["cfgi_sentiment"]
     files: list[dict[str, Any]] = []
     if directory.exists():
         for path in sorted(p for p in directory.rglob("*") if p.is_file()):
             item: dict[str, Any] = {"path": str(path.relative_to(root)), "bytes": path.stat().st_size, "sha256": sha256(path)}
             if path.suffix.lower() == ".json":
-                summary = compact_json_summary(path)
+                summary = compact_json_summary(path, allow_cfgi_metadata=cfgi_owner)
                 if summary:
                     item["summary"] = summary
             files.append(item)
+    if cfgi_owner:
+        bind_cfgi_source_metadata(root, directory, files, capture_cutoff)
     code = int(exit_codes.get(owner_id, 78 if owner_id in SEQUENCE_OWNED_OWNER_IDS else 999))
     if code == 78:
         status = "DISABLED"
@@ -399,8 +533,10 @@ def main() -> None:
     if execution_plan.get("schedule_id") != (args.schedule_id or None):
         raise ValueError("execution_plan_schedule_id_mismatch")
 
-    captured_at = datetime.now(timezone.utc).replace(microsecond=0)
-    owners = [owner_record(args.root, key, value, exit_codes) for key, value in OWNER_DIRS.items()]
+    capture_cutoff = datetime.now(timezone.utc)
+    captured_at = capture_cutoff.replace(microsecond=0)
+    owners = [owner_record(args.root, key, value, exit_codes, capture_cutoff=capture_cutoff)
+              for key, value in OWNER_DIRS.items()]
     anchor_core = [owner for owner in owners if owner["owner_id"] in ANCHOR_CORE_OWNER_IDS]
     anchor_passed = sum(owner["status"] == "PASS" for owner in anchor_core)
     context_passed = sum(owner["status"] == "PASS" for owner in owners if owner["owner_id"] in DAILY_CONTEXT_OWNER_IDS)
