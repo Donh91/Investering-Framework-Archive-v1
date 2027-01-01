@@ -356,6 +356,35 @@ class GraphHistoryTest(unittest.TestCase):
         self.assertEqual(len(publish(self.root)["weeks"]), 2)
         self.assertTrue((self.root / ROOT / "weeks/2026/W45/actual-series.json").is_file())
 
+    def test_public_week_without_forecast_keeps_its_observed_hours_and_is_named(self):
+        # W53/2026: no edition, full hourly capture. The public file must not lose measured prices.
+        def issue(monday, issued):
+            folder = source(self.root, monday, issued=issued)
+            freeze_file = folder / "CYCLE_NAVIGATOR_FORECAST_FREEZE.json"
+            freeze = json.loads(freeze_file.read_text())
+            freeze["price_quote"] = {"BTC": "USDT", "ETH": "USDT"}
+            put(freeze_file, freeze)
+            for name, key in (("DELIVERY_POINTER", "forecast_freeze_sha256"),
+                              ("SITE_PUBLIC_FREEZE_RECEIPT", "source_forecast_freeze_sha256")):
+                path = folder / f"CYCLE_NAVIGATOR_{name}.json"
+                put(path, {**json.loads(path.read_text()), key: digest(freeze_file.read_bytes())})
+        first = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        for i in range(7 * 168):
+            hour(self.root, first + timedelta(hours=i))
+        issue(date(2026, 11, 16), "2026-11-16T09:06:00Z")   # W47; W45 and W46 have none
+        issue(date(2026, 11, 30), "2026-11-30T09:06:00Z")   # W49; W48 has none
+        issue(date(2026, 12, 7), "2026-12-07T09:06:00Z")    # W50
+        archive(self.root, date(2026, 12, 21))              # W51 and W52 have none either
+        shown = publish(self.root, public_only=True)
+        self.assertEqual([w["week"] for w in shown["weeks"]], ["2026-W47", "2026-W49", "2026-W50"])
+        self.assertEqual(shown["weeks_without_forecast"], ["2026-W48"])
+        clocks = [p["time"] for p in shown["actual"]]
+        start = datetime(2026, 11, 16, tzinfo=timezone.utc)
+        self.assertEqual(clocks, [(start + timedelta(hours=i + 1)).isoformat().replace("+00:00", "Z")
+                                  for i in range(4 * 168)])  # nothing before W47 or after W50
+        full = publish(self.root)
+        self.assertNotIn("weeks_without_forecast", full)
+
     def test_public_only_rejects_forged_missing_forecast_and_index_truncation(self):
         source(self.root)
         archive(self.root, W46)
