@@ -1,0 +1,44 @@
+{
+  "authority": "RESEARCH_ONLY_NO_EXECUTION",
+  "contract": "NFCICREDIT_T1_PRE_TOP_v1",
+  "episodes": [
+    {
+      "asof": "2013-09-01",
+      "below_median": true,
+      "history_rows": 156,
+      "observation_date": "2013-08-23",
+      "status": "OBSERVED",
+      "top": "2013-11-30",
+      "trailing_3y_percentile": 3.8461538461538463,
+      "value": -0.71
+    },
+    {
+      "asof": "2017-09-18",
+      "below_median": true,
+      "history_rows": 156,
+      "observation_date": "2017-09-08",
+      "status": "OBSERVED",
+      "top": "2017-12-17",
+      "trailing_3y_percentile": 8.333333333333334,
+      "value": -0.68
+    },
+    {
+      "asof": "2021-08-12",
+      "below_median": true,
+      "history_rows": 156,
+      "observation_date": "2021-08-06",
+      "status": "OBSERVED",
+      "top": "2021-11-10",
+      "trailing_3y_percentile": 13.461538461538462,
+      "value": -0.2437
+    }
+  ],
+  "k17": "DETERMINISTIC_VINTAGE_INPUT_REQUIRED",
+  "rule": "kill if trailing-3y percentile is below median at T-90 for >=2 of 3 frozen BTC tops",
+  "tops": [
+    "2013-11-30",
+    "2017-12-17",
+    "2021-11-10"
+  ],
+  "verdict": "KILL_DISTRIBUTION_WARNING_LANE"
+}

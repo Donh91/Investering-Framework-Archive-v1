@@ -1,4 +1,8 @@
+import json
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -282,6 +286,232 @@ class CompoundingLearningControllerTest(unittest.TestCase):
             self.assertFalse(result["scientific_method_change_allowed"])
             self.assertFalse(result["automatic_child_experiment_allowed"])
             self.assertTrue(result.get("checkpoint_may_not_emit_skill_verdict", True))
+
+    def test_published_week_and_next_split_generation(self):
+        # Full-history CI replays the original inputs without rewriting any publication.
+        repo = Path(__file__).resolve().parents[2]
+        aligned = "240e6bf9334580b628e4e323eb6af35c99a4a16e"
+        split = "4f2b57104e421a50d5b30a482169c75cec7a345d"
+        parent = "811312cb92102eaaf688f239216972890f603a56"
+        git = ["git", "--no-replace-objects"]
+        for rev in (aligned, split, parent):
+            if subprocess.run(git + ["cat-file", "-e", rev + "^{commit}"], cwd=repo,
+                              capture_output=True, timeout=15).returncode:
+                self.skipTest("published lifecycle history unavailable in this checkout")
+
+        def published(rev, path):
+            return json.loads(subprocess.check_output(
+                git + ["show", rev + ":research/experiment_lifecycle/" + path], cwd=repo, timeout=15))
+
+        with patch.object(sys, "path", [str(repo / "scripts/experiments"), *sys.path]):
+            from unified_experimental_adjudication import build
+
+        registry = published(aligned, "LATEST_EXPERIMENT_REGISTRY.json")
+        admissions = published(aligned, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json")
+        week = published(aligned, "weekly_adjudication/LATEST.json")
+        field = "nonadmission_diagnostic_v1"
+        replay = build(registry, admissions, {}, {}, week["generated_at_utc"])
+        self.assertEqual(replay["candidate_actions"], week["candidate_actions"])
+        self.assertEqual(replay["escalation_queue"], week["escalation_queue"])
+        self.assertEqual(replay["summary"]["action_counts"], week["summary"]["action_counts"])
+        self.assertEqual(week["summary"]["action_counts"]["ARCHIVE_ONLY_DUPLICATE"], 558)
+        diagnostic = replay[field]
+        self.assertEqual(diagnostic["status"], "RECONCILED")
+        self.assertEqual(diagnostic["registry_candidate_count"], 1026)
+        anchor = "FORECAST_SOURCE_ANCHOR_REJECTED"
+        other = "OUTCOME_PREREQUISITE_NOT_MET"
+        self.assertEqual(diagnostic["candidate_groups"], {anchor: 312, "MIXED": 19, other: 1})
+        self.assertEqual(diagnostic["first_refusal_outcome_counts"], {
+            anchor: 1933, "BINDING_OR_OTHER_VALIDATION_REJECTED": 203, other: 205})
+        self.assertEqual(diagnostic["first_refusals_by_candidate"]["EC-0258e3807909a4d1987f"], {anchor: 235})
+        incoming = {**week, field: diagnostic}
+        now = datetime(2026, 12, 29, 11, tzinfo=UTC)
+        receipt = controller._weekly_diagnostic(registry, admissions, incoming, {}, now)
+        self.assertEqual(receipt, {k: v for k, v in diagnostic.items() if k != "first_refusals_by_candidate"})
+
+        # A later settlement refresh touches only one register. Both registries now have 1,032 IDs.
+        latest = published(split, "LATEST_EXPERIMENT_REGISTRY.json")
+        earlier = published(split, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json")
+        self.assertEqual((latest["candidate_count"], earlier["candidate_count"]), (1032, 1032))
+        self.assertNotEqual(latest["generated_at_utc"], earlier["generated_at_utc"])
+        at = "2026-12-29T11:00:00Z"
+        raw = build(latest, earlier, {}, {}, at)
+        self.assertEqual(raw[field], {"status": "UNAVAILABLE"})
+
+        # Isolate the clock check. Model the rebuild's admission projection on the
+        # actual settlement rows, without importing another branch or changing either clock.
+        admission_by_id = {a["candidate_id"]: a for a in earlier["candidates"]}
+        self.assertEqual(set(admission_by_id), {r["candidate_id"] for r in latest["candidates"]})
+        enriched = []
+        for row in latest["candidates"]:
+            record = admission_by_id[row["candidate_id"]]
+            enriched.append({**row, "scientific_admission_status": record["status"],
+                             "semantic_fingerprint": record["semantic_fingerprint"]})
+        restored = {**latest, "candidates": enriched,
+                    "rules": {**latest["rules"], "new_forward_execution_requires": "QUALIFIED_FOR_FORWARD_TEST"},
+                    "scientific_admission_registry_path": "research/experiment_lifecycle/LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"}
+        self.assertEqual(sum(r["matured_outcome_count"] for r in enriched), 2362)
+        projected = build(restored, earlier, {}, {}, at)
+        self.assertEqual(projected, raw)
+        self.assertEqual(controller._weekly_diagnostic(restored, earlier, projected, {field: receipt}, now),
+                         {"status": "UNAVAILABLE", "last_reconciled": {
+                             k: receipt[k] for k in ("adjudication_generated_at_utc", "registry_generated_at_utc", "inputs_sha256")
+                         }})
+        # The preceding Director pair shares that very same admission file.
+        # Its valid totals can be read against its own source, never against the later rebuild.
+        paired = published(parent, "LATEST_EXPERIMENT_REGISTRY.json")
+        self.assertEqual(published(parent, "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"), earlier)
+        current = build(paired, earlier, {}, {}, at)
+        verified = controller._weekly_diagnostic(paired, earlier, current, {field: receipt}, now)
+        self.assertEqual(verified["status"], "RECONCILED")
+        self.assertEqual(verified["registry_candidate_count"], 1032)
+        self.assertEqual(sum(verified["first_refusal_outcome_counts"].values()), 2341)
+        self.assertNotEqual(verified["inputs_sha256"], receipt["inputs_sha256"])
+        drift = controller._weekly_diagnostic(restored, earlier, current, {field: verified}, now)
+        self.assertEqual(drift["status"], "STALE_OR_INCONSISTENT")
+        self.assertNotIn("first_refusal_outcome_counts", drift)
+        self.assertEqual(drift["last_reconciled"]["inputs_sha256"], verified["inputs_sha256"])
+
+        stale = controller._weekly_diagnostic(latest, earlier, incoming, {field: receipt}, now)
+        self.assertEqual(stale["status"], "STALE_OR_INCONSISTENT")
+        self.assertEqual(stale["last_reconciled"]["inputs_sha256"], receipt["inputs_sha256"])
+        self.assertNotIn("first_refusal_outcome_counts", stale)
+
+    def test_weekly_cli_to_controller_is_diagnostic_only(self):
+        field = "nonadmission_diagnostic_v1"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = Path(__file__).resolve().parents[2]
+            for name in ("research/compounding_learning_controller.py", "research/compounding_learning_v1_core.py",
+                         "research/research_governance_common.py", "experiments/unified_experimental_adjudication.py"):
+                dest = root / "scripts" / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(repo / "scripts" / name, dest)
+            base = root / "00_ARCHIVE_CONTROL/research_governance_v1/compounding_learning_v1"
+            base.mkdir(parents=True)
+            (base / "POLICY.json").write_text(json.dumps(policy()))
+            exp = root / "research/experiment_lifecycle"
+            weekly = exp / "weekly_adjudication/LATEST.json"
+            exp.mkdir(parents=True)
+            source = exp / "LATEST_EXPERIMENT_REGISTRY.json"
+            admission = exp / "LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"
+            first = "FORECAST_SOURCE_ANCHOR_REJECTED"
+            other = "OUTCOME_PREREQUISITE_NOT_MET"
+            status = "QUALIFIED_FOR_FORWARD_TEST"
+            common = {"candidate_count": 2, "generated_at_utc": "2025-01-01T00:00:00Z"}
+            ids = [{"candidate_id": "EC-" + c * 20, "semantic_fingerprint": c * 64} for c in "ab"]
+            rows = [{**identity, "scientific_admission_status": status,
+                     "state": "MATURED_INCONCLUSIVE", "matured_state_reason_v1": None,
+                     "matured_outcome_count": 1, "scientific_score_eligible_outcome_count": 0,
+                     "scientific_score_nonadmission_counts_v1": {reason: 1}}
+                    for identity, reason in zip(ids, [first, other])]
+            lifecycle = {**common, "contract": "EXPERIMENT_LIFECYCLE_REGISTRY_v1",
+                         "authority": "SHADOW_ONLY_NO_AUTOMATIC_PROMOTION", "candidates": rows,
+                         "outcome_count_contract": "EXPERIMENT_OUTCOME_COUNTS_v2"}
+            source.write_text(json.dumps(lifecycle))
+            admission.write_text(json.dumps({
+                **common, "contract": "EXPERIMENT_SCIENTIFIC_ADMISSION_REGISTRY_v1",
+                "authority": "RESEARCH_ONLY_NON_CANONICAL",
+                "candidates": [{**identity, "status": status} for identity in ids],
+            }))
+
+            def produce():
+                subprocess.run([
+                    sys.executable, "scripts/experiments/unified_experimental_adjudication.py",
+                    "--lifecycle-registry", str(source), "--admission-registry", str(admission),
+                    "--output", str(weekly), "--shadow-registry", str(root / "absent"),
+                    "--shared-row-latest", str(root / "absent"),
+                ], cwd=root, check=True)
+
+            produce()
+            out = json.loads(weekly.read_text())
+            state_path = base / "STATE.json"
+
+            def run(*extra):
+                subprocess.run([sys.executable, "scripts/research/compounding_learning_controller.py", *extra],
+                               cwd=root, check=True)
+                return json.loads(state_path.read_text())
+
+            def other_files():
+                return {p: p.read_bytes() for p in base.rglob("*.json") if p != state_path}
+
+            # A legacy weekly file produces no false zero. Add only the diagnostic,
+            # without a new checkpoint, proposal, backlog entry or event.
+            diagnostic = out.pop(field)
+            diagnostic["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-01T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            before = run()
+            self.assertNotIn(field, before)
+            original = other_files()
+            out[field] = diagnostic
+            weekly.write_text(json.dumps(out))
+            self.assertEqual(run("--dry-run"), before)
+            after = run()
+            report = after.pop(field)
+            self.assertEqual(after, before)
+            self.assertEqual(report["status"], "RECONCILED")
+            self.assertEqual(report["first_refusal_outcome_counts"], {first: 1, other: 1})
+            self.assertNotIn("first_refusals_by_candidate", report)
+            stable = state_path.read_bytes()
+            run()
+            self.assertEqual(state_path.read_bytes(), stable)
+
+            # Same totals, switched reasons. Only a fresh matched pair restores the counts.
+            for row, reason in zip(rows, [other, first]):
+                row["scientific_score_nonadmission_counts_v1"] = {reason: 1}
+            saved = source.read_text()
+            source.write_text(json.dumps(lifecycle))
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
+            source.write_text(saved)
+            out[field]["first_refusal_outcome_counts"][first] = True
+            weekly.write_text(json.dumps(out))
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
+            out[field]["first_refusal_outcome_counts"][first] = 1
+            out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-08T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            refreshed = run()
+            self.assertEqual(refreshed[field]["status"], "RECONCILED")
+            self.assertEqual(refreshed["adjudication_generated_at_utc"], out["generated_at_utc"])
+            self.assertEqual(refreshed["evidence_fingerprint"], before["evidence_fingerprint"])
+            health = root / "health.json"
+
+            def run_health():
+                return subprocess.run([
+                    sys.executable, "scripts/health/build_compounding_learning_health.py",
+                    "--repo-root", str(root), "--output", str(health),
+                ], cwd=repo).returncode
+
+            self.assertEqual(run_health(), 0)
+            self.assertEqual(json.loads(health.read_text())["status"], "PASS")
+            out[field]["adjudication_generated_at_utc"] = out["generated_at_utc"] = "2025-01-02T00:00:00Z"
+            weekly.write_text(json.dumps(out))
+            rewind = run()
+            self.assertEqual(rewind[field]["status"], "STALE_OR_INCONSISTENT")
+            self.assertEqual(rewind["adjudication_generated_at_utc"], refreshed["adjudication_generated_at_utc"])
+            self.assertEqual(run_health(), 1)
+            self.assertIn("COMPOUNDING_LEARNING_ADJUDICATION_DRIFT", json.loads(health.read_text())["blockers"])
+            # A newly available candidate file causes a coverage-only state write.
+            # It must not turn a replay into a new current diagnostic on the next run.
+            spec = {"kind": "FORECAST_TEST", "target_metric_path": "x", "target_direction": "RANGE",
+                    "novelty_reason": "Y", "target_unit_contract_version": "v2", "components": []}
+            cid = ids[0]["candidate_id"]
+            path = exp / "candidates" / (cid + ".json")
+            path.parent.mkdir()
+            path.write_text(json.dumps({"contract": "EXPERIMENT_CANDIDATE_v1", "candidate_id": cid, "spec": spec}))
+            for _ in range(2):
+                rejected = run()
+                self.assertNotEqual(rejected["coarse_family_coverage"], before["coarse_family_coverage"])
+                self.assertEqual(rejected[field]["status"], "STALE_OR_INCONSISTENT")
+                self.assertNotIn("first_refusal_outcome_counts", rejected[field])
+                self.assertEqual(rejected[field]["last_reconciled"]["adjudication_generated_at_utc"],
+                                 refreshed["adjudication_generated_at_utc"])
+            # A newly rebuilt weekly file with different inputs at the old registry
+            # timestamp must not displace the previously reconciled source binding.
+            source.write_text(json.dumps(lifecycle))
+            produce()
+            self.assertEqual(json.loads(weekly.read_text())[field]["status"], "RECONCILED")
+            self.assertEqual(run()[field]["status"], "STALE_OR_INCONSISTENT")
+            self.assertEqual(other_files(), original)
 
     def test_policy_firewall_fails_closed(self):
         bad = policy()

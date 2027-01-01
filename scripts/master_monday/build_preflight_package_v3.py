@@ -4,6 +4,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -158,6 +159,40 @@ def classify_ping(row: dict[str, Any]) -> str:
     return "qa_and_research_only"
 
 
+def macro_status(row: Any, captured_at: Any) -> str:
+    """Use the compact FRED observation as captured, never the preflight clock."""
+    if not isinstance(row, dict):
+        return "UNAVAILABLE"
+    value = row.get("value")
+    if type(value) not in (int, float) or (isinstance(value, float) and not math.isfinite(value)):
+        return "UNAVAILABLE"
+    try:
+        day = date.fromisoformat(row.get("date"))
+    except (TypeError, ValueError):
+        return "UNAVAILABLE"
+    if row.get("status") == "STALE":
+        return "STALE"
+
+    # Legacy or ambiguous captures can retain the number without proof of freshness.
+    age, limit = row.get("freshness_seconds"), row.get("stale_after_seconds")
+    if row.get("status") != "PASS" or type(age) is not int or type(limit) is not int or not 0 <= age <= limit:
+        return "PARTIAL"
+    try:
+        source = datetime.fromisoformat(row.get("source_timestamp"))
+        retrieved = datetime.fromisoformat(row.get("retrieval_timestamp"))
+        captured = datetime.fromisoformat(captured_at)
+        # FRED dates map to UTC midnight. The anchor truncates its clock to seconds.
+        if source != datetime(day.year, day.month, day.day, tzinfo=timezone.utc):
+            return "PARTIAL"
+        if retrieved.tzinfo is None or captured.tzinfo is None or retrieved.replace(microsecond=0) > captured:
+            return "PARTIAL"
+        if retrieved < source or int((retrieved - source).total_seconds()) != age:
+            return "PARTIAL"
+    except (TypeError, ValueError, OverflowError):
+        return "PARTIAL"
+    return "PASS"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo-root", type=Path, default=Path("."))
@@ -180,7 +215,9 @@ def main() -> None:
     market_metrics = (cap or {}).get("market_metrics") or {}
     breadth = market_metrics.get("breadth") or {}
     derivatives = market_metrics.get("derivatives") or {}
-    macro = market_metrics.get("macro") or {}
+    macro = market_metrics.get("macro")
+    if not isinstance(macro, dict):
+        macro = {}
     micro = market_metrics.get("microstructure") or {}
 
     close_pointer_path = capture_root / "weekly_close" / "LATEST_WEEKLY_MARKET_CLOSE.json"
@@ -351,7 +388,10 @@ def main() -> None:
 
     for aid, name in (("A49", "DGS2"), ("A50", "DGS10"), ("A51", "VIXCLS"), ("A52", "DTWEXBGS")):
         value = macro.get(name)
-        add(aid, "macro", name, "PASS" if value else "UNAVAILABLE", f"macro.{name}", value, "latest source observation + date", "FRED live anchor")
+        status = macro_status(value, (cap or {}).get("captured_at_utc"))
+        # The complete series is already supplied in macro. Do not copy it into missing.
+        evidence = {"date": value["date"]} if status != "UNAVAILABLE" else None
+        add(aid, "macro", name, status, f"macro.{name}", evidence, "latest source observation + date", "FRED live anchor")
 
     for aid, name, collector in (
         ("A53", "stablecoin_global", "DATA PING stablecoin owner"),

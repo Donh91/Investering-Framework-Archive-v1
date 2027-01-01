@@ -531,6 +531,17 @@ class Classifiers(unittest.TestCase):
                   "docs/abridged.md", "docs/sealant.md", "docs/prime.md", "docs/around.md"):
             self.assertEqual([c for c, rx in D.JUDGMENT.items() if rx.search(p)], [], p)
 
+    def test_a_hidden_line_break_does_not_hide_the_rest_of_a_changed_line(self):
+        pr = {"title": "Handoff projector", "body": ""}
+        seen = lambda patch: D.entry_facts(pr, [{"filename": "scripts/x.py", "status": "modified", "patch": patch, "additions": 1, "deletions": 1}], True, [])["diff_x"]
+        for c in "\x0c\r\x0b\x1c\x1d\x1e\x85\u2028\u2029":
+            for sign in "+-":
+                with self.subTest(c=repr(c), sign=sign):
+                    self.assertEqual(seen(f"@@ -1 +1 @@\n{sign}x = 1;{c}client.place_order(s)"), ["x5"])
+        self.assertEqual(seen("@@ -1 +1 @@\n+x = 1\r\n-y = 2\r\n"), [])
+        # GitHub's per-file patch has no "+++ b/file" header: "+++x" is the added line "++x", which is valid Python
+        self.assertEqual([seen(f"@@ -1 +1 @@\n{sign * 3}x; client.place_order(s)") for sign in "+-"], [["x5"], ["x5"]])
+
     def test_entry_facts(self):
         pr = {"title": "docs: a note", "body": "", "labels": [{"name": "WIP"}, {"name": "docs"}], "user": {"type": "User"}}
         facts = D.entry_facts(pr, [file_("docs/a.md"), file_("docs/b.md", "renamed", prev="docs/wallet.md")], True, [])

@@ -1,7 +1,81 @@
 {
   "contract": "AUTOMATION_ORCHESTRATOR_LUNA_CONTEXT_v1",
   "instructions_context": "Triage only. Distinguish transient execution failure, likely shared dependency, missing evidence, or code-defect candidate. Do not create remediation authority.",
-  "items": [],
-  "plan_fingerprint": "cae35525eaa81ce935e522920e2d78976bd3b2a6f425eb49033c792178ddd34a",
-  "source_health_generated_at_utc": "2026-12-21T12:07:58.328163Z"
+  "items": [
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "85d1da8fb1762b6310ab",
+        "state": "OBSERVED"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "240e6bf9334580b628e4e323eb6af35c99a4a16e",
+      "latest_run_id": 52362521999,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52362521999",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 2,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "cycle-navigator-weekly-publication.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "framework-main-writer"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "REPEATED_CONSECUTIVE_CANCELLATIONS",
+        "route": "SELF_HEAL_ALLOWLIST_OR_OBSERVE",
+        "signature": "1f42ba9363cea91f77f2",
+        "state": "PERSISTING"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED",
+        "NO_REBASE_ABORT"
+      ],
+      "latest_head_sha": "94c5fea31de8dbf8f76f16aae3f3cc4c162d1258",
+      "latest_run_id": 53122023724,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/53122023724",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 1,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "framework-learning-operations.yml",
+      "write_target_class": "DIRECT_MAIN",
+      "writer_group": "${{ github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || 'framework-main-writer' }}"
+    },
+    {
+      "cluster_id": null,
+      "existing_remediation": {
+        "finding": "LATEST_RUN_FAILED",
+        "route": "OBSERVE",
+        "signature": "0949b920c54310425045",
+        "state": "OBSERVED"
+      },
+      "failure_streak": 1,
+      "findings": [
+        "LATEST_RUN_FAILED"
+      ],
+      "latest_head_sha": "b27fdf44b1f16f0cd45a6f7604f2f35382606303",
+      "latest_run_id": 52344952337,
+      "latest_run_url": "https://github.com/Donh91/Investering-Framework-Archive-v1/actions/runs/52344952337",
+      "model_lane": "GPT_6_LUNA",
+      "openai_enabled": false,
+      "recent_failure_count": 2,
+      "route": "LUNA_TRIAGE",
+      "scheduled": true,
+      "workflow": "shadow-registry-weekly.yml",
+      "write_target_class": "BRANCH_ONLY",
+      "writer_group": "framework-main-writer"
+    }
+  ],
+  "plan_fingerprint": "0f5de40664e9950e18df0dfce3825b8f52285de20bdcc2d35c3b8e8c9d840483",
+  "source_health_generated_at_utc": "2027-01-01T13:03:01.301427Z"
 }
