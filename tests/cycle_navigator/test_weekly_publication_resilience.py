@@ -19,6 +19,13 @@ from tests.cycle_navigator.test_range_skill_shadow_v1 import RangeSkillShadowTes
 # Run the new ORACLE native proof/binding cases through the same existing PR-only gate.
 from tests.cycle_navigator.test_oracle_strategic_native import StrategicNativeIssuerTests as TestOracleStrategicNative
 
+# Exercise rollover and the missed-edition safeguards in the existing CN PR gate,
+# alongside the issuer and public rendering, before a Monday publication.
+from tests.cycle_navigator.test_weekly_offline_issuer import MissedEditionTest as TestMissedEdition
+from tests.cycle_navigator.test_internal_precision_api_budget import W53UnissuedPrecisionTest as TestUnissuedPrecision
+from tests.cycle_navigator.test_public_score_start import TestPublicScoreStart
+from tests.cycle_navigator.test_cn_vdr_shadow_publication_boundary_v1 import ExactPublicationBoundary as TestExactPublicationBoundary
+
 
 class FakeResponse:
     def __init__(self, payload: dict):

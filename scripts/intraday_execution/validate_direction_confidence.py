@@ -386,11 +386,33 @@ def validate_linkage(root: Path, cfg: dict[str, Any], prediction_paths: list[Pat
             require(row.get("evidence_source_commit_sha") == evidence["source_commit_sha"] and row.get("evidence_source_snapshot_utc") == evidence["source_snapshot_utc"], f"OUTCOME_SOURCE_PUBLICATION_BINDING_MISMATCH:{path}")
         else:
             require(evidence is None, f"OUTCOME_CENSORED_DESPITE_EXACT_SOURCE:{path}")
-    # Reconstruct only the outcomes observable when each probability was frozen.
+    # Reconstruct every historical calibration group (including unused groups), but only when
+    # its exact eligible rows change. Cache is invocation-local, never authority or mutable Git.
+    # Preserve the input order within each group: greedy non-overlap breaks equal-cutoff ties by it.
+    scored_groups: dict[str, list[tuple[int, datetime, dict[str, Any]]]] = {}
+    for index, row in enumerate(outcomes):
+        measured = parse_utc(row["measured_at_utc"])
+        if row.get("status") == "MATURED" and row.get("result") in {"HIT", "MISS"}:
+            scored_groups.setdefault(row["calibration_group"], []).append((index, measured, row))
+    # Only groups are consumed by _calibration_view. Per-group scorer still visits ALL scored rows
+    # that were known at issue time, and throws on malformed unrelated rows. The separate
+    # validate_repository final whole-calibration equality check is unchanged.
+    group_cache: dict[str, tuple[tuple[int, ...], dict[str, Any]]] = {}
     for path, pred in predictions.values():
         issued = parse_utc(pred["issued_at_utc"])
-        known = [row for row in outcomes if parse_utc(row["measured_at_utc"]) <= issued]
-        summary = owner.calibration_summary_from_rows(known, cfg, issued)
+        rendered_groups: dict[str, Any] = {}
+        for group_id, indexed in scored_groups.items():
+            selected = [(index, row) for index, measured, row in indexed if measured <= issued]
+            if not selected:
+                continue
+            identity = tuple(index for index, _ in selected)
+            cached = group_cache.get(group_id)
+            if cached is None or cached[0] != identity:
+                group = owner.calibration_summary_from_rows([row for _, row in selected], cfg, issued)["groups"][group_id]
+                cached = (identity, group)
+                group_cache[group_id] = cached
+            rendered_groups[group_id] = cached[1]
+        summary = {"groups": rendered_groups}
         for horizon in pred["horizons"].values():
             for target_name, target in horizon["targets"].items():
                 if target.get("frozen_calibrated_probability_pct") is None:

@@ -7,6 +7,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -50,9 +51,14 @@ def read_json(path: Path) -> Any:
 def pct_change(start: Any, end: Any) -> float | None:
     if not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or isinstance(start, bool) or isinstance(end, bool):
         return None
-    if float(start) == 0:
+    try:
+        a, b = float(start), float(end)
+        if not (math.isfinite(a) and math.isfinite(b) and a > 0 and b > 0):
+            return None
+        result = (b / a - 1.0) * 100.0
+        return result if math.isfinite(result) else None
+    except (OverflowError, ZeroDivisionError):
         return None
-    return (float(end) / float(start) - 1.0) * 100.0
 
 
 def hourly_paths(start: datetime, end: datetime) -> Iterable[Path]:
@@ -81,13 +87,20 @@ def row_close_time(row: Mapping[str, Any]) -> datetime | None:
 
 def load_hourly(repo_root: Path, start: datetime, end: datetime, *, as_of: datetime | None = None) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
+    seen: set[datetime] = set()
+    duplicates: set[datetime] = set()
     for rel in hourly_paths(start, end):
         path = repo_root / rel
         if not path.exists():
             continue
         try:
             raw = path.read_text(encoding="utf-8-sig")
-            for row in csv.DictReader(io.StringIO(raw)):
+            reader = csv.DictReader(io.StringIO(raw), strict=True)
+            fields = reader.fieldnames or []
+            if not {"timestamp_utc", "spot_status"}.issubset(fields) or len(fields) != len(set(fields)):
+                continue
+            # Parse the full small daily file before admitting any observations.
+            for row in list(reader):
                 stamp = parse_utc(row.get("timestamp_utc"))
                 if stamp is None or stamp.minute or stamp.second or stamp.microsecond:
                     continue  # Only canonical hour-aligned candle opens are eligible.
@@ -105,22 +118,33 @@ def load_hourly(repo_root: Path, start: datetime, end: datetime, *, as_of: datet
                     continue  # Never admit an unfinished or not-yet-collected candle.
                 if close_stamp < start - TARGET_TOLERANCE or close_stamp > end + TARGET_TOLERANCE:
                     continue
+                # Do not let file order or an invalid duplicate select the price.
+                if stamp in seen:
+                    duplicates.add(stamp)
+                seen.add(stamp)
+                if None in row or row.get("spot_status") not in ("PASS", "OK"):
+                    continue
                 def f(key: str) -> float | None:
                     try:
-                        return float(row[key]) if row.get(key) not in (None, "") else None
-                    except (TypeError, ValueError):
+                        value = float(row[key]) if row.get(key) not in (None, "") else None
+                        return value if value is not None and math.isfinite(value) and value > 0 else None
+                    except (TypeError, ValueError, OverflowError):
                         return None
+                btc, eth, ethbtc = f("btc_close"), f("eth_close"), f("ethbtc_close")
+                if btc is None and eth is None:
+                    continue
                 rows.append({
                     "timestamp_utc": stamp,
                     "observation_close_utc": close_stamp,
                     "source_window_end_utc": source_end,
-                    "btc": f("btc_close"),
-                    "eth": f("eth_close"),
-                    "ethbtc": f("ethbtc_close"),
+                    "btc": btc,
+                    "eth": eth,
+                    "ethbtc": ethbtc,
                 })
         except Exception:
             continue
-    return sorted(rows, key=lambda row: row["timestamp_utc"])
+    return sorted((row for row in rows if row["timestamp_utc"] not in duplicates),
+                  key=lambda row: row["timestamp_utc"])
 
 
 def closest_target(rows: list[dict[str, Any]], target: datetime, tolerance: timedelta = TARGET_TOLERANCE) -> dict[str, Any] | None:
@@ -296,7 +320,10 @@ def mature_one(repo_root: Path, freeze_path: Path, horizon: str, now: datetime, 
 
 
     rows = load_hourly(repo_root, start_reference, target + TARGET_TOLERANCE, as_of=now)
-    target_row = closest_target(rows, target)
+    # Tolerance must not select a close at or before original issuance.
+    prospective_rows = [row for row in rows
+                        if row_close_time(row) is not None and row_close_time(row) > issued]
+    target_row = closest_target(prospective_rows, target)
     if target_row is None:
         return {
             "status": "PENDING_TARGET_EVIDENCE",

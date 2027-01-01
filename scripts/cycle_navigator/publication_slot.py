@@ -36,6 +36,26 @@ def source_week(created_at):
     return slot.astimezone(timezone.utc), (monday - timedelta(days=7)).isocalendar()[:2]
 
 
+def verify_frozen_raw(repo, freeze, week):
+    """Use only the four files that the preceding Master Monday actually froze."""
+    year, number = week
+    label = f"{year:04d}/W{number:02d}"
+    prefix = "03_DAILY_CAPTURE_LOGS/weekly/"
+    files = ("LATEST_WEEKLY_CALIBRATION.json", label + ".json",
+             label + "/WEEKLY_SEQUENCE_FACTS.json", label + "/WEEKLY_HOURLY_ENRICHED.csv")
+    bridge = freeze.get("weekly_capture_bridge")
+    proof = bridge.get("source_readback") if isinstance(bridge, dict) else None
+    require(isinstance(proof, dict) and proof.get("contract") == "MASTER_MONDAY_RAW_READBACK_v1"
+            and (proof.get("iso_year"), proof.get("iso_week")) == week, "RAW_BINDING")
+    rows = proof.get("artifacts")
+    require(isinstance(rows, list) and len(rows) == len(files), "RAW_FILES")
+    for row, name in zip(rows, files):
+        path = repo / (prefix + name)
+        require(isinstance(row, dict) and row.get("path") == prefix + name
+                and path.is_file() and not path.is_symlink() and path.resolve() == repo.resolve() / (prefix + name)
+                and digest(path.read_bytes()) == row.get("sha256"), "RAW_SOURCE_CHANGED")
+
+
 def verify(repo, pointer_path, created_at):
     slot, week = source_week(created_at)
     year, number = week
@@ -53,6 +73,9 @@ def verify(repo, pointer_path, created_at):
     frozen_id = freeze.get("freeze_sha256")
     require((freeze.get("iso_year"), freeze.get("iso_week")) == week and (fp.get("iso_year"), fp.get("iso_week")) == week, "FREEZE_WEEK")
     require(frozen_id == digest(canonical({**freeze, "freeze_sha256": None})) == mm.get("freeze_sha256") == fp.get("freeze_sha256"), "FREEZE_HASH")
+    # Earlier historical freezes predate source_readback and remain replayable.
+    if week >= (2026, 53):
+        verify_frozen_raw(repo, freeze, week)
     bound = freeze["final_week_close"]
     require(bound.get("package_sha256") == final["sha256"] and repo / bound["package_path"] == Path(final["source_path"]), "FINAL_BINDING")
     final_pointer = Path("03_DAILY_CAPTURE_LOGS/weekly_close/LATEST_WEEKLY_MARKET_CLOSE.json")

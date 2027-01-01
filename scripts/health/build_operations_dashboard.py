@@ -4,7 +4,8 @@ import argparse
 import hashlib
 import json
 import math
-from datetime import datetime, timezone
+import re
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -91,23 +92,132 @@ def paired_director_receipt(root,pointer):
     return None,None
 
 
-def verified_weekly_target(root: Path, weekly: dict | None):
-    if not isinstance(weekly,dict): return None,None,'NOT_A_POINTER'
-    rel=weekly.get('machine_package_path'); declared=weekly.get('machine_package_sha256')
-    if not isinstance(rel,str) or not rel or not isinstance(declared,str) or not declared: return None,None,'TARGET_UNDECLARED'
-    path=root/rel; actual=sha256_path(path)
-    if actual is None: return None,rel,'TARGET_MISSING'
-    value,error=read_json(path)
-    if error: return None,rel,error
-    # Backward-compatible byte-hash pointers remain valid. Newer Master Monday
-    # packages embed a semantic package_sha256 and the pointer intentionally
-    # binds to that value; comparing it to final bytes is self-referential and
-    # produced a permanent false RED.
-    semantic = value.get('package_sha256') if isinstance(value,dict) else None
-    semantic_ok = value.get('contract') == 'MASTER_MONDAY_MACHINE_PACKAGE_v1' and semantic == declared
-    if actual != declared and not semantic_ok: return None,rel,'TARGET_HASH_MISMATCH'
-    return value,rel,'MATCH'
+WEEKLY_POINTER_PLACE = re.compile(r'research/api_agent/outputs/weekly/([0-9]{4})/W([0-9]{2})/MASTER_MONDAY_DELIVERY_POINTER\.json')
 
+
+def weekly_folder(root: Path, rel):
+    if not isinstance(rel, str):
+        return None
+    match = WEEKLY_POINTER_PLACE.fullmatch(rel)
+    if match is None:
+        return None
+    year, week = int(match[1]), int(match[2])
+    try:
+        date.fromisocalendar(year, week, 1)
+        if year < 2000 or (root / rel).resolve() != root.resolve() / rel:
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return year, week
+
+
+def strict_weekly_json(raw):
+    # Reject duplicate keys at every object depth and both named and
+    # overflow-generated non-finite floats before any byte or semantic binding.
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError('DUPLICATE_WEEKLY_KEY')
+            value[key] = item
+        return value
+
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError('NONFINITE_WEEKLY_VALUE')
+        return value
+
+    def invalid_constant(token):
+        raise ValueError('NONFINITE_WEEKLY_VALUE')
+
+    return json.loads(raw.decode('utf-8'), object_pairs_hook=unique,
+                      parse_float=finite_float, parse_constant=invalid_constant)
+
+
+def weekly_pointer_entry(root, pointer):
+    # The independent consumer must not read an arbitrary/linked pointer before
+    # verifying its path. Hash and decode the same single byte read.
+    if not isinstance(pointer, dict):
+        return pointer_entry(root, pointer), None, 'NOT_A_POINTER'
+    rel = pointer.get('path')
+    declared = pointer.get('sha256') if isinstance(pointer.get('sha256'), str) else None
+    entry = {'path': None, 'declared_sha256': declared, 'actual_sha256': None, 'hash_status': 'MISMATCH'}
+    if weekly_folder(root, rel) is None:
+        return entry, None, 'TARGET_PATH_MISMATCH'
+    entry['path'] = rel
+    try:
+        path = root / rel
+        if not path.is_file():
+            entry['hash_status'] = 'MISSING'
+            return entry, None, 'NOT_A_POINTER'
+        raw = path.read_bytes()
+    except OSError:
+        entry['hash_status'] = 'UNKNOWN'
+        return entry, None, 'POINTER_UNREADABLE'
+    actual = hashlib.sha256(raw).hexdigest()
+    entry['actual_sha256'] = actual
+    entry['hash_status'] = 'UNDECLARED' if declared is None else 'MATCH' if actual == declared else 'MISMATCH'
+    if entry['hash_status'] != 'MATCH':
+        return entry, None, 'POINTER_HASH_UNVERIFIED'
+    try:
+        value = strict_weekly_json(raw)
+        if not isinstance(value, dict):
+            raise ValueError('INVALID_POINTER_SHAPE')
+    except (ValueError, UnicodeError, RecursionError):
+        return entry, None, 'INVALID_POINTER_JSON'
+    return entry, value, None
+
+
+def weekly_identity(doc):
+    year, week, freeze = (doc.get(k) for k in ('iso_year', 'iso_week', 'freeze_sha256'))
+    if type(year) is not int or type(week) is not int:
+        return None
+    if not isinstance(freeze, str) or re.fullmatch(r'[0-9a-f]{64}', freeze) is None:
+        return None
+    return year, week, freeze
+
+
+def verified_weekly_target(root: Path, weekly: dict | None, pointer_rel: str | None):
+    if not isinstance(weekly, dict):
+        return None, None, 'NOT_A_POINTER'
+    folder = weekly_folder(root, pointer_rel)
+    if folder is None:
+        return None, None, 'TARGET_PATH_MISMATCH'
+    if weekly.get('contract') != 'MASTER_MONDAY_DELIVERY_POINTER_v1':
+        return None, None, 'TARGET_CONTRACT_MISMATCH'
+    rel = weekly.get('machine_package_path')
+    declared = weekly.get('machine_package_sha256')
+    if not isinstance(rel, str) or not rel or not isinstance(declared, str) or not declared:
+        return None, None, 'TARGET_UNDECLARED'
+    expected = str(Path(pointer_rel).with_name('MASTER_MONDAY_MACHINE_PACKAGE.json'))
+    path = root / expected
+    try:
+        if rel != expected or path.resolve() != root.resolve() / expected:
+            return None, rel, 'TARGET_PATH_MISMATCH'
+        if not path.is_file():
+            return None, rel, 'TARGET_MISSING'
+        raw = path.read_bytes()
+        value = strict_weekly_json(raw)
+    except (OSError, RuntimeError, ValueError, UnicodeError, RecursionError):
+        return None, rel, 'INVALID_JSON'
+    if not isinstance(value, dict) or value.get('contract') != 'MASTER_MONDAY_MACHINE_PACKAGE_v1':
+        return None, rel, 'TARGET_CONTRACT_MISMATCH'
+    identity = weekly_identity(weekly)
+    if identity is None or identity != weekly_identity(value) or identity[:2] != folder:
+        return None, rel, 'TARGET_IDENTITY_MISMATCH'
+    # Byte-bound legacy deliveries retain authority after identity checks.
+    # Semantic bindings must independently recompute the producer seal; the
+    # embedded hash never proves itself.
+    if hashlib.sha256(raw).hexdigest() != declared:
+        body = {k: v for k, v in value.items() if k != 'package_sha256'}
+        try:
+            computed = hashlib.sha256((json.dumps(body, sort_keys=True, separators=(',', ':'), allow_nan=False) + '\n').encode()).hexdigest()
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return None, rel, 'INVALID_JSON'
+        if value.get('package_sha256') != declared or computed != declared:
+            return None, rel, 'TARGET_HASH_MISMATCH'
+    return value, rel, 'MATCH'
 
 def receipt_time(data): return first_time(data,('completed_at_utc','created_at_utc','generated_at_utc','timestamp_utc','created_unix'))
 def is_api_receipt(path,data): return 'API_AGENT_RECEIPT' in str(data.get('contract') or '') or path.name.endswith('RECEIPT.json') or path.name=='receipt.json'
@@ -344,9 +454,9 @@ def source_coverage_snapshot(root, reference, automation):
 
 def build_dashboard(repo_root,reference=None):
     reference=reference or datetime.now(UTC); handoff,handoff_error=read_json(repo_root/'LATEST_HANDOFF.json'); automation,automation_error=read_json(repo_root/'research/architecture_health/LATEST_AUTOMATION_HEALTH.json'); architecture,architecture_error=read_json(repo_root/'research/architecture_health/LATEST_ARCHITECTURE_HEALTH.json'); pointers=handoff.get('pointers',{}) if handoff else {}
-    capture_pointer=pointer_entry(repo_root,pointers.get('latest_capture')); director_pointer=pointer_entry(repo_root,pointers.get('latest_director_output')); weekly_pointer=pointer_entry(repo_root,pointers.get('latest_weekly_output')); capture=pointer_object(repo_root,capture_pointer); director=pointer_object(repo_root,director_pointer); weekly=pointer_object(repo_root,weekly_pointer); director_receipt,director_receipt_path=paired_director_receipt(repo_root,director_pointer); weekly_target,weekly_target_path,weekly_target_hash_status=verified_weekly_target(repo_root,weekly)
-    capture_time=first_time(capture,('captured_at_utc','snapshot_utc','generated_at_utc','created_at_utc')); director_time=first_time(director,('completed_at_utc','generated_at_utc','created_at_utc','captured_at_utc')) or receipt_time(director_receipt); weekly_time=first_time(weekly,('completed_at_utc','generated_at_utc','created_at_utc','freeze_recorded_at_utc','published_at_utc')) or first_time(weekly_target,('completed_at_utc','generated_at_utc','created_at_utc','freeze_recorded_at_utc','published_at_utc'))
-    capture_fresh,capture_reason,capture_age=freshness(capture_time,reference,8,16); director_fresh,director_reason,director_age=freshness(director_time,reference,12,30); weekly_fresh,weekly_reason,weekly_age=freshness(weekly_time,reference,24*8,24*15); weekly_target_integrity='GREEN' if weekly_target_hash_status in {'MATCH','NOT_A_POINTER'} else 'RED' if weekly_target_hash_status=='TARGET_HASH_MISMATCH' else 'AMBER'
+    capture_pointer=pointer_entry(repo_root,pointers.get('latest_capture')); director_pointer=pointer_entry(repo_root,pointers.get('latest_director_output')); weekly_pointer,weekly,weekly_pointer_error=weekly_pointer_entry(repo_root,pointers.get('latest_weekly_output')); capture=pointer_object(repo_root,capture_pointer); director=pointer_object(repo_root,director_pointer); director_receipt,director_receipt_path=paired_director_receipt(repo_root,director_pointer); weekly_target,weekly_target_path,weekly_target_hash_status=(None,None,weekly_pointer_error) if weekly_pointer_error else verified_weekly_target(repo_root,weekly,weekly_pointer.get('path'))
+    capture_time=first_time(capture,('captured_at_utc','snapshot_utc','generated_at_utc','created_at_utc')); director_time=first_time(director,('completed_at_utc','generated_at_utc','created_at_utc','captured_at_utc')) or receipt_time(director_receipt); weekly_time=first_time(weekly_target,('completed_at_utc','generated_at_utc','created_at_utc','freeze_recorded_at_utc','published_at_utc'))
+    capture_fresh,capture_reason,capture_age=freshness(capture_time,reference,8,16); director_fresh,director_reason,director_age=freshness(director_time,reference,12,30); weekly_fresh,weekly_reason,weekly_age=freshness(weekly_time,reference,24*8,24*15); weekly_target_integrity='GREEN' if weekly_target_hash_status in {'MATCH','NOT_A_POINTER'} else 'RED' if weekly_target_hash_status in {'TARGET_HASH_MISMATCH','TARGET_PATH_MISMATCH','TARGET_IDENTITY_MISMATCH','TARGET_CONTRACT_MISMATCH','INVALID_POINTER_JSON','INVALID_JSON'} else 'AMBER'
     director_output_status=(director or {}).get('status'); director_execution_status=(director_receipt or {}).get('status'); semantic_source=director_output_status or director_execution_status; director_semantic=normalized_status(semantic_source)
     if str(director_execution_status or '').upper()=='SKIPPED_NO_DELTA': director_semantic='GREEN'; director_reason='EXPECTED_SKIP_NO_COMPARABLE_DELTA'
     elif str(director_execution_status or '').upper()=='SKIPPED_NO_ELIGIBLE_INPUT': director_semantic='GREEN'; director_reason='EXPECTED_SKIP_NO_ELIGIBLE_INPUT'

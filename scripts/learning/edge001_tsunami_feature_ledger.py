@@ -2,6 +2,7 @@
 """EDGE-001 prospective point-in-time feature ledger. Research only."""
 from __future__ import annotations
 import argparse,csv,hashlib,io,json,math,subprocess
+from bisect import bisect_right
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 
@@ -58,45 +59,64 @@ def eligible(root):
             out.append((p,f,t,k))
     return out
 
-def _git_lines(root,rel,commit):
-    try:
-        raw=subprocess.check_output(["git","-C",str(root),"show",f"{commit}:{rel.as_posix()}"],stderr=subprocess.DEVNULL)
-        return raw.decode("utf-8-sig",errors="replace")
-    except Exception:return None
+class _GitAnswers:
+    """One build's git answers at one fixed HEAD; no cross-build or persistent cache."""
+    def __init__(self,root):
+        self.root=root;self.answers={};self.head=self._run("rev-parse","HEAD")
 
-def first_commit_exact_csv_row(root,path,row):
+    def _run(self,*args):
+        try:return subprocess.check_output(["git","-C",str(self.root),*args],stderr=subprocess.DEVNULL)
+        except Exception:return None
+
+    def ask(self,*args):
+        # A failed answer is not kept: the next row asks again, as before.
+        if args not in self.answers:
+            out=self._run(*args)
+            if out is None:return None
+            self.answers[args]=out
+        return self.answers[args]
+
+    def log(self,rel):
+        out=self.ask("log","--reverse","--format=%H|%cI","--",rel.as_posix())
+        return None if out is None else out.decode()
+
+    def show(self,rel,commit):return self.ask("show",f"{commit}:{rel.as_posix()}")
+
+    def assert_unchanged(self):
+        if self._run("rev-parse","HEAD")!=self.head:
+            raise RuntimeError("Git HEAD changed during feature ledger build; retry from a fixed source tree")
+
+def first_commit_exact_csv_row(root,path,row,*,_git=None):
+    git=_git if _git is not None else _GitAnswers(root)
     try:rel=path.relative_to(root)
     except ValueError:return {"status":"UNVERIFIED_PATH_OUTSIDE_ROOT"}
-    try:
-        log=subprocess.check_output(["git","-C",str(root),"log","--reverse","--format=%H|%cI","--",rel.as_posix()],text=True,stderr=subprocess.DEVNULL)
-    except Exception:return {"status":"UNVERIFIED_NO_GIT_HISTORY"}
+    log=git.log(rel)
+    if log is None:return {"status":"UNVERIFIED_NO_GIT_HISTORY"}
     target=json.dumps(row,sort_keys=True,separators=(",",":"))
     for line in log.splitlines():
         if "|" not in line:continue
-        commit,when=line.split("|",1);content=_git_lines(root,rel,commit)
-        if content is None:continue
+        commit,when=line.split("|",1);raw=git.show(rel,commit)
+        if raw is None:continue
         try:
-            for candidate in csv.DictReader(io.StringIO(content)):
+            for candidate in csv.DictReader(io.StringIO(raw.decode("utf-8-sig",errors="replace"))):
                 if json.dumps(candidate,sort_keys=True,separators=(",",":"))==target:
                     return {"status":"FOUND","commit":commit,"commit_time_utc":z(parse(when))}
         except Exception:continue
     return {"status":"UNVERIFIED_EXACT_ROW_NOT_FOUND_IN_HISTORY"}
 
-def first_commit_exact_file(root,path):
+def first_commit_exact_file(root,path,*,_git=None):
+    git=_git if _git is not None else _GitAnswers(root)
     try:rel=path.relative_to(root);target=path.read_bytes()
     except Exception:return {"status":"UNVERIFIED_PATH"}
-    try:
-        log=subprocess.check_output(["git","-C",str(root),"log","--reverse","--format=%H|%cI","--",rel.as_posix()],text=True,stderr=subprocess.DEVNULL)
-    except Exception:return {"status":"UNVERIFIED_NO_GIT_HISTORY"}
+    log=git.log(rel)
+    if log is None:return {"status":"UNVERIFIED_NO_GIT_HISTORY"}
     for line in log.splitlines():
         if "|" not in line:continue
         commit,when=line.split("|",1)
-        try:raw=subprocess.check_output(["git","-C",str(root),"show",f"{commit}:{rel.as_posix()}"],stderr=subprocess.DEVNULL)
-        except Exception:continue
-        if raw==target:return {"status":"FOUND","commit":commit,"commit_time_utc":z(parse(when))}
+        if git.show(rel,commit)==target:return {"status":"FOUND","commit":commit,"commit_time_utc":z(parse(when))}
     return {"status":"UNVERIFIED_EXACT_FILE_NOT_FOUND_IN_HISTORY"}
 
-def hourly_row(root,k):
+def hourly_row(root,k,*,_git=None):
     candidates=[]
     for day in (k.date()-timedelta(days=1),k.date()):
         p=root/HOURLY/f"{day:%Y/%m}/{day:%Y-%m-%d}.csv"
@@ -118,7 +138,7 @@ def hourly_row(root,k):
                 candidates.append((candle_close,available,p,r))
     if not candidates:return None,None,{"status":"UNKNOWN_NO_LEGAL_HOURLY_ROW"}
     candle_close,available,p,r=max(candidates,key=lambda x:(x[0],x[1]))
-    hist=first_commit_exact_csv_row(root,p,r)
+    hist=first_commit_exact_csv_row(root,p,r,_git=_git)
     commit_time=parse(hist.get("commit_time_utc"))
     pit_verified=hist.get("status")=="FOUND" and commit_time is not None and commit_time<=k
     age=(k-candle_close).total_seconds()/3600
@@ -128,13 +148,29 @@ def hourly_row(root,k):
         "pit_status":"VERIFIED_FIRST_MAIN_COMMIT_PRE_OR_AT_KNOWLEDGE" if pit_verified else "PIT_UNVERIFIED",
         "point_in_time_feature_capture_eligible":pit_verified}
 
-def breadth_context(root,k):
-    candidates=[]
+def _breadth_files(root):
     base=root/BREADTH
-    if base.exists():
-        for p in base.rglob("*.json"):
-            if p.name=="LATEST.json":continue
+    return [p for p in base.rglob("*.json") if p.name!="LATEST.json"] if base.exists() else []
+
+def _breadth_stamp(p):
+    try:
+        st=p.stat()
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+    except OSError as exc:
+        raise RuntimeError("Breadth source snapshot could not establish file identity") from exc
+
+class _BreadthIndex:
+    """One build's local source snapshot; no cross-build or persistent cache."""
+    def __init__(self,root):
+        self.root=root
+        paths=_breadth_files(root)
+        self.stamps={p:_breadth_stamp(p) for p in paths}
+        candidates=[]
+        for p in paths:
             try:j=json.loads(p.read_text())
+            except OSError as exc:
+                # A single failed read would hide this file from every later row.
+                raise RuntimeError("Breadth index could not read breadth source") from exc
             except Exception:continue
             if not isinstance(j,dict):continue
             obs=j.get("observation")
@@ -144,13 +180,29 @@ def breadth_context(root,k):
             times=[parse(obs.get("cutoff_utc")),parse(j.get("retrieved_at_utc")),parse(life.get("retrieval_complete_time"))]
             times=[x for x in times if x]
             if not times:continue
-            availability=max(times)
-            if availability<=k:candidates.append((availability,p,j))
-    if not candidates:return {"status":"UNAVAILABLE","canonical_compatible":False,"scoring_eligible":False}
-    availability,p,j=max(candidates,key=lambda x:x[0])
+            # Only retain the parts breadth_context actually consumes.
+            candidates.append((max(times),p,{"evidence_semantics":j.get("evidence_semantics"),"aggregate":j.get("aggregate")}))
+        # Original max chooses the first enumerated file on equal clocks.
+        # Reverse before stable sorting so bisect_right chooses that same file.
+        self.candidates=sorted(reversed(candidates),key=lambda x:x[0])
+        self.clocks=[x[0] for x in self.candidates]
+
+    def select(self,k):
+        i=bisect_right(self.clocks,k)
+        return self.candidates[i-1] if i else None
+
+    def assert_unchanged(self):
+        if {p:_breadth_stamp(p) for p in _breadth_files(self.root)}!=self.stamps:
+            raise RuntimeError("Breadth source changed during feature ledger build; retry from a fixed source tree")
+
+def breadth_context(root,k,*,_index=None,_git=None):
+    index=_index if _index is not None else _BreadthIndex(root)
+    selected=index.select(k)
+    if selected is None:return {"status":"UNAVAILABLE","canonical_compatible":False,"scoring_eligible":False}
+    availability,p,j=selected
     sem=j.get("evidence_semantics")
     if not isinstance(sem,dict):sem={}
-    hist=first_commit_exact_file(root,p);ct=parse(hist.get("commit_time_utc"))
+    hist=first_commit_exact_file(root,p,_git=_git);ct=parse(hist.get("commit_time_utc"))
     pit=hist.get("status")=="FOUND" and ct is not None and ct<=k
     return {"status":"CONTEXT_ONLY_PIT_VERIFIED" if pit else "CONTEXT_ONLY_PIT_UNVERIFIED",
         "path":p.relative_to(root).as_posix(),"source_hash":sha(p),"legal_availability_utc":z(availability),
@@ -171,15 +223,20 @@ def frow(r,k,meta):
 
 def build(root):
     rows=[]
-    for p,f,t,k in eligible(root):
-        hr,hp,hmeta=hourly_row(root,k);identity=str(f.get("compass_id"))+"|"+k.isoformat()
+    freezes=eligible(root)
+    breadth_index=_BreadthIndex(root) if freezes else None
+    git=_GitAnswers(root) if freezes else None
+    for p,f,t,k in freezes:
+        hr,hp,hmeta=hourly_row(root,k,_git=git);identity=str(f.get("compass_id"))+"|"+k.isoformat()
         rows.append({"feature_row_id":"TSUF-"+hashlib.sha256(identity.encode()).hexdigest()[:16],"compass_id":f.get("compass_id"),
             "warning_state":t.get("pullback_risk_state"),"warning_issued_at_utc":f.get("issued_at_utc"),"knowledge_timestamp":z(k),
             "source_freeze_path":p.relative_to(root).as_posix(),"source_freeze_hash":sha(p),
             "hourly_source_path":hp.relative_to(root).as_posix() if hp else None,"hourly_source_hash":sha(hp) if hp else None,
-            "features":frow(hr,k,hmeta),"breadth_context":breadth_context(root,k),
+            "features":frow(hr,k,hmeta),"breadth_context":breadth_context(root,k,_index=breadth_index,_git=git),
             "labels":{"A0":"BLOCKED_BINARY","A1":"BLOCKED_BINARY","A2":"UNKNOWN_CANONICAL","A3":"CONTINUOUS_ONLY","M1":"CONTINUOUS_PARTIAL","M2":"CONTINUOUS","M3":"ACTIVE_FAIL_CLOSED"},
             "outcome_joined":False,"scoring_eligible":False})
+    if breadth_index is not None:breadth_index.assert_unchanged()
+    if git is not None:git.assert_unchanged()
     return {"contract":CONTRACT,"integrity_revision":INTEGRITY_REVISION,"row_count":len(rows),"collection_only":True,
         "outcome_joined":False,"scoring_ready":False,"warning_is_sell":False,"live_exit_rule":"NONE","rows":rows}
 

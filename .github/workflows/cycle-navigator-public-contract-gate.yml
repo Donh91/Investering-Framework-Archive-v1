@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check pytest
-          python -m pytest -q tests/cycle_navigator/test_original_price_input_attestation.py tests/cycle_navigator/test_daily_path_recovery.py tests/cycle_navigator/test_late_daily_amendment.py tests/cycle_navigator/test_daily_price_journey.py tests/cycle_navigator/test_weekly_publication_resilience.py
+          python -m pytest -q tests/cycle_navigator/test_original_price_input_attestation.py tests/cycle_navigator/test_daily_path_recovery.py tests/cycle_navigator/test_late_daily_amendment.py tests/cycle_navigator/test_daily_price_journey.py tests/cycle_navigator/test_weekly_publication_resilience.py tests/cycle_navigator/test_publication_slot.py
 
       - name: Verify machine calibration lineage
         shell: bash
@@ -101,7 +101,11 @@ jobs:
           if machine.get('evaluation') != scorecard_evaluation:
               raise SystemExit('machine_evaluation_scorecard_mismatch')
           if int(scorecard.get('issue_scored') or 0) != int(machine.get('previous_issue_number') or 0):
-              raise SystemExit('scorecard_issue_lineage_mismatch')
+              # Lineage continues through the documented W53 non-issuance. Verify
+              # source hashes and self-calibration before the independent Pages check.
+              from scripts.cycle_navigator.validate_internal_precision import verified_w53_gap
+              if not verified_w53_gap(Path.cwd(), root.resolve(), pointer):
+                  raise SystemExit('scorecard_issue_lineage_mismatch')
           if int(scorecard.get('completed_iso_week') or 0) != int(pointer.get('completed_source_week') or 0):
               raise SystemExit('scorecard_completed_week_mismatch')
 
