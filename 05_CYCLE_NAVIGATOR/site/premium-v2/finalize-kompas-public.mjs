@@ -1,5 +1,5 @@
 /** Final public build step, called only after existing lineage receipt. */
-import {readFile,writeFile,copyFile,rename,unlink} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,rename,rm,unlink} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
@@ -18,17 +18,57 @@ export async function verifyKompasPublicBinding(dataDir){
  if(!raw.equals(Buffer.from(JSON.stringify(expected,null,2)+'\n')))throw Error('KOMPAS_PRO_FINAL_PROJECTION_MISMATCH');
  return p;
 }
+async function existing(file){
+ try{return await readFile(file)}
+ catch(e){if(e.code==='ENOENT')return null;throw e}
+}
+const unchanged=(actual,expected)=>actual===null?expected===null:expected!==null&&actual.equals(expected);
+
 export async function finalizeKompasPublic(dataDir,{nowMs=Date.now()}={}){
- const [a,b,c]=await Promise.all(names.map(n=>readFile(resolve(dataDir,n))));
- const p=buildKompasProPublic(a,b,c,{nowMs});
- const target=resolve(dataDir,'kompas-pro.v1.json'),temp=target+'.tmp';
+ // One cooperative finalizer per local bundle. Never take over another stage.
+ const stage=resolve(dataDir,'.kompas-pro.v1.stage');
+ try{await mkdir(stage)}
+ catch(e){if(e.code==='EEXIST')throw Error('KOMPAS_PRO_PUBLICATION_BUSY');throw e}
+ const installed=[];
  try{
-  await writeFile(temp,JSON.stringify(p,null,2)+'\n');
-  await copyFile(resolve(here,'kompas-pro.v1.schema.json'),resolve(dataDir,'kompas-pro.v1.schema.json'));
-  await rename(temp,target);
-  await verifyKompasPublicBinding(dataDir);
- }catch(e){await unlink(temp).catch(()=>{});throw e}
- return p;
+  const target=resolve(dataDir,'kompas-pro.v1.json'),schema=resolve(dataDir,'kompas-pro.v1.schema.json');
+  const previous=await existing(target),previousSchema=await existing(schema);
+  const inputs=()=>Promise.all(names.map(n=>readFile(resolve(dataDir,n))));
+  const pinned=await inputs();
+  const p=buildKompasProPublic(...pinned,{nowMs});
+  const body=Buffer.from(JSON.stringify(p,null,2)+'\n');
+  const schemaBytes=await readFile(resolve(here,'kompas-pro.v1.schema.json'));
+  const checkInputs=async()=>{
+   if(!(await inputs()).every((b,i)=>b.equals(pinned[i])))throw Error('KOMPAS_PRO_SOURCE_CHANGED');
+  };
+  async function install(file,prior,bytes){
+   const temp=resolve(stage,'candidate');
+   await writeFile(temp,bytes);
+   await checkInputs();
+   if(!unchanged(await existing(file),prior))throw Error('KOMPAS_PRO_TARGET_CHANGED');
+   await rename(temp,file);
+   installed.push({file,prior,bytes});
+  }
+  if(!unchanged(previousSchema,schemaBytes))await install(schema,previousSchema,schemaBytes);
+  await install(target,previous,body);
+  const verified=await verifyKompasPublicBinding(dataDir);
+  await checkInputs();
+  if(!body.equals(Buffer.from(JSON.stringify(verified,null,2)+'\n')))throw Error('KOMPAS_PRO_TARGET_CHANGED');
+  if(!unchanged(await existing(target),body)||!unchanged(await existing(schema),schemaBytes)){
+   throw Error('KOMPAS_PRO_TARGET_CHANGED');
+  }
+  return p;
+ }catch(error){
+  // Roll back only bytes we installed. A later external write belongs to its owner.
+  for(const {file,prior,bytes} of installed.reverse()){
+   const temp=resolve(stage,'previous');
+   if(prior!==null)await writeFile(temp,prior);
+   if(!unchanged(await existing(file),bytes))continue;
+   if(prior===null)await unlink(file);
+   else await rename(temp,file);
+  }
+  throw error;
+ }finally{await rm(stage,{recursive:true,force:true})}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const dataDir=process.argv[2];if(!dataDir)throw Error('DATA_DIR_REQUIRED');
