@@ -39,6 +39,26 @@ def candles():
 
 
 class Provider(unittest.TestCase):
+    def test_per_request_clock_is_bound_to_the_actual_response(self):
+        from unittest.mock import MagicMock
+
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        data = {"data": [[KEY, *BAR]], "continuation": None}
+        raw = json.dumps({"result": data}).encode()
+        response.read.return_value = raw
+        reads = {}
+        with patch.object(s.urllib.request, "build_opener", return_value=opener):
+            for asset in s.CN.ASSETS:
+                self.assertEqual(s.tape(asset, AT, reads), TAPES[asset])
+        self.assertEqual(opener.open.call_count, 2)
+        for asset in s.CN.ASSETS:
+            receipt = reads[asset]
+            self.assertLessEqual(s.utc(receipt["request_started_utc"]), s.utc(receipt["body_read_utc"]))
+            self.assertEqual(receipt["sha256"], s.LIVE.K.sha256_bytes(raw))
+        self.assertLessEqual(s.utc(reads["BTC"]["body_read_utc"]), s.utc(reads["ETH"]["request_started_utc"]))
+
     def test_strict_closed_bars(self):
         row = [KEY, *BAR]
         result = {"data": [row], "continuation": None}
@@ -456,3 +476,108 @@ class SkewCoverage(unittest.TestCase):
         ]:
             with patch.dict(receipt, {field: value}):
                 self.assertEqual(self.project()["status"], "UNKNOWN")
+
+    # Exercise the prospective output separately from the original nearest-tenor panel.
+    def freeze(self, *, now=None, tapes=None, market=None, completed=None, registry=None):
+        now = now or self.t0 + H
+        anchor = self.t0.replace(hour=0) + s.DAY
+        closed = now.replace(minute=0, second=0, microsecond=0) - H
+        key = str(int((anchor - 169 * H).timestamp()) * 1000)
+        if tapes is None:
+            tapes = {a: {key: BAR} for a in s.CN.ASSETS}
+        if market is None:
+            market = {closed + (c - CLOSE): dict(v, source_window_end_utc=s.iso(closed + (c - CLOSE)))
+                      for c, v in candles().items()}
+        if registry is None:
+            registry = (Path(rolling.__file__).resolve().parents[2] / s.LIVE.REGISTRY).read_text()
+        self.project(age=now - self.t0)
+        with patch.object(s.audit.a, "_git", return_value="b" * 40), patch.object(
+            s, "endpoint", side_effect=AssertionError("no extra request")
+        ):
+            reads = {a: {"request_started_utc": now.isoformat(),
+                         "body_read_utc": now.isoformat(), "sha256": "c" * 64}
+                     for a in s.CN.ASSETS}
+            return s.freeze_seven(now, market, tapes, completed or now, registry, reads)
+
+    def test_locked_terms_and_original_registration(self):
+        registry = (Path(rolling.__file__).resolve().parents[2] / s.LIVE.REGISTRY).read_text()
+        old = registry.split(s.SEVEN_TITLE)[0]
+        s.registration(registry)
+        self.assertEqual(s.LIVE.validate_registry_text(old), s.LIVE.validate_registry_text(registry))
+        result = self.freeze()
+        self.assertEqual(result["issue_hour_utc"], "2026-12-02T00:00:00Z")
+        self.assertEqual(result["target_end_utc"], "2026-12-09T00:00:00Z")
+        self.assertEqual(result["lag_close_utc"], "2026-11-25T00:00:00Z")
+        self.assertEqual(result["decision"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(result["options"]["offset_hours"], [-40, 8])
+        for a in s.CN.ASSETS:
+            self.assertAlmostEqual(result["controls"][a]["DVOL_lag7"], .44 * (168/8760)**.5)
+            self.assertGreater(result["controls"][a]["RV30"], 0)
+            self.assertAlmostEqual(result["options"]["q"][a],
+                                   ((.582**2 + .53**2) / 2 * 168/8760)**.5)
+        for key in ("put_90m_mark_iv", "expiries_1_to_60d", "interval_score", "close_price"):
+            self.assertNotIn(key, json.dumps(result))
+        for bad in (old, registry + registry, registry.replace("≥2%", "≥1%")):
+            with self.assertRaises(ValueError):
+                self.freeze(registry=bad)
+
+    def test_total_variance_not_mean_iv(self):
+        with patch.dict(self.btc["expiries_1_to_60d"][0],
+                        {"put_90m_mark_iv": 90, "call_110m_mark_iv": 60,
+                         "moneyness_skew_points": 30}):
+            x = self.freeze()["options"]
+        self.assertAlmostEqual(x["q"]["BTC"] ** 2,
+                               (8/48 * 128 * (.582**2 + .53**2)/2
+                                + 40/48 * 176 * (.90**2 + .60**2)/2) / 8760)
+
+    def test_no_farther_pair_no_extrapolation_no_cross_asset_substitution(self):
+        legs = self.btc["expiries_1_to_60d"]
+        legs.append(self.leg("BTC", 5))
+        self.doc["lane2b_moneyness_skew"]["ETH"]["expiries_1_to_60d"].append(self.leg("ETH", 5))
+        with patch.dict(legs[1], {"call_110m_actual_moneyness": 1.12001}):
+            self.assertEqual(self.freeze()["options"]["status"], "ABSTAIN_LEGS")
+        self.btc["expiries_1_to_60d"] = [legs[0]]
+        self.assertEqual(self.freeze()["options"]["status"], "ABSTAIN_BRACKET")
+        self.btc["expiries_1_to_60d"] = legs[1:]
+        self.assertEqual(self.freeze()["options"]["status"], "ABSTAIN_DISTANCE")
+        for a, entry in self.doc["lane2b_moneyness_skew"].items():
+            entry["expiries_1_to_60d"] = [self.leg(a, d) for d in (1, 8)]
+        self.assertEqual(self.freeze()["options"]["offset_hours"], [-160, 8])
+
+    def test_missing_lag_and_rv_do_not_select_another_sample(self):
+        key = str(int((self.t0.replace(hour=0) + s.DAY - 168 * H).timestamp()) * 1000)
+        x = self.freeze(tapes={"BTC": {key: BAR}, "ETH": {}}, market={})
+        for a in s.CN.ASSETS:
+            self.assertEqual(x["controls"][a], {"DVOL_lag7": None, "RV30": None})
+        self.assertEqual(x["options"]["status"], "FROZEN")
+        self.assertEqual(self.freeze(now=self.t0 + 17 * H)["options"]["status"], "ABSTAIN_AGE")
+        with self.assertRaises(ValueError):
+            self.freeze(completed=self.t0.replace(hour=0) + s.DAY)
+        with self.assertRaises(ValueError):
+            self.freeze(completed=self.t0)
+
+    def test_existing_writer_isolates_the_freeze_and_reuses_both_tapes(self):
+        from contextlib import ExitStack
+
+        root = Path(rolling.__file__).resolve().parents[2]
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(s, "ROOT", root))
+            stack.enter_context(patch.object(s.audit.rolling, "load_market",
+                                             return_value=(candles(), [], {})))
+            for name in ("retrospective", "weekly", "inventory", "recovery_coverage",
+                         "radar", "rebound", "skew_health"):
+                stack.enter_context(patch.object(s, name, return_value={"original": name}))
+            stack.enter_context(patch.object(s, "history", return_value=([], {})))
+            tape = stack.enter_context(patch.object(s, "tape", side_effect=lambda a, *_: TAPES[a]))
+            freeze = stack.enter_context(patch.object(s, "freeze_seven", side_effect=ValueError()))
+            out = s.run(AT)
+            self.assertEqual(tape.call_count, 2)
+            self.assertEqual(freeze.call_args.args[2], TAPES)
+            self.assertEqual(out["seven_day_width"]["status"], "UNKNOWN")
+            self.assertEqual(out["public_moneyness_skew"], {"original": "skew_health"})
+            self.assertEqual(out["t14"], {"original": "retrospective"})
+            self.assertEqual(out["radar"], {"original": "radar"})
+            self.assertFalse(out["promotion"] or out["trading"])
+            for a in s.CN.ASSETS:
+                self.assertEqual(out["fingerprints"][a],
+                                 s.fingerprints(AT, a, s.inputs(AT, a, candles(), TAPES)))
