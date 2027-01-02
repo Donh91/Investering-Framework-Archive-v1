@@ -698,3 +698,95 @@ def public_summary(root: Path, now: dt.datetime) -> dict:
         all=total,
         by_asset={asset: aggregate([x for x in entries if x[1] == asset], now) for asset in K.ASSETS})
     return doc
+
+
+def _historical_projection(iso_week: str, monday: dt.datetime, now: dt.datetime,
+                           memory_rows: list[dict], score_rows: list[dict],
+                           eligible_from: dt.datetime, series: dict) -> dict:
+    """Pure presentation of an already verified issuing-week ledger; no scoring or writes."""
+    rows = [r for r in memory_rows if utc(r["issued_at_utc"]) <= now]
+    visible = {r["row_sha256"] for r in rows}
+    evaluated = {}
+    entries = []
+    for row in score_rows:
+        key = row["snapshot"]["row_sha256"]
+        if key not in visible or utc(row["scored_at_utc"]) > now:
+            continue
+        end = row["target_end_utc"]
+        for asset, entry in row["assets"].items():
+            evaluated[(key, end, asset)] = entry["status"]
+            entries.append((end, asset, entry))
+    states: Counter = Counter()
+    assets = {}
+    latest_end = max((utc(end) for row in rows for end in target_ends(row)), default=monday)
+    cutoff = min(now, latest_end)
+    for asset in K.ASSETS:
+        snapshots = []
+        for row in rows:
+            if asset not in row["assets"]:
+                continue
+            issued = utc(row["issued_at_utc"])
+            source = row["assets"][asset]
+            days = []
+            for day in source["days"]:
+                end = day["end_utc"]
+                if issued < eligible_from:
+                    state = "PRE_REGISTRATION_NOT_SCORED"
+                elif issued >= utc(end):
+                    state = "NOT_ELIGIBLE_LATE_ISSUE"
+                else:
+                    state = evaluated.get((row["row_sha256"], end, asset))
+                    if state is None:
+                        state = "FUTURE" if utc(end) > now else "PENDING"
+                states[state] += 1
+                days.append([end, day["centre"], day["lo"], day["hi"], state])
+            snapshots.append({"snapshot_id": row["row_sha256"], "issue_hour_utc": row["issue_hour_utc"],
+                              "issued_at_utc": row["issued_at_utc"], "line": row["line"],
+                              "p0": source["p0"], "days": days})
+        actual = [[K.iso(t), c] for t, c in series.get(asset, []) if monday <= t <= cutoff]
+        assets[asset] = {"quote": K.QUOTE, "actual": actual, "snapshots": snapshots}
+    return {
+        "contract": "KOMPAS_LIVE_HISTORICAL_WEEK_PROJECTION_v1",
+        "status": "OK" if rows else "EMPTY",
+        "generated_at_utc": K.iso(now),
+        "week": {"iso_week": iso_week, "start_utc": K.iso(monday),
+                 "end_utc": K.iso(monday + 7 * K.DAY), "target_through_utc": K.iso(latest_end)},
+        "memory": {"snapshots": len(rows),
+                   "head_row_sha256": rows[-1]["row_sha256"] if rows else None},
+        "target_asset_snapshot_status_counts": dict(sorted(states.items())),
+        "score": {"test_id": TEST_ID, "label": LABEL, "claim_allowed": False,
+                  "scope": "ISSUANCE_WEEK_ONLY_MAY_INCLUDE_LATER_TARGET_WEEKS",
+                  "all": aggregate(entries, now),
+                  "by_asset": {a: aggregate([x for x in entries if x[1] == a], now) for a in K.ASSETS}},
+        "actual_overlay": {"status": "EX_POST_OBSERVATION_CLOCK_ONLY",
+                           "first_known_proven": False,
+                           "as_of_source_availability_proven": False},
+        "assets": assets,
+        "authority": {**AUTHORITY, "site_synthesis": False},
+    }
+
+
+def historical_week_document(root: Path, now: dt.datetime, year: int, week: int) -> dict:
+    """Read-only archive for one issuing week; current week_document is unchanged."""
+    if type(year) is not int or type(week) is not int or now.utcoffset() is None:
+        raise CalibrationRejected("HISTORY_WEEK_OR_CLOCK")
+    try:
+        monday = dt.datetime.fromisocalendar(year, week, 1).replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        raise CalibrationRejected("HISTORY_WEEK_OR_CLOCK") from None
+    if monday > now:
+        raise CalibrationRejected("HISTORY_FUTURE_WEEK")
+    root = Path(root)
+    floor = read_floor(root)
+    if floor is None:
+        raise CalibrationRejected("HISTORY_REGISTRATION_FLOOR_MISSING")
+    eligible_from = utc(floor["eligible_from_utc"])
+    iso_week, memory_rows = read_memory(root, monday)
+    scores = read_scores(score_path(root, monday), iso_week, memory_rows, eligible_from)
+    for claim in read_settlement(root):
+        if claim["iso_week"] == iso_week:
+            verify_settlement_claim(claim, memory_rows, scores, eligible_from)
+    visible = [r for r in memory_rows if utc(r["issued_at_utc"]) <= now]
+    end = max((utc(d) for row in visible for d in target_ends(row)), default=monday)
+    series, _ = K.load_hourly(root, monday - 2 * K.HOUR, min(now, end))
+    return _historical_projection(iso_week, monday, now, memory_rows, scores, eligible_from, series)
