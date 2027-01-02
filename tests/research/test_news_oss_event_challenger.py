@@ -5,6 +5,7 @@ from scripts.research.news_oss_event_challenger import (
     canonical_article_url,
     first_known_source_census,
     relation,
+    review_event_versions,
 )
 
 
@@ -144,6 +145,85 @@ class NewsOssEventChallengerTests(unittest.TestCase):
         self.assertEqual(r["authority"], "SHADOW_COMPARISON_ONLY")
         self.assertEqual(r["eligible_reports"], 0)
         self.assertTrue(r["no_truth_or_compass_promotion"])
+
+
+class NewsMaterialVersionTests(unittest.TestCase):
+    def item(self, **kw):
+        base = source(event_id="release-1", material_revision=1, change_type="ISSUE",
+                      material_sha256="a"*64, url="https://issuer.example/notice")
+        return {**base, **kw}
+
+    def revision(self, **kw):
+        return {**self.item(), "material_revision": 2, "change_type": "CORRECTION",
+                "material_sha256": "b"*64, "supersedes_sha256": "a"*64,
+                "retrieval_end_utc": "2026-11-04T10:18:00Z", **kw}
+
+    def review(self, *rows):
+        result = review_event_versions(list(rows), "release-1", CUTOFF)
+        self.assertTrue(result["no_truth_or_compass_promotion"])
+        self.assertEqual(result["authority"], "SHADOW_COMPARISON_ONLY")
+        return result
+
+    def test_syndication_and_html_refresh_do_not_multiply_origins(self):
+        r = self.review(self.item(), self.item(url="https://press.example/other",
+                        independent_publisher_group="OFFICIAL-SEC", raw_sha256="d"*64))
+        self.assertEqual((r["active_origin_count"], r["repeated_reports"]), (1, 1))
+
+    def test_correction_same_url_replaces_fact_independent_of_order(self):
+        other = self.item(independent_publisher_group="wire", material_sha256="b"*64)
+        rows = (self.item(), self.revision(), other)
+        r = self.review(*rows)
+        self.assertEqual(r, self.review(*reversed(rows)))
+        self.assertEqual((r["active_origin_count"], r["distinct_active_facts"]), (2, 1))
+        self.assertFalse(r["needs_review"])
+
+    def test_differing_estimates_require_review(self):
+        r = self.review(self.item(), self.item(independent_publisher_group="wire",
+                                             material_sha256="b"*64))
+        self.assertEqual(r["distinct_active_facts"], 2)
+        self.assertTrue(r["needs_review"])
+
+    def test_late_withdrawal_cannot_rewrite_prior_cutoff(self):
+        r = self.review(self.item(), self.revision(change_type="WITHDRAWAL",
+                        retrieval_end_utc="2026-11-04T10:21:00Z"))
+        self.assertEqual(r["active_origin_count"], 1)
+        self.assertEqual(r["excluded_by_reason"], {"post_cutoff_first_known": 1})
+        self.assertFalse(r["needs_review"])
+        r = self.review(self.item(), self.revision(change_type="WITHDRAWAL"))
+        self.assertEqual((r["active_origin_count"], r["withdrawn_origins"]), (0, 1))
+
+    def test_no_resurrection_after_withdrawal(self):
+        r = self.review(self.item(), self.revision(change_type="WITHDRAWAL"),
+                        self.revision(material_revision=3, supersedes_sha256="b"*64,
+                                      material_sha256="c"*64))
+        self.assertEqual((r["active_origin_count"], r["conflicted_origins"]), (0, 1))
+
+    def test_forks_and_repeats_are_permutation_invariant(self):
+        rows = [self.item(), self.item(material_sha256="b"*64), self.item()]
+        r = self.review(*rows)
+        self.assertEqual(r, self.review(rows[1], rows[0], rows[2]))
+        self.assertEqual((r["active_origin_count"], r["conflicted_origins"]), (0, 1))
+        self.assertEqual(r["repeated_reports"], 1)
+
+    def test_defective_revision_quarantines_only_its_origin(self):
+        for bad in (self.item(material_sha256="b"*64), self.item(material_revision=True),
+                    self.item(material_sha256=None), self.revision(material_revision=3),
+                    self.revision(material_sha256="a"*64), self.revision(change_type="PLEDGE"),
+                    self.revision(supersedes_sha256="c"*64),
+                    self.revision(retrieval_end_utc="2026-11-04T10:16:02Z")):
+            with self.subTest(bad=bad):
+                r = self.review(self.item(), bad, self.item(independent_publisher_group="wire"))
+                self.assertEqual((r["active_origin_count"], r["conflicted_origins"]), (1, 1))
+                self.assertTrue(r["needs_review"])
+
+    def test_event_and_original_evidence_gates_still_bind(self):
+        r = self.review(self.item(event_id="other"), self.item(first_known_utc=None),
+                        self.item(source_role="SOCIAL"), self.item(independent_publisher_group=None))
+        self.assertEqual(r["active_origin_count"], 0)
+        self.assertEqual(sum(r["excluded_by_reason"].values()), 4)
+        self.assertTrue(r["needs_review"])
+        with self.assertRaises(ValueError):
+            review_event_versions([], "", CUTOFF)
 
 
 # Reuse the already-authorized Data Architecture Gate test entrypoint for the
