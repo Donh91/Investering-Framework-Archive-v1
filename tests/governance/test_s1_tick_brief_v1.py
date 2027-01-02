@@ -1240,6 +1240,44 @@ class CollectReplay(unittest.TestCase):
             iso.derive, iso.lane_classification, B.git, B.read_graph, B.fetch_commits, B.changed_between, B.on_main = saved
         return snap, fake, seen
 
+    def test_read_budget_telemetry_preserves_collect_and_render(self):
+        real_collect = B.collect
+        receipts, traces = [], []
+
+        def configure(fake):
+            fake.budget = B.MAX_API_CALLS
+            trace = []
+            traces.append(trace)
+            for name in ("get", "pages", "text", "graphql"):
+                real = getattr(fake, name)
+                def record(*args, _name=name, _real=real, **kwargs):
+                    trace.append((_name, copy.deepcopy(args), copy.deepcopy(kwargs)))
+                    return _real(*args, **kwargs)
+                setattr(fake, name, record)
+
+        def audited(gh, *args, **kwargs):
+            meter = B.ReadBudgetTelemetry(gh)
+            snap = real_collect(gh, *args, **kwargs, read_meter=meter)
+            receipts.append(meter.finish(True))
+            return snap
+
+        plain, fake_plain, git_plain = self.run_collect(configure)
+        with patch.object(B, "collect", side_effect=audited):
+            measured, fake_measured, git_measured = self.run_collect(configure)
+        self.assertEqual(traces[0], traces[1])
+        self.assertEqual((fake_plain.calls, git_plain), (fake_measured.calls, git_measured))
+        self.assertEqual(len(receipts), 1)
+        receipt = receipts[0]
+        self.assertEqual(sum(receipt["phase_reservations"].values()), fake_measured.calls)
+        self.assertEqual(receipt["reservation_delta"], fake_measured.calls)
+        self.assertEqual(sum(receipt["phase_over_cap"].values()), 0)
+        # Exclude only the actual wall-clock fields, not any decision or evidence.
+        for snap in (plain, measured):
+            snap["timing"] = {}
+            snap["ledger_read_at"] = ts(0)
+        self.assertEqual(plain, measured)
+        self.assertEqual(B.render(B.build_brief(plain)), B.render(B.build_brief(measured)))
+
     def test_replay_builds_a_complete_brief_from_this_checkout(self):
         snap, fake, seen = self.run_collect()
         self.assertEqual(snap["errors"], [])
@@ -3043,6 +3081,28 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         finally:
             B.urllib.request.urlopen, B.time.sleep = saved
 
+    def assert_default_build_budget(self, source):
+        import ast
+        tree = ast.parse(source)
+        main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+        build = next(n for n in ast.walk(main) if isinstance(n, ast.If)
+                     and ast.unparse(n.test) == "mode == 'build'")
+        calls = [n for n in ast.walk(build) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
+        clients = [n for n in calls if n.func.id == "GitHub"]
+        self.assertEqual(len(clients), 1)
+        client = clients[0]
+        self.assertEqual([ast.unparse(a) for a in client.args], ["token"])
+        self.assertEqual([(k.arg, ast.unparse(k.value)) for k in client.keywords],
+                         [("protection_token", "protection_token")])
+        gh_assignments = [n for n in ast.walk(build) if isinstance(n, ast.Assign)
+                          and any(ast.unparse(t) == "gh" for t in n.targets)]
+        self.assertEqual(len(gh_assignments), 1)
+        self.assertIs(gh_assignments[0].value, client)
+        self.assertEqual([ast.unparse(t) for t in gh_assignments[0].targets], ["gh"])
+        collects = [n for n in calls if n.func.id == "collect"]
+        self.assertEqual(len(collects), 1)
+        self.assertEqual(ast.unparse(collects[0].args[0]), "gh")
+
     def test_the_cap_is_hard_and_one_build_an_hour_fits_the_shared_quota(self):
         self.assertEqual(B.MAX_API_CALLS, 300)
         self.assertLessEqual(B.MAX_API_CALLS, 1000 // 3)             # one build (plus one fallback at most) leaves two thirds to the other workflows
@@ -3056,7 +3116,13 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         with self.assertRaises(B.ApiBudget):
             gh.text("actions/jobs/1/logs")
         source = (ROOT / "scripts/governance/s1_tick_brief_v1.py").read_text(encoding="utf-8")
-        self.assertIn("gh = GitHub(token, protection_token=protection_token)\n        snap = collect(", source)         # the build uses the default cap
+        self.assert_default_build_budget(source)
+        for old, new in (("gh = GitHub(token, protection_token=protection_token)",
+                          "gh = GitHub(token, protection_token=protection_token, budget=700)"),
+                         ("snap = collect(gh,", "snap = collect(other,")):
+            self.assertEqual(source.count(old), 1)
+            with self.assertRaises(AssertionError):
+                self.assert_default_build_budget(source.replace(old, new, 1))
         self.assertNotIn("budget=700", source)
 
     def test_a_build_that_hits_the_cap_is_incomplete_with_that_reason(self):
@@ -3127,6 +3193,125 @@ class ApiBudgetAndRateLimits(unittest.TestCase):
         gh = B.GitHub("t")
         self.with_urlopen([urllib.error.URLError("reset"), None], lambda: gh.get("x"))
         self.assertEqual(gh.calls, 2)
+
+    def test_read_budget_telemetry_separates_rejected_retry(self):
+        gh = B.GitHub("dummy-secret")
+        gh.calls = B.MAX_API_CALLS - 1
+        meter = B.ReadBudgetTelemetry(gh)
+        meter.mark("identity")
+        result, calls, sleeps = self.with_urlopen([self.http_error(429, {"Retry-After": "1"}), None],
+                                                 lambda: gh.get("x"))
+        self.assertIsInstance(result, B.ApiBudget)
+        self.assertEqual((calls, sleeps, gh.calls), (["GET"], [1], B.MAX_API_CALLS + 1))
+        doc = meter.finish(False)
+        self.assertEqual(doc["reservation_delta"], 2)
+        self.assertEqual(doc["phase_reservations"], {"setup": 0, "identity": 2})
+        self.assertEqual(doc["phase_over_cap"], {"setup": 0, "identity": 1})
+        self.assertIs(doc["collect_returned"], False)
+
+    def test_read_budget_telemetry_phase_and_cache_counts_do_not_leak_keys(self):
+        gh = B.GitHub("dummy-secret")
+        meter = B.ReadBudgetTelemetry(gh)
+        meter.mark("identity")
+        gh.calls += 2
+        meter.mark("c1b")
+        meter.tree("a" * 40, False)
+        gh.calls += 1
+        meter.tree("a" * 40, True)
+        meter.tree("b" * 40, False)
+        gh.calls += 1
+        meter.tree("https://invalid.invalid/dummy-secret", False)
+        # A cache miss lookup may be rejected by the local C1b cap before any reservation.
+        meter.tree("c" * 40, False)
+        meter.mark("pr_depth")
+        gh.calls += 297
+        doc = meter.finish(False)
+        self.assertEqual(doc["phase_reservations"], {"setup": 0, "identity": 2, "c1b": 2, "pr_depth": 297})
+        self.assertEqual(doc["reservation_delta"], 301)
+        self.assertEqual(sum(doc["phase_reservations"].values()), 301)
+        self.assertEqual(sum(doc["phase_over_cap"].values()), 1)
+        self.assertEqual(doc["phase_over_cap"]["pr_depth"], 1)
+        self.assertEqual((doc["c1b_tree_cache_hit_lookups"], doc["c1b_tree_cache_miss_lookups"],
+                          doc["c1b_tree_unknown_lookups"]), (1, 3, 1))
+        encoded = json.dumps(doc)
+        for secret in ("dummy-secret", "https://", "a" * 40, "b" * 40, "c" * 40):
+            self.assertNotIn(secret, encoded)
+
+    def test_read_budget_telemetry_reports_collection_exception_without_payload(self):
+        failure = RuntimeError("https://invalid.invalid/dummy-secret")
+        env = {"GITHUB_REPOSITORY": B.REPO, "GITHUB_RUN_ID": "555",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "schedule",
+               "GITHUB_TOKEN": "dummy-secret", "S1_PROTECTION_READ_TOKEN": "dummy-protection"}
+
+        def fail(gh, *_args, read_meter):
+            read_meter.mark("identity")
+            gh.calls = 2
+            read_meter.mark("pr_depth")
+            gh.calls = B.MAX_API_CALLS + 1
+            raise failure
+
+        with patch.dict(B.os.environ, env, clear=True), patch.object(B, "token_git_env"), \
+                patch.object(B, "GIT_ENV", None), \
+                patch.object(B, "collect", side_effect=fail), patch.object(B, "build_brief") as build, \
+                patch("builtins.print") as printed:
+            with self.assertRaises(RuntimeError) as raised:
+                B.main(["script", "build", "main", "head", "unused"])
+        self.assertIs(raised.exception, failure)
+        build.assert_not_called()
+        printed.assert_called_once()
+        (line,) = printed.call_args.args
+        self.assertTrue(line.startswith("S1_READ_BUDGET_TELEMETRY_V1 "))
+        doc = json.loads(line.split(" ", 1)[1])
+        self.assertIs(doc["collect_returned"], False)
+        self.assertEqual(doc["reservation_delta"], B.MAX_API_CALLS + 1)
+        self.assertEqual(doc["phase_over_cap"]["pr_depth"], 1)
+        for secret in ("dummy-secret", "dummy-protection", "https://"):
+            self.assertNotIn(secret, line)
+
+    def test_read_budget_telemetry_output_failure_does_not_change_build(self):
+        env = {"GITHUB_REPOSITORY": B.REPO, "GITHUB_RUN_ID": "555",
+               "GITHUB_RUN_ATTEMPT": "1", "GITHUB_EVENT_NAME": "schedule"}
+        for output_error in (BrokenPipeError, OSError, ValueError):
+            for collect_fails in (False, True):
+                with self.subTest(output_error=output_error.__name__, collect_fails=collect_fails):
+                    failure = RuntimeError("original collect failure")
+                    diagnostic = []
+                    prior_logs = []
+
+                    def collect(gh, *_args, read_meter):
+                        read_meter.mark("identity")
+                        gh.calls = 2
+                        if collect_fails:
+                            raise failure
+                        return {"c1b": {}, "contract": {}}
+
+                    def printing(line):
+                        if line.startswith("S1_READ_BUDGET_TELEMETRY_V1 "):
+                            diagnostic.append(line)
+                            raise output_error("diagnostic unavailable")
+                        prior_logs.append(line)
+
+                    brief = {"main": "a" * 40, "prs": [], "next": [], "complete": True}
+                    with patch.dict(B.os.environ, env, clear=True), patch.object(B, "token_git_env"), \
+                            patch.object(B, "GIT_ENV", None), \
+                            patch.object(B, "collect", side_effect=collect), patch.object(B, "Path") as path, \
+                            patch.object(B, "build_brief", return_value=brief) as build, patch.object(B, "log_decision"), \
+                            patch.object(B, "with_root_verdict_shadow", side_effect=lambda b, **_: b), \
+                            patch.object(B, "render_issue", return_value=("same-body", None)), \
+                            patch.object(B.decision_v1, "parse_decision", return_value={}), \
+                            patch("builtins.print", side_effect=printing):
+                        if collect_fails:
+                            with self.assertRaises(RuntimeError) as raised:
+                                B.main(["script", "build", "main", "head", "unused"])
+                            self.assertIs(raised.exception, failure)
+                            build.assert_not_called()
+                            path.return_value.write_text.assert_not_called()
+                        else:
+                            self.assertEqual(B.main(["script", "build", "main", "head", "unused"]), 0)
+                            self.assertEqual(brief["api_calls"], 2)
+                            path.return_value.write_text.assert_called_once_with("same-body", encoding="utf-8")
+                            self.assertEqual(len(prior_logs), 2)
+                    self.assertEqual(len(diagnostic), 1)
 
     def test_a_secondary_rate_limit_is_recognised_by_its_body(self):
         def err(code, body, headers=None):
