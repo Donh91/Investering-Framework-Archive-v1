@@ -19,7 +19,9 @@ label{font-weight:700;font-size:14px}select{font:inherit;background:#fff;color:#
 .legend .forecast::before{border-top:3px dashed #2662df}
 .legend .boundary::before{border-top:2px dotted #8c98a8}
 #scroll{width:100%;overflow-x:auto;overscroll-behavior-x:contain;touch-action:pan-x pan-y;border:1px solid #eef1f5;border-radius:14px;margin-top:18px;background:linear-gradient(#fff,#fafdff)}
-#plot{display:block;height:440px;max-height:62vh;min-height:310px}#notice{font-size:13px;color:#596a7e;line-height:1.5;margin:12px 0}
+/* At mobile height the 440-unit viewBox scales down. Let its width shrink
+   with it so the right scroll edge ends on the last week, not a blank gutter. */
+#plot{display:block;width:auto;min-width:100%;height:440px;max-height:62vh;min-height:310px}#notice{font-size:13px;color:#596a7e;line-height:1.5;margin:12px 0}
 .metrics{display:flex;gap:12px;flex-wrap:wrap}.metric{flex:1;min-width:150px;padding:14px;border:1px solid #e1e6ef;border-radius:12px}.metric b{display:block;font-size:22px}.metric small{color:#627389}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;border-bottom:1px solid #e5ebf2;padding:12px 8px}th{color:#526279}tr:last-child td{border:0}.scrolltable{overflow-x:auto}
 .note{color:#64748b;font-size:12px;line-height:1.6}.warn{color:#9b5120}

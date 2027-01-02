@@ -10,6 +10,8 @@
  * (navigator-app src/i18n/proof.ts, Danish dictionary) so the two pages never disagree.
  */
 
+import {comparisonHold, scoreHold, unscoredLabel} from '../premium-v2/proof/score-disposition.mjs';
+
 /** Verbatim from Navigator's Danish dictionary. proof.test.mjs pins these strings. */
 export const NAVIGATOR_COPY = Object.freeze({
   title: 'Holdt prognosen?',
@@ -150,7 +152,11 @@ function sourceList(items) {
 /* ----- 1. completed weeks ----- */
 
 function weekOverview(weeks) {
-  const body = weeks.map(w => '<tr data-issue="' + w.public_issue_number + '">' +
+  const body = weeks.map(w => w.score_hold
+    ? '<tr id="cn-' + w.public_issue_number + '" data-issue="' + w.public_issue_number + '" data-state="unscored">' +
+      '<th scope="row">CN #' + w.public_issue_number + '<span class="sub">' + esc(daWeek(w.forecast_week)) + '</span></th>' +
+      '<td colspan="4" class="muted">' + esc(unscoredLabel(w.score_hold)) + '</td></tr>'
+    : '<tr data-issue="' + w.public_issue_number + '">' +
     '<th scope="row"><a href="#cn-' + w.public_issue_number + '">CN #' + w.public_issue_number + '</a><span class="sub">' + esc(daWeek(w.forecast_week)) + '</span></th>' +
     '<td class="bar-cell"><span class="bar" aria-hidden="true"><span style="width:' + w.price_range_score.toFixed(2) + '%"></span></span></td>' +
     '<td class="num strong" data-figure="price-range">' + score2(w.price_range_score) + '</td>' +
@@ -212,11 +218,23 @@ function completedWeeks(block, open) {
   const head = '<section class="card" id="uger" aria-labelledby="uger-h"><div class="card-head"><h2 id="uger-h">Afsluttede uger</h2>' +
     uncalibrated('En formelscore, ikke en kalibreret sandsynlighed') + '</div>';
   // If the weekly pipeline stalls, the open week can end before it is scored: say so instead of "not finished".
-  const openNote = !open ? '' : '<p class="muted" data-open-week="' + (open.week_ended ? 'ended-unscored' : 'running') + '">Den åbne uge, CN #' + open.public_issue_number + ' · ' + esc(daWeek(open.forecast_week)) +
-    (open.week_ended ? ', er afsluttet, men endnu ikke scoret, og er ikke med.</p>' : ', er ikke med: den er ikke afsluttet og ikke scoret.</p>');
-  if (block.state === 'EMPTY') return head + '<p class="unavailable" role="note" data-state="empty"><strong>Ingen afsluttede uger med Price Range-score endnu.</strong> Der vises ingen tal, før en uge er afsluttet og scoret.</p>' + openNote + '</section>';
+  const openHold = open && (open.score_hold || scoreHold(open));
+  const openNote = !open ? '' : '<p class="muted" id="cn-' + open.public_issue_number + '" data-open-week="' +
+    (openHold ? 'excluded' : open.week_ended ? 'ended-unscored' : 'running') + '">CN #' + open.public_issue_number + ' · ' +
+    esc(daWeek(open.forecast_week)) + ' · ' + esc(unscoredLabel(openHold)) +
+    (openHold ? '' : open.week_ended ? '. Ugen er afsluttet.' : '. Ugen er i gang.') + '</p>';
+  const slots = [...(block.fault_slots || [])];
+  for (const w of block.withheld || []) {
+    if (!slots.some(s => s.public_issue_number === w.public_issue_number || s.forecast_week === w.forecast_week)) slots.push(w);
+  }
+  if (block.state === 'EMPTY') return head + '<p class="unavailable" role="note" data-state="empty"><strong>Ingen afsluttede uger med Price Range-score endnu.</strong> Der vises ingen tal, før en uge er afsluttet og scoret.</p>' +
+    openNote + (slots.length ? weekOverview(slots) : '') + '</section>';
   if (block.state !== 'OK') return head + unavailable(block, 'afsluttede uger') + '</section>';
-  const weeks = block.weeks, issues = weeks.map(w => w.public_issue_number).sort((a, b) => a - b);
+  const weeks = block.weeks.filter(w => !scoreHold(w)), issues = weeks.map(w => w.public_issue_number).sort((a, b) => a - b);
+  for (const w of block.weeks) {
+    if (!slots.some(s => s.public_issue_number === w.public_issue_number)) slots.push({...w, score_hold: scoreHold(w)});
+  }
+  slots.sort((a, b) => b.public_issue_number - a.public_issue_number);
   const notes = [];
   const legacy = block.excluded.no_price_range_score;
   if (legacy.length) notes.push(legacy.length + (legacy.length === 1 ? ' ældre udgave' : ' ældre udgaver') + ' (' + issueRange([...legacy].sort((a, b) => a - b)) + ') har ingen Price Range-score i kilden og vises ikke.');
@@ -225,10 +243,10 @@ function completedWeeks(block, open) {
     '<p class="lead"><strong data-figure="weeks-n">' + weeks.length + (weeks.length === 1 ? ' afsluttet uge' : ' afsluttede uger') + '</strong> med ' + esc(C.priceRange) + ' (' + esc(issueRange(issues)) + '). ' +
     'Scoren er en formelscore, ' + esc(C.scale) + '. Der vises ingen samlet score på tværs af uger.</p>' +
     (weeks.length < 4 ? '<p class="muted">Kort historik: ' + weeks.length + (weeks.length === 1 ? ' uge' : ' uger') + ' er for lidt til at se et mønster.</p>' : '') +
-    openNote + weekOverview(weeks) +
+    openNote + weekOverview(slots) +
     '<h3>Uge for uge: holdt og ramte ikke</h3><div class="weeks-list">' + weeks.map((w, i) => weekDetail(w, i === 0)).join('') + '</div>' +
     (notes.length ? '<ul class="notes">' + notes.map(n => '<li>' + esc(n) + '</li>').join('') + '</ul>' : '') +
-    sourceLine(['offentlige scorekort (' + esc(block.source.artifact) + ')', 'seneste uge sluttede ' + time(block.source.latest_week_ended, daDate(block.source.latest_week_ended))]) +
+    sourceLine(['offentlige scorekort (' + esc(block.source.artifact) + ')', 'seneste uge i kilden sluttede ' + time(block.source.latest_week_ended, daDate(block.source.latest_week_ended))]) +
     '</section>';
 }
 
@@ -278,9 +296,10 @@ function challenger(block) {
   const head = '<section class="card" id="challenger" aria-labelledby="challenger-h" data-visibility="SHADOW_ONLY"><div class="card-head"><h2 id="challenger-h">' + esc(C.challengerH) + '</h2>' +
     uncalibrated('En intervalscore for én uge, ingen sandsynlighed') + '</div><p class="lead">' + esc(C.challengerLead) + '</p>';
   const shadowBadge = '<span class="chip chip-shadow" data-shadow="SHADOW_ONLY"><span aria-hidden="true">○</span> ' + esc(C.shadow) + '</span>';
-  const comparison = block.state === 'OK' ? block.comparison : null;
+  const hold = block.score_hold || comparisonHold(block.week) || comparisonHold(block.comparison?.week);
+  const comparison = block.state === 'OK' && !hold ? block.comparison : null;
   // A file whose week has not ended is not rejected; it is simply not a completed week yet.
-  const missing = block.state === 'OK' ? C.noComparison : block.reason === 'WEEK_NOT_COMPLETE' ? 'Challenger-ugen er ikke afsluttet endnu. Der vises ingen tal fra den.'
+  const missing = hold ? unscoredLabel(hold) : block.state === 'OK' ? C.noComparison : block.reason === 'WEEK_NOT_COMPLETE' ? 'Challenger-ugen er ikke afsluttet endnu. Der vises ingen tal fra den.'
     : block.state === 'INVALID' ? fill(C.challengerInvalid, {r: block.reason}) : C.challengerMissing;
   const compLine = comparison ? '<p class="muted">' + esc(fill(C.compN, {w: daWeek(comparison.week), n: comparison.n, d: daDateTime(comparison.scored_utc)})) + '</p>' : '';
   const official = '<article class="pair-card" aria-labelledby="pair-official-h" data-pair="official"><div class="pair-head"><h3 id="pair-official-h">' + esc(C.official) + '</h3></div>' +
@@ -289,7 +308,7 @@ function challenger(block) {
       : '<p class="muted" data-state="challenger-' + block.state.toLowerCase() + '">' + esc(missing) + '</p>') + '</article>';
   const shadow = '<article class="pair-card pair-shadow" aria-labelledby="pair-challenger-h" data-pair="challenger" data-visibility="SHADOW_ONLY"><div class="pair-head"><h3 id="pair-challenger-h">' + esc(C.challenger) + '</h3>' + shadowBadge + '</div>' +
     (block.state === 'OK'
-      ? (comparison ? '<p class="big" data-figure="a-interval">' + sig4(comparison.scores.A) + '</p><p>' + esc(C.intervalScore) + '</p>' + compLine : '<p class="muted">' + esc(C.noComparison) + '</p>') +
+      ? (comparison ? '<p class="big" data-figure="a-interval">' + sig4(comparison.scores.A) + '</p><p>' + esc(C.intervalScore) + '</p>' + compLine : '<p class="muted">' + esc(missing) + '</p>') +
         '<p class="muted">' + esc(daWeek(block.week)) + ' · ' + esc(fill(C.issued, {i: daDateTime(block.issued_utc), k: daDateTime(block.first_public_utc)})) + '</p>'
       : '<p class="muted">' + esc(missing) + '</p>') +
     '<p class="small">' + esc(C.shadowText) + '</p></article>';
@@ -349,7 +368,7 @@ function sourcesTable(data) {
   const rows = [];
   const w = data.completed_weeks, p = data.pullback, c = data.challenger_a, s = data.scores_repository;
   rows.push(['Afsluttede uger', w.state === 'OK' ? 'Offentlige scorekort, ' + w.n + ' filer (' + w.source.artifact + ')' : 'Ikke tilgængelig',
-    w.state === 'OK' ? 'Seneste uge sluttede ' + daDate(w.source.latest_week_ended) : '–']);
+    w.state === 'OK' ? 'Seneste uge i kilden sluttede ' + daDate(w.source.latest_week_ended) : '–']);
   rows.push([C.pullbackH, p.state === 'OK' ? p.source.artifact : 'Ikke tilgængelig', p.state === 'OK' ? 'Dannet ' + daDateTime(p.source.generated_at_utc) : '–']);
   rows.push([C.challengerH, c.state === 'OK' ? c.source.artifact + ' (' + daWeek(c.week) + ')' : 'Ikke tilgængelig', c.state === 'OK' ? daDateTime(c.source.date_utc) : '–']);
   rows.push(['Offentligt scorearkiv', s.state === 'OK' ? s.source.artifact : 'Ikke tilgængelig', s.state === 'OK' ? 'Taget ' + daDate(s.captured_at_utc) + ' · seneste commit ' + daDate(s.last_commit_utc) : '–']);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {validateChallengerPublic,CHALLENGER_A_PUBLIC_CONTRACT} from './challenger-a-panel.mjs';
+import {validateChallengerPublic,mountChallengerA,CHALLENGER_A_PUBLIC_CONTRACT} from './challenger-a-panel.mjs';
 const iso='2026-11-16T10:35:00Z';
 const day=k=>({day:k,scored_from_utc:'2026-11-'+String(15+k).padStart(2,'0')+(k===1?'T11:00:00Z':'T00:00:00Z'),
  end_utc:'2026-11-'+String(16+k).padStart(2,'0')+'T00:00:00Z',
@@ -56,7 +56,7 @@ test('build publishes an explicit unavailable research data receipt instead of a
  assert.match(build,/resolve\(dataDir,"challenger-a"\)/);
 });
 
-test('show paired close scores only with mature, immutable, same-week lineage',()=>{
+test('raw paired closes validate only with mature, immutable, same-week lineage',()=>{
  const p=mk();
  p.comparison={week:'2026-W47',n:10,first_in_main_commit:'e'.repeat(40),
    first_in_main_utc:'2026-11-23T01:00:00Z',blob_sha:'f'.repeat(40),
@@ -94,5 +94,31 @@ test('reject contradictory authority and detached score week on otherwise mature
  ]){
    const broken=structuredClone(p);change(broken);
    assert.equal(validateChallengerPublic(broken,after).ok,false);
+ }
+});
+
+test('the actual side panel keeps both seven-day tables and withholds W47 comparison in DA and EN',async t=>{
+ const p=mk();
+ p.comparison={week:p.score_week,n:14,first_in_main_commit:'e'.repeat(40),
+  first_in_main_utc:'2026-11-23T01:00:00Z',blob_sha:'f'.repeat(40),
+  issuance_sha256:p.issuance.issuance_sha256,b1_status:'NO_SAME_ROW_IMMUTABLE_SCORE',
+  scores:{CN:0.31,A:0.17,EQW_PRIOR:0.37}};
+ const old=globalThis.document;
+ t.after(()=>{if(old===undefined)delete globalThis.document;else globalThis.document=old});
+ const element=tag=>({tag,children:[],setAttribute(){},querySelector(){return null},
+  append(...items){this.children.push(...items)},insertBefore(node){this.append(node)},replaceChildren(){this.children=[]}});
+ globalThis.document={createElement:element};
+ t.mock.method(Date,'now',()=>Date.parse('2026-11-23T02:00:00Z'));
+ assert.equal(validateChallengerPublic(p).comparison.n,14);
+ let lang='da';
+ const panel=mountChallengerA(element('section'),()=>lang,async()=>({ok:true,json:async()=>p}));
+ await panel.refresh();
+ const all=e=>[e,...e.children.flatMap(all)];
+ for(lang of ['da','en']){
+  panel.paint();
+  const nodes=all(panel.element),text=nodes.map(e=>e.textContent).join(' ');
+  assert.deepEqual(nodes.filter(e=>e.tag==='tbody').map(e=>e.children.length),[7,7]);
+  assert.ok(text.includes(lang==='da'?'Systemfejl – fallback, ikke scoret':'System fault – fallback, not scored'));
+  assert.doesNotMatch(text,/N=14|EQW_PRIOR|0[,.]31|0[,.]17|0[,.]37/);
  }
 });

@@ -23,8 +23,10 @@
 import {createHash} from 'node:crypto';
 import {readFile, readdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {projectPullbackReport} from '../build-pullback-research.mjs';
 import {validateChallengerPublic} from '../premium-v2/challenger-a-panel.mjs';
+import {comparisonHold, faultSlotsThrough, scorecardHold, scoreHold, settledHold} from '../premium-v2/proof/score-disposition.mjs';
 
 export const PROOF_CONTRACT = 'CN_PUBLIC_PROOF_PAGE_v1';
 export const SCORECARD_CONTRACT = 'CN_PUBLIC_WEEKLY_SCORECARD_v1';
@@ -172,6 +174,31 @@ async function sourceEvaluation(repoRoot, lineage, issue, forecastWeek) {
     evaluated_in: {public_issue_number: next.public_issue_number, forecast_week: next.forecast_week}};
 }
 
+// During weekly publication the new freeze can precede settlement of the intervening
+// issue. build-public's deriveLatestCompletedForecast then deliberately has no evaluation
+// for the last final card. Only accept that omission for this exact three-week sequence.
+function awaitingSettlement(snapshot, series, newest, now) {
+  const pub = snapshot.public_series, done = pub?.latest_completed_score, current = series.current_public_projection;
+  const sameIssue = (a, b) => a?.public_issue_number === b.public_issue_number && a.forecast_week === b.forecast_week;
+  if (snapshot.schema !== 'CN_PUBLIC_SNAPSHOT_V2' || pub?.contract !== SERIES_CONTRACT ||
+    snapshot.latest_completed_forecast.exact_ledger_issue !== newest.public_issue_number ||
+    snapshot.latest_completed_forecast.price_range_score !== newest.price_range_score ||
+    !sameIssue(pub.current_public_projection, current) || !sameIssue(pub.latest_site_freeze, current) ||
+    pub.latest_site_freeze.semantics !== 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD' ||
+    !sameIssue(done, newest) || done.status !== newest.status || done.price_range_score !== newest.price_range_score ||
+    !sameIssue(series.latest_completed_score, newest) || series.latest_completed_score.status !== newest.status ||
+    series.latest_completed_score.price_range_score !== newest.price_range_score || !newest.evaluated_in) return false;
+  const start = isoMonday(newest.forecast_week);
+  if (now < start + 14 * DAY || now >= start + 21 * DAY) return false;
+  return [newest, newest.evaluated_in, current].every((issue, i) => {
+    const monday = isoMonday(issue.forecast_week);
+    const rows = series.recent_lineage.filter(r => r?.public_issue_number === issue.public_issue_number || r?.forecast_week === issue.forecast_week);
+    return issue.public_issue_number === newest.public_issue_number + i && monday === start + i * 7 * DAY &&
+      new Date(monday + 3 * DAY).getUTCFullYear() === Number(issue.forecast_week.slice(0, 4)) &&
+      rows.length === 1 && sameIssue(rows[0], issue);
+  });
+}
+
 export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
   let series;
   try { series = JSON.parse(await readFile(resolve(repoRoot, SERIES_INDEX), 'utf8')); } catch { return {block: unavailable('SERIES_INDEX_UNREADABLE'), open: null, hashes: new Map()}; }
@@ -183,10 +210,12 @@ export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
   // week_ended: the open week is over on the build clock but not yet scored (a stalled pipeline). It is still excluded.
   const open = {public_issue_number: current.public_issue_number, forecast_week: current.forecast_week,
     week_ended: isoMonday(current.forecast_week) + 7 * DAY <= now};
+  const openHold = scoreHold(current, current.machine_issue_number);
+  if (openHold) open.score_hold = openHold;
   const lineage = Array.isArray(series.recent_lineage) ? series.recent_lineage : [];
   let files;
   try { files = await listScorecards(repoRoot); } catch { return {block: unavailable('SCORECARDS_MISSING'), open, hashes: new Map()}; }
-  const weeks = [], hashes = new Map();
+  const weeks = [], hashes = new Map(), cards = new Map();
   const excluded = {no_price_range_score: [], not_complete: [], unreadable: 0};
   for (const file of files) {
     let bytes, json;
@@ -201,6 +230,7 @@ export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
       file.issue < open.public_issue_number && file.week < open.forecast_week && isoMonday(file.week) + 7 * DAY <= now;
     if (!complete) { excluded.not_complete.push(file.issue); continue; }
     if (read.state === 'NO_PRICE_RANGE_SCORE') { excluded.no_price_range_score.push(file.issue); continue; }
+    cards.set(file.issue, json);
     const evaluation = await sourceEvaluation(repoRoot, lineage, file.issue, file.week);
     weeks.push({...read.value, period: weekPeriod(file.week),
       held_up: evaluation ? evaluation.held_up : [], missed: evaluation ? evaluation.missed : [],
@@ -221,11 +251,40 @@ export async function readCompletedWeeks({repoRoot, now, latestSnapshot}) {
   if (receipt.state === 'OK') {
     const r = receipt.value, same = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
     if (!newest || r.public_issue_number !== newest.public_issue_number || r.forecast_week !== newest.forecast_week || r.status !== newest.status ||
-      Math.abs(r.price_range_score - newest.price_range_score) > 1e-6 || !same(r.held_up, newest.held_up) || !same(r.missed, newest.missed))
+      Math.abs(r.price_range_score - newest.price_range_score) > 1e-6)
       return {block: unavailable('PUBLIC_SNAPSHOT_MISMATCH'), open, hashes};
+    if (!same(r.held_up, newest.held_up) || !same(r.missed, newest.missed)) {
+      if (r.held_up.length || r.missed.length || !awaitingSettlement(latestSnapshot, series, newest, now))
+        return {block: unavailable('PUBLIC_SNAPSHOT_MISMATCH'), open, hashes};
+      weeks[0] = {...newest, held_up: [], missed: [], evaluated_in: null};
+    }
   }
-  if (!weeks.length) return {block: {state: 'EMPTY', weeks: [], excluded}, open, hashes};
-  return {block: {state: 'OK', n: weeks.length, weeks, excluded,
+  // Only after reconciling the newest raw receipt, including the narrow first-freeze
+  // exception, select inputs for every displayed score and the archive denominator.
+  // Keep the numeric Navigator contract intact: a gap is never a zero or a null score.
+  const scored = [], faults = [], withheld = [];
+  for (const w of weeks) {
+    const card = cards.get(w.public_issue_number);
+    // The builder copies the entire raw card into latest.json. Require that
+    // same parsed object for a new final, even if the snapshot failed to load.
+    const latest = w.public_issue_number === newest.public_issue_number;
+    const pointer = latestSnapshot?.public_series?.latest_completed_score;
+    const projection = latestSnapshot?.public_series?.current_public_projection;
+    const unattested = latest && w.forecast_week >= '2026-W52' &&
+      (receipt.state !== 'OK' || latestSnapshot?.schema !== 'CN_PUBLIC_SNAPSHOT_V2' ||
+       projection?.public_issue_number !== open.public_issue_number || projection.forecast_week !== open.forecast_week ||
+       pointer?.public_issue_number !== w.public_issue_number || pointer.forecast_week !== w.forecast_week ||
+       pointer.price_range_score !== w.price_range_score || pointer.status !== w.status ||
+       !isDeepStrictEqual(card, latestSnapshot.public_scorecard));
+    const hold = unattested ? 'IDENTITY_CONFLICT' : scorecardHold(card) || (latest && settledHold(w, latestSnapshot, now));
+    if (!hold) scored.push(w);
+    else if (hold === 'SYSTEM_FAULT' && scoreHold(w) === hold) faults.push(w);
+    else withheld.push({forecast_week: w.forecast_week, public_issue_number: w.public_issue_number,
+      source: w.source, score_hold: 'IDENTITY_CONFLICT'});
+  }
+  const fault_slots = faultSlotsThrough(open, faults);
+  if (!scored.length) return {block: {state: 'EMPTY', n: 0, weeks: [], fault_slots, withheld, excluded}, open, hashes};
+  return {block: {state: 'OK', n: scored.length, weeks: scored, fault_slots, withheld, excluded,
     source: {artifact: 'CNnn_PUBLIC_SCORECARD.json', latest_week_ended: newest.period.end}}, open, hashes};
 }
 
@@ -301,8 +360,10 @@ export function readChallenger(payload, now) {
   if (!v.ok) return {state: 'INVALID', reason: v.reason, visibility: 'SHADOW_ONLY'};
   // Completed weeks only: the issuance week must have ended on the build clock.
   if (isoMonday(v.week) + 7 * DAY > now) return {state: 'INVALID', reason: 'WEEK_NOT_COMPLETE', visibility: 'SHADOW_ONLY'};
-  const c = v.comparison;
+  const hold = comparisonHold(v.week);
+  const c = hold ? null : v.comparison;
   return {state: 'OK', visibility: 'SHADOW_ONLY', week: v.week, period: weekPeriod(v.week), issued_utc: v.issue_utc, first_public_utc: v.known_utc,
+    ...(hold ? {score_hold: hold} : {}),
     /** Mean interval score on identical rows. Lower is better. CN's own words. */
     comparison: c ? {week: c.week, n: c.n, scored_utc: c.first_in_main_utc, commit: String(c.first_in_main_commit).slice(0, 12),
       scores: {CN: c.scores.CN, A: c.scores.A, EQW_PRIOR: c.scores.EQW_PRIOR}, b1_status: c.b1_status} : null,

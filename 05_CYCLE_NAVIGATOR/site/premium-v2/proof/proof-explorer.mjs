@@ -4,8 +4,9 @@
  */
 import {sourceOnlyPriceRangeProof} from './price-range-proof.mjs';
 import {sourceReadbackProofRows} from './public-source-links.mjs';
-import {renderCompletedForecast} from './completed-forecast.mjs';
+import {completedForecastReceipt,renderCompletedForecast} from './completed-forecast.mjs';
 import {renderHistoryStrip} from './history-strip.mjs';
+import {settledHold,unscoredLabel,weekStart} from './score-disposition.mjs';
 import {SYSTEM_CUTOVER_UTC,cohortLabel,currentNewScoreCount} from '../system-cutover.mjs';
 const $=id=>document.getElementById(id);
 const HOME='https://raw.githubusercontent.com/Donh91/CycleNavigator-scores/main/';
@@ -16,6 +17,7 @@ const scoreboardUrl=new URL('../history-scoreboard.json',latest);
 const INDEX=HOME+'v2/scorebook-index.json';
 const RECEIPT=HOME+'v2/source-receipts/2026/2026-10-20_PUBLIC_READBACK.json';
 let view=null,sourceSnapshot=null,scoreboard=null,expiryTimer=null,links=[],step='freeze',requestGeneration=0;
+let completedKey=null,pendingBoard=null;
 const SOURCE_RECHECK_MS=5*60*1000;
 const label={
  freeze:['Oprindelig udstedelse og fastlåste intervaller.','Original freeze and unchanged source ranges.'],
@@ -51,8 +53,9 @@ function focus(){
  if(step==='observed')text+=' '+rows.map(w=>
   windowName[w.window]+': '+w.observed_hours+'/'+w.expected_hours_final+
   'h').join(' · ');
- if(step==='assess')text+=' '+rows.map(w=>
-  windowName[w.window]+' '+score(w.source_reported_score_to_date)+' · '+
+ if(step==='assess'&&view.score_hold)text=view.forecast_week+' · '+unscoredLabel(view.score_hold,document.documentElement.lang);
+ else if(step==='assess')text+=' '+rows.map(w=>
+  windowName[w.window]+' '+(w.source_reported_score_to_date===null?unscoredLabel(w.source_score_status,document.documentElement.lang):score(w.source_reported_score_to_date))+' · '+
   (w.observed_complete?local('afsluttet','closed'):w.state==='PENDING'?local('ikke startet','not started'):local('foreløbig','provisional'))).join(' / ')+
   '. '+local('Ingen af tallene er uafhængigt Proof-seglet.',
              'None of these readings is independently proof-sealed.');
@@ -63,11 +66,13 @@ function renderWindows(){
  if(view?.status!=='PROVISIONAL_SOURCE_READBACK')return;
  for(const w of view.window_items){
   const pending=w.state==='PENDING';
-  const card=node('article','proof-window');card.dataset.status=w.observed_complete?'complete':pending?'pending':'live';
+  const unscored=w.source_reported_score_to_date===null;
+  const card=node('article','proof-window');card.dataset.status=unscored?'unscored':w.observed_complete?'complete':'live';
   card.setAttribute('title',w.state);
-  card.append(node('span','proof-kicker',windowName[w.window]+' · '+(w.observed_complete?
-   local('AFSLUTTET','CLOSED'):pending?local('IKKE STARTET','NOT STARTED'):local('FORELØBIG','PROVISIONAL'))));
-  card.append(node('strong','proof-score',score(w.source_reported_score_to_date)));
+  card.append(node('span','proof-kicker',windowName[w.window]+(unscored?'':' · '+(w.observed_complete?
+   local('AFSLUTTET','CLOSED'):local('FORELØBIG','PROVISIONAL')))));
+  card.append(unscored?node('p','',unscoredLabel(w.source_score_status,document.documentElement.lang)):
+   node('strong','proof-score',score(w.source_reported_score_to_date)));
   card.append(node('p','',w.observed_hours+'/'+w.expected_hours_final+'h · '+
     local('observeret kildedækning','observed source coverage')));
   card.append(node('p','',w.observed_complete?
@@ -123,7 +128,7 @@ function localizeProof(){
 
 function display(){
  // Re-derive freshness on every repaint, including language/tab interactions.
- if(sourceSnapshot)view=sourceOnlyPriceRangeProof(sourceSnapshot,{now_utc:new Date().toISOString()});
+ view=sourceOnlyPriceRangeProof(withholdLive?null:sourceSnapshot,{now_utc:new Date().toISOString()});
  if(expiryTimer!==null){clearTimeout(expiryTimer);expiryTimer=null;}
  if(view?.status==='PROVISIONAL_SOURCE_READBACK'&&!view.source_stale){
   const ms=Date.parse(view.source_valid_until_utc)-Date.now()+1;
@@ -138,53 +143,119 @@ function display(){
   ' · '+local('Friskhedsgrænse','Freshness limit')+' '+view.source_freshness_sla_minutes+
   ' min · '+local('gyldig til','valid until')+' '+view.source_valid_until_utc:
   local('Observationstid og kildefriskhed utilgængelig.','Observation time and source freshness unavailable.');
- $('proof-status').textContent=view?.status==='PROVISIONAL_SOURCE_READBACK'?
+ $('proof-status').textContent=view?.score_hold?view.forecast_week+' · '+unscoredLabel(view.score_hold,document.documentElement.lang):available?
   local('FORELØBIG · '+view.forecast_week,'PROVISIONAL · '+view.forecast_week)+' · '+cohortLabel(view.freeze_issued_at_utc,document.documentElement.lang):
   local('KILDE MANGLER','SOURCE MISSING');
  $('proof-method').textContent=local(
   'Prisinterval: 70 % dækning + 30 % Jaccard. D1–2/D3–4/D5–7 er kildeberegnede tal til dato; retning og fordel er en separat familie, som i dag afstår (ABSTAIN). Ingen afkastgaranti.',
   'Price Range: 70% containment + 30% Jaccard. D1–2/D3–4/D5–7 are source-reported interim readings; Direction/Edge is a separate ABSTAIN/Proof family. Not a return prediction.'
  );
- const newCount=currentNewScoreCount(view);
  const method=$('proof-method');
- method.textContent+=' '+local(
+ if(view?.score_hold==='NOT_YET_SCORED'){
+  method.textContent=local('En foreløbig score kræver bekræftede observationer efter frysningen for både BTC og ETH. Den endelige score kræver en afsluttet uge.',
+   'An interim score requires confirmed observations after the freeze for both BTC and ETH. A final score requires a completed week.');
+ }else if(view?.score_hold){
+  method.textContent=local('De oprindelige intervaller og observationer er bevaret. Ugen indgår ikke i scorehistorikken.',
+   'Original ranges and observations are preserved. This week is excluded from scored history.');
+ }else{
+  const newCount=currentNewScoreCount(view);
+  method.textContent+=' '+local(
   'Systemskifte '+SYSTEM_CUTOVER_UTC+' (drift, ikke en ny prognosemetode). Nye kildeberegnede prisvinduer i denne uge: ',
   'Operational system cutover '+SYSTEM_CUTOVER_UTC+' (not a new forecasting method). New-system source-reported price windows this week: ')+
   (newCount===null?local('ikke verificeret','not verified'):String(newCount))+
-  '. '+local('Tidligere scorer er uændrede og tælles efter den oprindelige udstedelsestid.','Earlier scores are unchanged and grouped by their original issuance time.');
+  '. '+local('Berettigede scorer følger det oprindelige udstedelsestidspunkt.','Eligible scores use the original issuance time.');
+ }
  document.querySelectorAll('[data-proof-step]').forEach(button=>{
   button.setAttribute('aria-pressed',String(button.dataset.proofStep===step));
  });
  renderWindows();focus();renderSources();
  // Last completed week (final score) beside the provisional current week.
- renderCompletedForecast(document,sourceSnapshot,document.documentElement.lang);
+ renderCompletedForecast(document,withholdFinal?null:sourceSnapshot,document.documentElement.lang,Date.now());
  // Earlier completed weeks from the public scoreboard; hidden when the data is missing or disagrees.
- renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang);
+ return renderHistoryStrip(document,scoreboard,withholdFinal?null:sourceSnapshot,document.documentElement.lang,Date.now());
+}
+// The first publication and settlement can share the same live clock.
+// Compare the two verified identities separately. Keep only the clocks
+// across a withdrawal, never combine a receipt with another snapshot.
+let observedClock=null,settledClock=null,withholdLive=false,withholdFinal=false;
+function validIdentity(row,prior){
+ const issue=row?.public_issue_number,week=row?.forecast_week;
+ return Number.isInteger(issue)&&issue>0&&issue<10000&&typeof week==='string'&&
+  Number.isFinite(weekStart(week))&&
+  (!prior||((week===prior.forecast_week)===(issue===prior.public_issue_number)&&
+    (week<prior.forecast_week)===(issue<prior.public_issue_number)));
+}
+function acceptProof(next){
+ const current=sourceOnlyPriceRangeProof(next,{now_utc:new Date().toISOString()});
+ const done=completedForecastReceipt(next);
+ const live=current.status==='PROVISIONAL_SOURCE_READBACK',final=done.state==='FINAL';
+ const earlier=(x,y)=>x.forecast_week<y.forecast_week||x.public_issue_number<y.public_issue_number;
+ const projection=next?.public_series?.current_public_projection;
+ if((projection||live)&&!validIdentity(projection,observedClock))throw Error('INVALID_PROOF_IDENTITY');
+ if(live){
+  const start=Date.parse(current.window_items[0].start_utc),thursday=new Date(start+3*86400000);
+  const year=thursday.getUTCFullYear(),wk=Math.floor((thursday-Date.UTC(year,0,1))/604800000)+1;
+  if(start%86400000||thursday.getUTCDay()!==4||current.forecast_week!==year+'-W'+String(wk).padStart(2,'0'))
+   throw Error('INVALID_PROOF_CALENDAR');
+ }
+ if(live&&observedClock&&earlier(current,observedClock))return false;
+ const series=next?.public_series?.latest_completed_score;
+ const invalidFinal=series&&(!validIdentity(series,settledClock)||
+  (!final&&(next.latest_completed_forecast!=null||next.public_scorecard!=null||
+            (settledClock&&earlier(series,settledClock)))));
+ // A conflicting or premature receipt can explain a missing score, but must
+ // never move the recovery watermark. An actual fault week did settle.
+ const disposition=final&&settledHold(done,next,Date.now());
+ const verified=final&&!invalidFinal&&(!disposition||disposition==='SYSTEM_FAULT');
+ if(final&&!invalidFinal&&settledClock&&earlier(done,settledClock))return false;
+ const oldCutoff=live&&current.forecast_week===observedClock?.forecast_week&&
+  Date.parse(current.live_as_of_utc)<observedClock.cutoff;
+ // A valid final receipt can recover after a failure even if its own live
+ // observation is behind. Show only that receipt, never rewind the live view.
+ if(oldCutoff&&(!verified||(view?.status==='PROVISIONAL_SOURCE_READBACK'&&
+    settledClock&&!earlier(settledClock,done))))return false;
+ withholdLive=oldCutoff;
+ withholdFinal=Boolean(invalidFinal);
+ const identity=x=>({forecast_week:x.forecast_week,public_issue_number:x.public_issue_number});
+ if(live&&!oldCutoff&&current.score_hold!=='IDENTITY_CONFLICT')
+  observedClock={...identity(current),cutoff:Date.parse(current.live_as_of_utc)};
+ if(verified)settledClock=identity(done);
+ return true;
 }
 async function refreshLatest(){
  const request=++requestGeneration;
  try{
   const next=await json(latest);
   if(request!==requestGeneration)return;
+  if(!acceptProof(next)){display();return}
   sourceSnapshot=next;
  }catch{
   if(request!==requestGeneration)return;
   sourceSnapshot=null;view={status:'UNAVAILABLE'};
  }
- // Render and arm expiry before optional external Proof links finish loading.
- display();
+ // Keep an open tab aligned with a new settlement. Reuse an agreeing board, and
+ // retry a missing or disagreeing one only on an existing source recheck.
+ const done=withholdFinal?null:sourceSnapshot?.public_series?.latest_completed_score;
+ const key=done?JSON.stringify([done.public_issue_number,done.forecast_week,done.status,done.price_range_score]):null;
+ if(!sourceSnapshot||withholdFinal||key!==completedKey){completedKey=key;scoreboard=null;pendingBoard=null}
+ const strip=display();
+ if(!sourceSnapshot||withholdFinal||strip?.state==='OK'||pendingBoard)return;
+ const read=json(scoreboardUrl).catch(()=>null);
+ pendingBoard=read;
+ read.then(board=>{
+  if(read!==pendingBoard)return;
+  pendingBoard=null;scoreboard=board;
+  renderHistoryStrip(document,scoreboard,sourceSnapshot,document.documentElement.lang,Date.now());
+ });
 }
 async function initialize(){
  await refreshLatest();
- // Static per deploy, so read once, beside the source links: neither read waits for the other.
- // A failed read leaves the strip hidden and nothing else changes.
- const strip=json(scoreboardUrl).then(x=>{scoreboard=x},()=>{scoreboard=null}).then(display);
+ // External links are optional and independent of the same-origin history read.
  try{
   const [index,receipt]=await Promise.all([json(INDEX),json(RECEIPT)]);
   links=sourceReadbackProofRows(index,receipt);
  }catch{links=[];}
  display();
- await strip;
 }
 document.querySelectorAll('[data-proof-step]').forEach(button=>
  button.addEventListener('click',()=>{step=button.dataset.proofStep;display()}));
@@ -204,8 +275,23 @@ $('proof-copy-audit')?.addEventListener('click',async()=>{
  }catch{$('proof-copy-status').textContent=local('Kopiér manuelt fra kildeoversigten','Use sources above manually')}
 });
 document.addEventListener('cn:languagechange',()=>display());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLatest()});
-window.addEventListener('pageshow',()=>{refreshLatest()});
-const sourceRecheck=setInterval(()=>{if(!document.hidden)refreshLatest()},SOURCE_RECHECK_MS);
-window.addEventListener('pagehide',()=>clearInterval(sourceRecheck));
+// A restored document can receive visibilitychange before or after pageshow.
+// Resume once, even when both fire, and keep the original five-minute cadence.
+const startRecheck=()=>setInterval(()=>{if(!document.hidden)refreshLatest()},SOURCE_RECHECK_MS);
+let sourceRecheck=startRecheck(),restoredVisible=false;
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden||restoredVisible){restoredVisible=false;return}
+ if(sourceRecheck!==null)refreshLatest();
+});
+window.addEventListener('pagehide',()=>{
+ clearInterval(sourceRecheck);sourceRecheck=null;
+ ++requestGeneration;pendingBoard=null;
+});
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted||sourceRecheck!==null)return;
+ sourceRecheck=startRecheck();
+ restoredVisible=!document.hidden;
+ display();
+ if(restoredVisible)refreshLatest();
+});
 initialize();

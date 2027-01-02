@@ -20,8 +20,8 @@ import {snapshotScoresRepo} from './snapshot-scores-repo.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NOW = Date.parse('2026-12-02T07:00:00Z');
-/** The Monday after ISO week 2026-W49 (30 Nov to 6 Dec) has begun: W49 is over on this clock. */
-const AFTER_W49 = Date.parse('2026-12-08T07:00:00Z');
+const DURING_W45 = Date.parse('2026-11-04T07:00:00Z');
+const AFTER_W45 = Date.parse('2026-11-10T07:00:00Z');
 const sha = text => createHash('sha256').update(text).digest('hex');
 const quiet = {log() {}, warn() {}};
 
@@ -33,9 +33,9 @@ function scorecard(issue, wk, overrides = {}) {
     public_issue_number: issue, forecast_week: weekLabel(wk), outcome_week: weekLabel(wk), status: 'FINAL_DUAL_TRACK',
     combined_score: null, combined_score_status: 'NOT_DEFINED', market_structure_status: 'ANALYSIS_ONLY_NOT_SCORED',
     frozen_claim_precision: {score: 50, scored_parameter_count: 2, parameter_coverage_pct: 16.666667},
-    price_range_precision: {score: 40 + issue, btc_score: 41 + issue, eth_score: 39 + issue, actuals_hourly_coverage: 168,
-      formula: '70pct_containment_plus_30pct_jaccard', scoring_valid_from_utc: '2026-11-23T10:00:00Z',
-      intraday_window_scores: {day_1_2: 30 + issue, day_3_4: 40 + issue, day_5_7: 50 + issue},
+    price_range_precision: {score: 44 + issue, btc_score: 45 + issue, eth_score: 43 + issue, actuals_hourly_coverage: 168,
+      formula: '70pct_containment_plus_30pct_jaccard', scoring_valid_from_utc: '2026-10-26T10:00:00Z',
+      intraday_window_scores: {day_1_2: 34 + issue, day_3_4: 44 + issue, day_5_7: 54 + issue},
       rows: ['day_1_2', 'day_3_4', 'day_5_7'].flatMap(window => [
         {asset: 'BTC', window, forecast_low: 59000.5, forecast_high: 62000, actual_low: 58000, actual_high: 63000.25, score: 45.5},
         {asset: 'ETH', window, forecast_low: 1650.1, forecast_high: 1750, actual_low: 1600, actual_high: 1800.55, score: 46.25}])},
@@ -61,7 +61,7 @@ async function makeRepo({weeks, settled, series, pullback, omit = []}) {
     contract: 'CN_PUBLIC_SERIES_INDEX_v1',
     current_public_projection: {public_issue_number: open.issue, forecast_week: weekLabel(open.wk)},
     latest_completed_score: last ? {public_issue_number: last.issue, forecast_week: weekLabel(last.wk), status: 'FINAL_DUAL_TRACK',
-      ...(last.score === null ? {} : {price_range_score: last.score ?? 40 + last.issue})} : {public_issue_number: 0, forecast_week: '2026-W01'},
+      ...(last.score === null ? {} : {price_range_score: last.score ?? 44 + last.issue})} : {public_issue_number: 0, forecast_week: '2026-W01'},
     recent_lineage: lineage});
   for (const w of weeks) {
     const dir = '05_CYCLE_NAVIGATOR/weekly/2026/W' + String(w.wk).padStart(2, '0');
@@ -94,7 +94,7 @@ function rolling({n = 4, horizons, generated = '2026-12-02T04:50:24Z', threshold
       horizons: horizons || {'12h': horizon(n, 3, 2), '24h': horizon(n, 3, 1), '72h': horizon(n, 2, 2, 1, 1)},
       warning_state_counts: {NEW_WARNING: n, REPEAT_STATE_NOT_NEW_WARNING: 6}, ...shadow}};
 }
-const THREE = [{issue: 33, wk: 46}, {issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}];
+const THREE = [{issue: 29, wk: 42}, {issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}];
 async function build(repo, extra = {}) {
   const root = await makeRepo(repo);
   try {
@@ -115,147 +115,147 @@ function visible(html, {quotes = true} = {}) {
 /* ----- 1. completed weeks ----- */
 
 test('normal history: every completed, scored week is shown newest first with the source’s held and missed lines', async () => {
-  const {data, html} = await build({weeks: THREE});
+  const {data, html} = await build({weeks: THREE}, {now: DURING_W45});
   const block = data.completed_weeks;
   assert.equal(block.state, 'OK');
   assert.equal(block.n, 3);
-  assert.deepEqual(block.weeks.map(w => w.public_issue_number), [35, 34, 33]);
-  assert.deepEqual(data.open_issue, {public_issue_number: 36, forecast_week: '2026-W49', week_ended: false});
-  const w35 = block.weeks[0];
-  assert.equal(w35.price_range_score, 75);
-  assert.equal(w35.btc_score, 76);
-  assert.deepEqual(w35.windows, [{id: 'day_1_2', score: 65}, {id: 'day_3_4', score: 75}, {id: 'day_5_7', score: 85}]);
-  assert.equal(w35.rows.length, 6);
-  assert.equal(w35.hourly_coverage, 168);
-  assert.deepEqual(w35.frozen_claims, {score: 50, scored: 2, total: 12});
+  assert.deepEqual(block.weeks.map(w => w.public_issue_number), [31, 30, 29]);
+  assert.deepEqual(data.open_issue, {public_issue_number: 32, forecast_week: '2026-W45', week_ended: false});
+  const w31 = block.weeks[0];
+  assert.equal(w31.price_range_score, 75);
+  assert.equal(w31.btc_score, 76);
+  assert.deepEqual(w31.windows, [{id: 'day_1_2', score: 65}, {id: 'day_3_4', score: 75}, {id: 'day_5_7', score: 85}]);
+  assert.equal(w31.rows.length, 6);
+  assert.equal(w31.hourly_coverage, 168);
+  assert.deepEqual(w31.frozen_claims, {score: 50, scored: 2, total: 12});
   // Published rule: the next issue's evaluation, first two non-empty lines of each list, verbatim.
-  assert.deepEqual(w35.held_up, ['held A for 35', 'held B']);
-  assert.deepEqual(w35.missed, ['missed A for 35', 'missed B']);
-  assert.deepEqual(w35.evaluated_in, {public_issue_number: 36, forecast_week: '2026-W49'});
-  assert.deepEqual(w35.period, {start: '2026-11-23', end: '2026-11-29'});
-  assert.equal(w35.source.artifact, 'CN35_PUBLIC_SCORECARD.json');
-  assert.match(w35.source.sha256, /^[a-f0-9]{64}$/);
-  assert.equal(block.source.latest_week_ended, '2026-11-29');
+  assert.deepEqual(w31.held_up, ['held A for 31', 'held B']);
+  assert.deepEqual(w31.missed, ['missed A for 31', 'missed B']);
+  assert.deepEqual(w31.evaluated_in, {public_issue_number: 32, forecast_week: '2026-W45'});
+  assert.deepEqual(w31.period, {start: '2026-10-26', end: '2026-11-01'});
+  assert.equal(w31.source.artifact, 'CN31_PUBLIC_SCORECARD.json');
+  assert.match(w31.source.sha256, /^[a-f0-9]{64}$/);
+  assert.equal(block.source.latest_week_ended, '2026-11-01');
   // Rendered: three week rows, the newest open, the open week named as excluded.
   assert.equal((html.match(/<details class="week"/g) || []).length, 3);
-  assert.match(html, /<details class="week" id="cn-35" open/);
-  assert.doesNotMatch(html, /id="cn-34" open/);
-  assert.doesNotMatch(html, /id="cn-36"/);
-  assert.match(visible(html), /Den åbne uge, CN #36 · uge 49, 2026, er ikke med/);
-  assert.match(visible(html), /3 afsluttede uger med Price Range-præcision \(CN #33–#35\)/);
-  assert.match(html, /held A for 35/);
+  assert.match(html, /<details class="week" id="cn-31" open/);
+  assert.doesNotMatch(html, /id="cn-30" open/);
+  assert.doesNotMatch(html, /<details class="week" id="cn-32"/);
+  assert.match(visible(html), /CN #32 · uge 45, 2026 · Ikke scoret endnu\. Ugen er i gang/);
+  assert.match(visible(html), /3 afsluttede uger med Price Range-præcision \(CN #29–#31\)/);
+  assert.match(html, /held A for 31/);
   assert.doesNotMatch(html, /third line is never shown/);
 });
 
 test('short history: one completed week is shown and called a short history', async () => {
-  const {data, html} = await build({weeks: [{issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const {data, html} = await build({weeks: [{issue: 31, wk: 44}, {issue: 32, wk: 45}]});
   assert.equal(data.completed_weeks.n, 1);
-  assert.match(visible(html), /1 afsluttet uge med Price Range-præcision \(CN #35\)/);
+  assert.match(visible(html), /1 afsluttet uge med Price Range-præcision \(CN #31\)/);
   assert.match(visible(html), /Kort historik: 1 uge er for lidt til at se et mønster/);
   assert.equal((html.match(/<details class="week"/g) || []).length, 1);
 });
 
 test('no completed week yet: an honest empty state, no figures', async () => {
-  const legacy = {contract: 'CN_PUBLIC_WEEKLY_SCORECARD_v1', public_issue_number: 35, forecast_week: '2026-W48', status: 'FINAL_PUBLISHED_LEGACY'};
-  const {data, html} = await build({weeks: [{issue: 35, wk: 48, card: legacy}, {issue: 36, wk: 49}], series: {contract: 'CN_PUBLIC_SERIES_INDEX_v1',
-    current_public_projection: {public_issue_number: 36, forecast_week: '2026-W49'},
-    latest_completed_score: {public_issue_number: 35, forecast_week: '2026-W48'}, recent_lineage: []}});
+  const legacy = {contract: 'CN_PUBLIC_WEEKLY_SCORECARD_v1', public_issue_number: 31, forecast_week: '2026-W44', status: 'FINAL_PUBLISHED_LEGACY'};
+  const {data, html} = await build({weeks: [{issue: 31, wk: 44, card: legacy}, {issue: 32, wk: 45}], series: {contract: 'CN_PUBLIC_SERIES_INDEX_v1',
+    current_public_projection: {public_issue_number: 32, forecast_week: '2026-W45'},
+    latest_completed_score: {public_issue_number: 31, forecast_week: '2026-W44'}, recent_lineage: []}});
   assert.equal(data.completed_weeks.state, 'EMPTY');
-  assert.deepEqual(data.completed_weeks.excluded.no_price_range_score, [35]);
+  assert.deepEqual(data.completed_weeks.excluded.no_price_range_score, [31]);
   assert.match(visible(html), /Ingen afsluttede uger med Price Range-score endnu/);
   assert.doesNotMatch(html, /data-figure="price-range"/);
 });
 
 test('a week that is not yet complete is excluded: the open week, a week still running, a non-final card, an unsettled week', async () => {
   // (a) The open issue already has a FINAL-looking scorecard on disk: still excluded.
-  let r = await build({weeks: [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49, card: scorecard(36, 49)}]});
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
-  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36]);
-  assert.doesNotMatch(r.html, /CN #36 · uge 49, 2026<\/span><span class="week-score"/);
-  // (b) The series index claims W49 is settled while the ISO week is still running on the build clock. Only the
-  // build-clock guard stands between CN36 and the page here: it is FINAL, settled by the index and before the open issue.
-  assert.equal(isoMonday('2026-W49') + 7 * 86400000 > NOW, true);
-  const running = [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 37, wk: 50}];
-  r = await build({weeks: running, settled: {issue: 36, wk: 49, score: null}});
+  let r = await build({weeks: [{issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45, card: scorecard(32, 45)}]});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30]);
+  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [32]);
+  assert.doesNotMatch(r.html, /CN #32 · uge 45, 2026<\/span><span class="week-score"/);
+  // (b) The series index claims W45 is settled while the ISO week is still running on the build clock. Only the
+  // build-clock guard stands between CN32 and the page here: it is FINAL, settled by the index and before the open issue.
+  assert.equal(isoMonday('2026-W45') + 7 * 86400000 > DURING_W45, true);
+  const running = [{issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}, {issue: 33, wk: 46}];
+  r = await build({weeks: running, settled: {issue: 32, wk: 45, score: null}}, {now: DURING_W45});
   assert.equal(r.data.completed_weeks.state, 'OK');
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
-  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36]);
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30]);
+  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [32]);
   // With the index's score present the newest shown week no longer matches it, so the block is hidden instead.
-  r = await build({weeks: running, settled: {issue: 36, wk: 49}});
+  r = await build({weeks: running, settled: {issue: 32, wk: 45}}, {now: DURING_W45});
   assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'SERIES_SCORECARD_MISMATCH'});
-  // Once W49 is over on the build clock, the same files show CN36.
-  r = await build({weeks: running, settled: {issue: 36, wk: 49}}, {now: AFTER_W49});
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [36, 35, 34]);
+  // Once W45 is over on the build clock, the same files show CN32.
+  r = await build({weeks: running, settled: {issue: 32, wk: 45}}, {now: AFTER_W45});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [32, 31, 30]);
   // (c) A provisional (non-FINAL) scorecard is not a completed week.
-  r = await build({weeks: [{issue: 34, wk: 47, card: scorecard(34, 47, {status: 'PROVISIONAL_LIVE'})}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35]);
-  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [34]);
+  r = await build({weeks: [{issue: 30, wk: 43, card: scorecard(30, 43, {status: 'PROVISIONAL_LIVE'})}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31]);
+  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [30]);
   // (d) A scorecard newer than the series index's settled week is not shown until the index attests it.
-  r = await build({weeks: [{issue: 33, wk: 46}, {issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}], settled: {issue: 34, wk: 47}});
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [34, 33]);
-  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [35]);
+  r = await build({weeks: [{issue: 29, wk: 42}, {issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}], settled: {issue: 30, wk: 43}});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [30, 29]);
+  assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [31]);
 });
 
 test('the open issue is never shown, even when the index settles it and its week is over: each half of the guard holds', async () => {
-  // Every case runs after W49 has ended and the index settles CN36/W49 (score left out, so the readers' own
-  // exclusion is what the test sees). Only the open-issue guard can keep CN36 off the page.
-  const settled = {issue: 36, wk: 49, score: null};
+  // Every case runs after W45 has ended and the index settles CN32/W45 (score left out, so the readers' own
+  // exclusion is what the test sees). Only the open-issue guard can keep CN32 off the page.
+  const settled = {issue: 32, wk: 45, score: null};
   const cases = [
-    // The index names CN36/W49 as both the open projection and the latest settled week: issue and week both equal.
-    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49, card: scorecard(36, 49)}],
-    // The open issue is later (CN37) but in the same week: only the week half excludes CN36.
-    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 37, wk: 49}],
-    // The open week is later (W50) but has the same issue number: only the issue half excludes CN36.
-    [{issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}, {issue: 36, wk: 50}],
+    // The index names CN32/W45 as both the open projection and the latest settled week: issue and week both equal.
+    [{issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45, card: scorecard(32, 45)}],
+    // The open issue is later (CN33) but in the same week: only the week half excludes CN32.
+    [{issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}, {issue: 33, wk: 45}],
+    // The open week is later (W46) but has the same issue number: only the issue half excludes CN32.
+    [{issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}, {issue: 32, wk: 46}],
   ];
   for (const weeks of cases) {
-    const r = await build({weeks, settled}, {now: AFTER_W49});
+    const r = await build({weeks, settled}, {now: AFTER_W45});
     assert.equal(r.data.completed_weeks.state, 'OK', JSON.stringify(weeks));
-    assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34], JSON.stringify(weeks));
-    assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [36], JSON.stringify(weeks));
-    assert.doesNotMatch(r.html, /id="cn-36"/);
+    assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30], JSON.stringify(weeks));
+    assert.deepEqual(r.data.completed_weeks.excluded.not_complete, [32], JSON.stringify(weeks));
+    assert.doesNotMatch(r.html, /<details class="week" id="cn-32"/);
   }
-  // The realistic form of the first case: with the index's score present the block is hidden, never shown with CN36.
-  const r = await build({weeks: cases[0], settled: {issue: 36, wk: 49}}, {now: AFTER_W49});
+  // The realistic form of the first case: with the index's score present the block is hidden, never shown with CN32.
+  const r = await build({weeks: cases[0], settled: {issue: 32, wk: 45}}, {now: AFTER_W45});
   assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'SERIES_SCORECARD_MISMATCH'});
 });
 
 test('an open week that has ended but is not yet scored is said so, not called unfinished', async () => {
-  let r = await build({weeks: THREE});
+  let r = await build({weeks: THREE}, {now: DURING_W45});
   assert.equal(r.data.open_issue.week_ended, false);
   assert.match(r.html, /data-open-week="running"/);
-  r = await build({weeks: THREE}, {now: AFTER_W49});
-  assert.deepEqual(r.data.open_issue, {public_issue_number: 36, forecast_week: '2026-W49', week_ended: true});
+  r = await build({weeks: THREE}, {now: AFTER_W45});
+  assert.deepEqual(r.data.open_issue, {public_issue_number: 32, forecast_week: '2026-W45', week_ended: true});
   const text = visible(r.html);
-  assert.match(text, /Den åbne uge, CN #36 · uge 49, 2026, er afsluttet, men endnu ikke scoret, og er ikke med\./);
+  assert.match(text, /CN #32 · uge 45, 2026 · Ikke scoret endnu\. Ugen er afsluttet\./);
   assert.doesNotMatch(text, /den er ikke afsluttet/);
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34, 33]);
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30, 29]);
 });
 
 test('window scores are shown for a week whose source has no per-row ranges', async () => {
-  const {rows, ...noRows} = scorecard(34, 47).price_range_precision;
+  const {rows, ...noRows} = scorecard(30, 43).price_range_precision;
   assert.equal(rows.length, 6);
-  const {data, html} = await build({weeks: [{issue: 34, wk: 47, card: scorecard(34, 47, {price_range_precision: noRows})}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
-  const w34 = data.completed_weeks.weeks.find(w => w.public_issue_number === 34);
-  assert.deepEqual([w34.rows.length, w34.windows.map(w => w.score)], [0, [64, 74, 84]]);
-  const detail = html.slice(html.indexOf('id="cn-34"'), html.indexOf('</details>', html.indexOf('id="cn-34"')));
+  const {data, html} = await build({weeks: [{issue: 30, wk: 43, card: scorecard(30, 43, {price_range_precision: noRows})}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
+  const w30 = data.completed_weeks.weeks.find(w => w.public_issue_number === 30);
+  assert.deepEqual([w30.rows.length, w30.windows.map(w => w.score)], [0, [64, 74, 84]]);
+  const detail = html.slice(html.indexOf('id="cn-30"'), html.indexOf('</details>', html.indexOf('id="cn-30"')));
   assert.doesNotMatch(detail, /rows-table/);
   const text = visible(detail);
   assert.match(text, /Scorede rækker Ingen rækker i kilden/);
   assert.match(text, /Pr\. vindue Dag 1–2 vinduets score 64 Dag 3–4 vinduets score 74 Dag 5–7 vinduets score 84/);
   // A week with rows keeps the row table and says how many rows.
-  const w35 = html.slice(html.indexOf('id="cn-35"'), html.indexOf('</details>', html.indexOf('id="cn-35"')));
-  assert.match(w35, /rows-table/);
-  assert.match(visible(w35), /Scorede rækker 6 rækker \(BTC og ETH × 3 vinduer\)/);
+  const w31 = html.slice(html.indexOf('id="cn-31"'), html.indexOf('</details>', html.indexOf('id="cn-31"')));
+  assert.match(w31, /rows-table/);
+  assert.match(visible(w31), /Scorede rækker 6 rækker \(BTC og ETH × 3 vinduer\)/);
 });
 
 test('legacy cards without a Price Range score are counted and left out, never shown as zero', async () => {
-  const legacy = {contract: 'CN_PUBLIC_WEEKLY_SCORECARD_v1', public_issue_number: 33, forecast_week: '2026-W46', status: 'FINAL_PUBLISHED_LEGACY',
+  const legacy = {contract: 'CN_PUBLIC_WEEKLY_SCORECARD_v1', public_issue_number: 29, forecast_week: '2026-W42', status: 'FINAL_PUBLISHED_LEGACY',
     published_precision: {overall_display: 93}};
-  const {data, html} = await build({weeks: [{issue: 33, wk: 46, card: legacy}, {issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
-  assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
-  assert.deepEqual(data.completed_weeks.excluded.no_price_range_score, [33]);
-  assert.match(visible(html), /1 ældre udgave \(CN #33\) har ingen Price Range-score i kilden og vises ikke/);
+  const {data, html} = await build({weeks: [{issue: 29, wk: 42, card: legacy}, {issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
+  assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30]);
+  assert.deepEqual(data.completed_weeks.excluded.no_price_range_score, [29]);
+  assert.match(visible(html), /1 ældre udgave \(CN #29\) har ingen Price Range-score i kilden og vises ikke/);
   assert.doesNotMatch(html, /\b93\b/);
 });
 
@@ -273,23 +273,23 @@ test('missing source: no scorecards or no series index hides the block with an h
 });
 
 test('malformed source: a broken scorecard is left out and counted; a broken index or a blended score hides the block', async () => {
-  let r = await build({weeks: [{issue: 33, wk: 46, card: '{not json'}, {issue: 34, wk: 47}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
-  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35, 34]);
+  let r = await build({weeks: [{issue: 29, wk: 42, card: '{not json'}, {issue: 30, wk: 43}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
+  assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31, 30]);
   assert.equal(r.data.completed_weeks.excluded.unreadable, 1);
   assert.match(visible(r.html), /1 scorekort kunne ikke læses og er udeladt\. Mangler er ikke nul/);
-  // Wrong identity (file says CN34, body says CN99), out-of-range score, malformed rows: all unreadable.
+  // Wrong identity (file says CN30, body says CN99), out-of-range score, malformed rows: all unreadable.
   // The two identity cases below are valid cards on their own, so only the file/body identity check rejects them.
-  const wrongIssue = scorecard(99, 47, {price_range_precision: scorecard(34, 47).price_range_precision}), wrongWeek = scorecard(34, 46);
+  const wrongIssue = scorecard(99, 43, {price_range_precision: scorecard(30, 43).price_range_precision}), wrongWeek = scorecard(30, 42);
   for (const card of [wrongIssue, wrongWeek]) assert.equal(readPublicScorecard(card).state, 'OK');
-  for (const card of [wrongIssue, wrongWeek, scorecard(99, 47), scorecard(34, 47, {price_range_precision: {score: 140}}),
-    scorecard(34, 47, {price_range_precision: {score: 50, rows: [{asset: 'DOGE', window: 'day_1_2', score: 10}]}}),
-    scorecard(34, 47, {contract: 'SOMETHING_ELSE'})]) {
-    r = await build({weeks: [{issue: 34, wk: 47, card}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
-    assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [35]);
+  for (const card of [wrongIssue, wrongWeek, scorecard(99, 43), scorecard(30, 43, {price_range_precision: {score: 140}}),
+    scorecard(30, 43, {price_range_precision: {score: 50, rows: [{asset: 'DOGE', window: 'day_1_2', score: 10}]}}),
+    scorecard(30, 43, {contract: 'SOMETHING_ELSE'})]) {
+    r = await build({weeks: [{issue: 30, wk: 43, card}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
+    assert.deepEqual(r.data.completed_weeks.weeks.map(w => w.public_issue_number), [31]);
     assert.equal(r.data.completed_weeks.excluded.unreadable, 1);
   }
   // A combined score is not defined by the source. A number there is a blend and is refused.
-  assert.deepEqual(readPublicScorecard(scorecard(35, 48, {combined_score: 70})), {state: 'INVALID', why: 'combined_score'});
+  assert.deepEqual(readPublicScorecard(scorecard(31, 44, {combined_score: 70})), {state: 'INVALID', why: 'combined_score'});
   for (const series of ['{broken', {contract: 'CN_PUBLIC_SERIES_INDEX_v1', current_public_projection: {public_issue_number: 'x'}}, []]) {
     r = await build({weeks: THREE, series});
     assert.equal(r.data.completed_weeks.state, 'UNAVAILABLE');
@@ -298,16 +298,16 @@ test('malformed source: a broken scorecard is left out and counted; a broken ind
 });
 
 test('sources that disagree hide the block: series index against scorecard, and the public snapshot against both', async () => {
-  let r = await build({weeks: THREE, settled: {issue: 35, wk: 48, score: 12.34}});
+  let r = await build({weeks: THREE, settled: {issue: 31, wk: 44, score: 12.34}});
   assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'SERIES_SCORECARD_MISMATCH'});
   const dir = await mkdtemp(join(tmpdir(), 'cn-proof-latest-'));
-  const snapshot = (overrides = {}) => ({latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', public_issue_number: 35,
-    forecast_week: '2026-W48', status: 'FINAL_DUAL_TRACK', price_range_score: 75, held_up: ['held A for 35', 'held B'], missed: ['missed A for 35', 'missed B'], ...overrides}});
+  const snapshot = (overrides = {}) => ({latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', public_issue_number: 31,
+    forecast_week: '2026-W44', status: 'FINAL_DUAL_TRACK', price_range_score: 75, held_up: ['held A for 31', 'held B'], missed: ['missed A for 31', 'missed B'], ...overrides}});
   const path = join(dir, 'latest.json');
   await writeFile(path, JSON.stringify(snapshot()));
   r = await build({weeks: THREE}, {latestSnapshotPath: path});
   assert.equal(r.data.completed_weeks.state, 'OK');
-  for (const change of [{price_range_score: 70}, {public_issue_number: 34}, {held_up: ['something else']}]) {
+  for (const change of [{price_range_score: 70}, {public_issue_number: 30}, {held_up: ['something else']}]) {
     await writeFile(path, JSON.stringify(snapshot(change)));
     r = await build({weeks: THREE}, {latestSnapshotPath: path});
     assert.deepEqual(r.data.completed_weeks, {state: 'UNAVAILABLE', reason: 'PUBLIC_SNAPSHOT_MISMATCH'});
@@ -315,15 +315,61 @@ test('sources that disagree hide the block: series index against scorecard, and 
   await rm(dir, {recursive: true, force: true});
 });
 
+test('first weekly freeze before settlement keeps verified history and withholds only the omitted evaluation', async t => {
+  // #32 is open. #31 has a package evaluating #30, but its own score is still pending.
+  const root = await makeRepo({weeks: [THREE[0], THREE[1], {...THREE[2], card: null}, THREE[3]], settled: THREE[1]});
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const index = join(root, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json');
+  const series = JSON.parse(await readFile(index, 'utf8'));
+  const latestSnapshotPath = join(root, 'latest.json');
+  const latest = {schema: 'CN_PUBLIC_SNAPSHOT_V2',
+    public_series: {contract: series.contract, current_public_projection: series.current_public_projection,
+      latest_site_freeze: {...series.current_public_projection, semantics: 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'},
+      latest_completed_score: series.latest_completed_score},
+    latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', ...series.latest_completed_score,
+      exact_ledger_issue: 30, held_up: [], missed: []}};
+  const read = async (x = latest, now = DURING_W45) => {
+    await writeFile(latestSnapshotPath, JSON.stringify(x));
+    return buildProofData({repoRoot: root, now, latestSnapshotPath});
+  };
+  const data = await read();
+  assert.equal(data.completed_weeks.state, 'OK');
+  assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), [30, 29]);
+  assert.equal(data.open_issue.public_issue_number, 32);
+  const [last, older] = data.completed_weeks.weeks;
+  assert.equal(last.price_range_score, 74);
+  assert.deepEqual([last.held_up, last.missed, last.evaluated_in], [[], [], null]);
+  assert.equal(older.held_up[0], 'held A for 29');
+  assert.doesNotMatch(renderProofHtml(data), /held A for 30|missed A for 30|<details class="week" id="cn-3[12]"/);
+  const reject = async (x, now) => assert.deepEqual((await read(x, now)).completed_weeks,
+    {state: 'UNAVAILABLE', reason: 'PUBLIC_SNAPSHOT_MISMATCH'});
+  const receipt = latest.latest_completed_forecast;
+  for (const change of [{held_up: ['held A for 30', 'held B']}, {missed: ['other']}, {exact_ledger_issue: 31},
+    {status: 'FINAL'}, {price_range_score: 0}, {price_range_score: 74.0000001}, {forecast_week: '2025-W43'}, {public_issue_number: 29}])
+    await reject({...latest, latest_completed_forecast: {...receipt, ...change}});
+  const pub = latest.public_series;
+  for (const change of [{contract: 'wrong'}, {latest_site_freeze: null}, {current_public_projection: pub.latest_completed_score},
+    {latest_completed_score: {...pub.latest_completed_score, price_range_score: 73}}])
+    await reject({...latest, public_series: {...pub, ...change}});
+  await reject({...latest, schema: 'wrong'});
+  await reject(latest, isoMonday('2026-W45') - 1);
+  await reject(latest, isoMonday('2026-W46'));
+  for (const lineage of [[...series.recent_lineage, series.recent_lineage[2]], series.recent_lineage.slice(0, -1),
+    series.recent_lineage.map(r => r.public_issue_number === 31 ? {...r, forecast_week: '2025-W44'} : r)]) {
+    await writeFile(index, JSON.stringify({...series, recent_lineage: lineage}));
+    await reject(latest);
+  }
+});
+
 test('held and missed come only from the package that evaluates exactly that issue', async () => {
-  // Break the lineage for the open week: its package no longer names issue 35 as the one it evaluates.
+  // Break the lineage for the open week: its package no longer names issue 31 as the one it evaluates.
   const root = await makeRepo({weeks: THREE});
-  await writeFile(join(root, '05_CYCLE_NAVIGATOR/weekly/2026/W49/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json'),
-    JSON.stringify({issue_number: 37, previous_issue_number: 30, evaluation: {strengths: ['wrong week'], misses: ['wrong week']}}));
+  await writeFile(join(root, '05_CYCLE_NAVIGATOR/weekly/2026/W45/CYCLE_NAVIGATOR_MACHINE_PACKAGE.json'),
+    JSON.stringify({issue_number: 33, previous_issue_number: 30, evaluation: {strengths: ['wrong week'], misses: ['wrong week']}}));
   const data = await buildProofData({repoRoot: root, now: NOW});
   await rm(root, {recursive: true, force: true});
-  const w35 = data.completed_weeks.weeks[0];
-  assert.deepEqual([w35.held_up, w35.missed, w35.evaluated_in], [[], [], null]);
+  const w31 = data.completed_weeks.weeks[0];
+  assert.deepEqual([w31.held_up, w31.missed, w31.evaluated_in], [[], [], null]);
   const html = renderProofHtml(data);
   assert.doesNotMatch(html, /wrong week/);
   assert.match(visible(html), new RegExp(NAVIGATOR_COPY.noDetail));
@@ -412,21 +458,36 @@ test('pullback: a definition that does not read as the producer writes it is wit
 
 /* ----- 3. Challenger A ----- */
 
-test('Challenger A: the recorded public file reads, is always SHADOW_ONLY and shows the same-row interval scores with N', async () => {
+test('Challenger A: keep the frozen W48 issuance but omit every comparison figure', async () => {
   const {data, html} = await build({weeks: THREE});
-  const c = data.challenger_a;
+  assert.equal(data.challenger_a.week, '2026-W48');
+  assert.equal(data.challenger_a.comparison, null);
+  assert.equal(data.challenger_a.source.artifact, 'CHALLENGER_A_FROZEN_ISSUANCE.json');
+  const panel = html.slice(html.indexOf('id="challenger"'), html.indexOf('id="arkiv"'));
+  assert.match(panel, /Systemfejl – fallback, ikke scoret/);
+  assert.doesNotMatch(panel, /data-figure=|N = 14|0,06926|0,1567|0,0869/);
+});
+
+test('Challenger A: a later eligible same-row comparison still shows the recorded scores with N', async () => {
+  const {data} = await build({weeks: THREE});
+  // Synthetic positive control, six weeks later. Leave the actual W48 fixture unchanged.
+  const raw = await readFile(join(here, 'fixtures/challenger-a-public.json'), 'utf8');
+  const later = JSON.parse(raw.replaceAll('2026-W48', '2027-W01').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g,
+    s => new Date(Date.parse(s) + 42 * 86400000).toISOString().replace('.000Z', 'Z')));
+  const c = readChallenger(later, NOW + 42 * 86400000);
+  const html = renderProofHtml({...data, challenger_a: c});
   assert.equal(c.state, 'OK');
   assert.equal(c.visibility, 'SHADOW_ONLY');
-  assert.equal(c.week, '2026-W48');
+  assert.equal(c.week, '2027-W01');
   assert.equal(c.comparison.n, 14);
   assert.equal(c.comparison.scores.CN, 0.06926330602676055);
   assert.equal(c.comparison.scores.A, 0.15665001129365771);
-  assert.equal(c.comparison.scored_utc, '2026-11-30T01:56:29Z');
+  assert.equal(c.comparison.scored_utc, '2027-01-11T01:56:29Z');
   assert.equal(JSON.stringify(c).includes('assets'), false, 'price bands are not copied into the proof data');
   const text = visible(html);
   assert.match(html, /data-pair="challenger" data-visibility="SHADOW_ONLY"/);
   assert.match(html, /data-shadow="SHADOW_ONLY"/);
-  assert.match(text, /Officiel CN\s+0,06926\s+Intervalscore på samme rækker \(lavere er bedre\)\s+uge 48, 2026 · N = 14 · scoret 30\. nov\. 2026, 01:56 UTC/);
+  assert.match(text, /Officiel CN\s+0,06926\s+Intervalscore på samme rækker \(lavere er bedre\)\s+uge 1, 2027 · N = 14 · scoret 11\. jan\. 2027, 01:56 UTC/);
   assert.match(text, /Challenger A\s+○ SHADOW_ONLY\s+0,1567/);
   assert.match(text, /Simpel benchmark \(EQW_PRIOR\): 0,0869 · B1 mangler sammenlignelig score/);
   assert.match(text, new RegExp(NAVIGATOR_COPY.shadowText));
@@ -497,8 +558,8 @@ test('scores repository: alignment with the weeks shown, by sha256 of both files
   const trail = {contract: 'CN_PUBLIC_SCORES_REPO_TRAIL_SNAPSHOT_v1', repository: 'CycleNavigator-scores', captured_at_utc: '2026-12-01T00:00:00Z',
     head_commit: '2'.repeat(40), commit_count: 2, commits: [commit(1, '2026-11-17T08:00:00Z'), commit(2, '2026-11-24T08:00:00Z')],
     scorecards: [
-      {public_issue_number: 33, forecast_week: '2026-W46', sha256: sha(await bytes(33)), added_utc: '2026-11-17T08:00:00Z'},
-      {public_issue_number: 34, forecast_week: '2026-W47', sha256: 'f'.repeat(64), added_utc: '2026-11-24T08:00:00Z'},
+      {public_issue_number: 29, forecast_week: '2026-W42', sha256: sha(await bytes(29)), added_utc: '2026-11-17T08:00:00Z'},
+      {public_issue_number: 30, forecast_week: '2026-W43', sha256: 'f'.repeat(64), added_utc: '2026-11-24T08:00:00Z'},
       {public_issue_number: 20, forecast_week: '2026-W33', sha256: 'e'.repeat(64), added_utc: null}]};
   const dir = await mkdtemp(join(tmpdir(), 'cn-proof-trail-'));
   await writeFile(join(dir, 'trail.json'), JSON.stringify(trail));
@@ -506,18 +567,18 @@ test('scores repository: alignment with the weeks shown, by sha256 of both files
   await rm(root, {recursive: true, force: true});
   const s = data.scores_repository;
   assert.equal(s.state, 'OK');
-  assert.deepEqual(s.alignment.map(a => [a.public_issue_number, a.in_archive, a.byte_identical]), [[35, false, null], [34, true, false], [33, true, true]]);
+  assert.deepEqual(s.alignment.map(a => [a.public_issue_number, a.in_archive, a.byte_identical]), [[31, false, null], [30, true, false], [29, true, true]]);
   assert.deepEqual([s.shown_n, s.mirrored_n, s.identical_n, s.mismatch_n], [3, 2, 1, 1]);
   assert.deepEqual(s.other_mirrored, {issues: [20], identical_n: 0});
   assert.equal(s.last_commit_utc, '2026-11-24T08:00:00Z');
   const text = visible(renderProofHtml(data));
-  assert.match(text, /2 af 3 viste uger findes i arkivet\. 1 af 2 kopier er byte-identiske med kildens scorekort; 1 afviger\. 1 uge \(CN #35\) er ikke i arkivet/);
+  assert.match(text, /2 af 3 viste uger findes i arkivet\. 1 af 2 kopier er byte-identiske med kildens scorekort; 1 afviger\. 1 uge \(CN #31\) er ikke i arkivet/);
   assert.match(text, /Arkivet er ikke opdateret siden 24\. nov\. 2026/);
   assert.match(text, /Ikke live/);
   assert.match(text, /Afviger fra kilden/);
   // Missing or malformed snapshot: the block is unavailable and says so.
   for (const broken of [undefined, {...trail, contract: 'X'}, {...trail, commits: []}, {...trail, commit_count: 9},
-    {...trail, captured_at_utc: '2026-11-01T00:00:00Z'}, {...trail, scorecards: [{public_issue_number: 33}]}]) {
+    {...trail, captured_at_utc: '2026-11-01T00:00:00Z'}, {...trail, scorecards: [{public_issue_number: 29}]}]) {
     assert.equal(readScoresTrail(broken, [], new Map()).state, 'UNAVAILABLE');
   }
   await writeFile(join(dir, 'trail.json'), '{broken');
@@ -573,7 +634,7 @@ test('page rules: Danish, one h1, a last-updated line, every block names its sou
   levels.forEach((level, i) => assert.ok(i === 0 || level <= levels[i - 1] + 1, 'heading level skipped at ' + i));
   // Each block carries its source artifact and date; the summary table repeats them.
   assert.equal((html.match(/<p class="source-line">Kilde: /g) || []).length, 3 + 4, 'one per week shown and one per block');
-  for (const needle of ['CN35_PUBLIC_SCORECARD.json', '2026-12-02_ROLLING14.json', 'CHALLENGER_A_FIRST_MATURE_SCORE.json', 'scores-repo-trail.json'])
+  for (const needle of ['CN31_PUBLIC_SCORECARD.json', '2026-12-02_ROLLING14.json', 'CHALLENGER_A_FROZEN_ISSUANCE.json', 'scores-repo-trail.json'])
     assert.ok(text.includes(needle), needle);
   for (const block of ['completed_weeks', 'pullback', 'challenger_a', 'scores_repository']) assert.ok(data[block].source, block + ' has a source');
   assert.match(text, /Kilder og datoer/);
@@ -585,7 +646,7 @@ test('page rules: Danish, one h1, a last-updated line, every block names its sou
 });
 
 test('no percentage or probability: a per cent sign appears only inside the source’s own sentences and the threshold definition', async () => {
-  const withPercent = [{issue: 34, wk: 47, held: ['Share rose to 55.1% in the source’s own sentence.'], missed: ['BTC-led 2.44% advance.']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}];
+  const withPercent = [{issue: 30, wk: 43, held: ['Share rose to 55.1% in the source’s own sentence.'], missed: ['BTC-led 2.44% advance.']}, {issue: 31, wk: 44}, {issue: 32, wk: 45}];
   const {data, html} = await build({weeks: withPercent});
   assert.match(html, /55\.1%/, 'source text is shown verbatim');
   const own = visible(html, {quotes: false});
@@ -609,7 +670,7 @@ test('privacy: the data file carries no repository owner, internal path key, mac
   assert.doesNotMatch(json, /Donh91|Investering-Framework-Archive-v1|week_dir|machine_issue|05_CYCLE_NAVIGATOR|04_MARKET_LEARNING|06_RESEARCH_LAB/);
   assert.doesNotMatch(html, /Investering-Framework-Archive-v1|week_dir|machine_issue|Meme-Alpha|navigator-app|Vault|05_CYCLE_NAVIGATOR/);
   // A source sentence that carried a forbidden string would take the whole page down, not leak.
-  const root = await makeRepo({weeks: [{issue: 34, wk: 47, held: ['see Donh91/secrets']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const root = await makeRepo({weeks: [{issue: 30, wk: 43, held: ['see Donh91/secrets']}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
   await assert.rejects(buildProofData({repoRoot: root, now: NOW}), /PROOF_DATA_FORBIDDEN_STRING/);
   const out = await mkdtemp(join(tmpdir(), 'cn-proof-out-'));
   const summary = await buildProofPage({repoRoot: root, outputDir: out, now: new Date(NOW), log: quiet});
@@ -627,14 +688,14 @@ test('privacy guard: case-insensitive, and it covers the Meme-Alpha-Lab name and
   assert.equal(FORBIDDEN_IN_DATA.test('0x' + 'ab12'.repeat(9)), false, '36 hex digits are not an address');
   // End to end: a source sentence carrying any of them takes the page down instead of publishing it.
   for (const s of ['see donh91 secrets', 'copied from meme-alpha-lab', 'paid to ' + wallet]) {
-    const root = await makeRepo({weeks: [{issue: 34, wk: 47, held: [s]}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+    const root = await makeRepo({weeks: [{issue: 30, wk: 43, held: [s]}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
     await assert.rejects(buildProofData({repoRoot: root, now: NOW}), /PROOF_DATA_FORBIDDEN_STRING/, s);
     await rm(root, {recursive: true, force: true});
   }
 });
 
 test('source text is HTML-escaped: markup in a held line, a missed line or a commit subject is shown as text', async () => {
-  const {data, html} = await build({weeks: [{issue: 34, wk: 47, held: ['<img src=x onerror=alert(1)>'], missed: ['a & b "q" <b>']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const {data, html} = await build({weeks: [{issue: 30, wk: 43, held: ['<img src=x onerror=alert(1)>'], missed: ['a & b "q" <b>']}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(html.includes('a &amp; b &quot;q&quot; &lt;b&gt;'));
   assert.doesNotMatch(html, /<img|<b>/);
@@ -786,7 +847,7 @@ test('build-public hook with the real builder: after any outcome dist holds the 
   assert.equal(ok.index, renderProofHtml(JSON.parse(ok.data)), 'the page is the rendering of the data file next to it');
   assert.equal(JSON.parse(ok.data).completed_weeks.n, 3);
   // UNAVAILABLE_PAGE_PUBLISHED is state (a) too: the builder's own all-unavailable rendering with its data file.
-  const leaky = await makeRepo({weeks: [{issue: 34, wk: 47, held: ['see Donh91/secrets']}, {issue: 35, wk: 48}, {issue: 36, wk: 49}]});
+  const leaky = await makeRepo({weeks: [{issue: 30, wk: 43, held: ['see Donh91/secrets']}, {issue: 31, wk: 44}, {issue: 32, wk: 45}]});
   const guarded = await runHook(realBuilder(leaky));
   await rm(leaky, {recursive: true, force: true});
   assert.equal(guarded.stderr, '');
@@ -909,15 +970,130 @@ test('build step: writes the page, its stylesheet and its data file; never throw
   await rm(out, {recursive: true, force: true}); await rm(empty, {recursive: true, force: true});
 });
 
+test('first freeze, raw settlement and display admission are independent across the six fault weeks', async t => {
+  // Synthetic handoff. W51 has a package at first freeze, but no scorecard yet.
+  const weeks = Array.from({length: 9}, (_, i) => ({issue: 31 + i, wk: 44 + i}));
+  const root = await makeRepo({weeks: weeks.map(w => w.wk === 51 ? {...w, card: null} : w), settled: weeks[6]});
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const file = name => join(root, '05_CYCLE_NAVIGATOR', name);
+  const index = file('public_series/CN_PUBLIC_SERIES_INDEX.json');
+  const series = JSON.parse(await readFile(index, 'utf8'));
+  const latestSnapshotPath = join(root, 'latest.json');
+  const read = async (change = {}) => {
+    const done = series.latest_completed_score, prior = done.public_issue_number;
+    await writeFile(index, JSON.stringify(series));
+    await writeFile(latestSnapshotPath, JSON.stringify({schema: 'CN_PUBLIC_SNAPSHOT_V2',
+      public_series: {...series, latest_site_freeze: {...series.current_public_projection, semantics: 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'}},
+      latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', ...done, exact_ledger_issue: prior,
+        held_up: prior === 37 ? [] : ['held A for 38', 'held B'], missed: prior === 37 ? [] : ['missed A for 38', 'missed B'], ...change}}));
+    return buildProofData({repoRoot: root, now: Date.parse('2026-12-21T11:00:00Z'), latestSnapshotPath,
+      trailPath: join(here, 'scores-repo-trail.json')});
+  };
+  for (const phase of ['first', 'settled']) {
+    if (phase === 'settled') {
+      const card = scorecard(38, 51);
+      await mkdir(file('public_scorecards/2026/W51'), {recursive: true});
+      await writeFile(file('public_scorecards/2026/W51/CN38_PUBLIC_SCORECARD.json'), JSON.stringify(card));
+      Object.assign(series.latest_completed_score, {public_issue_number: 38, forecast_week: '2026-W51', price_range_score: card.price_range_precision.score});
+    }
+    const data = await read(), b = data.completed_weeks;
+    assert.equal(b.state, 'OK');
+    assert.deepEqual(b.weeks.map(w => w.public_issue_number), [32, 31]);
+    assert.equal(b.n, 2);
+    assert.deepEqual(b.fault_slots.map(w => w.public_issue_number), [38, 37, 36, 35, 34, 33]);
+    assert.equal(b.fault_slots.filter(w => w.source).length, phase === 'first' ? 5 : 6);
+    assert.equal(data.scores_repository.shown_n, 2);
+    assert.deepEqual(data.open_issue, {public_issue_number: 39, forecast_week: '2026-W52', week_ended: false});
+    const html = renderProofHtml(data);
+    assert.match(visible(html), /CN #39 · uge 52, 2026 · Ikke scoret endnu/);
+    assert.equal((html.match(/data-figure="price-range"/g) || []).length, 2);
+    for (const slot of b.fault_slots) {
+      const row = html.split('<tr id="cn-' + slot.public_issue_number + '"')[1].split('</tr>')[0];
+      assert.match(row, /Systemfejl – fallback, ikke scoret/);
+      assert.doesNotMatch(row, /class="bar|data-figure|%|<details/);
+    }
+    for (const change of [{price_range_score: 9}, {forecast_week: '2026-W44'}, {public_issue_number: 31}, {held_up: ['disagrees']}]) {
+      assert.equal((await read(change)).completed_weeks.reason, 'PUBLIC_SNAPSHOT_MISMATCH');
+    }
+  }
+});
+
+test('a new final needs its matching full snapshot even when the file is absent or unreadable', async t => {
+  const end = Date.parse('2026-12-28T00:00:00Z');
+  const card = scorecard(39, 52, {
+    public_series_binding: '05_CYCLE_NAVIGATOR/weekly/2026/W52/CYCLE_NAVIGATOR_PUBLIC_SERIES_BINDING.json',
+    lineage: {machine_issue_number: 40, public_proof: {freeze_sha256: 'e'.repeat(64)}},
+  });
+  Object.assign(card.price_range_precision, {actuals: '03_DAILY_CAPTURE_LOGS/weekly/2026/W52.json',
+    scoring_valid_from_utc: '2026-12-21T11:00:00Z', score_window_policy: 'FIRST_COMPLETE_UTC_HOUR_AT_OR_AFTER_FREEZE_v1'});
+  const root = await makeRepo({weeks: [{issue: 32, wk: 45}, {issue: 39, wk: 52, card}, {issue: 40, wk: 53}]});
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const series = JSON.parse(await readFile(join(root, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json'), 'utf8'));
+  const good = {schema: 'CN_PUBLIC_SNAPSHOT_V2', generated_at: new Date(end).toISOString(),
+    pointer: {issue_number: 41, public_issue_number: 40, iso_year: 2026, iso_week: 53}, public_scorecard: card,
+    public_series: {...series, latest_site_freeze: {...series.current_public_projection, semantics: 'PUBLIC_SITE_FREEZE_SOURCE_OF_RECORD'}},
+    latest_completed_forecast: {contract: 'CN_PUBLIC_COMPLETED_FORECAST_RECEIPT_v1', ...series.latest_completed_score, exact_ledger_issue: 39,
+      held_up: ['held A for 39', 'held B'], missed: ['missed A for 39', 'missed B']}};
+  const out = join(root, 'output'), file = join(out, 'data/latest.json');
+  await mkdir(join(out, 'data'), {recursive: true});
+  const check = async (label, raw, expected) => {
+    if (raw !== undefined) await writeFile(file, raw);
+    const summary = await buildProofPage({repoRoot: root, outputDir: out, now: new Date(end), log: quiet});
+    const data = JSON.parse(await readFile(join(out, 'data/proof.json'), 'utf8'));
+    const html = await readFile(join(out, 'proof/index.html'), 'utf8');
+    assert.equal(summary.completed_weeks, expected ? 2 : 1, label);
+    assert.deepEqual(data.completed_weeks.weeks.map(w => w.public_issue_number), expected ? [39, 32] : [32], label);
+    assert.equal(data.scores_repository.shown_n, summary.completed_weeks, label);
+    assert.equal(html.includes('<details class="week" id="cn-39"'), expected, label);
+  };
+  await check('missing', undefined, false);
+  for (const raw of ['{', 'null', '0', '{}']) await check(raw, raw, false);
+  await check('published', JSON.stringify(good), true);
+  for (const change of [
+    x => { x.public_scorecard.price_range_precision.scoring_valid_from_utc = '2026-12-21T12:00:00Z'; },
+    x => { x.public_scorecard.price_range_precision.rows[0].score = 0; },
+    x => { x.generated_at = new Date(end + 1).toISOString(); },
+    x => { delete x.latest_completed_forecast.held_up; },
+    x => { x.public_series.current_public_projection.public_issue_number = 41; },
+  ]) {
+    const copy = structuredClone(good);
+    change(copy);
+    await check(String(change), JSON.stringify(copy), false);
+  }
+});
+
 test('the real public artifacts of this repository read without a mismatch', async () => {
   const repoRoot = resolve(here, '../../..');
   const data = await buildProofData({repoRoot, now: Date.now(), trailPath: join(here, 'scores-repo-trail.json')});
   const block = data.completed_weeks;
   assert.equal(block.state, 'OK', JSON.stringify(block).slice(0, 200));
-  assert.ok(block.n >= 11);
+  assert.equal(block.n, block.weeks.length);
+  assert.deepEqual(block.weeks.filter(w => w.forecast_week <= '2026-W45').map(w => w.forecast_week),
+    ['2026-W45', '2026-W44', '2026-W43', '2026-W42', '2026-W41', '2026-W40', '2026-W39', '2026-W38']);
+  assert.deepEqual(block.weeks.filter(w => w.forecast_week >= '2026-W46' && w.forecast_week <= '2026-W51'), []);
+  assert.equal(data.scores_repository.shown_n, block.n);
   const series = JSON.parse(await readFile(resolve(repoRoot, '05_CYCLE_NAVIGATOR/public_series/CN_PUBLIC_SERIES_INDEX.json'), 'utf8'));
-  assert.equal(block.weeks[0].public_issue_number, series.latest_completed_score.public_issue_number);
-  assert.equal(block.weeks[0].price_range_score, series.latest_completed_score.price_range_score);
+  const settled = series.latest_completed_score;
+  // This read of checked-in artifacts deliberately has no generated latest.json.
+  // From W52 the newest card must remain traceable but withheld on that path.
+  assert.deepEqual(block.withheld.map(w => w.public_issue_number),
+    settled.forecast_week >= '2026-W52' ? [settled.public_issue_number] : []);
+  const raw = [...block.weeks, ...block.fault_slots.filter(w => w.source), ...block.withheld]
+    .sort((a, b) => b.public_issue_number - a.public_issue_number);
+  assert.ok(raw.length >= 13);
+  assert.equal(raw[0].public_issue_number, settled.public_issue_number);
+  const dir = join(repoRoot, '05_CYCLE_NAVIGATOR/public_scorecards');
+  const bytes = await readFile(join(dir, settled.forecast_week.replace('-', '/'), raw[0].source.artifact));
+  assert.equal(sha(bytes), raw[0].source.sha256);
+  assert.equal(JSON.parse(bytes).price_range_precision.score, settled.price_range_score);
+  const w46 = block.fault_slots.find(w => w.forecast_week === '2026-W46');
+  assert.equal(w46.freeze_sha256, '1cee0508f21b7974f3200f60dc65ea51c81c536f7f9c155c89e58fec39ba7f0b');
+  assert.equal(w46.archive_freeze_sha256, '990d518786ad841d52c5fe41fe267b4c823c996b468383b3d0d356350ff6243b');
+  for (const w of block.fault_slots) {
+    assert.equal(w.score_hold, 'SYSTEM_FAULT');
+    assert.ok(!('price_range_score' in w) && !('rows' in w) && !('windows' in w));
+    if (w.source) assert.equal(w.source.sha256, sha(await readFile(join(dir, w.forecast_week.replace('-', '/'), w.source.artifact))));
+  }
   for (const w of block.weeks) {
     assert.ok(w.public_issue_number < data.open_issue.public_issue_number && w.forecast_week < data.open_issue.forecast_week);
     assert.ok(isoMonday(w.forecast_week) + 7 * 86400000 <= Date.now());

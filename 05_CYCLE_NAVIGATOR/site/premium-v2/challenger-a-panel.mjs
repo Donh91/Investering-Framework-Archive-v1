@@ -3,6 +3,7 @@
  * Does not calculate a forecast, ingest hourly prices, amend CN, or issue
  * a market action. Missing public issuance must remain visibly unavailable.
  */
+import {comparisonHold, unscoredLabel} from './proof/score-disposition.mjs';
 export const CHALLENGER_A_PUBLIC_CONTRACT = 'CN_CHALLENGER_A_PUBLIC_SHADOW_v1';
 const DATA_URL = '/Investering-Framework-Archive-v1/data/challenger-a/latest.json';
 const SOURCE_URL = 'https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2124';
@@ -148,7 +149,10 @@ export function mountChallengerA(graphPanel,getLang=()=>document.documentElement
     stamp(validated.issue_utc)+' · '+t.published+': '+stamp(validated.known_utc);
   scorecard.replaceChildren();
   const c=validated.comparison;
-  if(c){
+  const hold=comparisonHold(validated.week);
+  if(hold){
+   scorecard.append(element('p',null,validated.week+' · '+unscoredLabel(hold,lang)));
+  }else if(c){
    const heading=element('h4',null,lang==='da'?'Moden prognosesammenligning':'Mature forecast comparison');
    const basis=lang==='da'?'Daglige lukkekurser på samme rækker, intervalscore (lavere er bedre)':
       'Daily closes on identical rows, interval score (lower is better)';
