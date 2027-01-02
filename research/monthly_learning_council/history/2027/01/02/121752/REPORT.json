@@ -1,0 +1,101 @@
+{
+  "ai": {
+    "adversarial": {
+      "evidence_against": [
+        "The analyst's 75-outcome delta and the dashboard's 276 outcomes in a 14-day window are different measures, but their overlap and episode independence are unknown. Neither count establishes 75 or 276 independent tests.",
+        "Warning-cohort drawdown and no-warning MAE have not been shown to use comparable definitions. Their descriptive medians cannot establish warning discrimination or its absence.",
+        "Warning cohorts span W39–W43 and overlapping 12-, 72-, and 168-hour windows. Regime coincidence and repeated measurement could produce an apparent pattern; the W40 168-hour warning cohorts contain only two observations per asset.",
+        "The calibration excludes outcomes for data-quality, schema, projection, and decision-policy reasons, including 1,494 under unregistered decision policies. Results may not generalize beyond the eligible rows.",
+        "Weekly adjudication covers 1,026 candidates, while the experiment registry lists 1,063. Its 558 archive-only duplicates cannot be treated as a classification of every registry candidate. The analyst's two hypotheses also largely duplicate one another; the proposed cross-horizon claim adds multiple comparisons without demonstrated incremental value."
+      ],
+      "evidence_for": [
+        "The frozen context reports a 75-outcome maturation delta and a due evidence-milestone review; the analyst correctly separates review eligibility from proof of learning.",
+        "The calibration uses typed prospective Compass outcomes and states that it does not use historical prose backfill, mitigating one specified hindsight concern.",
+        "The registry lists 348 MATURED_INCONCLUSIVE candidates; displayed matured candidates have zero scientific score-eligible outcomes and null admission status. This supports the analyst's refusal to claim validated skill, without establishing eligibility for every candidate.",
+        "Positive 12-hour terminal-return medians in some warning cohorts and material 168-hour adverse excursions in no-warning cohorts challenge a simple interpretation of warnings, though they do not form a controlled comparison."
+      ],
+      "forecast_candidates": [],
+      "hypotheses": [
+        "In a preregistered prospective study, test whether low-confidence retest-warning episodes for BTC and ETH, assessed separately, have greater horizon-matched adverse excursions than no-typed-warning episodes. Freeze identical outcome definitions and source-quality criteria before observation; deduplicate overlapping freezes into episodes and account for regime and comparator availability. The hypothesis fails if the prespecified contrast does not persist across independent episodes. This is a research question, not an established warning rule."
+      ],
+      "status": "DEGRADED",
+      "summary": "The analyst's central non-learning conclusion survives adversarial review, but the proposed warning comparison is not yet interpretable as a skill test. Outcome counts are not independent-event counts, cohort metrics may differ, and selection and weekly-evidence gaps remain. Only a single bounded prospective discrimination hypothesis survives; cross-horizon persistence is premature.",
+      "uncertainties": [
+        "Independent episode and adverse-event counts are not supplied.",
+        "The equivalence of warning drawdown and no-warning MAE definitions is unestablished.",
+        "The registry excerpt does not establish scientific eligibility across all matured candidates.",
+        "The approximately 298-hour-old weekly calibration, 2026-12-15 shadow-registry clock, and failed weekly workflows leave newer weekly conclusions unestablished; their downstream effects are unknown.",
+        "Prospective sourcing mitigates historical prose backfill in the calibration but does not, by itself, establish temporal integrity or control for selection and regime effects across the proposed comparison."
+      ]
+    },
+    "analyst": {
+      "evidence_against": [
+        "The 75 newly matured outcomes meet the supplied review marker of 25, but maturation is not evidence of scientific learning: overlapping freezes are not independent events.",
+        "The experiment registry reports 348 MATURED_INCONCLUSIVE candidates. The displayed matured candidates have zero scientifically score-eligible outcomes and null scientific admission status.",
+        "Weekly adjudication classifies 558 candidates as archive-only duplicates and 127 as waiting for more prospective evidence. Eight candidates are target-unit quarantined.",
+        "The protection calibration is explicitly descriptive, not a hit/miss study or authority for new rules. Its cohorts have LOW confidence quality, and independent adverse-event counts for no-warning rows are null.",
+        "The architecture dashboard reports WEEKLY_API_OUTPUT_STALE; automation reports two failed weekly workflows, including shadow-registry-weekly."
+      ],
+      "evidence_for": [
+        "An evidence-milestone review is due: the frozen context reports 75 additional matured outcomes since the prior review, with no escalation trigger.",
+        "The protection calibration contains 1,316 eligible series rows from typed prospective Compass outcomes, including 1,104 warning rows. It reports post-freeze upside, drawdown, and full-exit reference costs rather than relying on historical prose backfill.",
+        "The 14-day architecture evidence window reports 276 matured and adjudicated outcomes with zero censored outcomes; this is a separate window from the council’s 75-outcome delta.",
+        "Descriptive cohorts challenge a simple warning narrative: some 12-hour W43 warning cohorts ended with positive median returns, while 168-hour no-typed-warning cohorts recorded material adverse excursions.",
+        "Experiment receipt sync reports PASS with zero hash mismatches."
+      ],
+      "forecast_candidates": [],
+      "hypotheses": [
+        "In a new preregistered, prospectively frozen study, typed low-confidence retest warnings distinguish subsequent adverse excursions from horizon-matched no-typed-warning freezes for BTC and ETH after source-quality gating and deduplication into nonoverlapping episodes. Falsified if the prespecified comparison shows no stable discrimination across independently observed episodes.",
+        "In a separate preregistered study of independent prospective BTC and ETH episodes, warning classifications retain discriminatory value across 12-hour, 72-hour, and 168-hour horizons when outcome definitions are held comparable. Falsified if any apparent distinction disappears under nonoverlapping-episode analysis or depends on incompatible outcome definitions."
+      ],
+      "status": "DEGRADED",
+      "summary": "The January evidence-milestone review can account for 75 newly matured outcomes, but it cannot establish a learned market rule or validated warning skill. Typed protection outcomes provide useful descriptive challenges; duplicate and inconclusive experiments, unknown episode independence, and stale weekly evidence constrain inference. The highest-information bounded question is whether prospectively frozen warnings discriminate adverse outcomes from comparable no-warning episodes after deduplication.",
+      "uncertainties": [
+        "The number of independent adverse events is not supplied; row counts, freezes, and matured-outcome counts must not be treated as independent samples.",
+        "Comparability between warning-cohort drawdown measures and no-warning MAE measures has not been established.",
+        "The supplied registry excerpt does not establish scientific score eligibility for every matured candidate.",
+        "Weekly calibration is approximately 298 hours old in the architecture snapshot, and the shadow-registry clock is dated 2026-12-15; newer weekly conclusions are not established by these artifacts.",
+        "The cause and downstream effect of the failed weekly workflows are not established by the supplied evidence."
+      ]
+    }
+  },
+  "authority": "RESEARCH_ONLY_NON_CANONICAL",
+  "canonical_effect": false,
+  "contract": "MONTHLY_AI_LEARNING_COUNCIL_REPORT_v1",
+  "deterministic": {
+    "candidate_queue": [
+      {
+        "action": "RESEARCH_NEW_HYPOTHESIS",
+        "authority": "RESEARCH_ONLY_NON_CANONICAL",
+        "candidate_id": "MLC-HYP-21930c9682a4e095",
+        "canonical_effect": false,
+        "hypothesis": "In a preregistered prospective study, test whether low-confidence retest-warning episodes for BTC and ETH, assessed separately, have greater horizon-matched adverse excursions than no-typed-warning episodes. Freeze identical outcome definitions and source-quality criteria before observation; deduplicate overlapping freezes into episodes and account for regime and comparator availability. The hypothesis fails if the prespecified contrast does not persist across independent episodes. This is a research question, not an established warning rule."
+      }
+    ],
+    "challenged_claims": [],
+    "learning_claims": [],
+    "primary_action": "RESEARCH_NEW_HYPOTHESIS",
+    "target": "MLC-HYP-21930c9682a4e095"
+  },
+  "eligibility": {
+    "escalation_trigger": false,
+    "maturation_trigger": true,
+    "matured_outcome_delta": 75,
+    "milestone_due": true,
+    "month_key": "2027-01",
+    "monthly_due": false,
+    "run_review": true
+  },
+  "firewall": {
+    "automatic_canonical_promotion": false,
+    "automatic_market_rule_change": false,
+    "automatic_threshold_change": false,
+    "automatic_weight_change": false,
+    "canonical_effect": false,
+    "portfolio_execution": false
+  },
+  "freeze_sha256": "a00bf8370aae2aa8eb7b01ad524f9b596795cbccb029ef03f59402c0adc504fc",
+  "generated_at_utc": "2027-01-02T12:17:52Z",
+  "portfolio_execution": false,
+  "review_kind": "EVIDENCE_MILESTONE"
+}
