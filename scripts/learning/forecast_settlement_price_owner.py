@@ -202,13 +202,32 @@ def load_fixture(fixture_dir: Path, kind: str, identity: str) -> bytes:
     return path.read_bytes()
 
 
-def source_observation(spec: dict[str, Any], target: datetime, fixture_dir: Path | None) -> tuple[bytes, str, dict[str, Any]]:
+class ResponseClock:
+    """One local clock per live batch. No source-publication or custody claim."""
+
+    def __init__(self, cutoff: datetime, sample=None):
+        self.cutoff = self.last = cutoff
+        self.sample = sample or (lambda: datetime.now(UTC))
+
+    def fetch(self, url: str) -> bytes:
+        payload = fetch_bytes(url)
+        completed = self.sample()
+        if (not isinstance(completed, datetime) or completed.utcoffset() is None
+                or completed < self.last):
+            raise SettlementSourceError("RESPONSE_CLOCK_UNKNOWN_OR_REVERSED")
+        self.last = completed.astimezone(UTC)
+        return payload
+
+
+def source_observation(spec: dict[str, Any], target: datetime, fixture_dir: Path | None,
+                       *, response_clock: ResponseClock | None = None) -> tuple[bytes, str, dict[str, Any]]:
+    fetch = response_clock.fetch if response_clock is not None else fetch_bytes
     if spec["kind"] == "BINANCE_SPOT_1M":
         url, expected_open = binance_request(spec["symbol"], target)
-        payload = load_fixture(fixture_dir, spec["kind"], spec["symbol"]) if fixture_dir else fetch_bytes(url)
+        payload = load_fixture(fixture_dir, spec["kind"], spec["symbol"]) if fixture_dir else fetch(url)
         return payload, url, parse_binance(payload, spec["symbol"], target, expected_open)
     url, expected_open = okx_request(spec["inst_id"], target)
-    payload = load_fixture(fixture_dir, spec["kind"], spec["inst_id"]) if fixture_dir else fetch_bytes(url)
+    payload = load_fixture(fixture_dir, spec["kind"], spec["inst_id"]) if fixture_dir else fetch(url)
     return payload, url, parse_okx(payload, spec["inst_id"], target, expected_open)
 
 
@@ -228,6 +247,7 @@ def validate_forecast(forecast: dict[str, Any]) -> tuple[str, dict[str, Any], da
 def build_evidence(
     forecast: dict[str, Any], normalized_path: str, spec: dict[str, Any], target: datetime,
     raw_path: Path, raw_payload: bytes, source_url: str, obs: dict[str, Any], retrieved_at: datetime,
+    *, batch_cutoff: datetime | None = None,
 ) -> dict[str, Any]:
     market_metrics: dict[str, Any] = {}
     set_path(market_metrics, spec["output_path"], float(obs["close"]))
@@ -261,11 +281,22 @@ def build_evidence(
         "market_metrics": market_metrics,
         "authority": AUTHORITY,
     }
+    if batch_cutoff is not None:
+        if not target <= batch_cutoff <= retrieved_at:
+            raise SettlementSourceError("RESPONSE_CLOCK_OUT_OF_ORDER")
+        # A local receipt cannot establish when the provider published the bar.
+        evidence["source_publication_lag_seconds"] = None
+        evidence["local_response_v1"] = {
+            "batch_cutoff_utc": iso(batch_cutoff),
+            "target_to_receipt_seconds": round((retrieved_at - target).total_seconds(), 6),
+            "independent_receipt_utc": None,
+        }
     evidence["evidence_sha256"] = digest(evidence)
     return evidence
 
 
-def run_one(forecast_path: Path, output_root: Path, raw_root: Path, now: datetime, fixture_dir: Path | None) -> str:
+def run_one(forecast_path: Path, output_root: Path, raw_root: Path, now: datetime, fixture_dir: Path | None,
+            *, response_clock: ResponseClock | None = None) -> str:
     forecast = json.loads(forecast_path.read_text())
     normalized, spec, target = validate_forecast(forecast)
     if target > now:
@@ -276,14 +307,21 @@ def run_one(forecast_path: Path, output_root: Path, raw_root: Path, now: datetim
         if existing.get("forecast_sha256") != digest(forecast) or existing.get("contract") != EVIDENCE_CONTRACT:
             raise RuntimeError(f"EVIDENCE_COLLISION:{forecast['forecast_id']}")
         return "DUPLICATE_NOOP"
-    payload, url, obs = source_observation(spec, target, fixture_dir)
+    # Only the live CLI supplies a shared clock. The historical replay owner calls
+    # run_one directly and must retain the original as-of semantics.
+    clock = response_clock if fixture_dir is None else None
+    if clock is not None and clock.cutoff != now:
+        raise SettlementSourceError("RESPONSE_CLOCK_CUTOFF_MISMATCH")
+    payload, url, obs = source_observation(spec, target, fixture_dir, response_clock=clock)
     raw_dir = raw_root / forecast["forecast_id"]
     raw_path = raw_dir / "source.json"
     raw_dir.mkdir(parents=True, exist_ok=True)
     if raw_path.exists() and digest_bytes(raw_path.read_bytes()) != digest_bytes(payload):
         raise RuntimeError(f"RAW_COLLISION:{forecast['forecast_id']}")
-    raw_path.write_bytes(payload)
-    evidence = build_evidence(forecast, normalized, spec, target, raw_path, payload, url, obs, now)
+    evidence = build_evidence(forecast, normalized, spec, target, raw_path, payload, url, obs,
+                              clock.last if clock else now, batch_cutoff=now if clock else None)
+    if not raw_path.exists():
+        raw_path.write_bytes(payload)
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
     evidence_path.write_bytes(canon(evidence))
     return "CREATED"
@@ -494,6 +532,7 @@ def main() -> None:
     ap.add_argument("--now-utc")
     args = ap.parse_args()
     now = parse_dt(args.now_utc) if args.now_utc else datetime.now(UTC)
+    response_clock = ResponseClock(now)
     counts: dict[str, int] = {}
     errors: list[dict[str, str]] = []
     for path in sorted(args.forecast_root.rglob("*.json")) if args.forecast_root.exists() else []:
@@ -501,7 +540,7 @@ def main() -> None:
             forecast = json.loads(path.read_text())
             if forecast.get("contract") != "FROZEN_FORECAST_v1" or forecast.get("settlement_contract_version") != SETTLEMENT_CONTRACT:
                 continue
-            status = run_one(path, args.output_root, args.raw_root, now, args.fixture_dir)
+            status = run_one(path, args.output_root, args.raw_root, now, args.fixture_dir, response_clock=response_clock)
             counts[status] = counts.get(status, 0) + 1
         except Exception as exc:
             errors.append({"path": str(path), "error": str(exc)})

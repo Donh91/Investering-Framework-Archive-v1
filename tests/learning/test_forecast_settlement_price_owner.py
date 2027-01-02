@@ -109,6 +109,7 @@ class SettlementOwnerTests(unittest.TestCase):
             )
             status = owner.run_one(froot / "fc1.json", out, raw, owner.parse_dt("2026-08-15T14:03:00Z"), fixtures)
             self.assertEqual(status, "CREATED")
+            self.assertNotIn("local_response_v1", json.loads((out / "fc1.json").read_text()))
             self.assertEqual(
                 owner.run_one(froot / "fc1.json", out, raw, owner.parse_dt("2026-08-15T14:04:00Z"), fixtures),
                 "DUPLICATE_NOOP",
@@ -119,6 +120,90 @@ class SettlementOwnerTests(unittest.TestCase):
                 owner.run_one(froot / "fc2.json", out, raw, owner.parse_dt("2026-08-15T14:04:00Z"), fixtures),
                 "PENDING_FUTURE_DUE",
             )
+
+    def test_live_batch_clock_is_sampled_after_each_fetch_before_parse(self):
+        target = owner.parse_dt("2027-01-01T03:44:15Z")
+        cutoff = owner.parse_dt("2027-01-01T04:00:00Z")
+        times = iter(cutoff + timedelta(seconds=n) for n in (1.7, 9.6, 8.3))
+        events = []
+        ts = owner.unix_ms(owner.last_closed_minute_open(target))
+        payload = owner.canon({"code": "0", "data": [[str(ts), "1", "1", "1", "1", "1"]]})
+
+        def sample():
+            events.append("receipt")
+            return next(times)
+
+        parser = owner.parse_okx
+
+        def parse(*args):
+            events.append("parse")
+            return parser(*args)
+
+        clock = owner.ResponseClock(cutoff, sample)
+        with tempfile.TemporaryDirectory() as td, patch.object(
+            owner, "fetch_bytes", side_effect=lambda url: events.append("fetch") or payload
+        ), patch.object(owner, "parse_okx", side_effect=parse):
+            root = Path(td)
+
+            def issue(key, due=target):
+                path = root / (key + ".json")
+                path.write_bytes(owner.canon({
+                    "forecast_id": key, "contract": "FROZEN_FORECAST_v1",
+                    "metric_path": "derivatives.ETH-USDT-SWAP.mark_price.mark_price",
+                    "settlement_contract_version": owner.SETTLEMENT_CONTRACT,
+                    "outcome_due_utc": owner.iso(due),
+                }))
+                return owner.run_one(path, root / "ev", root / "raw", cutoff, None, response_clock=clock)
+
+            for key, delay in (("one", 1.7), ("two", 9.6)):
+                self.assertEqual(issue(key), "CREATED")
+                path = root / "ev" / (key + ".json")
+                original = path.read_bytes()
+                evidence = json.loads(original)
+                self.assertEqual(evidence["source_retrieved_at_utc"], owner.iso(cutoff + timedelta(seconds=delay)))
+                self.assertIsNone(evidence["source_publication_lag_seconds"])
+                self.assertEqual(evidence["local_response_v1"], {
+                    "batch_cutoff_utc": owner.iso(cutoff), "target_to_receipt_seconds": 945 + delay,
+                    "independent_receipt_utc": None})
+                self.assertEqual(evidence["source_candle_offset_seconds"], -15)
+                self.assertEqual(evidence["captured_at_utc"], owner.iso(target))
+                self.assertEqual(issue(key), "DUPLICATE_NOOP")
+                self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(issue("future", cutoff + timedelta(seconds=1)), "PENDING_FUTURE_DUE")
+            self.assertEqual(events, ["fetch", "receipt", "parse"] * 2)
+            with self.assertRaisesRegex(owner.SettlementSourceError, "CLOCK_UNKNOWN_OR_REVERSED"):
+                issue("reversed")
+            self.assertFalse((root / "raw" / "reversed").exists())
+            self.assertFalse((root / "ev" / "reversed.json").exists())
+            self.assertEqual(events[-2:], ["fetch", "receipt"])
+
+    def test_unclocked_replay_retains_original_as_of(self):
+        target = owner.parse_dt("2026-09-11T08:13:52Z")
+        cutoff = target + timedelta(seconds=115)
+        ts = owner.unix_ms(owner.last_closed_minute_open(target))
+        payload = owner.canon([[ts, "1", "2", "1", "2", "0", ts + 59999, "0", 1, "0", "0", "0"]])
+        with tempfile.TemporaryDirectory() as td, patch.object(owner, "fetch_bytes", return_value=payload):
+            root = Path(td)
+            path = root / "replay.json"
+            path.write_bytes(owner.canon({
+                "forecast_id": "replay", "contract": "FROZEN_FORECAST_v1",
+                "settlement_activation_semantics": "REPLAY_ONLY_NO_CANONICAL_FORECAST_MUTATION",
+                "metric_path": "spot.BTCUSDT.close", "outcome_due_utc": owner.iso(target),
+                "settlement_contract_version": owner.SETTLEMENT_CONTRACT,
+            }))
+            with patch.object(owner, "ResponseClock", side_effect=AssertionError("replay sampled live clock")):
+                self.assertEqual(owner.run_one(path, root / "ev", root / "raw", cutoff, None), "CREATED")
+            ev = json.loads((root / "ev" / "replay.json").read_text())
+            self.assertNotIn("local_response_v1", ev)
+            self.assertEqual(ev["source_retrieved_at_utc"], owner.iso(cutoff))
+            self.assertEqual(ev["source_publication_lag_seconds"], 115.0)
+
+    def test_reject_naive_missing_or_early_live_clock(self):
+        cutoff = owner.parse_dt("2026-12-29T04:00:00Z")
+        with patch.object(owner, "fetch_bytes", return_value=b"fixture"):
+            for value in (None, cutoff.replace(tzinfo=None), cutoff - timedelta(microseconds=1)):
+                with self.assertRaises(owner.SettlementSourceError):
+                    owner.ResponseClock(cutoff, lambda: value).fetch("fixture")
 
     def test_unsupported_metric_fails_closed(self):
         forecast = {
