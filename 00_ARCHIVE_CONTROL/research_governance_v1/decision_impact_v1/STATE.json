@@ -4,11 +4,26 @@
   "canonical_effect": false,
   "contract": "RESEARCH_DECISION_IMPACT_VOI_STATE_v1",
   "deep_research_authorized": false,
-  "evidence_fingerprint": "39f82cbcca80336eb54d74281fb7c42075eb48cf1a704d063d4aacf14abd0837",
+  "evidence_fingerprint": "07b32ec2b4b19a7c60af41996ec2346450d6798194d32f75a469c459323d72c4",
   "external_provider_calls_authorized": false,
   "paid_data_authorized": false,
   "portfolio_execution": false,
   "queue": [
+    {
+      "action": "RESEARCH_NEW_HYPOTHESIS",
+      "canonical_effect": false,
+      "decision_surface": "ALTSEASON_ENTRY_ROTATION",
+      "deep_research_authorized": false,
+      "evidence_fingerprint": "a00bf8370aae2aa8eb7b01ad524f9b596795cbccb029ef03f59402c0adc504fc",
+      "impact_tier": "HIGH",
+      "novelty_verdict": "NOVEL",
+      "paid_data_authorized": false,
+      "paid_review_only": false,
+      "portfolio_execution": false,
+      "reason": "In a preregistered prospective study, test whether low-confidence retest-warning episodes for BTC and ETH, assessed separately, have greater horizon-matched adverse excursions than no-typed-warning episodes. Freeze identical outcome definitions and source-quality criteria before observation; deduplicate overlapping freezes into episodes and account for regime and comparator availability. The hypothesis fails if the prespecified contrast does not persist across independent episodes. This is a research question, not an established warning rule.",
+      "source": "MONTHLY_COUNCIL",
+      "target": "MLC-HYP-21930c9682a4e095"
+    },
     {
       "action": "RECOVER_EVALUATOR",
       "canonical_effect": false,
@@ -74,21 +89,6 @@
       "canonical_effect": false,
       "decision_surface": "CALIBRATION_QUALITY",
       "deep_research_authorized": false,
-      "evidence_fingerprint": "25cc806cfad38a075e7e23e616f57540c32e6acf7c0cff8f2794f15fed9eb1ff",
-      "impact_tier": "LOW",
-      "novelty_verdict": null,
-      "paid_data_authorized": false,
-      "paid_review_only": false,
-      "portfolio_execution": false,
-      "reason": "No evidence-backed escalation or surviving AI research hypothesis justified a new bounded research item.",
-      "source": "MONTHLY_COUNCIL",
-      "target": "MONTHLY_AI_LEARNING_COUNCIL"
-    },
-    {
-      "action": "CONTINUE_OBSERVING",
-      "canonical_effect": false,
-      "decision_surface": "CALIBRATION_QUALITY",
-      "deep_research_authorized": false,
       "evidence_fingerprint": "",
       "impact_tier": "LOW",
       "novelty_verdict": null,
@@ -116,11 +116,11 @@
     }
   ],
   "queue_n": 7,
-  "reason": "registered source material exists but exact evaluator recovery is still required",
+  "reason": "In a preregistered prospective study, test whether low-confidence retest-warning episodes for BTC and ETH, assessed separately, have greater horizon-matched adverse excursions than no-typed-warning episodes. Freeze identical outcome definitions and source-quality criteria before observation; deduplicate overlapping freezes into episodes and account for regime and comparator availability. The hypothesis fails if the prespecified contrast does not persist across independent episodes. This is a research question, not an established warning rule.",
   "resolved_specialist_state_n": 7,
-  "selected_action": "RECOVER_EVALUATOR",
-  "selected_decision_surface": "SENSOR_PORTFOLIO_QUALITY",
-  "selected_impact_tier": "MEDIUM",
-  "selected_source": "SHADOW_REGISTRY",
-  "selected_target": "CYCLE_NAVIGATOR_RESEARCH_FAMILY"
+  "selected_action": "RESEARCH_NEW_HYPOTHESIS",
+  "selected_decision_surface": "ALTSEASON_ENTRY_ROTATION",
+  "selected_impact_tier": "HIGH",
+  "selected_source": "MONTHLY_COUNCIL",
+  "selected_target": "MLC-HYP-21930c9682a4e095"
 }
