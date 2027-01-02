@@ -1,0 +1,87 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-entry-exact-close-window-v1",
+  "submitted_at_utc": "2026-12-30T18:15:58Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "#1553 Entry source horizons, serialize with existing #2489 owner after disposition",
+    "source_paths": [
+      "scripts/entry_signal/entry_signal_ledger_core.py",
+      "scripts/daily_capture/hourly_sequence_consumer.py",
+      "tests/learning/test_audit_entry_integrity.py",
+      "04_MARKET_LEARNING/entry_signals/README.md",
+      "04_MARKET_LEARNING/entry_signals/outcomes/20260821T230935Z_graduated_altcoin_topup_active.json",
+      "04_MARKET_LEARNING/entry_signals/events/20260821T230935Z_graduated_altcoin_topup_active.json",
+      "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-04.csv",
+      "03_DAILY_CAPTURE_LOGS/hourly/runs/2026/09/04/235701_HOURLY_SEQUENCE_20260904T235701Z_c4d0e6d03306.json"
+    ]
+  },
+  "title": "Entry can miss the exact closed hour already inside its own complete spot window",
+  "objective": "Preserve #685 exact source-time semantics. For a newly due, still-empty horizon, resolve the unique exact direct spot close already present in the same bound complete hourly window when the latest row overshoots. Keep the latest market snapshot separate. No historical resettlement, inference of constituent clocks or forecast-scoring change. Serialize any implementation with #2489 under the original Entry owner. Refresh main, its disposition, file scope and live readiness before any code work.",
+  "finding_key": "ENTRY_EXACT_SPOT_CLOSE_IN_BOUND_WINDOW_SKIPPED_V1",
+  "primary_target": "scripts/entry_signal/entry_signal_ledger_core.py",
+  "allowed_change_scope": [
+    "scripts/entry_signal/entry_signal_ledger_core.py",
+    "tests/learning/test_audit_entry_integrity.py"
+  ],
+  "evidence": [
+    {
+      "kind": "COMMIT",
+      "ref": "7e8a786201007cf5738af3a0b4f406b72cb9c2b7",
+      "summary": "First persisted 14d measurement in 04_MARKET_LEARNING/entry_signals/outcomes/20260821T230935Z_graduated_altcoin_topup_active.json. Absent in parent ec63f80b03d21a39b46ea98cac08b2e3636fd394. Event at 2026-08-21T23:09:35Z (seconds precision). Legacy hourly open 21Z means close 22Z. Due 2026-09-04T22:00:00Z, recorded latest close 23Z censored. Parent pointer and recorded endpoint bind HOURLY_SEQUENCE_20260904T235701Z_c4d0e6d03306."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "03_DAILY_CAPTURE_LOGS/hourly/2026/09/2026-09-04.csv",
+      "summary": "At that parent, 21Z open is the 22Z close. Both original CSV receipts match bytes and SHA-256. Complete 26-hour window, 26 unique PASS rows. Final 22Z open yields 23Z. The late-row rejection itself is correct."
+    },
+    {
+      "kind": "COMMIT",
+      "ref": "a1f7c1efccc0b9c45aa26a4a8c455fb85a8a3fb0",
+      "summary": "Entry core blob a8b221fc569ae1ddeaaf1f1767b3d13f0e5ac195 selects only read_latest_complete_spot_row. Existing read_complete_spot_window in 3f701668aeef6bf9351cb66c6684ffe2bea41e94 supplies the bounded window. Require duplicate, run and receipt checks as well. Historical inspection of 17 post-#685 due horizons on seven dated activations across 16 first-settlement commits found the exact direct close in 17 parent windows, 2 already exact and 15 latest-only overshoots of 1 to 16 hours. Availability only."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2489",
+      "summary": "Existing writer on core at f0d5df8ad16f69527a3fd3948527dc9aaeeaae23 addresses replay and event-age gate but still uses only latest. Coordinate with that owner. No parallel writer. Do not treat this intake as release authority."
+    },
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/685",
+      "summary": "Verified predecessor a5c6723d706bb2f703bb closes late-as-exact mislabeling. Preserve its censor when the exact close is actually unavailable."
+    }
+  ],
+  "reproduction": "In a disposable read-only replay compare 7e8a786201007cf5738af3a0b4f406b72cb9c2b7 and its first parent for the named event, outcome, pointer, immutable run and CSVs. Bind the run_id to the original endpoint. Verify the complete owner window, both receipt hashes, exclusive boundary and spot fields. Compare source_price_time(base) plus 336 hours to each row open plus one hour. Reproduce the current latest-only censor with an empty slot in isolation. The exact close exists one row earlier. Compare the same replay at 8f8c3274fdacced2dd669cb7070bcb65138d2d86 where latest already equals due. Never edit archived data. Confirm active #2489 ownership is released or coordinated first.",
+  "acceptance_tests": {
+    "positive": [
+      "Exercise the existing Entry update and summary on a temporary fixture with the two original source dates. A unique valid earlier close inside the very same receipt-verified run settles precisely 336h once. Bind run, source row and provenance to a minimal price endpoint. Leave actual now, processing age, latest snapshot and path statistics truthful. Recompute summary independently. Leave matched basket fields unavailable when component times are absent.",
+      "Retain exact-latest behavior, documented legacy open-to-close conversion and explicitly aligned measurements. Test midnight rollover, partial derivatives with fully proven spot, and identical replay. Preserve #2489 semantics on its approved base. Check fresh code in native learning and hourly consumer regressions plus CI. Prove the old latest-only selector fails the new positive test."
+    ],
+    "negative": [
+      "Fail closed on mismatched run or receipt, duplicate or absent time, incomplete window, nonpositive or nonfinite price, wrong spot status, unsafe timestamp or any source after processing. No neighbor, later capture or different run may qualify. Mutate each new guard in isolated tests to establish sensitivity.",
+      "Still pending before due. Preserve censored, missing-time and already populated slots byte-for-byte, including historical failures. No backfill on restart. Never stamp late breadth, path context or retrieval clocks onto an earlier price row. No additional event, portfolio, workflow or canonical effects."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "existing event and horizon payloads",
+    "historical backfill",
+    "matched constituent inference",
+    "source acquisition",
+    "workflow changes",
+    "new writers",
+    "provider calls",
+    "trading"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "PINNED_FIRST_PARENT_REPLAY_PLUS_NATIVE_CI_AND_MAIN_READBACK_THEN_NATURAL_ENTRY_PARITY_NO_LIVE_RECOVERY_CLAIM_UNTIL_FIRST_ELIGIBLE_EXACT_WINDOW"
+}
