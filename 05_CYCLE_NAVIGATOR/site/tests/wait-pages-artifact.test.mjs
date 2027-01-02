@@ -35,3 +35,40 @@ test('no retry on authorization or wrong identity; timeout never claims success'
  calls=0;const a=artifact();a.id=699;
  await assert.rejects(waitPagesArtifact(c,{sleep:async()=>{},fetchImpl:async()=>{calls++;return reply(200,body(a))}}),/IDENTITY_MISMATCH/);assert.equal(calls,1);
 });
+
+test('only coherent zero-or-one list disagreement is transient; do not accept it',async()=>{
+ for(const incons of [{total_count:1,artifacts:[]},{total_count:0,artifacts:[artifact()]}]){
+  assert.throws(()=>inspectArtifactList(incons,c),/LIST_INCONSISTENT/);
+  const responses=[reply(200,incons),reply(200,body(artifact()))],sleeps=[];
+  const result=await waitPagesArtifact(c,{sleep:async n=>sleeps.push(n),fetchImpl:async()=>responses.shift()});
+  assert.equal(result.polls,2);assert.equal(result.status,'REST_VISIBLE_NOT_DEPLOYED');
+  assert.deepEqual(sleeps,[2000,5000]);
+ }
+});
+test('inconsistency never masks wrong identity, duplicates or malformed response',async()=>{
+ const wrong=artifact();wrong.id=699;
+ for(const [sample,expected] of [
+  [{total_count:0,artifacts:[wrong]},/IDENTITY_MISMATCH/],
+  [{total_count:2,artifacts:[artifact()]},/DUPLICATE/],
+  [{total_count:0,artifacts:[artifact(),artifact()]},/DUPLICATE/],
+  [{total_count:'1',artifacts:[]},/LIST_INVALID/],
+  [{total_count:1,artifacts:null},/LIST_INVALID/],
+  [{total_count:0,artifacts:[null]},/IDENTITY_MISMATCH/]
+ ]){
+  let calls=0;const sleeps=[];
+  await assert.rejects(waitPagesArtifact(c,{sleep:async n=>sleeps.push(n),fetchImpl:async()=>{calls++;return reply(200,sample)}}),expected);
+  assert.equal(calls,1);assert.deepEqual(sleeps,[]);
+ }
+});
+test('persistent incoherent zero-or-one list never passes existing bounded budget',async()=>{
+ for(const sample of [{total_count:1,artifacts:[]},{total_count:0,artifacts:[artifact()]}]){
+  let calls=0;const sleeps=[];
+  await assert.rejects(waitPagesArtifact(c,{sleep:async n=>sleeps.push(n),fetchImpl:async()=>{calls++;return reply(200,sample)}}),/VISIBILITY_TIMEOUT/);
+  assert.equal(calls,6);assert.deepEqual(sleeps,[2000,4000,6000,8000,8000]);
+ }
+});
+test('existing 429 retry policy unchanged',async()=>{
+ const responses=[reply(429,{}),reply(200,body(artifact()))],sleeps=[];
+ const result=await waitPagesArtifact(c,{sleep:async n=>sleeps.push(n),fetchImpl:async()=>responses.shift()});
+ assert.equal(result.polls,2);assert.deepEqual(sleeps,[2000,5000]);
+});

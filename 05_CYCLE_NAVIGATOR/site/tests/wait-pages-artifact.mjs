@@ -18,12 +18,12 @@ export function inspectArtifactList(body,c){
  if(!body||!Number.isSafeInteger(body.total_count)||body.total_count<0||!Array.isArray(body.artifacts))
   throw Error('CN_PAGES_ARTIFACT_LIST_INVALID');
  if(body.total_count>1||body.artifacts.length>1)throw Error('CN_PAGES_ARTIFACT_DUPLICATE');
- if(body.total_count!==body.artifacts.length)throw Error('CN_PAGES_ARTIFACT_LIST_INCONSISTENT');
- if(!body.total_count)return null;
+ if(!body.artifacts.length){if(body.total_count!==0)throw Error('CN_PAGES_ARTIFACT_LIST_INCONSISTENT');return null;}
  const a=body.artifacts[0];
  if(a?.name!==NAME||a.id!==c.id||a.workflow_run?.id!==c.run||a.workflow_run?.head_sha!==c.head||
     a.workflow_run?.head_branch!=='main'||a.expired!==false||!Number.isSafeInteger(a.size_in_bytes)||a.size_in_bytes<=0)
   throw Error('CN_PAGES_ARTIFACT_IDENTITY_MISMATCH');
+ if(body.total_count!==body.artifacts.length)throw Error('CN_PAGES_ARTIFACT_LIST_INCONSISTENT');
  return {id:a.id,run:c.run,attempt:c.attempt,head:c.head,size:a.size_in_bytes};
 }
 export async function waitPagesArtifact(c,{fetchImpl=fetch,sleep=pause}={}){
@@ -37,7 +37,7 @@ export async function waitPagesArtifact(c,{fetchImpl=fetch,sleep=pause}={}){
    if(response.status===200){
     let body;try{const raw=await response.text();if(raw.length>65536)throw Error('oversize');body=JSON.parse(raw)}
     catch{throw Error('CN_PAGES_ARTIFACT_LIST_INVALID')}
-    const a=inspectArtifactList(body,c);
+    let a;try{a=inspectArtifactList(body,c)}catch(e){if(e.message!=='CN_PAGES_ARTIFACT_LIST_INCONSISTENT')throw e}
     if(a){
      // Small bounded propagation buffer for the distinct results service.
      await sleep(SETTLE_MS);
