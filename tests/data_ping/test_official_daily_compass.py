@@ -1370,5 +1370,236 @@ class PriorCompassBindingTest(unittest.TestCase):
                         self.assertFalse((root / "refresh-output").exists())
 
 
+class OfficialChatPrerenderTest(unittest.TestCase):
+    def setUp(self):
+        from scripts.learning import kompas_pro_chat_presentation_v1 as renderer
+        root = Path(__file__).resolve().parents[2]
+        prefix = "04_MARKET_LEARNING/handlekompas/official"
+        ident = "CMP-20261215-3414f83de823"
+        self.path = f"{prefix}/daily/2026/12/15/{ident}.json"
+        ppath = f"{prefix}/public/2026/12/15/{ident}.json"
+        fraw, praw = (root / self.path).read_bytes(), (root / ppath).read_bytes()
+        self.issue, self.public = json.loads(fraw), json.loads(praw)
+        # Re-seal the real immutable source as a synthetic first-issuance
+        # fixture. Do not treat the later test renderer as that issue's original.
+        self.original_issue = dict(self.issue)
+        self.issue["bound_main_sha"] = "a" * 40
+        self.issue["compass_sha256"] = nh.digest(nh.canon(
+            {key: value for key, value in self.issue.items() if key != "compass_sha256"}))
+        self.public = nh.build_public_projection(self.issue)
+        self.public["projection_sha256"] = nh.digest(nh.canon(self.public))
+        fraw, praw = nh.canon(self.issue), nh.canon(self.public)
+        self.public_pointer = {
+            "contract": nh.PUBLIC_COMPASS_POINTER, "compass_id": ident,
+            "issued_at_utc": self.issue["issued_at_utc"], "data_status": self.issue["data_status"],
+            "public_projection_path": ppath, "public_projection_content_sha256": nh.digest(praw),
+            "public_projection_sha256": self.public["projection_sha256"],
+        }
+        self.pointer = dict(
+            self.public_pointer, contract=nh.OFFICIAL_COMPASS_POINTER, compass_path=self.path,
+            compass_content_sha256=nh.digest(fraw), compass_sha256=self.issue["compass_sha256"],
+            source_packet_sha256=self.issue["source_bindings"]["auto_market_state"]["packet_sha256"],
+        )
+        cn = "05_CYCLE_NAVIGATOR/weekly/2026/W51/"
+        self.blobs = {
+            "05_CYCLE_NAVIGATOR/LATEST_CYCLE_NAVIGATOR_POINTER.json":
+                (root / (cn + "CYCLE_NAVIGATOR_DELIVERY_POINTER.json")).read_bytes(),
+            "scripts/data_ping/native_handlekompas.py": Path(nh.__file__).read_bytes(),
+            "scripts/learning/kompas_pro_chat_presentation_v1.py": Path(renderer.__file__).read_bytes(),
+            **{name: (root / name).read_bytes() for name in nh._CHAT_CODE
+               if name not in {nh._CHAT_PUBLISHER, nh._CHAT_RENDERER}},
+        }
+        for path in [
+            cn + "CYCLE_NAVIGATOR_DELIVERY_POINTER.json", cn + "CYCLE_NAVIGATOR_FORECAST_FREEZE.json",
+            cn + "CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json",
+            "07_PROMPTS_AND_AGENTS/action_compass/GLOBAL_ACTION_COMPASS_ROUTE_v1.json",
+            "07_PROMPTS_AND_AGENTS/action_compass/KOMPAS_PRO_HORIZON_IMPLEMENTATION_LEDGER_v2.json",
+        ]:
+            self.blobs[path] = (root / path).read_bytes()
+        self.as_of = nh._parse_utc("2026-12-15T18:31:00Z")
+
+    def build(self, *, pointer=None, now=None):
+        def read(path, ref):
+            self.assertEqual(ref, "a" * 40)
+            raw = self.blobs[path]
+            return raw, nh._chat_blob(raw)
+        return nh._build_chat_prerender(
+            self.issue, self.pointer if pointer is None else pointer, self.public, self.public_pointer,
+            base_commit_sha="a" * 40, read_committed=read,
+            prove_absent=lambda path, sha: path in nh._CHAT_CODE_ABSENT and sha == "a" * 40,
+            now=self.as_of if now is None else now,
+        )
+
+    def test_existing_official_public_commit_binds_one_body_and_original_clock(self):
+        ref, body, manifest = self.build()
+        self.assertIn(self.pointer["compass_content_sha256"] + "/manifest.json", ref)
+        self.assertEqual(manifest["artifact_sha256"], nh.digest(body))
+        self.assertTrue(body.startswith(
+            b"> Frosset, begr\xc3\xa6nset offentlig l\xc3\xa6sevisning. Ikke et nyt Kompas eller en liveopdatering.\n"))
+        for exact in (
+            "Kompas-ID: CMP-20261215-3414f83de823",
+            "Oprindelig udstedelse (UTC): 2026-12-15T18:29:03Z",
+            "Gyldig indtil (UTC, ekskl.): 2026-12-15T20:00:00Z",
+        ):
+            self.assertIn(exact.encode(), body)
+        self.assertEqual(set(manifest["source_absences"]), set(nh._CHAT_CODE_ABSENT))
+        self.assertTrue(set(nh._CHAT_CODE) <= set(manifest["source_inputs"]))
+        self.assertEqual(manifest["issued_at_utc"], "2026-12-15T18:29:03Z")
+        self.assertEqual(manifest["source_observed_at_utc"], "2026-12-15T17:00:00Z")
+        self.assertEqual(manifest["valid_until_utc"], "2026-12-15T20:00:00Z")
+        self.assertEqual(manifest["render_as_of_utc"], manifest["issued_at_utc"])
+        self.assertEqual(self.build(now=nh._parse_utc("2026-12-15T19:58:00Z")), (ref, body, manifest))
+        self.assertIn(b"Frosset ugeinterval", body)
+        self.assertIn(b"Arvet vurdering, ikke fornyet", body)
+        self.assertNotIn(b"45.024 USDT", body)
+        self.assertNotIn(b"Strategic Compass", body)
+        route = json.loads(self.blobs["07_PROMPTS_AND_AGENTS/action_compass/GLOBAL_ACTION_COMPASS_ROUTE_v1.json"])
+        routes = route["output"]["prompt_presentation_routing"]
+        self.assertEqual([routes[alias.lower().rstrip("!")] for alias in ("Kompas", "Compass!")],
+                         ["KOMPAS_PRO_CURRENT"] * 2)
+        with self.assertRaisesRegex(ValueError, "SOURCE_NOT_CURRENT"):
+            self.build(now=nh._parse_utc(manifest["valid_until_utc"]))
+        with self.assertRaisesRegex(ValueError, "OFFICIAL_PUBLIC_BINDING_MISMATCH"):
+            self.build(pointer=dict(self.pointer, compass_content_sha256="0" * 64))
+        first = self.issue
+        self.issue = self.original_issue
+        with self.assertRaisesRegex(ValueError, "ORIGINAL_BASE_MISMATCH"):
+            self.build()
+        self.issue = first
+        del self.blobs["05_CYCLE_NAVIGATOR/weekly/2026/W51/CYCLE_NAVIGATOR_SITE_PUBLIC_FREEZE_RECEIPT.json"]
+        with self.assertRaises(KeyError):
+            self.build()
+
+    def test_atomic_bundle_failure_cannot_leave_one_child_or_replace_existing(self):
+        ref, body, manifest = self.build()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(nh, "head_sha", return_value="a" * 40), \
+                 mock.patch.object(nh, "_build_chat_prerender", return_value=(ref, body, manifest)):
+                arg = (root, self.issue, self.pointer, self.public, self.public_pointer)
+                with mock.patch.object(Path, "rename", side_effect=OSError("test interrupted publish")):
+                    self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=False), "UNAVAILABLE")
+                self.assertFalse((root / ref).exists())
+                self.assertFalse((root / manifest["artifact_path"]).exists())
+                self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=False), "STAGED_WITH_OFFICIAL_SOURCE")
+                self.assertEqual((root / ref).read_bytes(), nh.canon(manifest))
+                self.assertEqual((root / manifest["artifact_path"]).read_bytes(), body)
+                self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=False), "UNAVAILABLE")
+                (root / manifest["artifact_path"]).write_bytes(b"fixture mismatch")
+                self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=False), "UNAVAILABLE")
+                self.assertEqual((root / manifest["artifact_path"]).read_bytes(), b"fixture mismatch")
+
+    def test_optional_renderer_failure_keeps_both_original_selectors(self):
+        import builtins
+        from contextlib import nullcontext
+
+        original_import = builtins.__import__
+        failures = (
+            ModuleNotFoundError("missing optional renderer"),
+            ImportError("missing optional renderer export"),
+            SyntaxError("unparseable optional renderer"),
+            RuntimeError("known optional renderer failed"),
+        )
+        for failure in failures:
+            with self.subTest(error=type(failure).__name__), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                output = root / nh._CHAT_OFFICIAL
+                latest = output / "LATEST_COMPASS.json"
+                public_latest = output / "PUBLIC_LATEST_COMPASS.json"
+                selectors_before_failure = []
+
+                def fail_optional(*args, **kwargs):
+                    selectors_before_failure.append((latest.exists(), public_latest.exists()))
+                    raise failure
+
+                def load_optional(name, *args, **kwargs):
+                    if name == nh._CHAT_CODE[nh._CHAT_RENDERER]:
+                        fail_optional()
+                    return original_import(name, *args, **kwargs)
+
+                loader = (nullcontext() if isinstance(failure, RuntimeError) else
+                          mock.patch("builtins.__import__", new=load_optional))
+                builder = (mock.patch.object(nh, "_build_chat_prerender", side_effect=fail_optional)
+                           if isinstance(failure, RuntimeError) else nullcontext())
+                with mock.patch.object(nh, "DEFAULT_OFFICIAL_ROOT", output), \
+                     mock.patch.object(nh, "head_sha", return_value="a" * 40), loader, builder:
+                    written = nh.write_official_compass(self.issue, output, chat_repo_root=root)
+
+                self.assertEqual(selectors_before_failure, [(True, True)])
+                self.assertEqual(written["status"], "WRITTEN")
+                self.assertEqual(written["chat_prerender_status"], "UNAVAILABLE")
+                official_raw = Path(written["path"]).read_bytes()
+                public_raw = Path(written["public_path"]).read_bytes()
+                self.assertEqual(official_raw, nh.canon(self.issue))
+                self.assertEqual(public_raw, nh.canon(self.public))
+                official_ptr = json.loads(latest.read_bytes())
+                public_ptr = json.loads(public_latest.read_bytes())
+                self.assertEqual(official_ptr["compass_content_sha256"], nh.digest(official_raw))
+                for pointer in (official_ptr, public_ptr):
+                    self.assertEqual(pointer["compass_id"], self.issue["compass_id"])
+                    self.assertEqual(pointer["issued_at_utc"], self.issue["issued_at_utc"])
+                    self.assertEqual(pointer["public_projection_content_sha256"], nh.digest(public_raw))
+                self.assertFalse((output / "chat").exists())
+
+    def test_existing_freeze_never_builds_and_only_reads_committed_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(nh, "head_sha", return_value="b" * 40), \
+             mock.patch.object(nh, "_build_chat_prerender") as builder, \
+             mock.patch.object(nh, "_read_existing_chat_prerender",
+                               side_effect=ValueError("missing prior sidecar")) as reader:
+            root = Path(tmp)
+            arg = (root, self.original_issue, self.pointer, self.public, self.public_pointer)
+            self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=True), "UNAVAILABLE")
+            builder.assert_not_called()
+            self.assertEqual(list(root.rglob("*")), [])
+            reader.assert_called_once()
+            reader.side_effect = None
+            self.assertEqual(nh._publish_chat_prerender(*arg, existing_freeze=True), "ALREADY_FROZEN")
+            builder.assert_not_called()
+
+    def test_public_readback_rejects_rebase_drift_in_transitive_helper_or_initializer(self):
+        ref, body, manifest = self.build()
+        bound = dict(self.blobs)
+        bound.update({
+            ref: nh.canon(manifest), manifest["artifact_path"]: body,
+            f"{nh._CHAT_OFFICIAL}/LATEST_COMPASS.json": nh.canon(self.pointer),
+            f"{nh._CHAT_OFFICIAL}/PUBLIC_LATEST_COMPASS.json": nh.canon(self.public_pointer),
+            self.pointer["compass_path"]: nh.canon(self.issue),
+            self.pointer["public_projection_path"]: nh.canon(self.public),
+        })
+        def check(new_init=None):
+            def read(path, ref):
+                self.assertEqual(ref, "b" * 40)
+                raw = bound[path]
+                return raw, nh._chat_blob(raw)
+            nh._read_existing_chat_prerender(
+                self.issue, self.pointer, self.public, self.public_pointer, current_commit="b" * 40,
+                read_committed=read, prove_absent=lambda path, _: path != new_init,
+                prove_ancestor=lambda a, b: (a, b) == ("a" * 40, "b" * 40), now=self.as_of,
+            )
+
+        check()
+        for helper in (
+            "scripts/cycle_navigator/daily_price_journey.py",
+            "scripts/learning/kompas_pro_horizon_readback_v2.py",
+            "scripts/data_ping/truth_integrity.py",
+        ):
+            original = bound[helper]
+            bound[helper] += b"\n# test synthetically rebased helper\n"
+            with self.subTest(helper=helper), self.assertRaisesRegex(ValueError, "PRIOR_INPUT_DRIFT"):
+                check()
+            bound[helper] = original
+        with self.assertRaisesRegex(ValueError, "PRIOR_MANIFEST_INVALID"):
+            check(new_init="scripts/learning/__init__.py")
+        bad_body = body.replace(b"2026-12-15T20:00:00Z", b"2026-12-15T22:00:00Z", 1)
+        wrong_sha = nh.digest(bad_body)
+        bad_path = manifest["artifact_path"].replace(manifest["artifact_sha256"], wrong_sha)
+        bound[bad_path] = bad_body
+        bound[ref] = nh.canon(dict(manifest, artifact_path=bad_path, artifact_sha256=wrong_sha))
+        with self.assertRaisesRegex(ValueError, "PRIOR_BODY_MISMATCH"):
+            check()
+
+
+
 if __name__ == "__main__":
     unittest.main()
