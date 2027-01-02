@@ -1,0 +1,91 @@
+{
+  "contract": "CODEX_RESEARCH_CANDIDATE_v1",
+  "candidate_id": "codex-research-ec00-registry-generation-clocks-v1",
+  "submitted_at_utc": "2026-12-30T19:00:46.375Z",
+  "status": "SUBMITTED",
+  "origin": {
+    "type": "AUDIT",
+    "thread_label": "Framework / EC-00 / #1157 and #1512",
+    "source_paths": [
+      "06_RESEARCH_LAB/mission_packets/2026-11-11__RESEARCH_EVIDENCE_CONVERSION_EXECUTION_PACKAGE_v1.md",
+      "research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json",
+      "research/experiment_lifecycle/LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json"
+    ]
+  },
+  "title": "Show the generation times of both experiment registries in the existing EC-00 preflight",
+  "objective": "Give the existing read-only audit one additive comparison of its two reported UTC generation times. Keep all counters, admission decisions, existing refusals and consumer behavior intact. Matching IDs do not identify generation time. Equal times alone cannot prove a common publication.",
+  "finding_key": "EC00_REGISTRY_PAIR_GENERATION_CLOCKS_NOT_SHOWN",
+  "primary_target": "scripts/research/research_lab_evidence_conversion_preflight_v1.py",
+  "allowed_change_scope": [
+    "scripts/research/research_lab_evidence_conversion_preflight_v1.py",
+    "tests/research/test_research_lab_evidence_conversion_preflight_v1.py"
+  ],
+  "evidence": [
+    {
+      "kind": "PR",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/pull/2082",
+      "summary": "Original EC-00 research preflight and tests. The audit checks roster equality and status totals without reporting the clocks."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1157#issuecomment-7201857668",
+      "summary": "The original EC-00 observation found 840 matching IDs and two different generation times."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/292deae0f9cf724358d069ea88d6c598b188b621/research/experiment_lifecycle/LATEST_EXPERIMENT_REGISTRY.json",
+      "summary": "Lifecycle blob 5ae4cfc7fcf284f2a3b4afad6af2ac52367099a9 reports 2026-11-26T11:09:36Z."
+    },
+    {
+      "kind": "REPO_PATH",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/blob/292deae0f9cf724358d069ea88d6c598b188b621/research/experiment_lifecycle/LATEST_SCIENTIFIC_ADMISSION_REGISTRY.json",
+      "summary": "Admission blob e15f612f56f4adf9ea977b02d24047e626a0c77c reports 2026-11-24T23:39:09Z. The reported difference is 127827 seconds, not a stale-data verdict."
+    },
+    {
+      "kind": "COMMIT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/commit/7dfe55fa0232dcafdc74f4e16779b227d4b04082",
+      "summary": "The 1044-candidate pair reports 2026-12-30T17:33:15Z on both sides. A timestamp comparison does not certify issuance or admission."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1157#issuecomment-8230901454",
+      "summary": "Chief verified original and current public roster/clock pairs, the detached 7014-byte SHA-256 854ff004be2cc936e1376398074a4714050fb9f85b39de5ad0835db71a643ec1 and both exact afterimage blobs. Author's 16/16 local tests remain author-reported; independent technical replay is not formal review."
+    },
+    {
+      "kind": "RESEARCH_RECEIPT",
+      "ref": "https://github.com/Donh91/Investering-Framework-Archive-v1/issues/1512#issuecomment-8231474453",
+      "summary": "Original owner routing and single intake-file claim; no target-file writer or release authorization."
+    }
+  ],
+  "reproduction": "From Archive, run python3 -B -m scripts.research.research_lab_evidence_conversion_preflight_v1 --repo-root . against the original inputs at 292deae0f9cf724358d069ea88d6c598b188b621. Compare generated_at_utc in both registries to stdout. Hold the roster fixed and alter only the times in a temporary fixture. Before the fix the two reports are equal. Repeat on the same-time pair from 7dfe55fa. Run python3 -B -m unittest tests.research.test_research_lab_evidence_conversion_preflight_v1 -v.",
+  "acceptance_tests": {
+    "positive": [
+      "Separate equal reported UTC times from lifecycle-later and admission-later. Preserve both validated source timestamps and signed lifecycle-minus-admission seconds. Test a year boundary, exact UTC offsets and microsecond differences.",
+      "Preserve all original fields and values, invalid ID and status refusals, read-only status, input bytes and lack of scientific authority. Reproduce the 127827-second original gap and the same-time Director case."
+    ],
+    "negative": [
+      "Missing, malformed, naive, non-UTC or overprecision times must stay unknown. Never echo malformed raw input or substitute zero for an unknown difference.",
+      "Equal clocks never certify the same publication, trusted availability or scientific eligibility. Reversing the inputs must reverse the difference. A clock difference alone never diagnoses a writer failure."
+    ]
+  },
+  "authority_boundary": "CODE_REMEDIATION_ONLY",
+  "requires_framework_owner_authority": false,
+  "forbidden_changes": [
+    "market gates",
+    "model weights",
+    "canonical authority",
+    "portfolio logic",
+    "API budget",
+    "new policy semantics",
+    "scientific admission",
+    "source clocks",
+    "historical outcomes",
+    "workflows",
+    "issuer and allocator behavior",
+    "registry files",
+    "release controls"
+  ],
+  "linked_health_signature": null,
+  "requested_priority": "NORMAL",
+  "post_fix_gate": "Independent exact-patch review and existing required checks, then read the unmodified next natural pair with the existing preflight and verify all non-clock fields and original inputs are unchanged. No additional producer, dispatch or promotion."
+}
