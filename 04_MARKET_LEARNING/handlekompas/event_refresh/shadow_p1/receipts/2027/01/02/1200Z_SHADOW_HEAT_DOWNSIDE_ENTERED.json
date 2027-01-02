@@ -1,0 +1,167 @@
+{
+  "authority": {
+    "compass_dispatch": false,
+    "official_compass_change": false,
+    "paid_call": false,
+    "portfolio_execution": false,
+    "published_state_change": false,
+    "purpose": "SHADOW_WOULD_REQUEST_REASSESSMENT_ONLY",
+    "user_notification": false
+  },
+  "bar_close_utc": "2027-01-02T13:00:00Z",
+  "bar_open_utc": "2027-01-02T12:00:00Z",
+  "cause_code": "SHADOW_HEAT_DOWNSIDE_ENTERED",
+  "contract": "COMPASS_EVENT_SHADOW_WOULD_TRIGGER_v1",
+  "evaluated_at_utc": "2027-01-02T13:25:29Z",
+  "heat": {
+    "crossed_legs": [
+      "median_24h"
+    ],
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2027-01-02T12:00:00Z",
+        "close": 47005.92,
+        "crossed": false,
+        "reference_bar_open_utc": "2027-01-01T12:00:00Z",
+        "reference_close": 49381.35,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -4.810379
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2027-01-02T12:00:00Z",
+        "close": 1526.25,
+        "crossed": false,
+        "reference_bar_open_utc": "2027-01-01T12:00:00Z",
+        "reference_close": 1615.51,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -5.52519
+      },
+      "median_24h": {
+        "age_seconds": 754.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": true,
+        "max_age_seconds": 3900,
+        "source_observed_at_utc": "2027-01-02T13:12:55Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "84c404e97c0b0df51023098f7a8f4990d8e82243255e47d67759bd5d6852a660",
+        "status": "USABLE",
+        "threshold_pct": -4.0,
+        "value_pct": -4.562075
+      }
+    },
+    "reason": "USABLE_LEG_CROSSED",
+    "state": "HOT_DOWNSIDE_REASSESSMENT"
+  },
+  "heat_already_hot_because": [],
+  "kill_rule": "Over 8 forward weeks, kill PRICE_ONLY_PRIOR24H_PEAK_5PCT if (a) it fires more than 2 times in a week without a further BTC fall of at least 1.5% within 12h, or (b) in at least 80% of joint firings it leads the existing heat gate by less than 30 minutes (Bridge CRASH-POSTMORTEM-20261203 SYNTHESIS P1).",
+  "kind": "WOULD_TRIGGER",
+  "live_comparator": {
+    "cause_codes": [
+      "MARKET_STATE_CHANGED",
+      "MARKET_HEAT_ENTERED"
+    ],
+    "dispatch": true,
+    "heat_inputs": {
+      "btc_return_24h_pct": -5.06087,
+      "downside_semantics": "SYMMETRIC_REUSE_OF_EXISTING_HEAT_MAGNITUDES_EVENT_ONLY",
+      "eth_return_24h_pct": -5.67969,
+      "existing_entry_temperature": "NORMAL",
+      "median_return_24h_pct": -4.562075
+    },
+    "heat_state": "HOT_DOWNSIDE_REASSESSMENT",
+    "prior_heat_state": "NORMAL",
+    "reason": "MATERIAL_REASSESSMENT_REQUIRED"
+  },
+  "p1": {
+    "armed_before": true,
+    "asset": "BTC",
+    "bar_close_utc": "2027-01-02T13:00:00Z",
+    "bar_open_utc": "2027-01-02T12:00:00Z",
+    "below_line": true,
+    "close": 47005.92,
+    "drawdown_from_prior24h_peak_pct": -5.105642,
+    "fired": true,
+    "prior24h_peak_bar_open_utc": "2027-01-01T13:00:00Z",
+    "prior24h_peak_close": 49535.0,
+    "status": "USABLE",
+    "threshold_pct": -5.0
+  },
+  "preregistration": {
+    "heat_btc_downside_pct": -8.0,
+    "heat_eth_downside_pct": -12.0,
+    "heat_input_freshness_max_age_seconds": 3900,
+    "heat_median_downside_pct": -4.0,
+    "p1_drawdown_pct": -5.0,
+    "p1_peak_window_hours": 24
+  },
+  "receipt_id": "SP1-bc0e01ed05231d9b",
+  "semantics": "OBSERVED_FALL_REACTION_NOT_A_FORECAST_OR_WARNING",
+  "shadow": true,
+  "triggering_observation": {
+    "legs": {
+      "btc_24h_tape": {
+        "bar_open_utc": "2027-01-02T12:00:00Z",
+        "close": 47005.92,
+        "crossed": false,
+        "reference_bar_open_utc": "2027-01-01T12:00:00Z",
+        "reference_close": 49381.35,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -8.0,
+        "value_pct": -4.810379
+      },
+      "eth_24h_tape": {
+        "bar_open_utc": "2027-01-02T12:00:00Z",
+        "close": 1526.25,
+        "crossed": false,
+        "reference_bar_open_utc": "2027-01-01T12:00:00Z",
+        "reference_close": 1615.51,
+        "source": "HOURLY_TAPE",
+        "status": "USABLE",
+        "threshold_pct": -12.0,
+        "value_pct": -5.52519
+      },
+      "median_24h": {
+        "age_seconds": 754.0,
+        "contract": "RICH_BREADTH_CHECKPOINT_v1",
+        "crossed": true,
+        "max_age_seconds": 3900,
+        "source_observed_at_utc": "2027-01-02T13:12:55Z",
+        "source_path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "source_sha256": "84c404e97c0b0df51023098f7a8f4990d8e82243255e47d67759bd5d6852a660",
+        "status": "USABLE",
+        "threshold_pct": -4.0,
+        "value_pct": -4.562075
+      }
+    },
+    "legs_fired": [
+      "median_24h"
+    ],
+    "source": {
+      "breadth_binding": {
+        "path": "03_DAILY_CAPTURE_LOGS/breadth_rich/LATEST.json",
+        "sha256": "84c404e97c0b0df51023098f7a8f4990d8e82243255e47d67759bd5d6852a660"
+      },
+      "hourly_retrieved_at_utc": "2027-01-02T13:11:01Z",
+      "hourly_run_id": "HOURLY_SEQUENCE_20270102T131101Z_d5d1ba911793",
+      "hourly_run_path": "03_DAILY_CAPTURE_LOGS/hourly/runs/2027/01/02/131101_HOURLY_SEQUENCE_20270102T131101Z_d5d1ba911793.json",
+      "hourly_window_end_utc": "2027-01-02T13:00:00Z",
+      "source_commit": "5c48b0dd41c7d6e33b20c6f0e9dd22bdcae7bd4e",
+      "source_commit_basis": "GITHUB_SHA_OF_EVALUATING_RUN",
+      "tape_bindings": [
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2027/01/2027-01-01.csv",
+          "sha256": "e42ba5ea1c0e7afdbbe5f31fc8399b021e4da8fbe907b139fac3d0ad8f930525"
+        },
+        {
+          "path": "03_DAILY_CAPTURE_LOGS/hourly/2027/01/2027-01-02.csv",
+          "sha256": "4d6dbd36c2b2fb0fb0d3cd95fb93c15ce6c9f511018522407e74a53cdd7b0e63"
+        }
+      ]
+    }
+  }
+}
